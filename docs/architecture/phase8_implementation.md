@@ -1813,3 +1813,19 @@ Separately, the CP2B.1 convergence correction (§15.22.1) is 2–4 h, if approve
 - this record, the decision register and `phase8_cp3ar1_refinement.md`
 
 Focused and affected regressions on a disposable PostgreSQL 16: 333 passed. The files were the R1, R2 and R2-migration tests, membership, CP2A, CP2B.1, CI scope, rounds, refresh, refresh budget, prepare, entries, drafts, scheduler and refinements.
+
+#### 15.22.9 CI run #181: full suite on the final R2 commit
+
+| Item | Value |
+|---|---|
+| Run / job | #181, run id 46164113945, job 141037734587, commit `4e3de12` |
+| Conclusion | **success**: all steps passed (lint, formatting, migrations from empty, Supabase Auth, browser tooling, test suite) |
+| Tests | **2590 collected, 2590 passed, 0 failed, 0 errors, 0 skipped** (the Supabase, browser, PTY and operator CLI tests all ran; `-rfEs` summary empty) |
+| Duration | test step 16:16:17 to 16:51:19 UTC (35.0 min; pytest 2099.99 s); job 36.5 min, inside the 60-minute limit |
+| Runner | `Intel(R) Xeon(R) 6975P-C`, SciPy OpenBLAS kernel **SkylakeX** (AVX-512), from the new report header |
+| New R2-closure tests | baseline identity, missed-slot recovery, unpriced-member lifecycle and builder opt-in: all passed |
+| Slowest | `test_cp3a_integrated_journeys` 123.5 s, `test_recent_authentication_boundary_at_confirmation` 68.3 s, `test_complete_ten_round_championship` 54.2 s |
+
+**CP2B.1 reconciliation test.** It passed in #181, but #181 ran on an AVX-512 runner, where the test also passes locally. That is consistent with the confirmed cause (§15.22.1) and **does not resolve it**: on a non-AVX-512 runner the test would fail again (reproduced locally under the Haswell and Zen kernels). The correction in §15.22.1 still awaits owner approval. Until then a CI failure of exactly this test on a non-SkylakeX header is the known defect, not a regression.
+
+The `ERROR` lines in the log are PostgreSQL server messages from negative tests (expected guard refusals), not test errors.
