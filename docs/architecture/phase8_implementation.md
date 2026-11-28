@@ -2009,7 +2009,7 @@ The CP1 reconciliation is unchanged at **101 good / 30 approximate / 0 rejected*
   - ML-01 safeguards kept for contexts that are genuinely incompatible.
 - **Unchanged:** R4 and R5. The missing-Screener-payload verification stays in R5.
 
-### 15.27 R3 Absolute Your View, continuity and analytical records (implementation, 28 Nov 2026; awaiting review)
+### 15.27 R3 Absolute Your View, continuity and analytical records (implementation, 28 Nov 2026; accepted §15.28)
 
 Authorised in §15.26 (P8-YV, P8-YV-CONT, approved R3 row of `phase8_cp3ar1_refinement.md`). **No migration**: the `app_0010` `submission_views` table and the existing `your_view_adjustments` rows hold everything. R4 and R5 are not started.
 
@@ -2206,3 +2206,16 @@ No full CI was run (not authorised).
 - `tests/test_phase8_r3_edges.py` (new)
 - `tests/backend/test_backend_phase8_r3.py`
 - this record
+
+### 15.28 R3 accepted and closed; R4 planning requested (owner, 28 Nov 2026)
+
+- **Accepted and closed.** R3 is accepted at `44e91d5` and `0443b94`, after ChatGPT's independent review of the production changes and regression tests in `0443b94`.
+- **Review defects.** All four are satisfactorily addressed:
+  - a zero effective adjustment remains a personal view;
+  - unchanged inputs do not overwrite provenance;
+  - adjustment limits never alter a saved absolute estimate;
+  - review and confirmation use one consistent price edition.
+- **Testing.** The focused regression result of 504 passed and 1 skipped (real Supabase Auth) is accepted. No additional full CI run is required at this stage; the latest full CI remains run 181.
+- **R1, R2 and CP2B.1 fit 1.1** remain accepted and closed.
+- **Next: R4, participant-facing rolling-entry integration.** The owner has asked for the implementation sequence, sub-checkpoints, acceptance criteria and effort estimate for review before any R4 coding. R4 coding has not started.
+- **Unchanged:** R5 (including the missing-Screener-payload verification), CP3B, CP2B.2 and CP4. No full CI, hosted activation, protected-database change, live provider request, deployment, merge, tag or release is authorised.
