@@ -260,7 +260,8 @@ def _replay_best(market: dict):
 
 def stationarity(market: dict, lh: float, la: float) -> tuple[float, tuple[float, float]]:
     """(max |gradient|, Hessian eigenvalues) of the prototype objective at (lh, la), by
-    central differences. Non-finite values are returned as they are (callers reject)."""
+    central differences. A non-finite gradient component makes the gradient NaN, and a
+    non-finite Hessian makes both eigenvalues NaN (callers reject)."""
     import numpy as np
 
     def f(x, y):
@@ -273,11 +274,14 @@ def stationarity(market: dict, lh: float, la: float) -> tuple[float, tuple[float
     hxy = (f(lh + k, la + k) - f(lh + k, la - k) - f(lh - k, la + k) + f(lh - k, la - k)) / (
         4 * k * k
     )
+    # both components must be finite before reducing them: max() can hide a NaN
+    # (max(1.0, nan) is 1.0), so any non-finite component makes the gradient NaN
+    grad = max(abs(g[0]), abs(g[1])) if all(math.isfinite(v) for v in g) else math.nan
     hess = np.array([[hxx, hxy], [hxy, hyy]])
     if not np.all(np.isfinite(hess)):
-        return max(abs(g[0]), abs(g[1])), (math.nan, math.nan)
+        return grad, (math.nan, math.nan)
     ev = np.linalg.eigvalsh(hess)
-    return max(abs(g[0]), abs(g[1])), (float(ev[0]), float(ev[1]))
+    return grad, (float(ev[0]), float(ev[1]))
 
 
 def recovered_convergence(res) -> bool:

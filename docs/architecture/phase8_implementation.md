@@ -1970,3 +1970,27 @@ No full CI run was started; none is authorised.
 - The derivative checks use finite differences with fixed steps, which is adequate for the smooth KL objective on the interior of the bounds.
 - In CI, the AVX-512 subprocess case runs only on AVX-512 runners and is skipped elsewhere; the non-AVX-512 case runs on any AVX2 machine.
 - The Screener-payload limitation (§15.23) is unrelated and remains carried into R5.
+
+#### 15.25.1 Refinement: a non-finite gradient component is never masked (independent review, 28 Nov 2026)
+
+**Finding (ChatGPT review of `7989977`).** `market_fit.stationarity()` reduced the gradient with `max(abs(g[0]), abs(g[1]))`. Python's `max` keeps the first argument when a comparison with NaN is false, so `max(1.0, nan)` is `1.0`, and a NaN in the **second** component could pass as a finite gradient. A NaN in the first component already propagated, and the Hessian was already checked for finiteness.
+
+**Fix.**
+- Both gradient components are now checked with `math.isfinite` before the reduction. Any non-finite component makes the returned gradient NaN, which `recovered_convergence` rejects.
+- No methodology change: this enforces the approved version 1.1 rule ("non-finite numerical evidence is rejected"). `FIT_VERSION` stays 1.1 and the fingerprint is unchanged.
+
+**Test.** `test_non_finite_gradient_component_is_never_masked[0|1]` exercises the real `stationarity` calculation, not a mocked return value:
+- The objective returns NaN only at the gradient probes along one axis, so the Hessian stays finite and positive definite.
+- The test asserts a NaN gradient and a refused recovery, then confirms that the same real calculation with the true objective recovers.
+- On the previous code the axis-1 case fails and the axis-0 case passes, which confirms the masking.
+
+**Focused verification:**
+
+| Run | Result |
+|---|---|
+| `test_cp2b1_fit_v11.py` + `test_phase8_cp2b1.py`, default SkylakeX kernel | 55 passed |
+| the same files under `OPENBLAS_CORETYPE=Haswell` | 55 passed |
+| `tests/backend/test_backend_phase8_cp2b1.py` (PostgreSQL) | 1 passed |
+| lint and formatting | clean |
+
+The CP1 reconciliation is unchanged at **101 good / 30 approximate / 0 rejected** under both kernel subprocesses and in-process, with the cross-CPU tolerance of 1e-6. No full CI was run (not authorised).

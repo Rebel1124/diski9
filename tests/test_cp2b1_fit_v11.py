@@ -196,3 +196,32 @@ def test_earlier_methodology_your_view_context_is_not_applied_and_explained():
     store[lab.CONTEXT_KEY]["77"] = "mi1.0:" + now.split(":", 1)[1]  # saved under 1.0
     assert lab.stored_adjustment(store, 77, r) is None
     assert "methodology version has changed" in lab.adjustment_notice(store, 77, r)
+
+
+@pytest.mark.parametrize("bad_axis", [0, 1])
+def test_non_finite_gradient_component_is_never_masked(monkeypatch, bad_axis):
+    """The real ``stationarity`` calculation: a NaN in either gradient component (the
+    Hessian finite) makes the gradient NaN, and recovery is refused. ``max`` alone
+    would hide a NaN in the second component."""
+    res, best = _recoverable()
+    lh, la = res.lambda_home, res.lambda_away
+    real = proto._objective
+    h = mf.GRADIENT_STEP
+
+    def objective(lams, market):  # NaN only at the gradient probes along one axis
+        x = (float(lams[0]), float(lams[1]))
+        if abs(abs(x[bad_axis] - (lh, la)[bad_axis]) - h) < h / 10:
+            return float("nan")
+        return real(lams, market)
+
+    monkeypatch.setattr(proto, "_objective", objective)
+    grad, (e_min, e_max) = mf.stationarity(res.market, lh, la)
+    assert grad != grad  # NaN
+    assert e_min == e_min and e_min > 0  # the Hessian itself stayed finite and PD
+    fake = SimpleNamespace(success=False, status=2, message=best.message, x=best.x.copy(),
+                           fun=best.fun)  # fmt: skip
+    monkeypatch.setattr(mf, "_replay_best", lambda market: fake)
+    assert mf.recovered_convergence(res) is False
+    # control: the same real calculation with a finite objective recovers
+    monkeypatch.setattr(proto, "_objective", real)
+    assert mf.recovered_convergence(res) is True
