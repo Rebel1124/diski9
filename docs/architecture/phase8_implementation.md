@@ -1994,3 +1994,17 @@ No full CI run was started; none is authorised.
 | lint and formatting | clean |
 
 The CP1 reconciliation is unchanged at **101 good / 30 approximate / 0 rejected** under both kernel subprocesses and in-process, with the cross-CPU tolerance of 1e-6. No full CI was run (not authorised).
+
+### 15.26 CP2B.1 fit 1.1 accepted and closed; R3 authorised (owner, 28 Nov 2026)
+
+- **Accepted and closed.** The CP2B.1 Market-implied Model version 1.1 convergence correction is accepted at `7989977` and `6b44a4a`, after ChatGPT's independent review of the numerical safeguard, the regression tests and the documentation.
+- **Reconciliation.** The revised 131-snapshot CP1 result of 101 good / 30 approximate / 0 rejected is accepted for that historical dataset only.
+- **Testing.** The focused verification is sufficient; no additional full CI run is required.
+- **R2** remains accepted and closed.
+- **R3 authorised** under the approved rolling-entry scope:
+  - absolute personal estimated goals, never rebased, with no threshold;
+  - continuity from research into the competition;
+  - provenance, with Market-implied identity 1.1;
+  - atomic, immutable submission of views through the R2 foundation, with the review fingerprint covering personal values;
+  - ML-01 safeguards kept for contexts that are genuinely incompatible.
+- **Unchanged:** R4 and R5. The missing-Screener-payload verification stays in R5.
