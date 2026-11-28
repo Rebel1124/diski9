@@ -1829,3 +1829,62 @@ Focused and affected regressions on a disposable PostgreSQL 16: 333 passed. The 
 **CP2B.1 reconciliation test.** It passed in #181, but #181 ran on an AVX-512 runner, where the test also passes locally. That is consistent with the confirmed cause (§15.22.1) and **does not resolve it**: on a non-AVX-512 runner the test would fail again (reproduced locally under the Haswell and Zen kernels). The correction in §15.22.1 still awaits owner approval. Until then a CI failure of exactly this test on a non-SkylakeX header is the known defect, not a regression.
 
 The `ERROR` lines in the log are PostgreSQL server messages from negative tests (expected guard refusals), not test errors.
+
+### 15.23 R2 accepted and closed; refinement allocation confirmed (owner, 28 Nov 2026)
+
+- **R2 accepted and closed** at application commit `4e3de12`, with documentation follow-up `7746e4f`, after ChatGPT's independent inspection of the changes, source, tests and CI #181. Accepted scope: price editions, freshness checks, database integrity, review fingerprint source identity, missed-slot recovery and the Friday fixture-membership refinement (P8-MEMBER).
+- **Documented limitation, carried into R5.** `build_live_snapshot` still leaves out a scheduled fixture whose **Screener payload is missing entirely** (`fixtures_without_screener_payload`). This is a data-preparation gap (no teams or model state cached), distinct from missing bookmaker coverage, which P8-MEMBER now handles. A missing-payload fixture cannot join the edition 1 universe, so it can never become selectable that weekend. R5 adds a focused verification of this behaviour. The snapshot builder is not redesigned now.
+- **Allocation confirmed** (P8-ALLOC):
+  - R3: absolute Your View persistence, provenance and research-to-competition continuity;
+  - R4: fixed Monday–Sunday research window, unified fixture list, participant states, countdown and Credit Recovery Probability tracker;
+  - R5: integrated weekly lifecycle, recovery, calculation reconciliation and regression tests.
+- R3 starts only after the CP2B.1 convergence correction (§15.24) has been independently reviewed and accepted.
+
+### 15.24 CP2B.1 convergence correction: investigation, stopped for an owner decision (28 Nov 2026)
+
+The owner approved a bounded correction (§15.22.1, P8-CPU):
+1. use the projected gradient to tell numerical line-search termination from genuine non-convergence;
+2. keep every other safeguard;
+3. keep rejecting CP1's genuinely non-convergent case;
+4. reconcile all 131 snapshots under both kernel families with the accepted status counts;
+5. assess versioning;
+6. add tests;
+7. document.
+
+**Evidence: requirements 1 and 3 conflict.** No code has been changed.
+
+| CP1 snapshot | Kernel | L-BFGS-B result | Projected gradient (central difference) | Objective | Max residual | Hessian eigenvalues |
+|---|---|---|---|---|---|---|
+| 53 (CP1: good, converged) | SkylakeX | success ("relative reduction of F ≤ factr·epsmch") | 1.0e-8 | 3.3785e-4 | 0.0090 | 0.388, 0.879 |
+| 53 | Haswell / Zen | **ABNORMAL** line-search stop | 1.4e-8 | 3.3785e-4 (equal to 1e-16) | 0.0090 | 0.388, 0.879 |
+| 55 (CP1: approximate, **not converged**) | both | ABNORMAL line-search stop | **1.9e-8** | 1.4128e-3 | 0.0212 | 0.507, 0.782 |
+| the 129 fits that converge on both kernels | both | success | max 5.5e-8, median 7.4e-9 | | | |
+
+Independent verification for both 53 and 55:
+- a tight Nelder–Mead search from the five prototype starting points plus the solution reaches the same point (within 3.6e-8) and the same objective (within 5e-16);
+- a restart of L-BFGS-B from the solution does not lower the objective;
+- the Hessian is clearly positive definite.
+
+**Snapshot 55 is therefore a proper, well-conditioned minimum.** Its "non-convergence" is the same numerical line-search termination as snapshot 53's under the non-AVX-512 kernels, not a genuine failure to converge.
+
+Consequences:
+- Any projected-gradient criterion that accepts 53 on every kernel (gradient 1.4e-8) also accepts 55 (1.9e-8). Ordinary converged fits reach 5.5e-8, so a sound tolerance sits at about 1e-6 (for example √ε-scaled).
+- A threshold placed between 1.4e-8 and 1.9e-8 only to keep 55 rejected would be arbitrary and itself CPU-fragile. It is not proposed.
+- CP1 report §7 rejected 55 purely on the optimiser's `success` flag ("1 optimiser non-convergence, still classified good or approximate on its residual"). It did not examine stationarity.
+
+**Options for the owner:**
+
+| Option | Behaviour | Status counts (all kernels) | Assessment |
+|---|---|---|---|
+| **A (recommended)** | Converged = L-BFGS-B success, **or** an ABNORMAL line-search stop with projected gradient ≤ 1e-6 and a positive-definite finite-difference Hessian. Every other safeguard is unchanged: input validation, identifiability, boundary, the poor/approximate/good residual bands and finite probabilities. Genuine failures (gradient above tolerance, non-PD Hessian, iteration limit, non-finite values) stay rejected. | 101 good, **30** approximate, **0** rejected | CPU-independent and numerically sound. It amends the accepted CP1 §7 outcome for snapshot 55 (approximate, residual 2.1 pp) with the evidence above. |
+| B | Keep the success flag and add nothing. | 101 / 29 / 1 on AVX-512; 100 / 29 / 2 elsewhere | Today's defect: hosting-CPU dependent. |
+| C | Pin one OpenBLAS kernel for the process (environment set before SciPy loads). | Fixed per pinned kernel | Environmental workaround that varies by architecture (for example ARM). Not recommended. |
+
+**Versioning (requirement 5).**
+- The convergence rule is not part of `market_fit.methodology_fingerprint()`. Option A changes fit outcomes, so it needs:
+  - `FIT_VERSION` 1.0 → 1.1;
+  - the two tolerances (gradient 1e-6, Hessian positive-definiteness) added to the fingerprint.
+- Every `input_id`, cache key and stamp identity then changes (`mi1.1:…`), so no 1.0 result can be reused.
+- Your View contexts stamped `mi1.0` stop matching their baseline, and the existing ML-01 context safeguards handle that as a methodology change. Nothing persisted in hosted environments depends on it (rolling entry is dormant). The R2 review fingerprint picks up the new identity automatically.
+
+**Estimate once a decision is made:** Option A takes 2–3 h. That covers the implementation in `market_fit._run` (the prototype stays unchanged), parametrised SkylakeX/Haswell reconciliation tests with exact status counts and cross-CPU tolerances (1e-6), regression tests for genuine non-convergence (an iteration-limit case and a gradient above tolerance), and the version and identity tests.
