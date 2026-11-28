@@ -512,6 +512,11 @@ INELIGIBLE_NOTE = ("In this challenge, but no qualifying prices in the latest up
                    "become available if its markets qualify before its cutoff.")  # fmt: skip
 
 
+CLOSED_TAG = "Closed"
+CLOSED_NOTE = ("Selections for this match have closed (15 minutes before kick-off). A "
+               "prediction on it must be replaced before you submit.")  # fmt: skip
+
+
 def research_probabilities(row: dict | None):
     """A research-only fixture's match-result probabilities, as the research table shows
     them (``ScreenerData.row``): the Diski 9 Goal Model where available and the market
@@ -552,7 +557,8 @@ def info_card(fx, kind: str, local, round_id: str | None = None) -> html.Div:
     else:
         fid, league, home, away, kickoff = fx.fixture_id, fx.league, fx.home, fx.away, fx.kickoff
         href = lab_href(fid, CHALLENGE if round_id else RESEARCH, round_id)
-        tag, note, cls = INELIGIBLE_TAG, INELIGIBLE_NOTE, "ineligible"
+        tag, note, cls = ((CLOSED_TAG, CLOSED_NOTE, "closed") if kind == "closed"
+                          else (INELIGIBLE_TAG, INELIGIBLE_NOTE, "ineligible"))  # fmt: skip
     return html.Div(
         [
             html.Div(
@@ -599,7 +605,9 @@ def fixture_card(
     *,
     config: ChallengeConfig,
     round_id: str | None = None,
+    cutoff: str | None = None,
 ) -> html.Div:
+    """``cutoff`` (rolling entry, R4-C): when selections for this match close."""
     personal = personal or {}
     adjusted = any(o.key in personal for o in outs)  # Your View shown where it differs
     by_market: dict[str, list] = {}
@@ -640,6 +648,11 @@ def fixture_card(
                         [
                             html.Span(fx.league, className="ch-league"),
                             html.Span(local(fx.kickoff), className="muted small"),
+                            html.Span(
+                                f"Selections close {cutoff}", className="muted small ch-cutoff"
+                            )
+                            if cutoff
+                            else None,
                         ],
                         className="ch-fx-meta",
                     ),

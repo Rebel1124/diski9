@@ -52,7 +52,9 @@ class PinnedBackend(persist.Backend):
         self.round_id = round_id
 
     def published(self):
-        return rsvc.get_round(self.engine, self.round_id), rsvc.published_snapshot(
+        # like the real Backend since R2: the round's latest edition (edition 1 for every
+        # historical round)
+        return rsvc.get_round(self.engine, self.round_id), rsvc.current_snapshot(
             self.engine, self.round_id
         )
 

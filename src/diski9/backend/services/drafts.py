@@ -33,13 +33,13 @@ from sqlalchemy.exc import NoResultFound
 
 from diski9.challenge.config import REQUIRED_SELECTIONS, ChallengeConfig, get_config
 from diski9.challenge.roundsheet import RoundSnapshot
-from diski9.challenge.structured import SelectionBlock, selection_blocks
+from diski9.challenge.structured import SelectionBlock, assess_outcome, selection_blocks
 
 from ..auth.permissions import Capability, Principal, authorize
 from ..db import db_now, read_only, transaction
 from ..db.schema import portfolio_drafts, rounds
 from ..repositories import rounds as rounds_repo
-from . import snapshots
+from . import rolling, snapshots
 from .common import (
     NotFound,
     RoundClosed,
@@ -109,16 +109,32 @@ def parse_selections(raw: Iterable[Any]) -> list[dict]:
     return out
 
 
-def validate_selections(snap: RoundSnapshot, selections: list[dict], config: ChallengeConfig):
+def validate_selections(snap: RoundSnapshot, selections: list[dict], config: ChallengeConfig,
+                        *, keep: set[tuple] | None = None):  # fmt: skip
     """The snapshot outcomes for ``selections``, checked in order with the
     builder's rules under the round's ``config`` (required: never a default);
-    raises :class:`ValidationFailed` listing every problem."""
-    chosen, issues, seen = [], [], set()
+    raises :class:`ValidationFailed` listing every problem.
+
+    ``keep`` (rolling-entry drafts only, Phase 8 R4-C): the participant's already saved
+    selections. One of them that is **temporarily unavailable** in the current edition
+    (not offered, or not eligible at the latest prices) is kept as held: it stays in
+    the draft, occupies its match, and takes no part in the bucket rules. A held
+    selection is never confirmable (confirmation passes no ``keep`` and refuses it), and
+    a new selection is never accepted this way. Without ``keep`` (every other caller)
+    the rules are unchanged."""
+    chosen, issues, seen, held = [], [], set(), set()
     for pos, s in enumerate(selections):
         key = (s["fixture_id"], s["market"], s["outcome"])
         o = snap.outcome(key)
+        unavailable = o is None or not assess_outcome(o, snap.snapshot_at, config).eligible
         if key in seen:
             reason = "duplicate"
+        elif keep is not None and int(key[0]) in held | {c.fixture_id for c in chosen}:
+            reason = SelectionBlock.FIXTURE_TAKEN
+        elif keep is not None and unavailable and key in keep:
+            seen.add(key)
+            held.add(int(key[0]))
+            continue
         elif o is None:
             reason = "not_on_sheet"
         else:
@@ -222,15 +238,20 @@ def save_draft(
         # the latest edition (R2): a draft is validated against current prices; a saved
         # draft is never changed when a later edition omits one of its selections
         _, _, snap = snapshots.CACHE.current(conn, round_id)
-        cfg = conn.execute(
-            select(rounds.c.config_version).where(rounds.c.id == round_id)
-        ).scalar_one()
-        validate_selections(snap, sels, get_config(cfg))
+        cfg, rules = conn.execute(
+            select(rounds.c.config_version, rounds.c.rules_version).where(rounds.c.id == round_id)
+        ).one()
         row = conn.execute(
             select(portfolio_drafts)
             .where(portfolio_drafts.c.user_id == uid, portfolio_drafts.c.round_id == round_id)
             .with_for_update()
         ).one_or_none()
+        # R4-C: a rolling-entry draft keeps its saved, temporarily unavailable selections
+        keep = None
+        if rolling.is_rolling(rules):
+            keep = {(int(x["fixture_id"]), x["market"], x["outcome"])
+                    for x in (row.selections if row is not None else [])}  # fmt: skip
+        validate_selections(snap, sels, get_config(cfg), keep=keep)
         ensure_before_deadline(conn, r)  # re-checked after every lock is held
         if row is not None and list(row.selections) == sels:
             return _view(row, round_id, True)  # nothing changed: no write

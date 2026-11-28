@@ -277,12 +277,12 @@ def test_stale_selection_controls_are_refused_in_latest_mode(data):  # noqa: F81
         context_value.set(AttributeDict(triggered_inputs=[trig]))
         for active in ({**challenge(snap), "latest": True}, {"fixture": EPL_FIX,
                                                              "ctx": "research"}, None):  # fmt: skip
-            new, flash = reduce(*inputs, state, {}, active)
+            new, flash = reduce(*inputs, state, {}, active, [])  # R4-C: reviewed digests
             assert new is no_update and flash["text"] == cb.LATEST_REFUSED, (t, active)
     # with the frozen analysis the action reaches the reducer as before
     trig = {"prop_id": json.dumps({"k": key, "t": "labpick"}) + ".n_clicks", "value": 1}
     context_value.set(AttributeDict(triggered_inputs=[trig]))
-    _, flash = reduce(*inputs, state, {}, challenge(snap))
+    _, flash = reduce(*inputs, state, {}, challenge(snap), [])
     assert flash is no_update or flash.get("text") != cb.LATEST_REFUSED
     # builder actions are not Match Lab actions and are unaffected by the Match Lab mode
     assert "pick" not in cb.LAB_ACTIONS and "remove" not in cb.LAB_ACTIONS

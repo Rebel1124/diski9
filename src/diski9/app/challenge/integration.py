@@ -38,7 +38,36 @@ from .service import key_str
 MARKET_OF_SCREENER = {"1X2": "1X2", "BTTS": "BTTS", "OU25": "OU25"}
 
 
-def personal_probabilities(data, snap, lab_store) -> dict[tuple, float]:
+def rolling_personal(snap, lab_store) -> dict[tuple, float]:
+    """Phase 8 R4-C (rolling entry, P8-YV / P8-YV-CONT): {outcome key: Your View
+    probability} from each fixture's saved **absolute** estimate - the stored state
+    applied to the baseline its own stamp records - so a new edition, price or baseline
+    never changes it and never discards it. The round's own view is used where saved,
+    otherwise the participant's research view for the fixture (carried, as the server
+    does). The same estimate the Match Lab shows and the review records."""
+    from diski9.app.lab_context import frozen_key
+
+    out: dict[tuple, float] = {}
+    stamps = lab_store.get(lab.CONTEXT_KEY) or {}
+    for f in snap.fixtures:
+        for key in (frozen_key(snap.round_id, f.fixture_id), str(f.fixture_id)):
+            stored, parts = lab_store.get(key), lab._stamp_parts(stamps.get(key))
+            if not stored or parts is None or parts[1] != str(f.fixture_id):
+                continue
+            base = {"home": round(parts[2], 2), "away": round(parts[3], 2)}
+            state = lab.normalise_state(stored, base)
+            if not lab.has_adjustment(state):
+                continue
+            b = lab.breakdown(base, state)
+            probs = lab.adjusted_probabilities({s: b[s]["final"] for s in lab.SIDES})
+            for o in snap.outcomes:
+                if o.fixture_id == f.fixture_id:
+                    out[o.key] = float(probs[lab.OUTCOME_KEY[Outcome(str(o.outcome))]])
+            break  # the round's own view first; research only without one
+    return out
+
+
+def personal_probabilities(data, snap, lab_store, *, rolling: bool = False) -> dict[tuple, float]:
     """{outcome key: Your View probability} for the round's matches you adjusted **in
     the frozen Weekly Challenge context** (approved at the 6C.3 checkpoint): the
     adjustments made on the snapshot's frozen baseline, never live-context ones.
@@ -50,6 +79,8 @@ def personal_probabilities(data, snap, lab_store) -> dict[tuple, float]:
     out: dict[tuple, float] = {}
     if not lab_store or snap is None:
         return out
+    if rolling:
+        return rolling_personal(snap, lab_store)
     stamps = lab_store.get(lab.CONTEXT_KEY) or {}
     for f in snap.fixtures:
         key = frozen_key(snap.round_id, f.fixture_id)
@@ -419,7 +450,18 @@ def lab_panel(service, data, state, fixture_id, lab_store, flash) -> html.Div | 
             ],
             className="ch-labpanel muted small",
         )
+    from . import rolling_ui
+
+    rv = rolling_ui.context(service, snap)
     outs = [o for o in snap.outcomes if o.fixture_id == fixture_id]
+    if (
+        rv is not None
+        and rv.fixture(fixture_id) is not None
+        and (not outs or rv.closed(fixture_id))
+    ):  # R4-C: in the universe, not selectable now
+        why = c.CLOSED_NOTE if rv.closed(fixture_id) else c.INELIGIBLE_NOTE
+        return html.Div([html.Strong("Weekly Challenge: "), why],
+                        className="ch-labpanel muted small")  # fmt: skip
     if not outs:
         return html.Div(
             [
@@ -429,7 +471,7 @@ def lab_panel(service, data, state, fixture_id, lab_store, flash) -> html.Div | 
             ],
             className="ch-labpanel muted small",
         )
-    personal = personal_probabilities(data, snap, lab_store)
+    personal = personal_probabilities(data, snap, lab_store, rolling=rv is not None)
     cfg = snap.config
     chosen = service.outcomes_for(snap, sels)
     blocks = selection_blocks(chosen, snap.outcomes, snap.snapshot_at, cfg)
@@ -515,7 +557,13 @@ def lab_panel(service, data, state, fixture_id, lab_store, flash) -> html.Div | 
                 [
                     html.Span(
                         "Weekly Challenge"
-                        + (" · demonstration round" if snap.is_demo else f" · {snap.round_id}"),
+                        + (
+                            " · demonstration round"
+                            if snap.is_demo
+                            else ""
+                            if rv is not None
+                            else f" · {snap.round_id}"
+                        ),
                         className="strong",
                     ),
                     html.Span(
@@ -531,7 +579,11 @@ def lab_panel(service, data, state, fixture_id, lab_store, flash) -> html.Div | 
                     html.Span([html.B("Mkt"), " market probability (sets the bucket)"]),
                     html.Span([html.B("D9"), " Diski 9 model"]),
                     html.Span([html.B("You"), " Your View"]),
-                    html.Span("Odds are the frozen round reference odds"),
+                    html.Span(
+                        "Odds are the latest published reference odds"
+                        if rv is not None
+                        else "Odds are the frozen round reference odds"
+                    ),
                 ],
                 className="ch-lab-legend small muted",
             ),

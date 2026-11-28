@@ -171,13 +171,23 @@ def _championship(backend, view) -> tuple[str | None, int, int]:
     return cb.name, cb.counted_rounds, cb.rounds_required
 
 
-def rolling_availability(backend, view):
-    """The rolling-entry round's competitive availability now (its latest edition,
-    freshness and per-fixture cutoff; R2), or None if it cannot be read."""
+def rolling_availability(backend, view, snap=None, now=None):
+    """The rolling-entry round's competitive availability (its latest edition,
+    freshness and per-fixture cutoff; R2), or None if it cannot be read.
+
+    Phase 8 R4-C: computed from ``snap`` - the same cached latest edition the fixture
+    list and builder show (``editions.availability``) - so Home's count and status
+    always describe the edition the participant builds from. Without ``snap`` (older
+    callers) it falls back to a read of the current edition."""
     from diski9.backend.services import editions
 
     try:
-        return editions.round_availability(backend.engine, view.id)
+        if snap is None or now is None:
+            return editions.round_availability(backend.engine, view.id)
+        from .rolling_ui import availability_of
+
+        buffer, _ = backend.round_extras(view)
+        return availability_of(snap, view, now, buffer)
     except Exception:  # noqa: BLE001 - shown as temporarily unavailable
         return None
 
@@ -203,7 +213,6 @@ def challenge_status(
     from . import persist
 
     target_fn = target_fn or schedule_target
-    availability_fn = availability_fn or rolling_availability
     b = persist.backend_of(service)
     if b is None:  # prototype mode: the round assembled from the local football store
         return _prototype_status(service, local, submitted)
@@ -231,7 +240,9 @@ def challenge_status(
         if submitted:
             return ChallengeStatus(SUBMITTED, MSG_SUBMITTED, **facts, **common)
         if rolling:  # the latest edition decides (R2): open, or paused with a reason
-            av = availability_fn(b, view)
+            # R4-C: the same cached edition as the list and builder (one read)
+            av = (availability_fn(b, view) if availability_fn is not None
+                  else rolling_availability(b, view, snap, now))  # fmt: skip
             if av is None:
                 return ChallengeStatus(UNAVAILABLE, MSG_DATA_ERROR, **facts, **common)
             if av.pause_reason == "stale":

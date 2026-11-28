@@ -136,9 +136,13 @@ def apply_action(
     s, flash = _apply(service, state, action, arg, personal)
     review = len(s.get("notes") or []) - before
     if flash is None and review > 0:
-        flash = _flash(
-            f"The round snapshot changed. {review} prediction(s) need your review.", "warn"
-        )
+        if any(n.get("kept") for n in s.get("notes") or []):  # R4-C: rolling entry
+            flash = _flash(f"Prices were updated: {review} of your predictions changed. They "
+                           "are kept in your draft; please review them.", "warn")  # fmt: skip
+        else:
+            flash = _flash(
+                f"The round snapshot changed. {review} prediction(s) need your review.", "warn"
+            )
     return s, flash
 
 
@@ -185,6 +189,18 @@ def _apply(service, state, action, arg, personal):
         o = snap.outcome(parse_key(arg))
         if o is None:
             return s, _flash("That outcome is not on this round's sheet.", "warn")
+        from . import rolling_ui
+
+        rv = rolling_ui.context(service, snap)
+        if (
+            rv is not None
+            and not rv.closed(o.fixture_id)
+            and any(parse_key(k)[0] == o.fixture_id for k in rv.held(s["selections"]))
+        ):
+            return replace_selection(service, s, snap, arg, confirm=False)  # asked first
+        refused = rolling_refusal(service, snap, s["selections"], o)
+        if refused:
+            return s, _flash(refused, "warn")
         chosen = service.outcomes_for(snap, s["selections"])
         block = selection_blocks(chosen, snap.outcomes, snap.snapshot_at, snap.config).get(o.key)
         if block is None:
@@ -209,6 +225,28 @@ def _apply(service, state, action, arg, personal):
     return s, None
 
 
+def rolling_refusal(service, snap, sels, o, replacing=None) -> str | None:
+    """Phase 8 R4-C (rolling entry) checks before a new pick, or None: a match past its
+    cutoff cannot be chosen; a held (temporarily unavailable) selection keeps its match
+    and its place among the nine until the participant removes or replaces it."""
+    from . import rolling_ui
+
+    rv = rolling_ui.context(service, snap)
+    if rv is None:
+        return None
+    if rv.closed(o.fixture_id):
+        return "Selections for this match have closed (15 minutes before kick-off)."
+    rest = [k for k in sels if k != replacing]
+    held = rv.held(rest)
+    if any(parse_key(k)[0] == o.fixture_id for k in held):
+        return ("Your draft already holds a temporarily unavailable prediction for this match. "
+                "Remove it first to choose a different outcome.")  # fmt: skip
+    if replacing is None and len(rest) >= 9:
+        return ("Your draft already holds nine predictions, including temporarily unavailable "
+                "ones. Remove one first.")  # fmt: skip
+    return None
+
+
 def replace_selection(service, s, snap, arg, confirm: bool):
     """Explicit replacement of the pick on the same match (asked, then confirmed). The
     new outcome is validated by the engine with the old pick removed; on failure the
@@ -220,6 +258,9 @@ def replace_selection(service, s, snap, arg, confirm: bool):
     if old is None:
         return apply_action(service, s, "pick", arg)
     rest = [k for k in s["selections"] if k != old]
+    refused = rolling_refusal(service, snap, s["selections"], new, replacing=old)
+    if refused:
+        return s, _flash(refused, "warn")
     block = selection_blocks(
         service.outcomes_for(snap, rest), snap.outcomes, snap.snapshot_at, snap.config
     ).get(new.key)
@@ -235,15 +276,16 @@ def replace_selection(service, s, snap, arg, confirm: bool):
             "warn",
         )
     old_o = snap.outcome(parse_key(old))
+    old_text = c.outcome_text(old_o) if old_o is not None else "your earlier prediction"
     if not confirm:
         return s, {
-            "text": f"Replace {c.outcome_text(old_o)} with {c.outcome_text(new)} for this match?",
+            "text": f"Replace {old_text} with {c.outcome_text(new)} for this match?",
             "kind": "confirm",
             "replace": arg,
         }
     s["selections"] = [*rest, arg]
     s["meta"] = {**(s.get("meta") or {}), arg: _meta(new) | {"label": _label(snap, new)}}
-    return s, _flash(f"Replaced {c.outcome_text(old_o)} with {c.outcome_text(new)}.", "ok")
+    return s, _flash(f"Replaced {old_text} with {c.outcome_text(new)}.", "ok")
 
 
 def withdraw(service, s, snap, avail, action):
@@ -432,7 +474,7 @@ def account_action(service, state, action, arg=None, personal=None):
         avail = service.availability("live")
         if pages.locked(avail) or not avail.playable:
             return base, _flash("Entries aren't open for this round.", "warn")
-        return persist.confirm(service, base)
+        return persist.confirm(service, base, reviewed=arg)
     if action == "withdraw":
         if pages.locked(service.availability("live")):
             base["confirm"] = None
@@ -484,8 +526,12 @@ def register(app, data, service: ChallengeService) -> None:
     adopt_ui.register(app, data, service)
 
     def your_view(state, lab_store):
+        from . import rolling_ui
+
         _, snap, _, _ = pages.current(service, state)
-        return integration.personal_probabilities(data, snap, lab_store)
+        return integration.personal_probabilities(
+            data, snap, lab_store, rolling=rolling_ui.context(service, snap) is not None
+        )
 
     @app.callback(
         Output("pb-home", "children"),
@@ -666,10 +712,11 @@ def register(app, data, service: ChallengeService) -> None:
         State("ch-session", "data"),
         State("lab-store", "data"),
         State("lab-active", "data"),
+        State({"t": "reviewed", "i": ALL}, "data"),
         prevent_initial_call=True,
     )
     def reduce(*args):
-        state, lab_store, active = args[-3], args[-2], args[-1]
+        state, lab_store, active, reviewed = args[-4], args[-3], args[-2], args[-1]
         trig = clicked_id(ctx.triggered)
         if trig is None:
             return no_update, no_update  # components were (re)rendered, not clicked
@@ -681,6 +728,8 @@ def register(app, data, service: ChallengeService) -> None:
         if t == "cancel":
             return no_update, {"text": ""}
         arg = trig.get("k") or trig.get("to") or trig.get("m")
+        if t == "submit":  # R4-C: the digests of the review the participant saw (rolling)
+            arg = (reviewed or [None])[0]
         personal = your_view(state, lab_store) if t == "submit" else None
         new, flash = account_action(service, state, t, arg, personal)
         return new, flash if flash is not None else no_update
@@ -828,7 +877,13 @@ def register(app, data, service: ChallengeService) -> None:
         if snap is None:
             return [no_update] * len(ids)
         trk = pages.tracker_view(
-            service, snap, sels, pages.locked(avail), prefs, your_view(state, lab_store)
+            service,
+            snap,
+            sels,
+            pages.locked(avail),
+            prefs,
+            your_view(state, lab_store),
+            state.get("meta"),
         )
         return [html.Div([trk, pages.save_status(service, state)])] * len(ids)
 

@@ -288,8 +288,8 @@ def preserved_estimate(lab: dict | None, fid, r: dict | None) -> dict | None:
     point, with that earlier baseline (``{"home", "away", "was": {...}, "stamp"}``);
     None when nothing is preserved (no saved state, the same starting point, a frozen
     round key, or an unreadable / other-fixture stamp)."""
-    if not lab or fid is None or r is None or not is_research_key(fid):
-        return None
+    if not lab or fid is None or r is None or not (is_research_key(fid) or r.get("_preserve")):
+        return None  # frozen keys of historical rounds keep their identity rule
     stored = lab.get(str(fid))
     stamp = (lab.get(CONTEXT_KEY) or {}).get(str(fid))
     if not stored or stamp is None:
@@ -688,7 +688,9 @@ def _market_baseline(r: dict, market: str, head) -> html.Div:
             ),
             html.P(FIT_CAVEAT, className="muted small"),
             html.P(
-                "Fitted from the frozen Weekly Challenge snapshot's bookmaker probabilities; "
+                "Fitted from the latest published Weekly Challenge prices."
+                if (r.get("_context") or {}).get("rolling")
+                else "Fitted from the frozen Weekly Challenge snapshot's bookmaker probabilities; "
                 "later odds never change it.",
                 className="muted small",
             )
@@ -753,8 +755,12 @@ def baseline_section(r: dict, market: str) -> html.Div:
             html.Div([model_calculation(r)], className="acc-group")
             if (r.get("_context") or {}).get("kind") != "round"
             else html.P(
-                "These estimated goals were frozen with the Weekly Challenge snapshot. Turn on "
-                "Use latest available data to see the latest estimate and its calculation.",
+                "These estimated goals come with the latest published Weekly Challenge prices."
+                if (r.get("_context") or {}).get("rolling")
+                else (
+                    "These estimated goals were frozen with the Weekly Challenge snapshot. Turn "
+                    "on Use latest available data to see the latest estimate and its calculation."
+                ),
                 className="muted small",
             ),
         ],
@@ -1095,6 +1101,7 @@ def context_section(r: dict, market: str, official: dict, state: dict | None = N
             html.P(CONTEXT_NOTE, className="muted small context-note"),
             html.P(FROZEN_CONTEXT_NOTE, className="muted small context-note frozen-context-note")
             if (r.get("_context") or {}).get("kind") == "round"
+            and not (r.get("_context") or {}).get("rolling")
             else None,
             html.Div(parts, className="acc-group"),
         ],
@@ -1807,7 +1814,11 @@ def fitted_comparison(market: str, sp: dict) -> html.Div:
             html.Div("Bookmaker consensus and fitted probabilities", className="lab-subhead"),
             table,
             html.P(
-                ("Frozen Weekly Challenge consensus. " if frozen else "")
+                (
+                    "Frozen Weekly Challenge consensus. "
+                    if frozen and not (sp.get("rolling"))
+                    else ""
+                )
                 + (
                     "The fit did not use this market; the fitted row follows from the other "
                     "markets."
@@ -1855,6 +1866,22 @@ def context_line(r: dict, data, ov=None, market: str | None = None) -> html.Div 
     prices were observed). Never called live or real-time."""
     c = r.get("_context") or {}
     note = lambda text: html.P(text, className="muted small lab-context-note")  # noqa: E731
+    if c.get("kind") == "round" and c.get("rolling"):
+        # R4-C: the latest published competitive prices (no round code, nothing frozen)
+        parts = [html.Span("Weekly Challenge", className="ctx-tag frozen"),
+                 html.Span(f"Prices updated: {data.local(c.get('frozen_at'))} {data.tz_label}",
+                           className="muted small")]  # fmt: skip
+        return html.Div(
+            [
+                html.Div(parts, className="lab-context-line"),
+                note(
+                    "The latest published Weekly Challenge prices and estimates, the same for "
+                    "every participant. They update during the weekend; your saved Your View "
+                    "estimate is kept when they do."
+                ),  # fmt: skip
+            ],
+            className="lab-context",
+        )
     if c.get("kind") == "round":
         parts = [html.Span("Weekly Challenge snapshot", className="ctx-tag frozen")]
         if c.get("round"):
@@ -1908,6 +1935,11 @@ def statistics_note(r: dict, data) -> str:
     snapshot's, not calculated at the latest data's cut-off; the form, head-to-head and
     league context still use the latest results."""
     cutoff = f"{data.local(r['cutoff'])} {data.tz_label}"
+    if (r.get("_context") or {}).get("rolling"):
+        return (
+            f"Estimated goals and probabilities are the latest published Weekly Challenge "
+            f"values. Form, head-to-head and league positions use results before {cutoff}."
+        )
     if (r.get("_context") or {}).get("kind") == "round":
         return (
             f"Estimated goals and probabilities are the frozen Weekly Challenge values. "

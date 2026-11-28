@@ -156,11 +156,20 @@ def resolve(service, data, fixture_id, universe: str | None, published=None) -> 
     rv, snap = None, None
     if universe == "challenge":
         rv, snap = published if published is not None else service.published_pair()
+    rolling = _rolling(rv)
     if snap is not None and not snap.is_demo:
         try:
             fx = snap.fixture(fid)
         except KeyError:
             fx = None
+        if fx is None and rolling:
+            # R4-C: a universe fixture the latest edition no longer prices keeps its
+            # published baseline (as the server's round context does, R3)
+            snap = _universe(service, rv) or snap
+            try:
+                fx = snap.fixture(fid)
+            except KeyError:
+                fx = None
         if fx is not None:
             if fx.estimated_goals is not None:
                 version = rv.model_version if rv else f"goal-model-{gm.GOAL_MODEL_VERSION}"
@@ -174,7 +183,12 @@ def resolve(service, data, fixture_id, universe: str | None, published=None) -> 
                 "kind": "round",
                 "round": snap.round_id,
                 "frozen_at": snap.snapshot_at,
+                "rolling": rolling,  # R4-C: latest published edition, not a frozen snapshot
             }
+            if rolling:  # a saved absolute Your View is kept across editions (P8-YV)
+                fr["_preserve"] = True
+                if fr.get("_starting_point"):
+                    fr["_starting_point"] = {**fr["_starting_point"], "rolling": True}
             return LabContext(
                 "round",
                 fid,
@@ -189,6 +203,21 @@ def resolve(service, data, fixture_id, universe: str | None, published=None) -> 
     live = live if live is not r else dict(r)
     live["_context"] = {"kind": "live", "updated_at": data.snapshot().cache_calculated_at}
     return LabContext("live", fid, str(fid), live)
+
+
+def _rolling(rv) -> bool:
+    from diski9.backend.services import rolling
+
+    return rv is not None and rolling.is_rolling(getattr(rv, "rules_version", None))
+
+
+def _universe(service, rv):
+    """The rolling round's published universe (edition 1), or None."""
+    b = getattr(service, "backend", None)
+    try:
+        return b.round_extras(rv)[1] if b is not None else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def service_context(ctx: LabContext):
@@ -243,14 +272,24 @@ def resolve_target(service, data, target) -> tuple[LabContext | None, str | None
     assert ctx == CHALLENGE
     pair = service.published_pair()  # one read: validated and analysed together
     snap = pair[1]
-    if (snap is None or snap.is_demo or snap.round_id != target.get("round")
-            or (target.get("fp") and snap.fingerprint != target["fp"])):  # fmt: skip
+    rolling = _rolling(pair[0])
+    # R4-C: a rolling round's link survives new editions (same round; its fixture in
+    # the published universe); a historical round still needs the same snapshot
+    moved = not rolling and target.get("fp") and snap is not None \
+        and snap.fingerprint != target["fp"]  # fmt: skip
+    if snap is None or snap.is_demo or snap.round_id != target.get("round") or moved:
         return None, CHALLENGE_GONE
     try:
         snap.fixture(fid)
     except KeyError:
-        return None, CHALLENGE_GONE
-    if wants_latest(target):
+        uni = _universe(service, pair[0]) if rolling else None
+        try:
+            if uni is None:
+                raise
+            uni.fixture(fid)
+        except KeyError:
+            return None, CHALLENGE_GONE
+    if wants_latest(target) and not rolling:  # no frozen/latest choice for rolling rounds
         lc = resolve(service, data, fid, "all")
         return (lc, None) if lc is not None else (None, LATEST_MISSING)
     lc = resolve(service, data, fid, "challenge", published=pair)

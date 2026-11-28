@@ -31,7 +31,7 @@ from .. import education
 from . import charts, results_ui
 from . import components as c
 from . import state as st
-from .service import ChallengeService, ScheduleConfigUnavailable, key_str
+from .service import ChallengeService, ScheduleConfigUnavailable, key_str, parse_key
 
 
 def rules_config(snap, service=None) -> ChallengeConfig:
@@ -223,6 +223,7 @@ def stage_signature(service, state) -> list:
         len(state.get("notes") or []),
         state.get("confirm"),
         (state.get("withdrawn") or {}).get("at"),
+        state.get("review_rev"),  # R4-C: a refused confirmation re-renders the review
     ]
 
 
@@ -318,6 +319,46 @@ def status_strip(snap, avail, local, rv=None) -> html.Div:
         className="ch-statusbar small",
         title=FROZEN_NOTE if rv is not None and not snap.is_demo else None,
     )
+
+
+ROLLING_NOTE = (
+    "Prices and probabilities are the latest published update and refresh during the "
+    "weekend. Each prediction is accepted at the price shown when you submit; a submitted "
+    "portfolio never changes."
+)
+PAUSE_TEXT = {
+    "stale": "Prices are being updated — entries are temporarily unavailable. Your draft is "
+    "kept and you can keep building; you can submit once fresh prices are published.",
+    "insufficient": "Not enough eligible matches remain for a full portfolio at the latest "
+    "prices. Your draft is kept; entries reopen if eligibility returns.",
+}
+
+
+def rolling_strip(rv, avail, local) -> html.Div:
+    """Phase 8 R4-C: the builder's status line for a rolling-entry round - the same
+    state, close and count Home shows (one edition), without technical identifiers or
+    frozen-price wording."""
+    av = rv.availability
+    status = {None: "Open", "stale": "Prices updating",
+              "insufficient": "Paused"}[av.pause_reason]  # fmt: skip
+    if avail.status is RoundStatus.LOCKED:
+        status = "Entries closed"
+    items = [("Status", status)]
+    if rv.view.deadline_at is not None:
+        items.append(("Closes", f"{local(rv.view.deadline_at, '%a %d %b, %H:%M')} SAST"))
+    items.append(("Prices updated", f"{local(rv.snap.snapshot_at)} SAST"))
+    items.append(("Matches available", str(av.usable_fixtures)))
+    return html.Div(
+        [html.Span([html.Span(k, className="muted"), " ", html.Strong(v)]) for k, v in items],
+        className="ch-statusbar small ch-rolling-strip",
+    )
+
+
+def pause_ribbon(rv, avail) -> html.Div | None:
+    if rv is None or avail.status is RoundStatus.LOCKED:
+        return None
+    text = PAUSE_TEXT.get(rv.availability.pause_reason)
+    return html.Div(text, className="ch-ribbon warn ch-pause") if text else None
 
 
 def frozen_note(snap, rv, local=None) -> html.P | None:
@@ -420,6 +461,9 @@ def _filter(label, control, cls="filter"):
 
 
 def builder(service, snap, sels, avail, prefs, local, personal=None, state=None) -> html.Div:
+    from . import rolling_ui
+
+    rolling_view = rolling_ui.context(service, snap)
     lc = list_context(service, snap)
     listed = [(f.league, f.kickoff) for f in snap.fixtures]
     listed += [(r["league"], r["kickoff"]) for r in lc.get("research", ())]
@@ -525,11 +569,18 @@ def builder(service, snap, sels, avail, prefs, local, personal=None, state=None)
     )
     state = state or {}
     notes = state.get("notes") or []
+    kept = any(n.get("kept") for n in notes)
     notes_box = (
         html.Div(
             [
-                html.Strong("Please review: the round snapshot changed. "),
-                "These predictions were taken out of your draft:",
+                html.Strong(
+                    "Please review: prices were updated. "
+                    if kept
+                    else "Please review: the round snapshot changed. "
+                ),
+                "These predictions changed. They are kept in your draft:"
+                if kept
+                else "These predictions were taken out of your draft:",
                 html.Ul([html.Li(f"{n['label']} — {n['reason']}") for n in notes]),
                 html.Button(
                     "OK",
@@ -546,8 +597,13 @@ def builder(service, snap, sels, avail, prefs, local, personal=None, state=None)
     return html.Div(
         [
             c.demo_ribbon(snap),
-            status_strip(snap, avail, local, service.round_view()),
-            frozen_note(snap, service.round_view(), local),
+            rolling_strip(rolling_view, avail, local)
+            if rolling_view is not None
+            else status_strip(snap, avail, local, service.round_view()),
+            html.P(ROLLING_NOTE, className="muted small ch-frozen-note ch-rolling-note")
+            if rolling_view is not None
+            else frozen_note(snap, service.round_view(), local),
+            pause_ribbon(rolling_view, avail),
             notes_box,
             lock_note,
             toggle,
@@ -576,8 +632,13 @@ def builder(service, snap, sels, avail, prefs, local, personal=None, state=None)
                                     education.term("Mkt", "market_probability", suffix=":"),
                                     " the market's chance, which sets the bucket. ",
                                     education.term("D9", "model_probability", suffix=":"),
-                                    " Diski 9's model. Odds: the frozen reference odds that "
-                                    "set your payout.",
+                                    " Diski 9's model. "
+                                    + (
+                                        "Odds: the latest reference odds; the odds when you "
+                                        "submit set your payout."
+                                        if rolling_view is not None
+                                        else "Odds: the frozen reference odds that set your payout."
+                                    ),
                                 ],
                                 className="muted small ch-legend",
                             ),
@@ -594,7 +655,13 @@ def builder(service, snap, sels, avail, prefs, local, personal=None, state=None)
                             html.Div(
                                 id=c.T("tracker"),
                                 children=tracker_view(
-                                    service, snap, sels, locked(avail), prefs, personal
+                                    service,
+                                    snap,
+                                    sels,
+                                    locked(avail),
+                                    prefs,
+                                    personal,
+                                    (state or {}).get("meta"),
                                 ),
                             ),
                         ],
@@ -677,10 +744,16 @@ def list_context(service, snap) -> dict:
         return {}
     from diski9.backend.services.rolling import is_rolling
 
+    from . import rolling_ui
+
     now = service.now()
     rv = service.round_view()
+    # R4-C: a rolling round's shared view (the same edition, cutoff and universe as Home
+    # and the builder); historical rounds: False (unchanged)
+    rolling = is_rolling(getattr(rv, "rules_version", None))
+    rolling = (rolling_ui.context(service, snap) or rolling) if rolling else False
     return {"research": research_only(getattr(service, "data", None), snap, now), "now": now,
-            "rolling": is_rolling(getattr(rv, "rules_version", None))}  # fmt: skip
+            "rolling": rolling}  # fmt: skip
 
 
 def fixture_list(
@@ -726,6 +799,11 @@ def fixture_list(
     for o in snap.outcomes:
         by_fx.setdefault(o.fixture_id, []).append(o)
     held = {o.fixture_id for o in chosen}
+    # R4-C (rolling entry): the shared view gives cutoffs and the published universe;
+    # every match holding a draft selection stays visible (held ones included)
+    rv = rolling if rolling is not True and rolling else None
+    if rv is not None:
+        held |= {parse_key(k)[0] for k in sels}
     # outcome filters (market, bucket, availability, probability) apply to offers only
     offer_filter = bool(market or bucket or avail_only or mmp > 0)
 
@@ -741,6 +819,10 @@ def fixture_list(
         if not kept(fx.league, fx.kickoff, fx.home, fx.away):
             continue
         offers = by_fx.get(fx.fixture_id, [])
+        if rv is not None and rv.closed(fx.fixture_id):
+            if not offer_filter:  # past its cutoff: labelled, never selectable
+                matches.append((fx.kickoff, "closed", fx, None))
+            continue
         outs = [
             o
             for o in offers
@@ -753,6 +835,18 @@ def fixture_list(
             matches.append((fx.kickoff, "offers", fx, outs))
         elif rolling and not offers and not offer_filter:
             matches.append((fx.kickoff, "ineligible", fx, None))
+    if rv is not None and not offer_filter:
+        # universe fixtures the latest edition no longer prices (membership is frozen at
+        # publication, eligibility is not); a closed one only while it holds a selection
+        listed = {fx.fixture_id for fx in snap.fixtures}
+        for fx in rv.universe.fixtures:
+            if fx.fixture_id in listed or not kept(fx.league, fx.kickoff, fx.home, fx.away):
+                continue
+            if rv.closed(fx.fixture_id):
+                if fx.fixture_id in held:
+                    matches.append((fx.kickoff, "closed", fx, None))
+            elif now is None or fx.kickoff > now:
+                matches.append((fx.kickoff, "ineligible", fx, None))
     if not offer_filter:
         for r in research or ():
             if kept(r["league"], r["kickoff"], r["home"], r["away"]):
@@ -760,6 +854,13 @@ def fixture_list(
     # challenge fixtures first, in their usual order; then research-only, by kickoff
     matches.sort(key=lambda m: (m[1] == "research", m[0] if m[1] == "research" else 0))
     total = len(snap.fixtures) + len(research or ())
+    if rv is not None:  # listed universe fixtures the latest edition no longer prices
+        total += sum(
+            1
+            for m in matches
+            if m[1] in ("closed", "ineligible")
+            and m[2].fixture_id not in {f.fixture_id for f in snap.fixtures}
+        )
     if not matches:
         empty = html.P(
             "No matches fit these filters. Your selected predictions are kept in your portfolio.",
@@ -781,6 +882,7 @@ def fixture_list(
             personal,
             config=cfg,
             round_id=None if snap.is_demo else snap.round_id,
+            cutoff=local(rv.cutoff(fx.fixture_id), "%a %H:%M") if rv is not None else None,
         )
         if kind == "offers"
         else c.info_card(fx, kind, local, None if snap.is_demo else snap.round_id)
@@ -847,7 +949,8 @@ def implied_for(snap, outcomes) -> dict:
     return market_fit.implied_probabilities(snap, outcomes) if snap is not None else {}
 
 
-def tracker_view(service, snap, sels, is_locked: bool, prefs=None, personal=None) -> html.Div:
+def tracker_view(service, snap, sels, is_locked: bool, prefs=None, personal=None,
+                 meta=None) -> html.Div:  # fmt: skip
     source = (prefs or {}).get("source", "market")
     cfg = snap.config
     chosen = service.outcomes_for(snap, sels)
@@ -879,7 +982,7 @@ def tracker_view(service, snap, sels, is_locked: bool, prefs=None, personal=None
         return f"{fx.home} v {fx.away}"
 
     risk = risk_panel(snap, chosen, cfg, "tracker")
-    return c.tracker(
+    body = c.tracker(
         stats,
         nine,
         by_bucket,
@@ -891,6 +994,48 @@ def tracker_view(service, snap, sels, is_locked: bool, prefs=None, personal=None
         is_locked,
         risk_panel=risk,
         note=note,
+    )
+    attention = attention_box(service, snap, sels, meta, is_locked)
+    return html.Div([attention, body]) if attention is not None else body
+
+
+def attention_box(service, snap, sels, meta=None, is_locked: bool = False) -> html.Div | None:
+    """Phase 8 R4-C (rolling entry): the draft's selections that cannot be submitted
+    now - past their cutoff, temporarily unavailable, or with a price being updated -
+    each kept, explained and removable by the participant (never removed silently)."""
+    from . import rolling_ui
+
+    rv = rolling_ui.context(service, snap)
+    if rv is None or not sels:
+        return None
+    problems = rv.problems(sels)
+    if not problems:
+        return None
+    rows = [
+        html.Li(
+            [
+                html.Div(
+                    [
+                        html.Strong(rv.label(k, meta)),
+                        " ",
+                        html.Span(rolling_ui.REASON_TAG[why], className=f"ch-fx-tag {why}"),
+                    ]
+                ),
+                html.Div(rolling_ui.REASON_TEXT[why], className="muted small"),
+                None
+                if is_locked
+                else html.Button(
+                    "Remove", id={"t": "remove", "k": k}, n_clicks=0, className="ch-btn small ghost"
+                ),
+            ],
+            className="ch-attn-item",
+        )  # fmt: skip
+        for k, why in problems.items()
+    ]
+    return html.Div(
+        [html.H3("Needs attention", className="ch-h3"), html.Ul(rows, className="ch-attn-list")],
+        className="ch-card ch-attention",
+        **{"aria-live": "polite"},
     )
 
 
@@ -1482,7 +1627,7 @@ def estimate_cards(estimates: dict, tags: dict | None = None) -> html.Div:
     return html.Div(cards, className="ch-src-cards")
 
 
-def picks_table(rows) -> html.Div:
+def picks_table(rows, basis: bool = False) -> html.Div:
     head = html.Tr(
         [
             html.Th("Bucket"),
@@ -1491,6 +1636,7 @@ def picks_table(rows) -> html.Div:
             html.Th(education.term("Market", "market_probability"), className="num"),
             html.Th(education.term("Diski 9", "model_probability"), className="num"),
             html.Th("Odds", className="num"),
+            html.Th("Basis") if basis else None,  # R4-C: Your View or the fallback source
         ]
     )
     return html.Div(
@@ -1499,7 +1645,57 @@ def picks_table(rows) -> html.Div:
     )
 
 
+SERVER_REASON = {  # review service problem -> participant wording (rolling_ui tags)
+    "fixture_closed": "closed",
+    "not_on_sheet": "unavailable",
+    "ineligible": "unavailable",
+    "stale_observation": "stale",
+    "stale_provider_update": "stale",
+    "missing_evidence": "stale",
+}
+SOURCE_LABEL = {"goal_model": "Diski 9", "market_implied": "Market-implied", "market": "Market"}
+ROLLING_FOOTER = (
+    "Submitting is final: your portfolio cannot be replaced or withdrawn afterwards. Each "
+    "prediction is accepted at the price and probabilities shown here; if any of them "
+    "change before you confirm, you will be asked to review again."
+)
+
+
+def server_review(service, state):
+    """Phase 8 R4-C: the review service's evaluation of the participant's saved draft
+    against the current edition (rolling entry, signed-in participant): the reviewed
+    items and digests sent back with the confirmation, and every problem. None when it
+    cannot be read (the page then cannot confirm)."""
+    from diski9.backend.services import review as review_svc
+
+    from . import persist
+
+    p = persist.participant(service)
+    rid = persist.round_uuid(state)
+    if p is None or rid is None:
+        return None
+    try:
+        return review_svc.review_portfolio(service.backend.engine, p, rid)
+    except Exception:  # noqa: BLE001 - shown as "cannot confirm now"
+        return None
+
+
+def basis_text(slot: dict | None) -> str:
+    """The reviewed probability basis of one position: the participant's own Your View
+    prediction, or the fallback source (never presented as a prediction)."""
+    if not slot:
+        return "—"
+    if slot.get("kind") == "personal":
+        return f"Your View {slot.get('p')}%"
+    return f"{SOURCE_LABEL.get(slot.get('src'), 'Market')} {slot.get('p')}%"
+
+
 def review(service, snap, sels, avail, state, local, personal=None) -> html.Div:
+    from . import rolling_ui
+
+    rolling_view = rolling_ui.context(service, snap)
+    if rolling_view is not None:
+        return rolling_review(service, snap, sels, avail, state, local, personal, rolling_view)
     port = service.portfolio(snap, sels)
     implied = implied_for(snap, port.selections)
     evs = pa.evaluate_sources(port, personal or {}, implied)
@@ -1656,6 +1852,146 @@ def review(service, snap, sels, avail, state, local, personal=None) -> html.Div:
     )
 
 
+def rolling_review(service, snap, sels, avail, state, local, personal, rv) -> html.Div:
+    """Review & Submit for a rolling-entry round (Phase 8 R4-C): the latest edition's
+    prices, each position's probability basis (Your View or the fallback source), the
+    problems that block confirmation, and the reviewed digests the confirmation sends
+    (``reviewed`` store). One final submission; no replace or withdraw."""
+    port = service.portfolio(snap, sels)
+    implied = implied_for(snap, port.selections)
+    evs = pa.evaluate_sources(port, personal or {}, implied)
+    cfg = snap.config
+    kind = access(service, snap)
+    rev = server_review(service, state) if kind == "account" else None
+    items = {}
+    if rev is not None:
+        items = {(i["f"], i["m"], i["o"]): i for i in rev.items}
+    rows = []
+    for code, b in zip(cfg.bucket_codes, port.buckets, strict=True):
+        for o in b:
+            fx = snap.fixture(o.fixture_id)
+            it = items.get((int(o.fixture_id), str(o.market), str(o.outcome)))
+            rows.append(html.Tr([
+                html.Td(c.chip(code)),
+                html.Td(f"{fx.home} v {fx.away}"),
+                html.Td(c.outcome_text(o)),
+                html.Td(f"{it['p']}%" if it else c.pct_in_band(o.market_probability, code, cfg),
+                        className="num"),
+                html.Td(c.pct(o.model_probability, 1), className="num"),
+                html.Td(it["odds"] if it else f"{o.reference_odds:.2f}", className="num"),
+                html.Td(basis_text(it.get("view")) if it else "—", className="small ch-basis"),
+            ]))  # fmt: skip
+    from . import rolling_ui
+
+    sub = st.submission_for(state, snap)
+    problems = rv.problems(sels)
+    if rev is not None:
+        for pr in rev.problems:  # the server's own view (it decides at confirmation)
+            problems.setdefault(
+                pr.get("key"), SERVER_REASON.get(pr.get("reason"), rolling_ui.UNAVAILABLE)
+            )
+    can_submit = (avail.playable and not locked(avail) and not sub and not problems
+                  and rev is not None and rev.ready
+                  and not (state.get("acct") or {}).get("dirty"))  # fmt: skip
+    if kind == "guest":
+        submit_button = html.A(
+            [c.icon("send", "ic-sm"), " Sign in to confirm"],
+            href="/auth/sign-in?next=/",
+            className="ch-btn primary big",
+        )
+    elif kind == "setup":
+        submit_button = html.A(
+            [c.icon("send", "ic-sm"), " Finish set-up to confirm"],
+            href="/account/welcome",
+            className="ch-btn primary big",
+        )
+    else:
+        submit_button = html.Button(
+            [c.icon("circle-check" if sub else "send", "ic-sm"), " ",
+             "Submitted" if sub else "Submit final portfolio"],
+            id=c.T("submit"), n_clicks=0, disabled=not can_submit,
+            className="ch-btn primary big")  # fmt: skip
+    estimates = {s_: {"p_recover": ev.p_recover, "p_zero": ev.p_zero,
+                      "expected": ev.expected_gross}
+                 for s_, ev in evs.items() if ev is not None}  # fmt: skip
+    if not personal:
+        estimates.pop("personal", None)
+    blocked = None
+    if problems:
+        blocked = html.Div(
+            [html.Strong("Not ready to submit: "),
+             html.Ul([html.Li(f"{rv.label(k, state.get('meta'))} — "
+                              f"{rolling_ui.REASON_TAG.get(why, why)}")
+                      for k, why in problems.items()])],
+            className="ch-ribbon warn ch-review-problems")  # fmt: skip
+    elif kind == "account" and rev is None:
+        blocked = html.Div("Your review could not be prepared just now. Please try again in a "
+                           "moment.", className="ch-ribbon warn")  # fmt: skip
+    footer = {
+        "guest": "Sign in to submit. Until then your portfolio is kept in this browser tab only.",
+        "setup": "Finish setting up your account to submit. Until then your portfolio is kept "
+        "in this browser tab only.",
+    }.get(kind, ROLLING_FOOTER)
+    return html.Div(
+        [
+            html.Div(
+                [
+                    html.H2("Review & Submit", className="ch-h2"),
+                    html.Span(
+                        f"Closes {local(rv.view.deadline_at, '%a %d %b, %H:%M')} SAST",
+                        className="muted small",
+                    ),
+                ],
+                className="ch-row-between",
+            ),  # fmt: skip
+            estimate_cards(estimates),
+            html.P(
+                (
+                    pa.personal_summary(port.selections, personal, implied) + ". "
+                    if personal or implied
+                    else ""
+                )
+                + "Every estimate assumes independent matches and is uncertain. The maximum, "
+                f"{c.credits(evs['market'].max_gross)} credits, needs all nine predictions to "
+                "be correct.",
+                className="muted small",
+            ),  # fmt: skip
+            blocked,
+            html.Div(
+                [
+                    risk_panel(snap, list(port.selections), cfg, "review"),
+                    picks_table(rows, basis=True),
+                    html.P(
+                        "Basis: the probability recorded with each prediction - your own "
+                        "Your View estimate where you saved one, otherwise the Diski 9 "
+                        "estimate, the market-implied estimate or the market, in that order.",
+                        className="muted small",
+                    ),
+                    html.P(
+                        f"Prices updated {local(snap.snapshot_at)} SAST.", className="muted small"
+                    ),
+                ],
+                className="ch-card",
+            ),  # fmt: skip
+            dcc.Store(id={"t": "reviewed", "i": 0}, data=list(rev.digests) if rev else []),
+            html.Div(
+                [
+                    html.Button(
+                        "← Back to builder",
+                        id={"t": "nav", "to": "build", "i": "rv"},
+                        n_clicks=0,
+                        className="ch-btn ghost",
+                    ),
+                    submit_button,
+                ],
+                className="ch-actions end",
+            ),  # fmt: skip
+            html.P(footer, className="muted small"),
+            confirmation_modal(state, local) if state.get("modal") and sub else None,
+        ]
+    )
+
+
 def withdraw_button(where: str) -> html.Button:
     """Secondary, restrained destructive action (never the primary button)."""
     return html.Button(
@@ -1736,7 +2072,12 @@ def confirmation_modal(state, local) -> html.Div:
                 html.P(html.Strong("9 predictions. 100 virtual credits.")),
                 html.P("Good luck with your Diski 9 predictions!"),
                 html.P(
-                    f"Round {sub['round_id']} · {local(sub['at'])} SAST"
+                    (
+                        "This weekend's challenge"
+                        if sub.get("rolling")
+                        else f"Round {sub['round_id']}"
+                    )
+                    + f" · {local(sub['at'])} SAST"
                     + (" · demonstration only, not a competition entry" if demo_word else ""),
                     className="muted small",
                 ),
@@ -1855,11 +2196,17 @@ def round_facts(state, snap, avail, sels, sub, label, local, rv=None) -> list[tu
             facts.insert(0, ("Round", snap.round_id))
         # the same under every configuration (validated invariant)
         return facts + [("Credits", f"{TOTAL_CREDITS} virtual credits per entry")]
+    from . import rolling_ui
+
     cfg = snap.config
-    facts = [
-        ("Round", ("Demonstration · " if snap.is_demo else "Live · ") + snap.round_id),
-        ("Status", label),
-    ]
+    rolling = rv is not None and rolling_ui.is_rolling_view(rv)
+    round_label = (
+        f"This weekend · {local(rv.window_start_at, '%a %d %b')} to "
+        f"{local(rv.window_end_at, '%a %d %b')}"
+        if rolling  # no technical code
+        else ("Demonstration · " if snap.is_demo else "Live · ") + snap.round_id
+    )
+    facts = [("Round", round_label), ("Status", label)]
     if sub:
         n = len(sub.get("selections") or [])
         facts.append(("Predictions", f"{n} of {cfg.required_selections} submitted"))
@@ -1867,6 +2214,10 @@ def round_facts(state, snap, avail, sels, sub, label, local, rv=None) -> list[tu
         facts.append(("Predictions", f"{len(sels)} of {cfg.required_selections} in your draft"))
     if snap.is_demo:
         facts.append(("Deadline", "None: demonstration round, practice only"))
+    elif rolling:  # R4-C: the fixed close and the latest prices, nothing frozen
+        if rv.deadline_at is not None:
+            facts.append(("Closes", f"{local(rv.deadline_at)} SAST"))
+        facts.append(("Prices updated", f"{local(snap.snapshot_at)} SAST"))
     elif rv is not None:
         if rv.published_at is not None:
             facts.append(("Published", f"{local(rv.published_at)} SAST"))
@@ -1889,6 +2240,8 @@ def round_facts(state, snap, avail, sels, sub, label, local, rv=None) -> list[tu
         facts.append(("Changes", "None possible: the deadline has passed (lock pending)"))
     elif locked(avail):
         facts.append(("Changes", "Locked: the deadline has passed"))
+    elif sub and rolling:
+        facts.append(("Changes", "None: a submitted portfolio is final"))
     elif sub:
         facts.append(("Changes", "You can replace or withdraw until the round locks"))
     else:
@@ -1958,8 +2311,12 @@ def your_view_now(service, snap, sub) -> dict | None:
     if not sub or not sub.get("persistent") or snap is None:
         return None
     try:
+        from . import rolling_ui
+
         lab = lab_persist.load_round(service, {})
-        personal = integration.personal_probabilities(None, snap, lab)
+        personal = integration.personal_probabilities(
+            None, snap, lab, rolling=rolling_ui.context(service, snap) is not None
+        )
     except Exception:  # noqa: BLE001 - the card is simply not shown
         return None
     keys = sub.get("selections") or []
@@ -2004,7 +2361,8 @@ def confirmed_summary(sub, local, can_withdraw: bool, your_view=None, settled=Fa
                     html.H2("Confirmed portfolio", className="ch-h2"),
                     html.Span(
                         ("Demonstration · " if sub.get("mode") == "demo" else "")
-                        + f"round {sub['round_id']} · {local(sub['at'])} SAST",
+                        + ("submitted" if sub.get("rolling") else f"round {sub['round_id']}")
+                        + f" · {local(sub['at'])} SAST",
                         className="muted small",
                     ),
                 ],
@@ -2272,7 +2630,11 @@ def my_challenge_body(service, state, local) -> list:
         if res is not None and res.settled:
             label, cls, line = results_ui.status(res)
     settled = res is not None and res.settled
-    can_withdraw = bool(sub) and avail.playable and not locked(avail)
+    from . import rolling_ui
+
+    # a rolling-entry submission is final (R1): never withdrawn or replaced
+    can_withdraw = (bool(sub) and avail.playable and not locked(avail)
+                    and rolling_ui.context(service, snap) is None)  # fmt: skip
     status = round_card(state, snap, avail, sels, sub, label, cls, line, local, kind, rv)
     if sub:
         yv_now = your_view_now(service, snap, sub) if access_kind == "account" else None

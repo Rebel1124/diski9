@@ -48,6 +48,7 @@ class Backend:
         self._found = None
         self._sched: dict[str, tuple] = {}  # code -> (config, cached-until monotonic)
         self.schedule_ttl = 30.0  # maximum staleness after a schedule change commits
+        self._extras: dict = {}  # round id -> (cutoff minutes, edition-1 snapshot)
 
     def schedule_config(self, code: str = "weekend"):
         """The configuration of the ``code`` schedule row valid now (database clock):
@@ -108,6 +109,32 @@ class Backend:
             self._found, self.error, self._at = found, error, time.monotonic()
         return found
 
+    def round_extras(self, view):
+        """``(fixture cutoff minutes, edition-1 snapshot)`` of a published round (Phase 8
+        R4-C): both are immutable for a round (the bound schedule's buffer; the published
+        universe), so they are cached per round. Raises on a database error."""
+        with self._lock:
+            hit = self._extras.get(view.id)
+        if hit is not None:
+            return hit
+        from sqlalchemy import select
+
+        from diski9.backend.db import read_only
+        from diski9.backend.db.schema import round_schedules, rounds
+        from diski9.backend.services import rounds as rsvc
+
+        with read_only(self.engine) as conn:
+            buffer = conn.execute(
+                select(round_schedules.c.deadline_buffer_minutes)
+                .select_from(rounds.join(round_schedules,
+                                         round_schedules.c.id == rounds.c.schedule_id))
+                .where(rounds.c.id == view.id)
+            ).scalar_one()  # fmt: skip
+        hit = (int(buffer), rsvc.published_snapshot(self.engine, view.id))
+        with self._lock:
+            self._extras[view.id] = hit
+        return hit
+
     def refresh(self) -> None:
         with self._lock:
             self._at = 0.0
@@ -129,6 +156,27 @@ class Backend:
                 None,
             )
         view, snap = found
+        from . import rolling_ui
+
+        if rolling_ui.is_rolling_view(view):
+            # Phase 8 R4-C: a rolling-entry round is open until its fixed close (never the
+            # first kickoff's common deadline of a historical snapshot); pauses and the
+            # per-fixture cutoff are explained by the rolling view, never as "locked"
+            report = snap.opening_report(snap.config)
+            if view.status != "open":
+                return RoundAvailability(RoundStatus.LOCKED, "Entries closed",
+                                         "Entries are closed. Results appear on My Challenge "
+                                         "as the matches are settled.", report)  # fmt: skip
+            if view.deadline_at is not None and now >= view.deadline_at:
+                return RoundAvailability(
+                    RoundStatus.LOCKED,
+                    "Deadline passed",
+                    "The submission deadline has passed.",
+                    report,
+                )
+            return RoundAvailability(
+                RoundStatus.OPEN, "Open", "Build your portfolio before the deadline.", report
+            )
         avail = assess_round(snap, now)  # the published snapshot's own configuration
         if view.status != "open":
             return RoundAvailability(
@@ -249,7 +297,14 @@ def submitted_record(service, view, snap, entry) -> dict | None:
         "expected_market": sub.expected_gross_market,
         "persistent": True,
         "version": sub.version,
+        "rolling": _rolling_view(view),  # R4-C: shown without the technical round code
     }
+
+
+def _rolling_view(view) -> bool:
+    from . import rolling_ui
+
+    return rolling_ui.is_rolling_view(view)
 
 
 def _meta_for(snap, keys) -> dict:
@@ -301,13 +356,30 @@ def hydrate(service, state: dict | None, *, force: bool = False) -> dict | None:
     same_round = acct.get("round") == str(view.id)
     keep_local = same_round and acct.get("dirty") and not force
     if not keep_local:
+        notes = None
+        if same_round and s.get("fp") and s.get("fp") != snap.fingerprint:
+            # R4-C: a new edition of a rolling round - every saved selection is kept;
+            # what changed since this page last showed it is listed for review
+            from . import rolling_ui
+            from . import state as st
+
+            rv = rolling_ui.context(service, snap)
+            if rv is not None:
+                notes = st.edition_notes(rv, d.keys, dict(s.get("meta") or {}))
+        meta = _meta_for(snap, d.keys)
+        for k in d.keys:  # a held selection keeps the label it was chosen with
+            if k not in meta and (s.get("meta") or {}).get(k):
+                meta[k] = s["meta"][k]
         s.update(
             mode=None,
             selections=d.keys,
             fp=snap.fingerprint,
             round_id=view.code,
-            meta=_meta_for(snap, d.keys),
+            meta=meta,
         )
+        if notes:
+            fresh = {n["label"] for n in notes}
+            s["notes"] = [*(n for n in s.get("notes") or [] if n["label"] not in fresh), *notes]
         if not same_round:
             s.update(stage="build", notes=[], modal=None, confirm=None)
         acct.update(dirty=False, status="saved" if d.version else None)
@@ -398,10 +470,17 @@ def save_selections(service, state: dict) -> tuple[dict, dict | None]:
     return state, None
 
 
-def confirm(service, state: dict) -> tuple[dict, dict]:
-    """Confirm (or explicitly replace) the saved draft as the participant's entry."""
+def confirm(service, state: dict, reviewed=None) -> tuple[dict, dict]:
+    """Confirm (or explicitly replace) the saved draft as the participant's entry.
+
+    Rolling entry (Phase 8 R4-C): ``reviewed`` is the list of item digests of the review
+    the participant saw; the service refuses with the changed positions when prices,
+    eligibility or analysis moved since (nothing is written, the draft is unchanged) and
+    the review is shown again with the latest values."""
     from diski9.backend.services import entries
     from diski9.backend.services.common import ServiceError
+
+    from . import rolling_ui
 
     p = participant(service)
     rid = round_uuid(state)
@@ -413,7 +492,12 @@ def confirm(service, state: dict) -> tuple[dict, dict]:
             "recover": "retry",
         }
     replacing = acct.get("entry") == "confirmed"
+    rolling = rolling_ui.context(service) is not None
     key = f"{state['tab']}-d{acct.get('dv', 0)}-e{acct.get('ev', 0)}"
+    if rolling:  # a re-review is a new request: the reviewed values are part of it
+        import hashlib
+
+        key += "-r" + hashlib.sha256("".join(reviewed or []).encode()).hexdigest()[:16]
     try:
         entries.confirm_entry(
             service.backend.engine,
@@ -423,16 +507,44 @@ def confirm(service, state: dict) -> tuple[dict, dict]:
             expected_entry_version=int(acct.get("ev") or 0),
             idempotency_key=key,
             replace=replacing,
+            reviewed=list(reviewed or []) if rolling else None,
         )
     except ServiceError as exc:
         fresh = hydrate(service, state) or state
-        return fresh, {"text": exc.message, "kind": "warn"}
+        text = exc.message
+        if rolling:
+            fresh["review_rev"] = int(fresh.get("review_rev") or 0) + 1  # show it again
+            text = changed_text(service, fresh, exc) or text
+        return fresh, {"text": text, "kind": "warn"}
     fresh = hydrate(service, state, force=True) or state
     fresh["modal"] = (fresh.get("submitted") or {}).get("at")
     return fresh, {
         "text": "Your entry was replaced." if replacing else "Your entry is confirmed.",
         "kind": "ok",
     }
+
+
+def changed_text(service, state: dict, exc) -> str | None:
+    """The refusal message with the matches it names (rolling entry, R4-C): changed
+    reviewed values, expired prices or closed matches."""
+    from diski9.backend.services.entries import FixtureClosed, PriceExpired, ReviewChanged
+
+    from . import rolling_ui
+
+    rv = rolling_ui.context(service)
+    keys = list(state.get("selections") or [])
+    names: list[str] = []
+    if isinstance(exc, ReviewChanged):
+        pos = (exc.details or {}).get("positions") or []
+        names = [rv.label(keys[i], state.get("meta")) for i in pos if i < len(keys)] if rv else []
+    elif isinstance(exc, (PriceExpired, FixtureClosed)):
+        fids = {int(i["fixture_id"]) for i in getattr(exc, "issues", []) or []
+                if i.get("fixture_id") is not None}  # fmt: skip
+        names = [rv.label(k, state.get("meta")) for k in keys
+                 if rv and int(k.split("|")[0]) in fids]  # fmt: skip
+    if not names:
+        return None
+    return f"{exc.message} Affected: {'; '.join(names)}. Nothing was submitted."
 
 
 def withdraw(service, state: dict) -> tuple[dict, dict]:

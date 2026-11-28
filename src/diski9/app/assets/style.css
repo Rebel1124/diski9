@@ -1781,3 +1781,11 @@ details.term-info > .info-pop { white-space: normal; text-align: left; max-width
 .lab-context { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; }
 .lab-context-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .lab-context-note { margin: 2px 0 0; }
+
+/* Phase 8 R4-C: draft selections that need attention (rolling entry) */
+.ch-attention { margin-bottom: 12px; }
+.ch-attention .ch-h3 { margin: 0 0 8px; font-size: 15px; }
+.ch-attn-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.ch-attn-item { display: grid; gap: 4px; justify-items: start; }
+.ch-fx-tag.closed, .ch-fx-tag.unavailable, .ch-fx-tag.stale { color: var(--warn); border-color: var(--warn); }
+.ch-cutoff { white-space: nowrap; }

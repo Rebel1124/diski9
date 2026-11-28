@@ -74,6 +74,11 @@ def migrate_draft(service, s, snap) -> tuple[list[str], list[dict]]:
     taken out of the draft and listed for the participant to review. Nothing is ever
     moved to different odds or probabilities silently."""
     kept, notes, meta = [], [], s.get("meta") or {}
+    from . import rolling_ui
+
+    rv = rolling_ui.context(service, snap)
+    if rv is not None:
+        return list(s["selections"]), edition_notes(rv, s["selections"], meta)
     for k in s["selections"]:
         o = snap.outcome(parse_key(k))
         m = meta.get(k)
@@ -100,6 +105,34 @@ def migrate_draft(service, s, snap) -> tuple[list[str], list[dict]]:
             continue
         kept.append(k)
     return kept, notes
+
+
+def edition_notes(rv, keys, meta: dict) -> list[dict]:
+    """Phase 8 R4-C (rolling entry): what changed for the draft's selections in a new
+    edition. Nothing is removed: every selection stays in the draft (``kept``), and a
+    changed price, a temporary unavailability or a passed cutoff is listed for the
+    participant to review. Submission still re-checks everything."""
+    from . import rolling_ui
+
+    notes = []
+    for k in keys:
+        m = meta.get(k) or {}
+        label = rv.label(k, meta)
+        why = rv.problem(k)
+        o = rv.snap.outcome(parse_key(k))
+        if why in (rolling_ui.CLOSED, rolling_ui.UNAVAILABLE):
+            notes.append({"label": label, "reason": rolling_ui.REASON_TAG[why].lower(),
+                          "kept": True})  # fmt: skip
+        elif o is not None and m and (m.get("odds") != str(o.reference_odds)
+                                      or m.get("p") != repr(o.market_probability)):  # fmt: skip
+            notes.append(
+                {
+                    "label": label,
+                    "kept": True,
+                    "reason": f"price updated (odds {m.get('odds')} → {o.reference_odds})",
+                }
+            )
+    return notes
 
 
 def submission_for(state: dict, snap) -> dict | None:
@@ -155,11 +188,29 @@ def reconcile(service, state: dict | None) -> dict:
             else:
                 kept, notes = [], []
             s["selections"] = kept
-            s["notes"] = [*s["notes"], *notes]
-            s["meta"] = {k: v for k, v in s["meta"].items() if k in kept}
+            if any(n.get("kept") for n in notes):  # R4-C: the latest note per selection
+                fresh = {n["label"] for n in notes}
+                s["notes"] = [*(n for n in s["notes"] if n["label"] not in fresh), *notes]
+                s["meta"] = refreshed_meta(snap, kept, s["meta"])
+            else:
+                s["notes"] = [*s["notes"], *notes]
+                s["meta"] = {k: v for k, v in s["meta"].items() if k in kept}
         s["fp"] = snap.fingerprint
     s["round_id"] = snap.round_id
     return s
+
+
+def refreshed_meta(snap, keys, meta: dict) -> dict:
+    """Each selection's price as last shown: the latest edition's where it is offered,
+    otherwise what the participant last saw (so a returning price is compared again)."""
+    out = {}
+    for k in keys:
+        o = snap.outcome(parse_key(k))
+        old = dict(meta.get(k) or {})
+        if o is not None:
+            old.update(odds=str(o.reference_odds), p=repr(o.market_probability))
+        out[k] = old
+    return out
 
 
 def switch_mode(service, state: dict, new_mode: str | None) -> dict:

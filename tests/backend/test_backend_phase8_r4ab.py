@@ -32,12 +32,22 @@ def _local(dt, fmt="%a %d %b, %H:%M"):
 
 
 def _service(engine, round_id):
-    found = (svc.get_round(engine, round_id), svc.published_snapshot(engine, round_id))
-    backend = SimpleNamespace(published=lambda: found, error=False, engine=engine,
-                              show_development=True, refresh=lambda: None)  # fmt: skip
+    # like persist.Backend: the round with its latest edition (read on each call), and
+    # the round's immutable extras (cutoff minutes, published universe)
+    def published():
+        return svc.get_round(engine, round_id), svc.current_snapshot(engine, round_id)
+
+    backend = SimpleNamespace(
+        published=published,
+        error=False,
+        engine=engine,
+        show_development=True,
+        refresh=lambda: None,
+        round_extras=lambda v: (15, svc.published_snapshot(engine, v.id)),
+    )
     now = now_of(engine)
     return SimpleNamespace(backend=backend, now=lambda: now, data=None,
-                           round_view=lambda: found[0],
+                           round_view=lambda: published()[0],
                            outcomes_for=lambda snap, keys: [])  # fmt: skip
 
 

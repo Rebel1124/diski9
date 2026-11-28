@@ -443,6 +443,24 @@ def saved_round_fixtures(engine: Engine, principal: Principal, round_id: UUID) -
     return {int(r.fixture_id) for r in rows}
 
 
+def saved_live_fixtures(engine: Engine, principal: Principal, fixture_ids) -> set[int]:
+    """Of ``fixture_ids``, those with a saved live (research) Your View row - the views a
+    rolling-entry round may carry (P8-YV-CONT). Read-only; no fitting."""
+    authorize(principal, Capability.PERSIST_OWN_ANALYSIS)
+    ids = sorted({int(f) for f in fixture_ids})
+    if not ids:
+        return set()
+    with read_only(engine) as conn:
+        rows = conn.execute(
+            select(your_view_adjustments.c.fixture_id).where(
+                your_view_adjustments.c.user_id == principal.user_id,
+                your_view_adjustments.c.context_kind == "live",
+                your_view_adjustments.c.fixture_id.in_(ids),
+            )
+        ).all()
+    return {int(r.fixture_id) for r in rows}
+
+
 def get_many(engine: Engine, principal: Principal, contexts) -> dict:
     """Your View for several contexts in one transaction ({context: YourView})."""
     authorize(principal, Capability.PERSIST_OWN_ANALYSIS)

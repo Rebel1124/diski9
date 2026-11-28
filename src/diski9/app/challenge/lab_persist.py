@@ -132,6 +132,10 @@ def load_round(service, lab: dict | None) -> dict | None:
     if lab.get("_owner") not in (None, _owner()):
         lab = {}
     view, snap = found
+    from . import rolling_ui
+
+    if rolling_ui.is_rolling_view(view):
+        return _load_rolling_round(service, p, lab, view, snap)
     from diski9.screener import market_fit
 
     # frozen baselines: independent estimated goals, or a reliable frozen market fit -
@@ -161,6 +165,41 @@ def load_round(service, lab: dict | None) -> dict | None:
         r = {"_model_context": stamp, "fixture": {"id": fid},
              "goal_model": {"estimated_goals": {"home": h, "away": a}}}  # fmt: skip
         lab = labmod.store_adjustment(lab, key, r, v.state if v.status == yv.ACTIVE else None)
+        ver[key] = v.version
+    lab["_ver"] = ver
+    lab["_owner"] = _owner()
+    return lab
+
+
+def _load_rolling_round(service, p, lab: dict, view, snap) -> dict | None:
+    """Phase 8 R4-C: a rolling-entry round's Your View states for the builder - every
+    saved view the server resolves for the round (its own rows, and research rows it
+    carries), each stored against the stamp it was **made** against, so the saved
+    absolute estimate is kept whatever the latest baseline (P8-YV). Only fixtures with
+    a saved row are resolved (never a fit across the whole pool)."""
+    from diski9.backend.services import your_view as yv
+
+    from .. import lab as labmod
+    from .. import lab_context
+
+    ids = [f.fixture_id for f in snap.fixtures]
+    try:
+        wanted = (
+            yv.saved_round_fixtures(service.backend.engine, p, view.id)
+            | yv.saved_live_fixtures(service.backend.engine, p, ids)
+        ) & set(ids)
+        got = yv.get_many(
+            service.backend.engine, p, [yv.RoundContext(view.id, fid) for fid in sorted(wanted)]
+        )
+    except Exception:  # noqa: BLE001
+        return None
+    ver = dict(lab.get("_ver") or {})
+    for ctx, v in got.items():
+        if v.status not in (yv.ACTIVE, yv.PRESERVED) or not v.stored_context:
+            continue
+        key = lab_context.frozen_key(view.code, ctx.fixture_id)
+        r = {"_model_context": v.stored_context, "fixture": {"id": ctx.fixture_id}}
+        lab = labmod.store_adjustment(lab, key, r, v.state, v.stored_context)
         ver[key] = v.version
     lab["_ver"] = ver
     lab["_owner"] = _owner()

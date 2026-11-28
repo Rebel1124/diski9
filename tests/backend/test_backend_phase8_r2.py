@@ -184,10 +184,11 @@ def test_consumers_read_the_right_edition(engine, op):
         cur = snapshots.CACHE.current(conn, view.id)
     assert cur[0] == e2.snapshot_id and dropped not in {f.fixture_id for f in cur[2].fixtures}
     assert dropped in {f.fixture_id for f in svc.published_snapshot(engine, view.id).fixtures}
-    # the saved draft is never changed; saving it again is refused against the current edition
+    # the saved draft is never changed. R4-C (supersedes R2's refusal): saving it again keeps
+    # the now-unavailable selection held (never silently removed); it cannot be confirmed
     assert drafts.get_draft(engine, p, view.id).selections == d.selections
-    with pytest.raises(ValidationFailed, match="not valid"):
-        save(engine, p, view, keys, d.version)
+    again = save(engine, p, view, keys, d.version)
+    assert again.selections == d.selections
     rv = review.review_portfolio(engine, p, view.id)
     assert rv.edition == 2 and rv.problems[0]["reason"] == "not_on_sheet" and not rv.ready
 

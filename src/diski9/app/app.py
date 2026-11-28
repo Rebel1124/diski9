@@ -862,6 +862,8 @@ def register_callbacks(app: Dash, data: ScreenerData, service=None) -> None:
             # can turn it off; anything else fails safely as before
             keep = keep if problem == lab_context.LATEST_MISSING else no_update
             return lab_message(problem), None, no_update, keep, None, toggle, show, None
+        if (lc.r or {}).get("_context", {}).get("rolling"):
+            show, toggle = HIDDEN_STYLE, []  # R4-C: rolling rounds have no frozen/latest choice
         fid = want["fixture"]
         new_lab = no_update
         if lc.r is not None:
