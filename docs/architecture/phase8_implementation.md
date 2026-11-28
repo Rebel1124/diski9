@@ -2356,3 +2356,60 @@ Presentation only; no change to states, schedules, business logic, historical ro
   - temporarily unavailable selections never silently disappearing from a draft;
   - all submission, freshness, eligibility, provenance and historical integrity safeguards preserved.
 - **Authorised:** focused testing on disposable databases. **Not authorised:** full CI, live provider requests, protected-database access, hosted deployment, merge or release. Stop after R4-C; R4-D and R5 need further approval.
+
+### 15.34 R4-C: one edition, kept drafts, cutoffs, review and confirmation for rolling rounds (implementation, 28 Nov 2026; awaiting review)
+
+Authorised in §15.33. **No migration**, no new table, column, dependency or provider request. Homepage presentation unchanged. Every change applies to rolling-entry (`rolling/v1`) rounds only; historical (`settle/v1`) rounds keep their frozen snapshot, common deadline, wording, identity rules and draft behaviour. R4-D and R5 are not started.
+
+#### 15.34.1 One shared view of a rolling round (`app/challenge/rolling_ui.py`, new)
+
+- **One read.** Home, the fixture list, the builder strip and tracker, the Match Lab panel and the review all derive from the backend's cached `(round view, latest edition)` pair, with the services' own rules: `editions.availability` on that edition, `rolling.closed_fixtures` with the round's bound schedule buffer, and edition 1 as the published universe. The buffer and edition 1 are immutable per round and cached (`persist.Backend.round_extras`).
+- **Home reconciles with the builder** (§15.31 finding 5 closed): `home.rolling_availability` now computes from the same snapshot the list shows, never a second read of the current edition. Home's "N matches available" equals the builder strip's "Matches available N".
+- **Open until the fixed close.** `persist.Backend.availability` no longer applies the historical snapshot's common deadline (first kickoff minus buffer) to rolling rounds: they are open until the round's Sunday close, locked after it or once the round is locked. (Before, the builder showed "locked" from the first fixture's cutoff; found by the R4-C tests.)
+- `problem(key)` gives why a draft selection cannot be confirmed now, in the review service's order: `closed` (past its cutoff), `unavailable` (not offered or not eligible in the latest edition), `stale` (price evidence too old).
+
+#### 15.34.2 Drafts across editions (clarification 3)
+
+- **Nothing is removed.** For rolling rounds `state.migrate_draft` keeps every selection; `state.edition_notes` lists a changed price ("price updated (odds a → b)"), a temporary unavailability or a passed cutoff, with `kept`. Only the latest note per selection is shown. For signed-in participants `persist.hydrate` produces the same notes when the page meets a new edition, and keeps the label of a held selection.
+- **Server: held selections.** `drafts.save_draft` (rolling rounds) accepts an **already saved** selection that is temporarily unavailable in the current edition: it stays in the draft, keeps its match and takes no part in the bucket rules. A new selection is never accepted this way, and confirmation still refuses it (`validate_selections` without `keep`). This supersedes R2's refusal of the whole save (one R2 test updated, see 15.34.6).
+- **Builder.** A "Needs attention" box in the tracker lists each selection that cannot be submitted now (Closed / Temporarily unavailable / Price updating), explains it and offers Remove. Picking another outcome on a held match asks to replace it; a held selection keeps its place among the nine; a match past its cutoff cannot be picked.
+- **Paused rounds:** a ribbon with the same message as Home (prices being updated, or too few eligible matches); the draft stays editable.
+
+#### 15.34.3 Fixture list and cutoffs
+
+- Each selectable rolling fixture shows "Selections close {day time}" (kickoff minus the bound buffer).
+- A fixture past its cutoff becomes a "Closed" card (never selectable); after kickoff it leaves the list unless it holds a selection.
+- Universe fixtures the latest edition no longer prices are listed from edition 1 as "Not currently eligible" (membership frozen at publication, eligibility not). Research-only fixtures are unchanged.
+
+#### 15.34.4 Wording, identifiers and the frozen/latest toggle (decision 1)
+
+- **Builder:** the rolling status line shows Status, Closes, Prices updated and Matches available; no round code, no "Frozen". The snapshot notice is replaced by: prices are the latest published update; each prediction is accepted at the price shown when submitting; a submitted portfolio never changes. Legend: "the latest reference odds; the odds when you submit set your payout".
+- **Match Lab:** a rolling round's fixture uses the latest edition (a universe fixture the latest edition dropped keeps its published baseline, as the server's round context does). The "Use latest available data" switch is hidden; links from an earlier edition stay valid (same round, fixture in the universe; historical rounds still need the same snapshot). Context line "Weekly Challenge · Prices updated …", no round code; frozen notes replaced. The challenge panel says "Not currently eligible" or "Closed" for such universe fixtures.
+- **My Challenge and confirmation:** "This weekend · {window}" instead of the round code; Closes and Prices updated instead of Published/Frozen; "None: a submitted portfolio is final"; no withdraw button (R1 irrevocability). History, leaderboards and past-round cards keep round names.
+
+#### 15.34.5 Your View continuity, review and confirmation
+
+- **Saved absolute estimates kept** (P8-YV, P8-YV-CONT). For rolling rounds the builder's Your View probabilities come from each fixture's stored state applied to the baseline its **own** stamp records (`integration.rolling_personal`), so a new edition or baseline never changes or discards it; the round's own view first, otherwise the participant's research view (carried, as the server does). Account loading (`lab_persist._load_rolling_round`) resolves every round and carried research view the server returns (`your_view.saved_live_fixtures`, read-only, no fitting) and stores each against the stamp it was made against. The Match Lab applies R3 preservation to rolling round keys (`_preserve`); frozen keys of historical rounds keep the identity rule.
+- **Review (signed-in, rolling):** the page calls `review.review_portfolio` and shows the reviewed odds and market probability, a **Basis** column (Your View {p}% for a personal prediction; Diski 9 / Market-implied / Market for the fallback, never called a prediction), every problem (blocking submission), "Closes …" instead of the round code, "Submit final portfolio", and the final-submission footer. The reviewed digests are sent with the confirmation (`reviewed` store → `persist.confirm(reviewed=...)` → `entries.confirm_entry`); the idempotency key includes them, so a re-review is a new request.
+- **A change in between** (`ReviewChanged`, `PriceExpired`, `FixtureClosed`): nothing is written; the message names the affected matches ("Affected: … Nothing was submitted.") and the review is shown again with the latest values; the next Submit sends the new digests. All R2/R3 safeguards (locks, freshness at the actual time, fixture cutoff, copied values, `submission_views`, immutability) are unchanged and enforced by the services.
+
+#### 15.34.6 Tests (focused; disposable PostgreSQL 16)
+
+- `tests/backend/test_backend_phase8_r4c.py` (new, 12): Home and builder read one edition (Home never reads the edition separately); historical builder unchanged; account draft kept across an edition with a changed price and a dropped match (notes, label, held selection saved, a new unoffered pick refused, held never confirmable); guest draft kept and explained; cutoff labelled and enforced; held match replaced, not duplicated, and keeps its place; review digests and a changed price refused with the match named, then confirmed; problems listed and submission blocked when prices are stale; saved absolute Your View kept (and the historical rule unchanged; research carried); Match Lab follows the latest edition with an older link; Match Lab wording, rolling versus historical.
+- `tests/backend/test_backend_phase8_r4c_browser.py` (new, signed-in participant with the fake auth provider; three open tabs at 390, 768 and 1280 px while Python publishes editions 2–4): rolling strip and cutoff labels, a Closed match; notes and Needs attention after edition 2; the draft complete again after edition 3; review with nine Basis values, no withdraw, "Submit final portfolio"; edition 4 then Submit: refused with the match named, then confirmed; no page-level horizontal overflow.
+- **Focused regression** (46 files: the R4-A/B list plus R4-C, entries, refinements, runtime role, drafts): **724 passed, 1 skipped** (real Supabase Auth), 15 min; the Match Lab wording test added afterwards: 1 passed. `ruff check` and `ruff format --check` clean on the changed files. No full CI (not authorised).
+- **Legitimate test changes** (requirements that changed; no assertion weakened elsewhere):
+  - `test_backend_phase8_r2.py::test_consumers_read_the_right_edition`: saving a draft with a selection the current edition omits is now accepted with the selection held (clarification 3); the review still reports `not_on_sheet` and the draft cannot be confirmed.
+  - `test_app_persistence.PinnedBackend` returned edition 1; the real backend has returned the latest edition since R2. It now matches the real backend (historical rounds: identical). The test-only gap was hidden while Home read availability separately.
+  - `test_backend_phase8_r4ab.py`: its fake backend returns the latest edition and the round extras, like the real one.
+  - `test_phase8_cp3a4.py`: passes the new `reviewed` state argument to the `reduce` callback.
+
+#### 15.34.7 Limitations and items carried forward
+
+1. **A returning selection whose bucket changed** can leave a draft of nine that no longer fits 4/3/2; the tracker says so and the participant removes or replaces a pick. A save that would still be invalid is refused as before (reload offered).
+2. **A new pick that becomes unavailable between click and save** (an edition in between) is refused with the reload option, not held: only already saved selections are held.
+3. **Open pages** meet a new edition on the next action or page load (backend cache a few seconds); there is no push.
+4. **Guests** see the rolling review without the Basis column (no server review) and cannot submit (unchanged).
+5. **Match Lab in the browser journey:** the synthetic fixtures have no football-store analysis, so the rolling Match Lab is verified without a browser (resolution and wording tests).
+6. **Unchanged and carried:** R4-D tracker; R5 (missing Screener payload, initial universe limitation, CP3A-5 rewrite, unreachable frozen `results_payload` and Screener challenge-universe paths); the Weekly Challenge view of the Screener remains historical-only and unreachable from the interface.
+
