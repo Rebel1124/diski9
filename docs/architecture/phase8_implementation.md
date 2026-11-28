@@ -2219,3 +2219,31 @@ No full CI was run (not authorised).
 - **R1, R2 and CP2B.1 fit 1.1** remain accepted and closed.
 - **Next: R4, participant-facing rolling-entry integration.** The owner has asked for the implementation sequence, sub-checkpoints, acceptance criteria and effort estimate for review before any R4 coding. R4 coding has not started.
 - **Unchanged:** R5 (including the missing-Screener-payload verification), CP3B, CP2B.2 and CP4. No full CI, hosted activation, protected-database change, live provider request, deployment, merge, tag or release is authorised.
+
+### 15.29 R4 sequence and decisions approved; R4-A and R4-B authorised (owner, 28 Nov 2026)
+
+**Sequence and stops**
+- R4-A: state resolver and fixture list model.
+- R4-B: unified list, Home and countdown. R4-A and R4-B may be implemented together, in separate logical commits.
+- **Stop** after R4-B for independent review and owner visual acceptance.
+- R4-C: Match Lab, builder, review and confirmation.
+- **Stop** after R4-C for independent review and owner functional acceptance.
+- R4-D: recovery tracker, focused verification and documentation.
+- **Stop** for final R4 acceptance.
+- Estimate: **18–26 h** accepted.
+
+**Decisions**
+1. **Frozen/latest toggle** retired for rolling rounds: participants automatically see the appropriate latest prices and probabilities. Historical rounds keep their original frozen analytical context; submitted portfolios stay immutable.
+2. **One interface for v3 and v4, not one rule set.** The state resolver respects each round's bound rules, schedule, deadline, analytical context and eligibility. v3 rounds keep their common deadline, frozen snapshot, Your View identity rules and submission behaviour. v4 rounds use rolling editions, the fixed Sunday deadline, the per-fixture cutoff and R3 continuity. Rolling rules are never applied retrospectively.
+3. **Credit Recovery Probability tracker** always uses market probabilities, labelled, and equals the Analyser's market-based P(≥ 100 credits) exactly. Switching the Analyser to Your View does not change it. Circular, recycling-inspired, dark theme, responsive. No new calculation, risk classes or source selector.
+4. **Review stops** as above (one additional stop after R4-C).
+
+**Clarifications**
+1. During the competition, eligible competitive selections use the latest published edition; research-only fixtures keep the latest research information. Research is never restricted to the competitive universe.
+2. A countdown reaching Friday's scheduled opening never implies publication: the client refreshes the state once and the display follows the actual round state. The backend enforces the Sunday close independently of the countdown.
+3. Temporary unavailability, stale prices or changing eligibility never silently remove, replace or discard draft selections or saved Your View estimates. Affected selections are explained; the participant may revise, or continue when eligibility returns. Confirmation safeguards stay mandatory.
+4. The Monday–Sunday research window is separate from the competitive round lifecycle: a new research week never alters an earlier submitted portfolio or its settlement.
+5. The complete approved R4 scope and all R1–R3 safeguards, including the R3 edge-case corrections, are preserved.
+
+**Authorised:** R4-A and R4-B, focused local tests on disposable databases. **Not authorised:** full CI, migration, hosted activation, protected-database changes, live provider requests, deployment, merging, tagging or releasing. R4-C starts only after explicit acceptance of R4-B.
+
