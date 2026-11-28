@@ -51,6 +51,7 @@ from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import Connection, Engine, func, select, text, update
+from sqlalchemy import insert as sa_insert
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import NoResultFound
 
@@ -72,6 +73,7 @@ from ..db.schema import (
     round_schedules,
     rounds,
     submission_selections,
+    submission_views,
     submissions,
 )
 from ..repositories import portfolios as repo
@@ -295,17 +297,19 @@ def _check_rolling_review(conn, snap, config, model_version, outcomes, reviewed,
             "once prices refresh, or choose other predictions.",
             stale,
         )
-    items = review_svc.items_for(outcomes, config, model_version or "", snap)
+    views = review_svc.personal_views(conn, uid, round_id, [o.fixture_id for o in outcomes])
+    items = review_svc.items_for(outcomes, config, model_version or "", snap, views)
     current = [review_svc.digest(i) for i in items]
     reviewed = list(reviewed or [])
     changed = review_svc.changed_positions(reviewed, current)
     if changed:
         raise ReviewChanged(
-            "Prices for some of your predictions have changed since you reviewed them. "
-            "Please review your portfolio again.",
+            "Prices or analysis for some of your predictions have changed since you "
+            "reviewed them. Please review your portfolio again.",
             details={"positions": changed, "current": current,
                      "fingerprint": review_svc.fingerprint(current)},
         )  # fmt: skip
+    return views
 
 
 def _lock_or_create_entry(conn: Connection, round_id: UUID, user_id: UUID):
@@ -423,10 +427,11 @@ def confirm_entry(
         config = get_config(cfg_version.config_version)
         parsed = drafts_svc.parse_selections(sels)
         outcomes = drafts_svc.validate_selections(snap, parsed, config)
+        views = None
         if is_rolling:
             _check_fixture_cutoffs(conn, r, snap, [o.fixture_id for o in outcomes])
-            _check_rolling_review(conn, snap, config, cfg_version.model_version, outcomes,
-                                  reviewed, round_id, uid)  # fmt: skip
+            views = _check_rolling_review(conn, snap, config, cfg_version.model_version,
+                                          outcomes, reviewed, round_id, uid)  # fmt: skip
         try:
             portfolio = validate_portfolio(outcomes, snap.snapshot_at, config, pool=snap.outcomes)
         except PortfolioValidationError as exc:
@@ -489,6 +494,20 @@ def confirm_entry(
             },
             rows,
         )
+        if views is not None:
+            # R3: the reviewed Your View / fallback record of every position, in the same
+            # transaction as the submission (insert-only; never recomputed later)
+            fits: dict = {}
+            conn.execute(
+                sa_insert(submission_views),
+                [
+                    {"submission_id": sub_id, "position": pos,
+                     **review_svc.view_record(views.get(int(o.fixture_id)), o,
+                                              cfg_version.model_version or "", snap,
+                                              fits)["record"]}
+                    for pos, o in enumerate(portfolio.selections)
+                ],
+            )  # fmt: skip
         previous = e.current_submission_id
         if not repo.set_current_submission(conn, e.id, sub_id, e.version, "confirmed"):
             raise VersionConflict("Your entry changed while saving.", None)  # pragma: no cover

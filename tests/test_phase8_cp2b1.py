@@ -531,49 +531,60 @@ def _payloads(data):  # noqa: F811
 STATE = {"manual": {"home": 0.3, "away": -0.1}}
 
 
-def test_adjustments_never_transfer_between_starting_points(data, monkeypatch):  # noqa: F811
+def _final(r, state):
+    b = lab.breakdown(lab.baseline_rounded(r), state)
+    return {side: b[side]["final"] for side in lab.SIDES}
+
+
+def test_research_estimate_is_preserved_across_starting_points(data, monkeypatch):  # noqa: F811
+    """Phase 8 R3 (P8-YV; supersedes the CP2B.1 "never transfer" rule for research): a
+    saved research view keeps the participant's absolute estimated goals when the
+    starting point changes (model <-> market-implied, new prices, a new model version
+    or estimate). The earlier deltas are never re-applied to the new baseline; the state
+    is re-expressed so the final estimate is exactly the saved one, with a notice."""
     ra, rb = _payloads(data)
-    # model -> market-implied
-    store = lab.store_adjustment({}, STATE_B, ra, lab.normalise_state(STATE))
-    assert lab.stored_adjustment(store, STATE_B, ra) is not None
-    assert lab.adjustment_notice(store, STATE_B, ra) is None  # unchanged: kept, no notice
-    assert lab.stored_adjustment(store, STATE_B, rb) is None
-    assert "no prediction for this match now" in lab.adjustment_notice(store, STATE_B, rb)
-    # market-implied -> model
-    store = lab.store_adjustment({}, STATE_B, rb, lab.normalise_state(STATE))
-    assert lab.stored_adjustment(store, STATE_B, rb) is not None
-    assert lab.stored_adjustment(store, STATE_B, ra) is None
-    assert "now has an independent prediction" in lab.adjustment_notice(store, STATE_B, ra)
+    state = lab.normalise_state(STATE)
+    for saved_on, now_on in ((ra, rb), (rb, ra)):  # model -> market-implied and back
+        store = lab.store_adjustment({}, STATE_B, saved_on, state)
+        assert lab.adjustment_notice(store, STATE_B, saved_on) is None  # unchanged
+        kept = lab.stored_adjustment(store, STATE_B, now_on)
+        assert kept is not None and _final(now_on, kept) == _final(saved_on, state)
+        if lab.baseline_rounded(now_on) != lab.baseline_rounded(saved_on):
+            assert kept != state  # re-expressed, not the old deltas on a new baseline
+        assert "is kept at" in lab.adjustment_notice(store, STATE_B, now_on)
     # changed market-implied inputs (even with the same rounded estimated goals)
+    store = lab.store_adjustment({}, STATE_B, rb, state)
     rb2 = dict(rb)
     rb2["_starting_point"] = dict(rb["_starting_point"])
     rb2["_starting_point"]["stamp"] = (
         f"mi{mf.FIT_VERSION}:0123456789ab|" + rb["_starting_point"]["stamp"].split("|", 1)[1]
     )
-    assert lab.stored_adjustment(store, STATE_B, rb2) is None
-    assert "bookmaker prices" in lab.adjustment_notice(store, STATE_B, rb2)
-    # no starting point any more
+    assert _final(rb2, lab.stored_adjustment(store, STATE_B, rb2)) == _final(rb, state)
+    assert "is kept at" in lab.adjustment_notice(store, STATE_B, rb2)
+    # no starting point any more: kept, explained, not adjustable here
     rc = dict(rb)
     rc.pop("_starting_point")
     assert "no quantitative starting point" in lab.adjustment_notice(store, STATE_B, rc)
-    # changed Goal Model version or parameters
-    store = lab.store_adjustment({}, STATE_B, ra, lab.normalise_state(STATE))
+    # a changed Goal Model version or estimate never reinterprets the saved estimate
+    store = lab.store_adjustment({}, STATE_B, ra, state)
     monkeypatch.setattr(gm, "GOAL_MODEL_VERSION", "1.2")
-    assert lab.stored_adjustment(store, STATE_B, ra) is None
-    assert "version has changed" in lab.adjustment_notice(store, STATE_B, ra)
+    assert _final(ra, lab.stored_adjustment(store, STATE_B, ra)) == _final(ra, state)
     monkeypatch.undo()
     ra2 = dict(ra)
     ra2["goal_model"] = dict(ra["goal_model"], estimated_goals={"home": 1.5, "away": 1.2})
-    assert "estimated goals for this match have changed" in lab.adjustment_notice(
-        store, STATE_B, ra2
-    )
-    # an empty stored state needs no explanation
+    assert _final(ra2, lab.stored_adjustment(store, STATE_B, ra2)) == _final(ra, state)
+    # an empty stored state needs no explanation; another fixture never sees it
     empty = lab.store_adjustment({}, STATE_B, ra, lab.new_state())
     assert lab.adjustment_notice(empty, STATE_B, rb) is None
+    assert lab.stored_adjustment(store, STATE_B + 1, ra) is None
+    # frozen round keys keep their identity rule (historical rounds): never transferred
+    key = "r:dev-hist:" + str(STATE_B)
+    frozen = lab.store_adjustment({}, key, ra, state)
+    assert lab.stored_adjustment(frozen, key, ra2) is None
     # adjusting again replaces the earlier numbers and clears the explanation
-    store = lab.store_adjustment({}, STATE_B, ra, lab.normalise_state(STATE))
+    store = lab.store_adjustment({}, STATE_B, ra, state)
     store[lab.WAS_KEY] = {str(STATE_B): "1.0|1|1.00|1.00"}
-    store = lab.store_adjustment(store, STATE_B, rb, lab.normalise_state(STATE))
+    store = lab.store_adjustment(store, STATE_B, rb, state)
     assert lab.WAS_KEY not in store and lab.adjustment_notice(store, STATE_B, rb) is None
 
 

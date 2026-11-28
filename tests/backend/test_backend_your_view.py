@@ -135,12 +135,16 @@ def test_context_must_belong_to_the_fixture(engine):
             yv.save_your_view(engine, p, yv.LiveContext(FID, bad), adjusted(), expected_version=0)
 
 
-def test_a_different_model_context_is_not_applied_or_rewritten(engine):
+def test_a_different_model_context_preserves_the_absolute_view_without_rewriting(engine):
+    """R3 (P8-YV): a live research view made against an earlier baseline is preserved
+    as the participant's absolute estimate (never rebased), never rewritten by reading,
+    and replaced only by an explicit save from the current version."""
     p = principal(engine)
     saved = yv.save_your_view(engine, p, LIVE, adjusted(), expected_version=0)
     other = yv.get_your_view(engine, p, LIVE_NEW)
-    assert other.status == yv.INCOMPATIBLE and other.state is None
-    assert other.stored_context == CTX
+    assert other.status == yv.PRESERVED and other.baseline_changed
+    assert other.state == saved.state and other.saved_goals == saved.saved_goals
+    assert other.stored_context == CTX and other.current_context == LIVE_NEW.model_context
     assert yv.get_your_view(engine, p, LIVE) == saved  # reading changed nothing
     # a new adjustment made in the new context replaces it, only from the current version
     with pytest.raises(VersionConflict):
@@ -149,7 +153,7 @@ def test_a_different_model_context_is_not_applied_or_rewritten(engine):
     fresh["manual"]["home"] = 0.3
     new = yv.save_your_view(engine, p, LIVE_NEW, fresh, expected_version=saved.version)
     assert new.status == yv.ACTIVE and new.state == fresh
-    assert yv.get_your_view(engine, p, LIVE).status == yv.INCOMPATIBLE
+    assert yv.get_your_view(engine, p, LIVE).status == yv.PRESERVED  # the revision is kept
 
 
 def test_reset_stores_zeros_and_keeps_the_version_moving(engine):

@@ -38,11 +38,13 @@ Re-review is needed exactly when one of the participant's own reviewed values
 changes; a new edition number, an unrelated fixture or offer, or a refresh that
 leaves the reviewed values identical never requires it. Changed positions are named.
 
-**Your View slot (R2 foundation).** The canonical item has a ``view`` field for the
-participant's preserved absolute estimated goals and resulting probability, or
-``fallback`` (P8-YV). In R2 the server records ``None`` (no Your View value enters the
-review yet); R3 populates it from the revised Your View storage without changing the
-format version, since ``None`` is never produced once R3 supplies values.
+**Your View slot (R3).** For rolling-entry rounds each item's ``view`` is resolved on
+the server (:func:`personal_views`, :func:`view_record`): ``personal`` (source and
+methodology of the baseline the participant adjusted, their preserved absolute
+estimated goals at 2 decimals and the resulting probability at 1 decimal) or
+``fallback`` (OD-3: Goal Model, else market-implied, else market, with its
+probability). A Your View change between review and confirmation therefore requires
+re-review; the confirmation records exactly what was reviewed (``submission_views``).
 """
 
 from __future__ import annotations
@@ -59,13 +61,14 @@ from sqlalchemy import Engine, select, text
 from diski9.challenge.config import ChallengeConfig, get_config
 from diski9.challenge.roundsheet import RoundSnapshot
 from diski9.challenge.structured import ChallengeOutcome
+from diski9.screener import goal_model as gm
 from diski9.screener import market_fit
 
 from ..auth.permissions import Capability, Principal, authorize
 from ..db import read_only
 from ..db.schema import portfolio_drafts, round_schedules, rounds
 from . import drafts as drafts_svc
-from . import editions, rolling, snapshots
+from . import editions, rolling, snapshots, your_view
 from .common import ValidationFailed
 
 FINGERPRINT_VERSION = "review/v1"
@@ -82,10 +85,10 @@ def _goals(eg) -> list[str] | None:
     return None if eg is None else [f"{float(eg[0]):.2f}", f"{float(eg[1]):.2f}"]
 
 
-def baseline(o: ChallengeOutcome, model_version: str, snapshot: RoundSnapshot | None,
-             fits: dict | None = None) -> dict:  # fmt: skip
-    """The analytical baseline identity of one selection (§14.4), at display
-    precision. ``fits`` caches market-implied fits per fixture within one review."""
+def baseline_parts(o: ChallengeOutcome, model_version: str, snapshot: RoundSnapshot | None,
+                   fits: dict | None = None) -> tuple:  # fmt: skip
+    """(source, methodology identity, estimated goals (home, away) or None, the
+    outcome's baseline probability or None) at full precision (§14.4, OD-3)."""
     fixture = None
     if snapshot is not None:
         try:
@@ -94,20 +97,110 @@ def baseline(o: ChallengeOutcome, model_version: str, snapshot: RoundSnapshot | 
             fixture = None
     eg = fixture.estimated_goals if fixture is not None else None
     if o.model_probability is not None or eg is not None:
-        return {"src": GOAL_MODEL, "ver": model_version, "eg": _goals(eg),
-                "bp": _pct(o.model_probability)}  # fmt: skip
+        return GOAL_MODEL, model_version, eg, o.model_probability
     if snapshot is not None and fixture is not None:
         fits = {} if fits is None else fits
         mf = fits.get(o.fixture_id)
         if mf is None:
             mf = fits[o.fixture_id] = market_fit.frozen_fit(snapshot, o.fixture_id)
         if mf.reliable:
-            k = market_fit._OUTCOME_KEY.get(str(o.outcome))
-            p = (mf.probabilities or {}).get(k)
-            return {"src": MARKET_IMPLIED, "ver": mf.stamp_version,
-                    "eg": _goals((mf.lambda_home, mf.lambda_away)),
-                    "bp": _pct(None if p is None else float(p))}  # fmt: skip
-    return {"src": NO_BASELINE, "ver": None, "eg": None, "bp": None}
+            p = (mf.probabilities or {}).get(market_fit._OUTCOME_KEY.get(str(o.outcome)))
+            return (MARKET_IMPLIED, mf.stamp_version, (mf.lambda_home, mf.lambda_away),
+                    None if p is None else float(p))  # fmt: skip
+    return NO_BASELINE, None, None, None
+
+
+def baseline(o: ChallengeOutcome, model_version: str, snapshot: RoundSnapshot | None,
+             fits: dict | None = None) -> dict:  # fmt: skip
+    """The analytical baseline identity of one selection (§14.4), at display
+    precision. ``fits`` caches market-implied fits per fixture within one review."""
+    src, ver, eg, bp = baseline_parts(o, model_version, snapshot, fits)
+    return {"src": src, "ver": ver, "eg": _goals(eg), "bp": _pct(bp)}
+
+
+# ------------------------------------------------------------------ Your View (R3)
+def personal_views(conn, uid, round_id, fixture_ids) -> dict:
+    """{fixture id: the participant's Your View in this round} resolved on the server
+    inside the caller's transaction (None when the fixture has no usable context)."""
+    from .common import NotFound
+
+    cache: dict = {}
+    out: dict = {}
+    for fid in dict.fromkeys(int(f) for f in fixture_ids):
+        try:
+            out[fid] = your_view.view_in(conn, uid, your_view.RoundContext(round_id, fid), cache)
+        except (NotFound, ValidationFailed):
+            out[fid] = None
+    return out
+
+
+def view_record(view, o: ChallengeOutcome, model_version: str, snapshot: RoundSnapshot,
+                fits: dict | None = None) -> dict:  # fmt: skip
+    """The submission-time analytical record of one selection (``submission_views``
+    columns, full precision) plus its reviewed ``slot`` (display precision).
+
+    * ``personal``: the participant's preserved absolute estimated goals (active, or
+      preserved across a baseline change) and the probability of the selected outcome
+      from them, with the original baseline, adjustment, time and origin, and the latest
+      baseline separately;
+    * ``fallback`` (OD-3 hierarchy, never recorded as a prediction): the Goal Model
+      probability, else a reliable market-implied probability, else the market."""
+    key = market_fit._OUTCOME_KEY.get(str(o.outcome))
+    if view is not None and view.status in (your_view.ACTIVE, your_view.PRESERVED) \
+            and view.saved_goals:  # fmt: skip
+        st = your_view.parse_stamp(view.stored_context)
+        cur = your_view.parse_stamp(view.current_context)
+        g = view.saved_goals
+        prob = float(gm.markets(g["home"], g["away"])[key])
+        rec = {
+            "view_kind": "personal",
+            "baseline_source": st.source,
+            "methodology": st.method,
+            "original_baseline_home": st.home,
+            "original_baseline_away": st.away,
+            "original_baseline_identity": {
+                "stamp": view.stored_context,
+                "adjustment": view.state,
+                "saved_at": view.updated_at.isoformat() if view.updated_at else None,
+                "origin": view.origin,
+            },
+            "saved_goals_home": g["home"],
+            "saved_goals_away": g["away"],
+            "latest_baseline_home": cur.home if cur else None,
+            "latest_baseline_away": cur.away if cur else None,
+            "latest_baseline_identity": {"stamp": view.current_context, "changed":
+                                         view.baseline_changed} if view.current_context else None,
+            "personal_prob": prob,
+            "fallback_prob": None,
+            "fallback_source": None,
+        }  # fmt: skip
+        slot = {"kind": "personal", "src": st.source, "ver": st.method,
+                "eg": _goals((g["home"], g["away"])), "p": _pct(prob)}  # fmt: skip
+        return {"record": rec, "slot": slot}
+    src, ver, eg, bp = baseline_parts(o, model_version, snapshot, fits)
+    if src == GOAL_MODEL and bp is not None:
+        prob, fsrc = bp, GOAL_MODEL
+    elif src == MARKET_IMPLIED and bp is not None:
+        prob, fsrc = bp, MARKET_IMPLIED
+    else:
+        prob, fsrc = float(o.market_probability), "market"
+    rec = {
+        "view_kind": "fallback",
+        "baseline_source": src,
+        "methodology": ver,
+        "original_baseline_home": None,
+        "original_baseline_away": None,
+        "original_baseline_identity": None,
+        "saved_goals_home": None,
+        "saved_goals_away": None,
+        "latest_baseline_home": None if eg is None else float(eg[0]),
+        "latest_baseline_away": None if eg is None else float(eg[1]),
+        "latest_baseline_identity": None if ver is None else {"methodology": ver},
+        "personal_prob": None,
+        "fallback_prob": float(prob),
+        "fallback_source": fsrc,
+    }
+    return {"record": rec, "slot": {"kind": "fallback", "src": fsrc, "p": _pct(prob)}}
 
 
 def item(o: ChallengeOutcome, config: ChallengeConfig, model_version: str,
@@ -147,9 +240,19 @@ def changed_positions(reviewed: Sequence[str], current: Sequence[str]) -> list[i
 
 
 def items_for(outcomes: Sequence[ChallengeOutcome], config: ChallengeConfig,
-              model_version: str, snapshot: RoundSnapshot) -> list[dict]:  # fmt: skip
+              model_version: str, snapshot: RoundSnapshot, views: dict | None = None
+              ) -> list[dict]:  # fmt: skip
+    """The canonical items; ``views`` ({fixture id: Your View}, R3) fills each item's
+    Your View slot exactly as :func:`view_record` records it."""
     fits: dict = {}
-    return [item(o, config, model_version, snapshot=snapshot, fits=fits) for o in outcomes]
+    out = []
+    for o in outcomes:
+        slot = None
+        if views is not None:
+            slot = view_record(views.get(int(o.fixture_id)), o, model_version, snapshot,
+                               fits)["slot"]  # fmt: skip
+        out.append(item(o, config, model_version, slot, snapshot=snapshot, fits=fits))
+    return out
 
 
 @dataclass(frozen=True)
@@ -190,14 +293,23 @@ def review_portfolio(engine: Engine, principal: Principal, round_id: UUID) -> Re
             )
         ).scalar_one_or_none()
         now = conn.execute(text("SELECT clock_timestamp()")).scalar_one()
+        competitive = rolling.is_rolling(r.rules_version)
+        views = None
+        if competitive:  # R3: the participant's Your View for the draft's fixtures
+            fids = []
+            for x in draft or []:
+                try:
+                    fids.append(int(x["fixture_id"]))
+                except (TypeError, KeyError, ValueError):
+                    continue
+            views = personal_views(conn, principal.user_id, round_id, fids)
     config = get_config(r.config_version)
-    competitive = rolling.is_rolling(r.rules_version)
     return evaluate(round_id, sid, edition, snap, config, r.model_version or "",
-                    list(draft or []), now, r.buffer, competitive)  # fmt: skip
+                    list(draft or []), now, r.buffer, competitive, views)  # fmt: skip
 
 
 def evaluate(round_id, sid, edition, snap: RoundSnapshot, config, model_version, selections,
-             now, buffer, competitive: bool) -> Review:  # fmt: skip
+             now, buffer, competitive: bool, views: dict | None = None) -> Review:  # fmt: skip
     problems, items, fits = [], [], {}
     kickoff = {f.fixture_id: f.kickoff for f in snap.fixtures}
     try:
@@ -221,7 +333,11 @@ def evaluate(round_id, sid, edition, snap: RoundSnapshot, config, model_version,
                 else:
                     why = editions.offer_problem(o, now)
         if o is not None:
-            items.append(item(o, config, model_version, snapshot=snap, fits=fits))
+            slot = None
+            if views is not None:
+                slot = view_record(views.get(int(o.fixture_id)), o, model_version, snap,
+                                   fits)["slot"]  # fmt: skip
+            items.append(item(o, config, model_version, slot, snapshot=snap, fits=fits))
         if why is not None:
             problems.append({"position": pos, "key": "|".join(map(str, key)), "reason": why})
     digests = tuple(digest(i) for i in items)
@@ -233,6 +349,9 @@ __all__ = [
     "FINGERPRINT_VERSION",
     "Review",
     "baseline",
+    "baseline_parts",
+    "personal_views",
+    "view_record",
     "changed_positions",
     "digest",
     "evaluate",

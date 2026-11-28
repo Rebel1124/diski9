@@ -181,9 +181,13 @@ def test_version_fingerprint_cache_and_stamp_identity(monkeypatch):
     assert old.input_id != f.input_id and mf.fit_inputs(mf.FROZEN, 1, inputs).input_id == v11_id
 
 
-def test_earlier_methodology_your_view_context_is_not_applied_and_explained():
-    """ML-01: adjustments saved against a 1.0 market-implied starting point are not
-    applied to the 1.1 baseline, and the notice names the methodology change."""
+def test_earlier_methodology_your_view_context(monkeypatch):
+    """A Your View saved against a 1.0 market-implied starting point.
+
+    * Research (Phase 8 R3, P8-YV): the participant's absolute estimate is preserved
+      (the 1.0 deltas are never re-applied to the 1.1 baseline) and the notice says so.
+    * A frozen round key (historical rounds keep their identity rule, ML-01): never
+      applied, and the notice names the methodology change."""
     from diski9.app import lab
 
     r = {"fixture": {"id": 77}, "_starting_point": mf.payload(
@@ -191,11 +195,16 @@ def test_earlier_methodology_your_view_context_is_not_applied_and_explained():
     now = lab.model_context(r)
     assert now.startswith("mi1.1:")
     state = lab.normalise_state({"manual": {"home": 0.3, "away": -0.1}})
-    store = lab.store_adjustment({}, 77, r, state)
-    assert lab.stored_adjustment(store, 77, r) is not None
-    store[lab.CONTEXT_KEY]["77"] = "mi1.0:" + now.split(":", 1)[1]  # saved under 1.0
-    assert lab.stored_adjustment(store, 77, r) is None
-    assert "methodology version has changed" in lab.adjustment_notice(store, 77, r)
+    old = "mi1.0:" + now.split(":", 1)[1]  # the same baseline, saved under 1.0
+    store = lab.store_adjustment({}, 77, r, state, old)
+    kept = lab.stored_adjustment(store, 77, r)
+    base = lab.baseline_rounded(r)
+    assert lab.breakdown(base, kept) == lab.breakdown(base, state)  # absolute estimate kept
+    assert "is kept at" in lab.adjustment_notice(store, 77, r)
+    key = "r:dev-hist:77"
+    frozen = lab.store_adjustment({}, key, r, state, old)
+    assert lab.stored_adjustment(frozen, key, r) is None
+    assert "methodology version has changed" in lab.adjustment_notice(frozen, key, r)
 
 
 @pytest.mark.parametrize("bad_axis", [0, 1])

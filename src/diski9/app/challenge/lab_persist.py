@@ -56,8 +56,11 @@ def load(service, lab: dict | None, lc) -> dict | None:
         return None
     ver = dict(lab.get("_ver") or {})
     ver[lc.key] = view.version
-    lab = labmod.store_adjustment(lab, lc.key, lc.r, view.state if view.status == yv.ACTIVE
-                                  else None)  # fmt: skip
+    if view.status == yv.PRESERVED:  # R3: the saved absolute view, kept against its own
+        lab = labmod.store_adjustment(lab, lc.key, lc.r, view.state, view.stored_context)
+    else:
+        lab = labmod.store_adjustment(lab, lc.key, lc.r, view.state if view.status == yv.ACTIVE
+                                      else None)  # fmt: skip
     was = dict(lab.get(labmod.WAS_KEY) or {})  # saved numbers for another starting point
     if view.status == yv.INCOMPATIBLE and view.stored_context:
         was[lc.key] = view.stored_context

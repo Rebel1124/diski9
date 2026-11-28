@@ -2008,3 +2008,130 @@ The CP1 reconciliation is unchanged at **101 good / 30 approximate / 0 rejected*
   - atomic, immutable submission of views through the R2 foundation, with the review fingerprint covering personal values;
   - ML-01 safeguards kept for contexts that are genuinely incompatible.
 - **Unchanged:** R4 and R5. The missing-Screener-payload verification stays in R5.
+
+### 15.27 R3 Absolute Your View, continuity and analytical records (implementation, 28 Nov 2026; awaiting review)
+
+Authorised in §15.26 (P8-YV, P8-YV-CONT, approved R3 row of `phase8_cp3ar1_refinement.md`). **No migration**: the `app_0010` `submission_views` table and the existing `your_view_adjustments` rows hold everything. R4 and R5 are not started.
+
+#### 15.27.1 Design (smallest change on the R2 foundation)
+
+**A saved Your View already defines an absolute estimate.**
+- A stored state is a set of adjustments made against the baseline recorded in its stamp (`<methodology>|<fixture>|<home>|<away>`).
+- `your_view.saved_goals(stamp, state)` turns that into the participant's absolute estimated goals at the time: baseline + match context + factors + manual, rounded to 2 dp and kept within 0–10 goals.
+- This is exactly the Match Lab's `breakdown`, and a test keeps the two identical.
+- The stored row, its stamp, adjustments and `updated_at` are therefore the original provenance. No new storage is needed.
+
+**Status `preserved` (P8-YV).** In the live research context and in rolling-entry round contexts, a stored view whose stamp differs from the latest baseline is no longer `incompatible`. It is returned as `preserved`, with:
+- its original stamp and adjustments;
+- its absolute `saved_goals`;
+- the latest baseline stamp, separately (`current_context`).
+
+The view is never rebased, no threshold applies, and nothing is invalidated because prices, an edition, a Goal Model estimate or version, or a market-implied fit identity (including `mi1.0` → `mi1.1`) changed.
+
+| Action | Effect |
+|---|---|
+| Save | The explicit revision: the new stamp plus state |
+| Reset | Back to the latest baseline, unadjusted |
+| `incompatible` | Only for a genuinely invalid stored context (unreadable stamp, another fixture) |
+| Historical (`settle/v1`) round contexts | Identity rule unchanged: a different stamp is `incompatible` |
+
+**Latest baseline for rolling rounds.**
+- The round context resolves its baseline from the **current edition**: estimated goals, or that edition's market-implied fit.
+- A universe fixture absent from the current edition keeps its published baseline.
+- The row key stays edition 1 (the round's identity), so a view is never split across editions.
+- A fixture with no baseline now can still be **read** (its absolute view is preserved with `current_context` None), but not adjusted.
+
+**Research-to-competition continuity (P8-YV-CONT).**
+- A rolling-entry round context with no round-specific row **carries** the participant's live research row for the fixture, with origin `research`. Its absolute goals are unchanged and its version is 0.
+- Research done during the Monday–Sunday window is therefore not repeated after Friday publication or a new edition.
+- A save in the round context creates the round's own row (origin `round`). The research row is never touched; context isolation is kept.
+- Historical rounds never carry research.
+- Research availability and competitive eligibility stay separate: carrying a view adds no fixture to the universe and makes nothing selectable.
+
+**Review fingerprint `view` slot (R2 foundation completed).** `review.personal_views` and `review.view_record` resolve each position's view on the server, inside the caller's transaction:
+
+| Kind | When | Reviewed slot (display precision) |
+|---|---|---|
+| `personal` | active or preserved | baseline source and methodology, saved goals at 2 dp, resulting probability at 1 dp |
+| `fallback` | otherwise (OD-3 hierarchy) | Goal Model, else reliable market-implied, else market, with its probability |
+
+- `review_portfolio` and the confirmation compute identical items.
+- A Your View change between review and confirmation refuses with `ReviewChanged`, naming the position. Its message now says "Prices or analysis".
+- The format stays `review/v1`; no rolling round exists outside disposable test databases.
+
+**Atomic analytical record.**
+- `confirm_entry` (rolling rounds only) inserts one `submission_views` row per position, in the same transaction as the submission and from the same resolution as the reviewed digests.
+- Personal rows record:
+  - `baseline_source` and `methodology` of the baseline the participant adjusted;
+  - the original baseline goals;
+  - `original_baseline_identity`: stamp, adjustment, `saved_at`, origin;
+  - the saved absolute goals;
+  - the latest baseline goals and `latest_baseline_identity` (stamp, changed flag);
+  - `personal_prob`, the probability of the selected outcome from `goal_model.markets(saved goals)`.
+- Fallback rows record the source and probability and are never recorded as a prediction. The table's CHECK constraints enforce this split.
+- Rows are insert-only (`forbid_change` triggers), and settlement and scoring never read them.
+- Later model, market or Your View changes cannot alter them; a failed confirmation writes nothing. Historical rounds write none.
+
+**Live Match Lab (research) preservation (`lab.py`, `lab_persist.py`).**
+- `lab.stored_adjustment` keeps the saved absolute estimate when a research fixture's starting point changes. It re-expresses the state against the new baseline (the manual adjustment absorbs the baseline difference), so the final estimated goals are exactly the saved ones; the earlier deltas are never re-applied to the new baseline.
+- `lab.adjustment_notice` explains the change: earlier baseline, latest baseline, and the kept estimate, with Reset to start again. With no starting point now, it says the estimate is kept but cannot be adjusted here.
+- Account loading stores a preserved view against its own original stamp.
+- Frozen round keys keep their identity rule.
+- Rendering and the ML-01 mount check both go through `stored_adjustment`, so the re-expression is deterministic and never registers as an edit. The ML-01 regression tests are unchanged and pass.
+
+#### 15.27.2 Tests
+
+**`tests/backend/test_backend_phase8_r3.py` (new, 12, PostgreSQL):**
+- `saved_goals` equals the Match Lab `breakdown`, including clipping.
+- **The owner's example:** baseline 1.80 / 1.20 is adjusted to 2.10 / 1.20; a new edition gives 2.15 / 1.20; the estimate stays 2.10 / 1.20, the latest baseline is shown separately, and reading changes nothing.
+- A market-implied baseline change (new fit identity, `mi1.1:`) keeps the estimate.
+- Tuesday research carries into the rolling round (origin research); a round revision creates the round's own row and leaves research untouched.
+- Historical rounds neither carry research nor relax their identity rule.
+- Voluntary revision (new stamp, new estimate) and reset.
+- Missing baseline in the current edition: preserved and readable, but not adjustable. An invalid stored context (another fixture) is `incompatible` and never used.
+- The submission records provenance (original baseline, adjustment, time, origin, saved goals, latest baseline and changed flag, personal probability) and the fallbacks, atomically; the review slots are personal versus fallback.
+- A Your View change after review requires re-review (position named, nothing written); after re-review the record is the revised estimate against the latest baseline.
+- Submitted views are immutable (UPDATE and DELETE refused) and unaffected by later Your View, model and price changes.
+- Historical confirmations write no views.
+- A carried research view is recorded with origin `research`.
+
+**Superseded-behaviour tests updated to P8-YV:**
+- `test_backend_your_view.py`: a different live baseline gives `preserved`, not `incompatible`; reading never rewrites; the version-conflict rules are unchanged.
+- `test_phase8_cp2b1.py`: "adjustments never transfer between starting points" becomes "the research estimate is preserved across starting points". It asserts the absolute estimate is exact (model to market-implied and back, new fit inputs, a new Goal Model version or estimate, no starting point), keeps the frozen-key identity rule and fixture isolation, and checks that the notice is shown.
+- `test_your_view_persistence.py`: the stamped estimate is kept on a moved baseline.
+- `test_cp2b1_fit_v11.py`: a 1.0-stamped research view is preserved; a 1.0-stamped frozen round key is still not applied, with the methodology notice.
+
+**Focused verification (disposable PostgreSQL 16, default kernel):**
+- 461 passed and 1 skipped (real Supabase Auth, unavailable locally), plus 18 passed in `test_cp2b1_fit_v11.py` after its update.
+- Coverage: R3; R2 and its migration; R1; R2 membership; Your View (backend and app persistence); CP2B.1 and fit 1.1; CP2A; CP3A-1, CP3A-3 and CP3A-4 / 4B (ML-01, including the delayed-response browser tests); CP3A-5 integrated journeys; Match Lab (lab, context, universe); entries, drafts, refinements (adoption), runtime role, upgrade paths; challenge UI; the playtest refinements.
+- Lint and formatting are clean.
+
+**Performance** (70-fixture rolling rounds, five personal views and four fallbacks, eight runs):
+
+| Operation | R3 median / max | R2 median |
+|---|---|---|
+| `review_portfolio` | 14 ms / 18 ms | 4 ms |
+| `confirm_entry` | 88 ms / 147 ms | 81 ms |
+
+No full CI was run (not authorised).
+
+#### 15.27.3 Limitations and items carried forward
+
+- **Participant interface for rolling rounds is R4.** The Dash Weekly Challenge does not yet send review digests for rolling rounds, show the preserved estimate beside the latest baseline in the competition view, or present the carried research view there. R3 delivers the services, the live research preservation and the records that R4's unified list and states will use. The Weekly Challenge's browser-side personal probabilities (`integration.py`) keep the historical frozen identity rule, which is correct for historical rounds.
+- **Precedence:** once a participant saves a competition-specific view for a fixture, later research edits for that fixture no longer flow into the round (round row before research row). This is simple and predictable, and is documented for R4 wording.
+- **No baseline now:** a preserved absolute view is kept and recorded at submission, but cannot be adjusted until a baseline exists. Reset is always available.
+- **Missing Screener payload:** unrelated to R3 and still carried into R5 (§15.23).
+
+**Files changed:**
+- `src/diski9/backend/services/your_view.py` (preserved, carry, current edition, `saved_goals`, `view_in`)
+- `src/diski9/backend/services/review.py` (`baseline_parts`, `personal_views`, `view_record`, view slot)
+- `src/diski9/backend/services/entries.py` (atomic `submission_views`, message)
+- `src/diski9/app/lab.py` (preserved research estimate, notice, explicit stamp)
+- `src/diski9/app/challenge/lab_persist.py` (preserved load)
+- tests:
+  - `tests/backend/test_backend_phase8_r3.py` (new);
+  - `tests/backend/test_backend_your_view.py`;
+  - `tests/test_phase8_cp2b1.py`;
+  - `tests/test_your_view_persistence.py`;
+  - `tests/test_cp2b1_fit_v11.py`
+- this record and the decision register

@@ -19,6 +19,22 @@ current numbers per context are kept: no notes, reasons, history or attribution
 * Values are validated against the Match Lab's own limits; legacy note fields
   are dropped without changing any number.
 * Optimistic versions as for drafts: an older tab cannot overwrite newer work.
+
+**Absolute personal estimates (Phase 8 R3, P8-YV and P8-YV-CONT).** A stored state is
+a set of adjustments made against the baseline recorded in its stamp, so together they
+define the participant's **absolute** estimated goals at the time (``saved_goals``,
+computed exactly as the Match Lab's breakdown). In the live research context and in
+rolling-entry rounds that absolute opinion is **preserved** when the baseline later
+moves (new prices, a new edition, a changed model estimate or methodology version):
+the view is returned with status ``preserved``, its original stamp and adjustments, its
+absolute goals and the latest baseline separately; nothing is rebased, no threshold
+applies and nothing is invalidated because an estimate moved. Saving is the explicit
+revision (a new stamp and state); reset returns to the latest baseline, unadjusted. A
+rolling-entry round context with no round-specific row **carries** the participant's
+live research view for the fixture (origin ``research``), so research done during the
+week is not repeated after Friday publication. Only genuinely invalid stored contexts
+(unreadable, another fixture) are ``incompatible``. Historical (``settle/v1``) round
+contexts keep their identity rules unchanged (a different stamp is ``incompatible``).
 """
 
 from __future__ import annotations
@@ -48,6 +64,7 @@ from .common import (
     require_active,
     save_decision,
 )
+from .rolling import is_rolling
 
 # The Match Lab's limits (diski9.app.lab; a test keeps them identical).
 SIDES = ("home", "away")
@@ -59,7 +76,8 @@ ADJUST_MAX = 10.0
 MANUAL_MAX = ADJUST_MAX + CONTEXT_MAX + CATEGORY_MAX * len(CATEGORY_KEYS)
 _CONTEXT_RE = re.compile(r"^[^|\s]{1,32}\|(\d{1,19})\|\d{1,2}\.\d{2}\|\d{1,2}\.\d{2}$")
 
-ACTIVE, INCOMPATIBLE, NONE = "active", "incompatible", "none"
+ACTIVE, INCOMPATIBLE, NONE, PRESERVED = "active", "incompatible", "none", "preserved"
+GOAL_MODEL, MARKET_IMPLIED = "goal_model", "market_implied"
 
 
 @dataclass(frozen=True)
@@ -72,6 +90,53 @@ class YourView:
     stored_context: str | None  # the model-context stamp the stored numbers belong to
     context_kind: str = "live"  # live | round
     snapshot_id: int | None = None
+    # R3 (P8-YV): the absolute estimate the stored numbers define, the latest baseline
+    # stamp of the requested context, and where the numbers were made (live | round |
+    # research: a live research view carried into a rolling-entry round)
+    saved_goals: dict | None = None
+    current_context: str | None = None
+    origin: str | None = None
+
+    @property
+    def baseline_changed(self) -> bool:
+        return self.status == PRESERVED
+
+
+@dataclass(frozen=True)
+class Stamp:
+    """A parsed model-context stamp: methodology identity, fixture and the rounded
+    baseline estimated goals the adjustments were made against."""
+
+    method: str  # Goal Model version ("1.1") or market-implied "mi<fit version>:<input id>"
+    fixture_id: int
+    home: float
+    away: float
+
+    @property
+    def source(self) -> str:
+        return MARKET_IMPLIED if self.method.startswith("mi") else GOAL_MODEL
+
+
+def parse_stamp(stamp: str | None) -> Stamp | None:
+    """The stamp's parts, or None when it is not a valid model-context stamp."""
+    m = _CONTEXT_RE.match(stamp or "")
+    if not m:
+        return None
+    method, fid, home, away = stamp.split("|")
+    return Stamp(method, int(fid), float(home), float(away))
+
+
+def saved_goals(stamp: Stamp, state: Mapping) -> dict:
+    """The absolute estimated goals defined by ``state`` against ``stamp``'s baseline:
+    baseline + match context + factors + manual, rounded to 2 decimals and kept within
+    0-10 goals - exactly the Match Lab's ``breakdown`` (a test keeps them identical)."""
+    out = {}
+    for side, base in (("home", stamp.home), ("away", stamp.away)):
+        ctx = round(state["context"][side], 2)
+        cats = round(sum(state["cats"][k][side] for k in CATEGORY_KEYS), 2)
+        raw = round(base + ctx + cats + state["manual"][side], 2)
+        out[side] = round(min(max(raw, 0.0), ADJUST_MAX), 2)
+    return out
 
 
 def zero_state() -> dict:
@@ -194,112 +259,151 @@ Context = LiveContext | RoundContext
 class _Resolved:
     kind: str  # live | round
     fixture_id: int
-    snapshot_id: int | None
-    model_context: str
+    snapshot_id: int | None  # the row key: edition 1 (the round's universe) for rounds
+    model_context: str | None  # the latest baseline stamp; None when there is none now
+    preserving: bool = False  # absolute estimates kept across baseline changes (R3)
+    carries_research: bool = False  # a rolling round falls back to the live research view
 
 
-def _resolve(conn: Connection, ctx: Context, cache: dict | None = None) -> _Resolved:
+def _resolve(conn: Connection, ctx: Context, cache: dict | None = None, *,
+             allow_missing: bool = False) -> _Resolved:  # fmt: skip
+    """The requested context on the server. ``allow_missing`` (reads only): a
+    rolling-entry fixture with no baseline now still resolves (``model_context``
+    None), so a preserved absolute view can be read; writes always need a baseline."""
     if isinstance(ctx, LiveContext):
         fid = _fixture(ctx.fixture_id)
         _check_context(fid, ctx.model_context)
-        return _Resolved("live", fid, None, ctx.model_context)
+        return _Resolved("live", fid, None, ctx.model_context, preserving=True)
     if not isinstance(ctx, RoundContext):
         raise ValidationFailed("Unknown analysis context.", [{"reason": "context"}])
     fid = _fixture(ctx.fixture_id)
     key = ("round", ctx.round_id)
     if cache is None or key not in cache:
         head = conn.execute(
-            select(round_snapshots.c.id, rounds.c.model_version, rounds.c.status)
+            select(round_snapshots.c.id, rounds.c.model_version, rounds.c.status,
+                   rounds.c.rules_version)
             .join(rounds, rounds.c.id == round_snapshots.c.round_id)
-            # edition 1: R2 keeps round-context Your View on the published snapshot, so a
-            # saved view never moves with later price editions (P8-YV; reworked in R3)
             .where(round_snapshots.c.round_id == ctx.round_id)
             .order_by(round_snapshots.c.id)  # ids follow edition order: the first is edition 1
             .limit(1)
-        ).one_or_none()
+        ).one_or_none()  # fmt: skip
         if head is None or head.status == "draft":
             raise NotFound("This round has no published snapshot.")
-        fixtures = {
-            r.fixture_id: r
-            for r in conn.execute(
-                select(
-                    snapshot_fixtures.c.fixture_id,
-                    snapshot_fixtures.c.estimated_goals_home,
-                    snapshot_fixtures.c.estimated_goals_away,
-                ).where(snapshot_fixtures.c.snapshot_id == head.id)
-            )
-        }
-        found = (head, fixtures)
+        rolling_round = is_rolling(head.rules_version)
+        # the latest baseline: the current edition for rolling-entry rounds (R3), the
+        # published snapshot otherwise (historical rounds have only edition 1)
+        latest_id = _current_edition_id(conn, ctx.round_id) if rolling_round else head.id
+        fixtures = _snapshot_fixtures(conn, head.id)
+        latest = fixtures if latest_id == head.id else _snapshot_fixtures(conn, latest_id)
+        found = (head, rolling_round, latest_id, fixtures, latest)
         if cache is not None:
             cache[key] = found
     else:
         found = cache[key]
-    head, fixtures = found
-    f = fixtures.get(fid)
-    if f is None:
+    head, rolling_round, latest_id, fixtures, latest = found
+    if fid not in fixtures:
         raise NotFound("This match is not part of the round's snapshot.")
+    # a universe fixture absent from the current edition keeps its published baseline
+    f, sid = (latest[fid], latest_id) if fid in latest else (fixtures[fid], head.id)
     if f.estimated_goals_home is None or f.estimated_goals_away is None:
-        # no frozen independent baseline: the frozen market-implied fit, if reliable
+        # no independent baseline: the market-implied fit of that snapshot, if reliable
         from .snapshots import load_snapshot
 
-        skey = ("snapshot", ctx.round_id)
+        skey = ("snapshot", sid)
         snap = cache.get(skey) if cache is not None else None
         if snap is None:
-            snap = load_snapshot(conn, ctx.round_id)
+            snap = load_snapshot(conn, ctx.round_id, snapshot_id=sid)
             if cache is not None:
                 cache[skey] = snap
         stamp = frozen_context(snap, fid, head.model_version or "")
-        if stamp is None:
+        if stamp is None and not (rolling_round and allow_missing):
             raise ValidationFailed(
                 "This match has no frozen baseline to adjust.", [{"reason": "no_baseline"}]
             )
-        return _Resolved("round", fid, head.id, stamp)
-    version = (head.model_version or "").removeprefix("goal-model-")
-    stamp = (
-        f"{version}|{fid}|{round(f.estimated_goals_home, 2):.2f}|"
-        f"{round(f.estimated_goals_away, 2):.2f}"
-    )
-    return _Resolved("round", fid, head.id, stamp)
+    else:
+        version = (head.model_version or "").removeprefix("goal-model-")
+        stamp = (
+            f"{version}|{fid}|{round(f.estimated_goals_home, 2):.2f}|"
+            f"{round(f.estimated_goals_away, 2):.2f}"
+        )
+    return _Resolved("round", fid, head.id, stamp, preserving=rolling_round,
+                     carries_research=rolling_round)  # fmt: skip
 
 
-def _row(conn: Connection, uid: UUID, r: _Resolved, *, for_update: bool = False):
+def _snapshot_fixtures(conn: Connection, snapshot_id: int) -> dict:
+    return {
+        r.fixture_id: r
+        for r in conn.execute(
+            select(
+                snapshot_fixtures.c.fixture_id,
+                snapshot_fixtures.c.estimated_goals_home,
+                snapshot_fixtures.c.estimated_goals_away,
+            ).where(snapshot_fixtures.c.snapshot_id == snapshot_id)
+        )
+    }
+
+
+def _current_edition_id(conn: Connection, round_id: UUID) -> int:
+    return conn.execute(
+        select(func.max(round_snapshots.c.id)).where(round_snapshots.c.round_id == round_id)
+    ).scalar_one()
+
+
+def _row(conn: Connection, uid: UUID, r: _Resolved, *, for_update: bool = False,
+         live: bool = False):  # fmt: skip
+    """The stored row of the resolved context (``live``: the participant's live research
+    row for the same fixture instead)."""
+    kind, sid = ("live", None) if live else (r.kind, r.snapshot_id)
     q = select(your_view_adjustments).where(
         your_view_adjustments.c.user_id == uid,
         your_view_adjustments.c.fixture_id == r.fixture_id,
-        your_view_adjustments.c.context_kind == r.kind,
-        your_view_adjustments.c.snapshot_id.is_not_distinct_from(r.snapshot_id),
+        your_view_adjustments.c.context_kind == kind,
+        your_view_adjustments.c.snapshot_id.is_not_distinct_from(sid),
     )
     if for_update:
         q = q.with_for_update()
     return conn.execute(q).one_or_none()
 
 
-def _view(row, r: _Resolved) -> YourView:
+def _view(row, r: _Resolved, research=None) -> YourView:
+    """The participant's view in the resolved context. ``research``: their live row for
+    the fixture, carried into a rolling-entry round that has no round-specific row."""
+    origin = r.kind
+    version = row.version if row is not None else 0
+    if row is None and research is not None and r.carries_research:
+        stored = parse_stamp(research.model_context)
+        if stored is not None and stored.fixture_id == r.fixture_id:
+            state = clean_state(research.state)
+            if has_adjustment(state):
+                row, origin = research, "research"
     if row is None:
-        return YourView(r.fixture_id, NONE, None, 0, None, None, r.kind, r.snapshot_id)
-    if row.model_context != r.model_context:
-        return YourView(
-            r.fixture_id,
-            INCOMPATIBLE,
-            None,
-            row.version,
-            row.updated_at,
-            row.model_context,
-            r.kind,
-            r.snapshot_id,
-        )
-    state = clean_state(row.state)
-    status = ACTIVE if has_adjustment(state) else NONE
-    return YourView(
-        r.fixture_id,
-        status,
-        state,
-        row.version,
-        row.updated_at,
-        row.model_context,
-        r.kind,
-        r.snapshot_id,
-    )
+        return YourView(r.fixture_id, NONE, None, 0, None, None, r.kind, r.snapshot_id,
+                        current_context=r.model_context)  # fmt: skip
+
+    def made(status, state, goals=None):
+        return YourView(r.fixture_id, status, state, version, row.updated_at, row.model_context,
+                        r.kind, r.snapshot_id, goals, r.model_context, origin)  # fmt: skip
+
+    stored = parse_stamp(row.model_context)
+    if row.model_context == r.model_context:
+        state = clean_state(row.state)
+        if not has_adjustment(state):
+            return made(NONE, state)
+        return made(ACTIVE, state, saved_goals(stored, state) if stored else None)
+    if r.preserving and stored is not None and stored.fixture_id == r.fixture_id:
+        state = clean_state(row.state)
+        if not has_adjustment(state):
+            return made(NONE, None)  # nothing to preserve; the latest baseline applies
+        return made(PRESERVED, state, saved_goals(stored, state))
+    return made(INCOMPATIBLE, None)
+
+
+def view_in(conn: Connection, uid: UUID, ctx: Context, cache: dict | None = None) -> YourView:
+    """The participant's view inside an open transaction (submission, review)."""
+    r = _resolve(conn, ctx, cache, allow_missing=True)
+    row = _row(conn, uid, r)
+    research = _row(conn, uid, r, live=True) if row is None and r.carries_research else None
+    return _view(row, r, research)
 
 
 def resolved_context(engine: Engine, ctx: Context) -> str:
@@ -311,8 +415,7 @@ def resolved_context(engine: Engine, ctx: Context) -> str:
 def get_your_view(engine: Engine, principal: Principal, ctx: Context) -> YourView:
     authorize(principal, Capability.PERSIST_OWN_ANALYSIS)
     with read_only(engine) as conn:
-        r = _resolve(conn, ctx)
-        return _view(_row(conn, principal.user_id, r), r)
+        return view_in(conn, principal.user_id, ctx)
 
 
 def saved_round_fixtures(engine: Engine, principal: Principal, round_id: UUID) -> set[int]:
@@ -344,10 +447,9 @@ def get_many(engine: Engine, principal: Principal, contexts) -> dict:
         out = {}
         for ctx in contexts:
             try:
-                r = _resolve(conn, ctx, cache)
+                out[ctx] = view_in(conn, principal.user_id, ctx, cache)
             except (NotFound, ValidationFailed):
                 continue
-            out[ctx] = _view(_row(conn, principal.user_id, r), r)
         return out
 
 

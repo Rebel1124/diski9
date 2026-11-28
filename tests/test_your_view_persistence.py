@@ -45,17 +45,21 @@ def test_layout_uses_session_storage_for_your_view(data):  # noqa: F811
     assert '"storage_type":"session"' in compact[i - 200 : i + 200]
 
 
-def test_adjustments_are_stamped_and_ignored_on_another_baseline(data):  # noqa: F811
+def test_adjustments_are_stamped_and_the_absolute_estimate_is_kept(data):  # noqa: F811
     r = _result(data)
     state, _ = lab_update(r, "lab-home-input", 2.9, None)
     store = lab.store_adjustment({}, EPL_FIX, r, state)
     assert store[str(EPL_FIX)] == state
     assert store[lab.CONTEXT_KEY][str(EPL_FIX)] == lab.model_context(r)
     assert lab.stored_adjustment(store, EPL_FIX, r) == state
-    # the model was recalculated: a different baseline means the deltas are stale
+    # the model was recalculated (R3, P8-YV): the old deltas are never re-applied to the
+    # new baseline; the participant's absolute estimate is kept exactly
     moved = json.loads(json.dumps(r))
     moved["goal_model"]["estimated_goals"]["home"] += 0.4
-    assert lab.stored_adjustment(store, EPL_FIX, moved) is None
+    kept = lab.stored_adjustment(store, EPL_FIX, moved)
+    final = lab.breakdown(lab.baseline_rounded(r), state)["home"]["final"]
+    assert kept != state
+    assert lab.breakdown(lab.baseline_rounded(moved), kept)["home"]["final"] == final
     # another fixture never sees this fixture's adjustments
     assert lab.stored_adjustment(store, EPL_FIX + 1, r) is None
 

@@ -260,18 +260,75 @@ def model_context(r: dict) -> str:
     return f"{gm.GOAL_MODEL_VERSION}|{r['fixture']['id']}|{b['home']:.2f}|{b['away']:.2f}"
 
 
+def _stamp_parts(stamp: str | None) -> tuple[str, str, float, float] | None:
+    """(methodology, fixture, home, away) of a model-context stamp, or None."""
+    parts = (stamp or "").split("|")
+    if len(parts) != 4:
+        return None
+    try:
+        return parts[0], parts[1], float(parts[2]), float(parts[3])
+    except ValueError:
+        return None
+
+
+def is_research_key(fid) -> bool:
+    """A live research key (the fixture id), not a frozen round key (``r:<round>:<id>``)."""
+    return not str(fid).startswith("r:")
+
+
+def preserved_estimate(lab: dict | None, fid, r: dict | None) -> dict | None:
+    """Phase 8 R3 (P8-YV): the participant's preserved **absolute** estimated goals
+    for a research fixture whose saved Your View was made against an earlier starting
+    point, with that earlier baseline (``{"home", "away", "was": {...}, "stamp"}``);
+    None when nothing is preserved (no saved state, the same starting point, a frozen
+    round key, or an unreadable / other-fixture stamp)."""
+    if not lab or fid is None or r is None or not is_research_key(fid):
+        return None
+    stored = lab.get(str(fid))
+    stamp = (lab.get(CONTEXT_KEY) or {}).get(str(fid))
+    if not stored or stamp is None:
+        return None
+    if starting_point(r) is not None and stamp == model_context(r):
+        return None
+    parts = _stamp_parts(stamp)
+    if parts is None or parts[1] != str((r.get("fixture") or {}).get("id")):
+        return None
+    was = {"home": round(parts[2], 2), "away": round(parts[3], 2)}
+    state = normalise_state(stored, was)
+    if not has_adjustment(state):
+        return None
+    b = breakdown(was, state)
+    return {"home": b["home"]["final"], "away": b["away"]["final"], "was": was, "stamp": stamp}
+
+
 def stored_adjustment(lab: dict | None, fid, r: dict | None) -> dict | None:
-    """The participant's stored state for a fixture, or None when there is none or it
-    was made against a different model context (never applied to the wrong baseline)."""
+    """The participant's stored state for a fixture, expressed against the current
+    starting point, or None when there is none.
+
+    * Same starting point: the stored state as saved.
+    * Research fixture whose starting point changed (R3, P8-YV): the saved **absolute**
+      estimate is preserved, never rebased - the state is re-expressed against the new
+      baseline so its final estimated goals are exactly the saved ones (the manual
+      adjustment absorbs the baseline difference). Saving it is the participant's
+      explicit revision; Reset returns to the new baseline, unadjusted.
+    * Frozen round keys keep their identity rule: another starting point is never
+      applied (historical rounds)."""
     if not lab or fid is None:
         return None
     stored = lab.get(str(fid))
     if stored is None or r is None or starting_point(r) is None:
         return stored
     stamp = (lab.get(CONTEXT_KEY) or {}).get(str(fid))
-    if stamp is not None and stamp != model_context(r):
+    if stamp is None or stamp == model_context(r):
+        return stored
+    kept = preserved_estimate(lab, fid, r)
+    if kept is None:
         return None
-    return stored
+    state = normalise_state(stored, kept["was"])
+    now = baseline_rounded(r)
+    for side in SIDES:
+        state["manual"][side] = round(state["manual"][side] + kept["was"][side] - now[side], 2)
+    return state
 
 
 WAS_KEY = "_was"  # {key: stamp} of a saved Your View that no longer matches (account)
@@ -287,6 +344,23 @@ def adjustment_notice(lab: dict | None, fid, r: dict | None) -> str | None:
     context). The earlier numbers are never reinterpreted against the new baseline."""
     if not lab or fid is None or r is None:
         return None
+    kept = preserved_estimate(lab, fid, r)
+    if kept is not None:
+        sp = starting_point(r)
+        mine = f"{kept['home']:.2f}–{kept['away']:.2f}"
+        if sp is None:
+            return (
+                f"Your saved estimate for this match ({mine} goals) is kept. There is no "
+                "quantitative starting point for this match now, so it cannot be adjusted "
+                "here."
+            )
+        now = baseline_rounded(r)
+        return (
+            "The starting point for this match has changed since you saved Your View "
+            f"(it was {kept['was']['home']:.2f}–{kept['was']['away']:.2f}, it is now "
+            f"{now['home']:.2f}–{now['away']:.2f}). Your estimate is kept at {mine} goals; "
+            "adjust it again or use Reset to start from the new starting point."
+        )
     key = str(fid)
     stored = lab.get(key)
     was = (lab.get(CONTEXT_KEY) or {}).get(key) if stored else None
@@ -327,9 +401,11 @@ def adjustment_notice(lab: dict | None, fid, r: dict | None) -> str | None:
     )
 
 
-def store_adjustment(lab: dict | None, fid, r: dict, state: dict | None) -> dict:
+def store_adjustment(lab: dict | None, fid, r: dict, state: dict | None,
+                     stamp: str | None = None) -> dict:  # fmt: skip
     """A new Match Lab store with this fixture's state (or without it, when empty)
-    and its model context stamp."""
+    and its model context stamp (``stamp``: the stamp the state was saved against, when
+    it is not the current one - a preserved account view, R3)."""
     lab = dict(lab or {})
     stamps = dict(lab.get(CONTEXT_KEY) or {})
     if state is None:
@@ -337,7 +413,7 @@ def store_adjustment(lab: dict | None, fid, r: dict, state: dict | None) -> dict
         stamps.pop(str(fid), None)
     else:
         lab[str(fid)] = state
-        stamps[str(fid)] = model_context(r)
+        stamps[str(fid)] = stamp or model_context(r)
         was = dict(lab.get(WAS_KEY) or {})
         if was.pop(str(fid), None) is not None:
             if was:
