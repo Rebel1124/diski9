@@ -2248,7 +2248,7 @@ No full CI was run (not authorised).
 **Authorised:** R4-A and R4-B, focused local tests on disposable databases. **Not authorised:** full CI, migration, hosted activation, protected-database changes, live provider requests, deployment, merging, tagging or releasing. R4-C starts only after explicit acceptance of R4-B.
 
 
-### 15.30 R4-A and R4-B: participation states, research week, Home, countdown and one list (implementation, 28 Nov 2026; awaiting review)
+### 15.30 R4-A and R4-B: participation states, research week, Home, countdown and one list (implementation, 28 Nov 2026; accepted §15.33)
 
 Authorised in §15.29. **No migration**, no new table or column, no provider request. R4-C and R4-D are not started.
 
@@ -2292,7 +2292,7 @@ Authorised in §15.29. **No migration**, no new table or column, no provider req
 7. The CP3A-5 integrated journey is adapted but not executed here (it needs a real Supabase Auth server); R5 rewrites it as the simulated weekend.
 8. `test_a3_guidance_browser::test_browser_challenge_guidance_terms_and_underdog_warning` failed once in one of two long focused runs and passed in the other and in three separate runs; recorded as intermittent (cause not captured).
 
-### 15.31 R4-A/R4-B review refinements (owner and independent review, 28 Nov 2026; awaiting acceptance)
+### 15.31 R4-A/R4-B review refinements (owner and independent review, 28 Nov 2026; accepted §15.33)
 
 Focused refinements; no new stage, no migration, no provider request. R4-C not started.
 
@@ -2316,7 +2316,7 @@ Focused refinements; no new stage, no migration, no provider request. R4-C not s
 
 **Screenshots** (synthetic data in a disposable database, labelled on each image): scheduled opening (the next Friday 08:00 SAST), open with more than two hours left (closing the next Sunday 14:00 SAST), approaching the deadline (95 minutes), paused, entries closed, no challenge; at 390, 768 and 1280 px.
 
-### 15.32 R4-A/R4-B final presentation refinements (owner, 28 Nov 2026; awaiting acceptance)
+### 15.32 R4-A/R4-B final presentation refinements (owner, 28 Nov 2026; accepted §15.33)
 
 Presentation only; no change to states, schedules, business logic, historical rounds or the R4-C items. No migration, dependency, service or provider request.
 
@@ -2340,3 +2340,19 @@ Presentation only; no change to states, schedules, business logic, historical ro
 4. **Countdown colour (supersedes the blue scheduled-opening colour of §15.31 / P8-R4AB-REFINE):** amber (#F2B84B) in every countdown state - scheduled to open, open, approaching the deadline. The outlined clock always takes the text colour. Calculations, minute updates, the single refresh at zero and the server-side safeguards are unchanged. Headings and status badges keep their colours.
 
 **Tests:** the card tests now assert no buttons or links in either card in any state; the demonstration action appears inside How to play only when no challenge is open; the introduction spans the content width; amber countdown and clock in every state at 390, 768 and 1280 px; no page-level horizontal overflow. The browser journeys that entered the demonstration round open How to play first.
+
+### 15.33 R4-A and R4-B accepted and closed; R4-C authorised (owner, 28 Nov 2026)
+
+- **Accepted and closed** at `682529e` (code) and `4bef6f4` (record), after the independent review. The focused regression (655 passed, 1 skipped: real Supabase Auth) is accepted.
+- **Approved:** the final presentation refinements, including removal of the additional redundant card links ("View my portfolio", "View leaderboard", "My Challenge"), whose destinations are the navigation tabs.
+- **Homepage presentation is final:** no further redesign in R4-C.
+- **R4-C authorised** under the approved R4 plan (§15.29), with particular attention to:
+  - draft selections and saved absolute Your View estimates preserved across price and edition changes;
+  - the latest published competitive edition used consistently across Home, the fixture list, the Match Lab, portfolio analysis and submission review;
+  - Home's availability counts and status reconciled with the builder;
+  - frozen-price wording, technical round identifiers and the frozen/latest toggle removed for rolling rounds, historical rounds unchanged;
+  - individual fixture cutoffs, the fixed Sunday 14:00 SAST deadline and the Friday–Sunday window applied correctly;
+  - research access throughout the Monday–Sunday week, including research-only fixtures;
+  - temporarily unavailable selections never silently disappearing from a draft;
+  - all submission, freshness, eligibility, provenance and historical integrity safeguards preserved.
+- **Authorised:** focused testing on disposable databases. **Not authorised:** full CI, live provider requests, protected-database access, hosted deployment, merge or release. Stop after R4-C; R4-D and R5 need further approval.
