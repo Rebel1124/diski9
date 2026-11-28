@@ -1703,8 +1703,8 @@ details.term-info > .info-pop { white-space: normal; text-align: left; max-width
 .pb-ball { font-size: clamp(56px, 7vw, 72px); color: var(--accent); flex: 0 0 auto; }
 .pb-h1 { font-size: clamp(28px, 3.4vw, 36px); line-height: 1.12; margin: 0; font-weight: 800; }
 .pb-h2 { font-size: clamp(21px, 2.4vw, 26px); line-height: 1.2; margin: 2px 0 0; color: var(--accent); font-weight: 700; }
-.pb-intro { margin: 10px 0 16px; color: var(--text); font-size: clamp(16px, 1.6vw, 18px); line-height: 1.5; max-width: 72ch; }
-.pb-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; display: flex; flex-direction: column; }
+.pb-intro { margin: 10px 0 16px; color: var(--text); font-size: clamp(16px, 1.6vw, 18px); line-height: 1.5; }  /* full content width, natural wrapping */
+.pb-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; }
 .pb-card-head .ch-h2 { margin: 0; color: var(--accent); font-size: 22px; line-height: 1.2; }
 .pb-when { display: block; font-size: 13px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); margin-bottom: 2px; }
 .pb-status { margin: 8px 0 2px; }
@@ -1715,13 +1715,12 @@ details.term-info > .info-pop { white-space: normal; text-align: left; max-width
   .pb-countdown-line { gap: 6px; }
   .pb-compete .pb-status { font-size: 16px; }
 }
-.pb-cd-upcoming { color: var(--info); }
+.pb-cd-upcoming { color: var(--warn); }  /* amber in every countdown state (owner) */
 .pb-cd-open { color: var(--warn); }  /* amber whenever the challenge is open (owner) */
 .pb-always { margin: 0 0 2px; }
-.pb-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 12px; }
-/* side by side: equal height (grid stretch); the actions sit on one line at the
-   bottom of both cards, so headings and actions align without filler */
-@media (min-width: 768px) { .pb-card > .pb-actions { margin-top: auto; padding-top: 12px; } }
+.pb-desc { margin: 8px 0 0; }
+.pb-demo-box { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 4px 0 12px; padding-bottom: 12px; border-bottom: 1px solid var(--border); }
+.pb-demo-box p { margin: 0; flex: 1 1 280px; }
 .pb-rules { margin-top: 14px; }
 .pb-rules .ch-howto { margin: 0; }
 .pb-headlines { min-width: 0; }
@@ -1735,9 +1734,6 @@ details.term-info > .info-pop { white-space: normal; text-align: left; max-width
 .pb-compete { border-color: rgba(45, 212, 191, 0.45); box-shadow: inset 3px 0 0 var(--accent); }
 .pb-card.pb-learn .pb-card-head .ch-h2 { margin: 0; color: var(--info); }
 .pb-tagline { margin: 4px 0 0; color: var(--muted); font-weight: 600; }
-.pb-actions .pb-go { text-decoration: none; text-align: center; }
-.pb-training { color: var(--info); font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; }
-.pb-training:hover { text-decoration: underline; }
 .pb-state.pb-state-submitted { color: var(--accent); border-color: var(--accent); background: var(--accent-dim); }
 .pb-state.pb-state-closed { color: var(--info); border-color: var(--info); background: var(--info-dim); }
 .pb-state.pb-state-preparation, .pb-state.pb-state-scheduled { color: var(--info); border-color: var(--info); background: var(--info-dim); }
@@ -1761,8 +1757,6 @@ details.term-info > .info-pop { white-space: normal; text-align: left; max-width
 .pb-facts dd { margin: 0; font-weight: 600; }
 /* Research only: label, switch and info icon grouped together on the left */
 /* Dash renders <label><span><input></span><span>text</span></label>: show the text first */
-.pb-go { width: 100%; }
-@media (min-width: 720px) { .pb-go { width: auto; } }
 /* the Screener as the research list: Portfolio Build keeps its own heading */
 .on-portfolio .page-head { display: none; }
 .on-portfolio > .page { padding-top: 4px; }

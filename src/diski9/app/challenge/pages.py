@@ -238,11 +238,14 @@ def stage_body(service, state, explore, local, personal=None):
 
 
 # ------------------------------------------------------------- how to play
-def how_to_play(open_: bool, config: ChallengeConfig) -> html.Details:
+def how_to_play(open_: bool, config: ChallengeConfig, extra=None) -> html.Details:
+    """The rules expander; ``extra`` (Phase 8 R4: Home's demonstration-round action)
+    is shown first inside it."""
     pts = POINTS_150_75_V2
     return html.Details(
         [
             html.Summary("How to play"),
+            extra,
             html.Div(
                 [
                     html.Div(
@@ -399,12 +402,12 @@ def unavailable(service, state, mode, snap, avail, local) -> html.Div:
     )
 
 
-def _rules_or_notice(service, snap):
+def _rules_or_notice(service, snap, extra=None):
     """How to play for the configuration that applies, or a notice when it cannot be
     read (never another configuration's rules). Phase 8 R4: shown once, permanently,
     on Home beneath the two cards (``home_rules``); the builder no longer repeats it."""
     try:
-        return how_to_play(True, rules_config(snap, service))
+        return how_to_play(True, rules_config(snap, service), extra)
     except ScheduleConfigUnavailable:
         return html.P(
             "The competition rules are temporarily unavailable. Please try again in a moment.",
@@ -645,10 +648,25 @@ def week_fixture_count(data, now, snap=None) -> int:
     return len(ids)
 
 
-def home_rules(service, snap):
+DEMO_NOTE = ("Practise first with the demonstration round: historical fixtures and prices, "
+             "clearly labelled. It is practice only and never counts toward results, "
+             "championships or achievements.")  # fmt: skip
+
+
+def home_rules(service, snap, *, demo: bool = False):
     """Home's single How to play expander (Phase 8 R4): the published round's rules,
-    else the schedule's (never the demonstration round's)."""
-    return _rules_or_notice(service, None if snap is None or snap.is_demo else snap)
+    else the schedule's (never the demonstration round's). With ``demo`` (no challenge
+    open), the existing demonstration-round action is offered inside it."""
+    extra = None
+    if demo:
+        from .home import ACTION_DEMO
+
+        extra = html.Div(
+            [html.P(DEMO_NOTE, className="muted small"),
+             html.Button(ACTION_DEMO, id="pb-demo", n_clicks=0, className="ch-btn ghost")],
+            className="pb-demo-box",
+        )  # fmt: skip
+    return _rules_or_notice(service, None if snap is None or snap.is_demo else snap, extra)
 
 
 def list_context(service, snap) -> dict:

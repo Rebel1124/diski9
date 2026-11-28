@@ -73,15 +73,9 @@ DESCRIPTION = ("Analyse upcoming football matches, compare probabilities and dev
 FOOTNOTE = "100 Credits. 9 Picks. 1 Challenge."
 LEARN_TITLE, LEARN_WHEN = "Learn & Research", "Monday–Thursday"
 LEARN_ALWAYS = "Research available throughout the week."
+LEARN_DESC = "Explore matches in the Match Lab and develop your skills in the Training Ground."
 COMPETE_TITLE, COMPETE_WHEN = "Apply & Compete", "Friday–Sunday"
-ACTION_ANALYSE = "Analyse matches"
-ACTION_BUILD = "Build your portfolio"
-ACTION_CONTINUE = "Continue your portfolio"
-ACTION_VIEW = "View my portfolio"
-ACTION_BOARD = "View leaderboard"
-ACTION_MINE = "My Challenge"
 ACTION_DEMO = "Try the demonstration round"
-TRAINING = "Training Ground"
 # assessment results that verifiably explain why no prototype round can open
 _VERIFIED_REASONS = (RoundStatus.NO_ROUND, RoundStatus.MISSING_MARKETS, RoundStatus.STALE_ODDS,
                      RoundStatus.INSUFFICIENT, RoundStatus.INFEASIBLE)  # fmt: skip
@@ -388,33 +382,10 @@ def _window_text(local, window) -> str | None:
     return f"{local(start, '%a %d %b')} – {local(last, '%a %d %b')}"
 
 
-def _button(label: str, id_: str, primary: bool) -> html.Button:
-    return html.Button(label, id=id_, n_clicks=0,
-                       className="ch-btn pb-go " + ("primary" if primary else "ghost"))  # fmt: skip
-
-
-def _link(label: str, href: str, primary: bool) -> dcc.Link:
-    return dcc.Link(label, href=href,
-                    className="ch-btn pb-go " + ("primary" if primary else "ghost"))  # fmt: skip
-
-
-def compete_actions(status: ChallengeStatus, has_draft: bool, entered: bool) -> list:
-    """The Apply & Compete actions for the state (refinement §8): they always match what
-    the participant can do; never a disabled button. With no challenge open, the
-    demonstration round (historical, labelled, practice only) stays available, as it
-    was behind the retired Research only toggle."""
-    s = status.state
-    if s == OPEN:
-        return [_button(ACTION_CONTINUE if has_draft else ACTION_BUILD, "pb-go", True)]
-    if s == SUBMITTED:
-        return [_link(ACTION_VIEW, "/challenge/me", True)]
-    if s == INSUFFICIENT:
-        return [_link(ACTION_BOARD, "/leaderboards", False)]
-    if s == CLOSED:
-        return [_link(ACTION_MINE, "/challenge/me", False)] if entered else []
-    if s in (PREPARATION, SCHEDULED, NONE):  # practice only: never competitive results
-        return [_button(ACTION_DEMO, "pb-demo", False)]
-    return []  # STALE, UNAVAILABLE: the status line explains; nothing to do
+def demo_available(status: ChallengeStatus) -> bool:
+    """The demonstration round is offered (inside How to play) while no challenge is
+    open: preparation, scheduled and no challenge (the approved conditions)."""
+    return status.state in (PREPARATION, SCHEDULED, NONE)
 
 
 def research_line(n: int) -> str:
@@ -422,7 +393,8 @@ def research_line(n: int) -> str:
 
 
 def learn_card(status: ChallengeStatus, research_count: int) -> html.Section:
-    primary = status.state != OPEN  # Build is the main action while open
+    """Informational (R4-B review): the week's distinct match count, research all week,
+    and where to go - the list below, the Match Lab and Training Ground tabs."""
     return html.Section(
         [
             html.Div(
@@ -436,24 +408,14 @@ def learn_card(status: ChallengeStatus, research_count: int) -> html.Section:
             ),
             html.P(research_line(research_count), className="pb-status", id="pb-research-line"),
             html.P(LEARN_ALWAYS, className="muted small pb-always"),
-            html.Div(
-                [
-                    _button(ACTION_ANALYSE, "pb-analyse", primary),
-                    dcc.Link(
-                        [TRAINING, " ", icon("arrow-right", "ic-sm")],
-                        href="/learn",
-                        className="pb-training",
-                    ),
-                ],
-                className="pb-actions",
-            ),
+            html.P(LEARN_DESC, className="pb-desc"),
         ],  # fmt: skip
         className="pb-card pb-learn",
         **{"aria-label": LEARN_TITLE},
     )
 
 
-def compete_card(status: ChallengeStatus, local, now, has_draft=False, entered=False):
+def compete_card(status: ChallengeStatus, local, now):
     meta = []
     if status.championship:
         meta.append(html.Span(status.championship, className="strong"))
@@ -461,7 +423,6 @@ def compete_card(status: ChallengeStatus, local, now, has_draft=False, entered=F
             meta.append(html.Span(f"{status.counted} of {status.required} rounds completed",
                                   className="muted"))  # fmt: skip
     window = _window_text(local, status.window)
-    actions = compete_actions(status, has_draft, entered)
     return html.Section(
         [
             html.Div(
@@ -486,7 +447,6 @@ def compete_card(status: ChallengeStatus, local, now, has_draft=False, entered=F
             html.Dl([html.Dt("Fixtures"), html.Dd(window)], className="pb-facts small")
             if window
             else None,  # fmt: skip
-            html.Div(actions, className="pb-actions") if actions else None,
             dcc.Store(id="pb-state", data=status.state),
         ],
         className="pb-card pb-compete",
@@ -500,8 +460,7 @@ def compete_first(now: datetime) -> bool:
 
 
 def portfolio_home(service, local, status: ChallengeStatus, research_count: int,
-                   *, has_draft: bool = False, entered: bool = False,
-                   rules=None) -> html.Div:  # fmt: skip
+                   *, rules=None) -> html.Div:  # fmt: skip
     """The top of Home: the introduction, the two cards (always both) and the single
     How to play expander beneath them (``rules``; collapsed, in every state)."""
     now = service.now()
@@ -525,12 +484,11 @@ def portfolio_home(service, local, status: ChallengeStatus, research_count: int,
             html.Div(
                 [
                     learn_card(status, research_count),
-                    compete_card(status, local, now, has_draft, entered),
+                    compete_card(status, local, now),
                 ],
                 className="pb-cards" + order,
             ),  # fmt: skip
             html.Div(rules, className="pb-rules") if rules is not None else None,
-            html.Div(id="pb-list"),  # scroll target for the main actions
         ],
         className="pb-home page",
     )

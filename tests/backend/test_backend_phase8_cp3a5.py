@@ -319,7 +319,7 @@ GUEST = r"""
     // the homepage and the domestic card
     await openPB(p);
     r.status = await txt(p, '#pb-status-line'); r.state = await txt(p, '.pb-state');
-    r.go = await txt(p, '#pb-go');
+    r.go = await p.locator('.pb-card button, .pb-card a').count();  // R4: informational cards
     r.toggle = await p.locator('#research-only').count();  // R4: no Research only toggle
     r.howToCollapsed = await p.evaluate(() => { const d = [...document.querySelectorAll('details')]
       .find(x => /how to play/i.test((x.querySelector('summary') || {}).innerText || '')); return d ? !d.open : null; });
@@ -328,7 +328,7 @@ GUEST = r"""
     r.activeHome = await txt(p, '#site-nav-links .nav-link.on');
     r.overflowHome = await overflow(p); await shot(p, 'home_guest', w);
     // the competitive list: Minimum Market Probability and pages
-    await p.locator('#pb-go').click(); await idle(p, 600);
+    await p.locator('#ch-root .ch-page').scrollIntoViewIfNeeded(); await idle(p, 600);
     const count = () => txt(p, sel({ i: 0, t: 'fx-count' }));
     r.countBefore = await count();
     await p.locator(`${sel({ i: 0, t: 'f-mmp' })} [role=slider]`).focus();
@@ -399,7 +399,7 @@ ACCOUNT = r"""
   errorsOf(p, out, 'account');
   const fid = (k) => k.split('|')[0];
   // as a guest: two picks and a frozen Your View adjustment
-  await openPB(p); await p.locator('#pb-go').click(); await idle(p, 600);
+  await openPB(p); await p.locator('#ch-root .ch-page').scrollIntoViewIfNeeded(); await idle(p, 600);
   for (const k of KEYS.slice(0, 2)) await pickIn(p, k);
   out.guestTotal = await total(p);
   await openLabFor(p, fid(KEYS[0]));
@@ -414,7 +414,7 @@ ACCOUNT = r"""
   out.adoptPanel = await txt(p, '.adopt-panel'); await shot(p, 'adoption', w);
   await p.locator(`button[id*='"t":"adopt-save"']`).click(); await idle(p, 2000);
   out.adoptFlash = await txt(p, '.ch-flash');
-  await openPB(p); await p.locator('#pb-go').click(); await idle(p, 800);
+  await openPB(p); await p.locator('#ch-root .ch-page').scrollIntoViewIfNeeded(); await idle(p, 800);
   out.afterAdopt = await total(p);
   out.homeSignedIn = await txt(p, '.site-nav'); await p.evaluate(() => window.scrollTo(0, 0)); await shot(p, 'home_signed_in', w);
   // frozen and latest Your View stay separate; the market keeps the mode
@@ -559,7 +559,7 @@ def test_cp3a_integrated_journeys(stack):
                             "Leaderboard"], w  # fmt: skip
         assert r["activeHome"] == "Home" and r["activeLab"] == "Match Lab", (w, r)
         assert "SAST" in r["status"] and r["state"] == "Open" and r["toggle"] == 0, (w, r)
-        assert r["go"] == "Build your portfolio", (w, r)
+        assert r["go"] == 0, (w, r)  # no buttons in the Home cards
         assert r["howToCollapsed"] is True and not r["european"], (w, r)
         assert r["countMmp"] != r["countBefore"] and "filtered" in r["countMmp"], (w, r)
         assert r["page2"].startswith("Matches 11"), (w, r)

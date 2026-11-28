@@ -456,20 +456,17 @@ def home_view(service, data, local, state, *, championship: bool = True):
 
     The list mode is ``builder`` (the challenge list with research-only matches) or
     ``research``; it follows the participation state, never a toggle. The signature
-    changes only when the participant's draft or submission status changes, so a
-    pick does not re-render Home."""
+    changes only with the participant's submission or demonstration mode, so a pick
+    never re-renders Home."""
     state = pages.sync(service, state)
     live = service.snapshot("live") if service.availability("live").playable or \
         service.round_view() is not None else None  # fmt: skip
     sub = st.submission_for(state, live)
-    has_draft = bool(state.get("selections")) and sub is None and state.get("fp") == \
-        getattr(live, "fingerprint", None)  # fmt: skip
     status = home.challenge_status(service, local, submitted=sub is not None,
                                    championship=championship)  # fmt: skip
     count = pages.week_fixture_count(data, service.now(), live)
-    body = home.portfolio_home(service, local, status, count, has_draft=has_draft,
-                               entered=sub is not None,
-                               rules=pages.home_rules(service, live))  # fmt: skip
+    rules = pages.home_rules(service, live, demo=home.demo_available(status))
+    body = home.portfolio_home(service, local, status, count, rules=rules)
     demo = state.get("mode") == "demo"  # the demonstration round is played in the builder
     mode = "builder" if home.builder_list_shown(status) or demo else "research"
     return body, mode, home_signature(state, live)
@@ -477,8 +474,7 @@ def home_view(service, data, local, state, *, championship: bool = True):
 
 def home_signature(state, live) -> list:
     """What Home's layout depends on besides the round: the submission and the
-    demonstration mode. A pick never re-renders Home (``home_action_label`` updates the
-    Build / Continue wording only)."""
+    demonstration mode (a pick never re-renders Home)."""
     sub = st.submission_for(state, live) if live is not None else None
     return [sub is not None, state.get("mode")]
 
@@ -559,7 +555,7 @@ def register(app, data, service: ChallengeService) -> None:
         prevent_initial_call=True,
     )
     def refresh_home(state, refresh, path, sig):
-        """Home follows the participant's draft and submission status (not every pick)
+        """Home follows the participant's submission and demonstration mode (not picks)
         and, once, the countdown reaching its target: the real round state then
         replaces the countdown (a scheduled opening never implies publication; the
         backend enforces the close)."""
@@ -575,20 +571,6 @@ def register(app, data, service: ChallengeService) -> None:
             if home_signature(pages.sync(service, state), live) == sig:
                 return no_update, no_update, no_update
         return home_view(service, data, local, state)
-
-    @app.callback(
-        Output("pb-go", "children"),
-        Input("ch-session", "data"),
-        State("pb-go", "children"),
-        prevent_initial_call=True,
-    )
-    def home_action_label(state, shown):
-        """Build your portfolio / Continue your portfolio as the draft gains or loses
-        its first pick, without re-rendering Home."""
-        state = pages.sync(service, state)
-        label = home.ACTION_CONTINUE if state.get("selections") and not \
-            state.get("submitted") else home.ACTION_BUILD  # fmt: skip
-        return no_update if label == shown else label
 
     @app.callback(
         Output("ch-session", "data", allow_duplicate=True),
@@ -894,30 +876,6 @@ def register(app, data, service: ChallengeService) -> None:
         if path != PORTFOLIO or mode == "builder":
             return hidden, "", shown, hidden
         return shown, "on-portfolio", hidden, hidden
-
-    app.clientside_callback(
-        """function(n) {
-            if (n) {
-                const el = document.getElementById('pb-list');
-                if (el) { el.scrollIntoView({behavior: 'smooth', block: 'start'}); }
-            }
-            return window.dash_clientside.no_update;
-        }""",
-        Output("pb-list", "className"),
-        Input("pb-go", "n_clicks"),
-    )
-    app.clientside_callback(
-        """function(n) {
-            if (n) {
-                const el = document.getElementById('pb-list');
-                if (el) { el.scrollIntoView({behavior: 'smooth', block: 'start'}); }
-            }
-            return window.dash_clientside.no_update;
-        }""",
-        Output("pb-list", "className", allow_duplicate=True),
-        Input("pb-analyse", "n_clicks"),
-        prevent_initial_call=True,
-    )
 
     @app.callback(
         Output("ch-prefs", "data"),

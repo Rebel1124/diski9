@@ -366,7 +366,7 @@ def test_browser_builder_with_missing_models(data, monkeypatch):  # noqa: F811
       p.on('pageerror', e => out.errors.push(e.message));
       const idle = async () => {{ await p.waitForTimeout(400); await p.waitForLoadState('networkidle'); }};
       await p.goto('http://127.0.0.1:{port}/');  // CP3A-2: the challenge list (Research only OFF)
-      await p.waitForSelector('#pb-demo'); await p.locator('#pb-demo').click(); await p.waitForSelector('#ch-root .ch-page', {{ state: 'visible' }});  // R4: the demonstration round from Home
+      await p.locator('.pb-rules .ch-howto > summary').click(); await p.locator('#pb-demo').click();  /* R4: inside How to play */ await p.waitForSelector('#ch-root .ch-page', {{ state: 'visible' }});  // R4: the demonstration round from Home
       await p.waitForSelector('text=Demonstration round.'); await idle();
       for (const k of KEYS) {{ await p.locator(sel({{k, t: 'pick'}})).tap(); await idle(); }}
       out.total = await p.locator('.ch-total').innerText();

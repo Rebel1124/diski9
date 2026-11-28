@@ -1,7 +1,7 @@
 """Phase 8 R4-B in a real browser on real PostgreSQL (record §15.29): Home's two cards
 and the one list in each participation state, at 390, 768 and 1280 px.
 
-* scheduled opening (no round; the next Friday 08:00 SAST ahead): the blue countdown
+* scheduled opening (no round; the next Friday 08:00 SAST ahead): the amber countdown
   and clock, the research list;
 * open with more than two hours left (closing the next Sunday 14:00 SAST): the amber
   countdown and clock, the challenge list with a research-only fixture and a universe
@@ -69,6 +69,13 @@ const { chromium } = require('playwright');
     r.countdown = await p.locator('#pb-countdown:visible').count() ?
       [await p.locator('#pb-countdown').innerText(), await p.locator('#pb-countdown-line').getAttribute('class')] : null;
     r.actions = await p.locator('.pb-compete .pb-actions > *').allInnerTexts();
+    r.cardControls = await p.locator('.pb-card button, .pb-card a').count();
+    r.demoInHowTo = await p.locator('.pb-rules #pb-demo').count() === 1;
+    r.introFull = await p.evaluate(() => {
+      const i = document.querySelector('.pb-intro').getBoundingClientRect();
+      const c = document.querySelector('.pb-cards').getBoundingClientRect();
+      return Math.abs(i.left - c.left) < 2 && Math.abs(i.width - c.width) < 2;
+    });
     r.research = await p.locator('#screener-root').isVisible();
     r.builder = await p.locator('#ch-root').isVisible();
     r.overflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -190,8 +197,8 @@ def test_home_states_in_the_browser_at_three_widths(stack, monkeypatch):
             (state, w, r["howTo"])  # fmt: skip
         wide = int(w) >= 768
         assert r["cards"]["sideBySide"] is wide and (not wide or r["cards"]["sameHeight"]), (w, r)
-        if wide and r["cards"]["actionsAligned"] is not None:
-            assert r["cards"]["actionsAligned"], (state, w, r["cards"])
+        assert r["cardControls"] == 0, (state, w)  # informational cards
+        assert r["introFull"], (state, w)  # the introduction spans the content width
         assert r["statusSize"] >= (16 if w == "390" else 17), (state, w)
         if r.get("tableScroll") not in (None, "hidden-on-phone"):
             assert r["tableScroll"] == "auto", (state, w)  # confined to its own container
@@ -209,7 +216,7 @@ def test_home_states_in_the_browser_at_three_widths(stack, monkeypatch):
             hour=hh, minute=mm, second=0, microsecond=0)  # fmt: skip
         return at if at - loc > gap else at + timedelta(days=7)
 
-    BLUE, AMBER = "rgb(121, 168, 255)", "rgb(242, 184, 75)"
+    AMBER = "rgb(242, 184, 75)"  # every countdown state (owner)
 
     # scheduled opening: no round yet, publication targeted for the next Friday 08:00 SAST
     backend.round_id = None
@@ -221,8 +228,8 @@ def test_home_states_in_the_browser_at_three_widths(stack, monkeypatch):
         assert r["state"] == "Upcoming" and r["research"] and not r["builder"], (w, r)
         assert "Friday at 08:00 SAST" in r["status"] or "at 08:00 SAST" in r["status"], (w, r)
         assert r["countdown"][0].startswith("Scheduled to open in"), (w, r)
-        assert "pb-cd-upcoming" in r["countdown"][1] and r["cdStyle"]["color"] == BLUE, (w, r)
-        assert r["actions"] == ["Try the demonstration round"], (w, r)  # How to play is below
+        assert "pb-cd-upcoming" in r["countdown"][1] and r["cdStyle"]["color"] == AMBER, (w, r)
+        assert r["actions"] == [] and r["demoInHowTo"], (w, r)  # demonstration: in How to play
 
     # open, more than two hours left: a rolling round closing the next Sunday 14:00 SAST,
     # with one universe fixture unpriced in its latest edition
@@ -241,7 +248,7 @@ def test_home_states_in_the_browser_at_three_widths(stack, monkeypatch):
         assert "Sunday at 14:00 SAST" in r["status"] or "today at 14:00" in r["status"], (w, r)
         assert r["countdown"][0].startswith("Time remaining:"), (w, r)
         assert "pb-cd-open" in r["countdown"][1] and r["cdStyle"]["color"] == AMBER, (w, r)
-        assert r["actions"] == ["Build your portfolio"], (w, r)
+        assert r["actions"] == [] and not r["demoInHowTo"], (w, r)
         assert "research only" in r["count"] and r["ineligibleCards"] == 1, (w, r)
         if w == "390":
             assert r["outcomeRow"] is True  # the three Match Result outcomes on one row

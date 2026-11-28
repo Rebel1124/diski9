@@ -277,7 +277,7 @@ def test_home_always_shows_both_cards_and_no_toggle():
         text = jtext(tree)
         assert "Learn & Research" in text and "Apply & Compete" in text, state
         assert "Monday\\u2013Thursday" in text and "Friday\\u2013Sunday" in text
-        assert "23 matches to analyse this week" in text and "Analyse matches" in text
+        assert "23 matches to analyse this week" in text and "Analyse matches" not in text
         assert "Training Ground" in text and "100 Credits. 9 Picks. 1 Challenge." in text
         assert "research-only" not in text and "Research only" not in text, state
         assert "European" not in text
@@ -348,57 +348,45 @@ def test_a_previous_weekends_round_running_into_tuesday_is_not_current():
     assert status(this, now=sat).state == home.OPEN
 
 
-def test_a_pick_updates_the_build_label_without_re_rendering_home(data):  # noqa: F811
-    app = _app(data)
-    label = _named(app, "home_action_label")
-    service = ChallengeService(data)
-    snap = service.demo()
-    from diski9.app.challenge.service import key_str
-
-    state = {"mode": "demo", "selections": [key_str(snap.outcomes[0].key)], "fp": snap.fingerprint}
-    assert label(state, home.ACTION_BUILD) == home.ACTION_CONTINUE
-    assert label(state, home.ACTION_CONTINUE) is no_update
-    assert label({"mode": "demo"}, home.ACTION_CONTINUE) == home.ACTION_BUILD
+def test_a_pick_never_re_renders_home():
     from diski9.app.challenge import callbacks
 
+    state = {"mode": "demo", "selections": ["1|1X2|HOME"]}
     # the Home signature ignores picks: only submission and demonstration mode
     assert callbacks.home_signature(state, None) == callbacks.home_signature(
         {**state, "selections": []}, None)  # fmt: skip
 
 
-def test_compete_actions_match_what_the_participant_can_do():
-    def actions(state, **kw):
-        return [(getattr(a, "id", None), getattr(a, "href", None), a.children)
-                for a in home.compete_actions(home.ChallengeStatus(state, "m"),
-                                              kw.get("draft", False), kw.get("entered", False))]  # fmt: skip
-
-    assert actions(home.OPEN) == [("pb-go", None, "Build your portfolio")]
-    assert actions(home.OPEN, draft=True) == [("pb-go", None, "Continue your portfolio")]
-    assert actions(home.SUBMITTED) == [(None, "/challenge/me", "View my portfolio")]
-    assert actions(home.INSUFFICIENT) == [(None, "/leaderboards", "View leaderboard")]
-    assert actions(home.STALE) == [] and actions(home.UNAVAILABLE) == []
-    assert actions(home.CLOSED) == []
-    assert actions(home.CLOSED, entered=True) == [(None, "/challenge/me", "My Challenge")]
-    for state in (home.PREPARATION, home.SCHEDULED, home.NONE):
-        assert actions(state) == [("pb-demo", None, "Try the demonstration round")]
-    for state in home.STATE_LABEL:  # How to play is the one expander beneath the cards
-        assert all(
-            "How to play" not in str(a.children)
-            for a in home.compete_actions(home.ChallengeStatus(state, "m"), False, False)
-        )
-    for state in home.STATE_LABEL:  # never a disabled button
-        for a in home.compete_actions(home.ChallengeStatus(state, "m"), False, False):
-            assert not getattr(a, "disabled", False)
+def test_cards_are_informational_with_no_buttons_or_links():
+    """Owner, R4-B review: no navigation in either card, in any state. Every former
+    destination stays reachable: the list below Home, the navigation tabs (Match Lab,
+    My Challenge, Training Ground, Leaderboard) and How to play (demonstration)."""
+    for state in home.STATE_LABEL:
+        tree = _home(home.ChallengeStatus(state, "m", target=SAT + timedelta(hours=5)))
+        blob = json.dumps(tree.to_plotly_json(), default=str)
+        for card in tree.children[2].children:
+            text = json.dumps(card.to_plotly_json(), default=str)
+            assert '"type": "Button"' not in text and '"type": "Link"' not in text, state
+        assert "pb-go" not in blob and "pb-analyse" not in blob and "pb-demo" not in blob
+        learn = jtext(tree.children[2].children[0])
+        assert home.LEARN_DESC in learn and home.LEARN_ALWAYS in learn
+    assert home.LEARN_DESC == ("Explore matches in the Match Lab and develop your skills in "
+                               "the Training Ground.")  # fmt: skip
 
 
-def test_analyse_is_primary_except_while_the_challenge_is_open():
-    def cls(state):
-        card = home.learn_card(home.ChallengeStatus(state, "m"), 5)
-        actions = next(k for k in card.children if getattr(k, "className", "") == "pb-actions")
-        return next(b.className for b in actions.children if getattr(b, "id", "") ==
-                    "pb-analyse")  # fmt: skip
-
-    assert "primary" in cls(home.PREPARATION) and "ghost" in cls(home.OPEN)
+def test_demonstration_round_is_offered_inside_how_to_play_when_no_challenge_is_open(data):  # noqa: F811
+    service = ChallengeService(data)
+    for state in home.STATE_LABEL:
+        st = home.ChallengeStatus(state, "m")
+        rules = pages.home_rules(service, None, demo=home.demo_available(st))
+        has = "pb-demo" in json.dumps(rules.to_plotly_json(), default=str)
+        assert has is (state in (home.PREPARATION, home.SCHEDULED, home.NONE)), state
+        assert rules.open is False and jtext(rules).count("How to play") == 1
+    rules = pages.home_rules(service, None, demo=True)
+    assert "practice only" in jtext(rules) and "never counts toward results" in jtext(rules)
+    # the same reducer action as before
+    demo = _named(_app(data), "enter_demo")(1, None)
+    assert demo["mode"] == "demo"
 
 
 def test_phone_order_puts_apply_and_compete_first_friday_to_sunday():
@@ -590,14 +578,15 @@ const { chromium } = require('playwright');
     if (SHOTS) await p.screenshot({ path: `${SHOTS}/r4b_guest_no_challenge_${w}.png`, fullPage: false });
     // no recurring server requests while idle (the countdown is browser-side)
     const before = requests.length; await p.waitForTimeout(2500); r.idleRequests = requests.length - before;
-    // the demonstration round from Home: the builder replaces the research list
-    await p.locator('#pb-demo').click();
+    // the demonstration round from How to play: the builder replaces the research list
+    r.cardButtons = await p.locator('.pb-card button, .pb-card a').count();
+    r.demoHidden = !(await p.locator('#pb-demo').isVisible());  // inside the collapsed expander
+    await p.locator('.pb-rules .ch-howto > summary').click(); await p.locator('#pb-demo').click();
     await p.waitForSelector('text=Demonstration round.');
     await p.waitForSelector('#ch-root .ch-page', { state: 'visible' });
     r.demoScreenerHidden = await p.locator('#screener-root').isHidden();
-    // Analyse matches scrolls to the list
-    await p.locator('#pb-analyse').click(); await p.waitForTimeout(600);
-    r.scrolled = await p.evaluate(() => window.scrollY > 0);
+    // navigation tabs still reach every destination the card buttons used to
+    r.tabs = await p.locator('#site-nav-links .nav-link').allInnerTexts();
     out.widths[w] = r;
     await ctx.close();
   }
@@ -638,7 +627,9 @@ def test_browser_home_two_cards_no_toggle_at_three_widths(data):  # noqa: F811
         assert r["nav"][0] == "Home", w
         assert r["sideBySide"] is (int(w) >= 768), w
         assert r["overflow"] == 0 and r["idleRequests"] == 0, (w, r)
-        assert r["demoScreenerHidden"] and r["scrolled"], w
+        assert r["demoScreenerHidden"] and r["cardButtons"] == 0 and r["demoHidden"], w
+        assert r["tabs"] == ["Home", "Match Lab", "My Challenge", "Training Ground",
+                             "Leaderboard"], w  # fmt: skip
 
 
 def test_research_only_cards_show_the_research_tables_values_with_sources(data):  # noqa: F811

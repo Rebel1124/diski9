@@ -201,7 +201,7 @@ const fs = require('fs');
     r.overflowHome = await overflow();
     await shot('portfolio');
     // demonstration picks survive a trip to the Match Lab and back
-    await p.locator('#pb-demo').click();  // R4: the demonstration round from Home
+    await p.locator('.pb-rules .ch-howto > summary').click(); await p.locator('#pb-demo').click();  // R4: inside How to play
     await p.waitForSelector('text=Demonstration round.');
     const picks = p.locator("[id*='\"t\":\"pick\"']");
     await picks.first().waitFor();
