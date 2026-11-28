@@ -1,11 +1,12 @@
 """Phase 8 R4-B in a real browser on real PostgreSQL (record §15.29): Home's two cards
 and the one list in each participation state, at 390, 768 and 1280 px.
 
-* preparation (no round; the schedule's opening ahead): the countdown in blue, the
-  research list;
-* open (a published rolling-entry round): the countdown in teal, the challenge list
-  with a research-only fixture and a universe fixture that is not currently eligible;
-* closing soon (under two hours): the countdown in amber;
+* scheduled opening (no round; the next Friday 08:00 SAST ahead): the blue countdown
+  and clock, the research list;
+* open with more than two hours left (closing the next Sunday 14:00 SAST): the amber
+  countdown and clock, the challenge list with a research-only fixture and a universe
+  fixture that is not currently eligible;
+* approaching the deadline (95 minutes): still amber (no colour change);
 * temporarily unavailable (stale prices in the latest edition): the challenge list is
   kept, no action;
 * closed (locked): the research list;
@@ -24,6 +25,7 @@ import subprocess
 import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from auth_helpers import FakeProvider, make_settings
@@ -35,6 +37,7 @@ from diski9.backend.services import editions
 from diski9.backend.services import rounds as rsvc
 
 ROOT = Path(__file__).resolve().parents[2]
+SAST = ZoneInfo("Africa/Johannesburg")
 
 
 def _browser_ready() -> bool:
@@ -64,14 +67,53 @@ const { chromium } = require('playwright');
     r.state = await p.locator('.pb-state').innerText();
     r.status = await p.locator('#pb-status-line').innerText();
     r.countdown = await p.locator('#pb-countdown:visible').count() ?
-      [await p.locator('#pb-countdown').innerText(), await p.locator('#pb-countdown').getAttribute('class')] : null;
+      [await p.locator('#pb-countdown').innerText(), await p.locator('#pb-countdown-line').getAttribute('class')] : null;
     r.actions = await p.locator('.pb-compete .pb-actions > *').allInnerTexts();
     r.research = await p.locator('#screener-root').isVisible();
     r.builder = await p.locator('#ch-root').isVisible();
     r.overflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    if (SHOTS) await p.screenshot({ path: `${SHOTS}/r4b_${STATE}_${w}.png` });
+    r.learnAlways = await p.locator('.pb-learn .pb-always').innerText();
+    r.howTo = await p.evaluate(() => {
+      const all = [...document.querySelectorAll('details.ch-howto')];
+      const vis = all.filter(d => d.offsetParent !== null);
+      const cards = document.querySelector('.pb-cards'), rules = document.querySelector('.pb-rules');
+      return { total: all.length, visible: vis.length, open: vis.some(d => d.open),
+               afterCards: !!(cards && rules && cards.nextElementSibling === rules) };
+    });
+    r.cards = await p.evaluate(() => {
+      const [l, c] = [...document.querySelectorAll('.pb-card')].map(e => e.getBoundingClientRect());
+      const acts = [...document.querySelectorAll('.pb-card > .pb-actions')].map(e => e.getBoundingClientRect());
+      return { sideBySide: Math.abs(l.top - c.top) < 2, sameHeight: Math.abs(l.height - c.height) < 2,
+               actionsAligned: acts.length === 2 ? Math.abs(acts[0].bottom - acts[1].bottom) < 2 : null };
+    });
+    r.cdStyle = await p.evaluate(() => {
+      const line = document.querySelector('#pb-countdown-line'), ic = line && line.querySelector('.ic-clock');
+      if (!line || line.hidden) return null;
+      const ls = getComputedStyle(line), is = getComputedStyle(ic);
+      const lr = line.querySelector('#pb-countdown').getBoundingClientRect(), ir = ic.getBoundingClientRect();
+      return { color: ls.color, iconColor: is.backgroundColor, size: parseFloat(ls.fontSize),
+               weight: ls.fontWeight, anim: is.animationName,
+               centred: Math.abs((lr.top + lr.bottom) / 2 - (ir.top + ir.bottom) / 2) < 3,
+               oneLine: lr.height < parseFloat(ls.fontSize) * 1.6 };
+    });
+    r.statusSize = await p.evaluate(() => parseFloat(getComputedStyle(document.querySelector('#pb-status-line')).fontSize));
+    if (SHOTS) {
+      await p.evaluate(() => {
+        const b = document.createElement('div'); b.id = 'synthetic-label';
+        b.textContent = 'SYNTHETIC TEST DATA (disposable database)';
+        b.style.cssText = 'position:fixed;right:8px;bottom:8px;z-index:9999;padding:3px 8px;font:600 11px sans-serif;background:#f2b84b;color:#111;border-radius:4px;opacity:.9';
+        document.body.appendChild(b);
+      });
+      await p.screenshot({ path: `${SHOTS}/r4b_${STATE}_${w}.png` });
+    }
     if (r.builder) {
       r.count = await p.locator(`[id='{"i":0,"t":"fx-count"}']`).innerText();
+      r.outcomeRow = await p.evaluate(() => {
+        const g = document.querySelector('.ch-outs.n3');
+        if (!g) return null;
+        const tops = [...g.children].map(e => Math.round(e.getBoundingClientRect().top));
+        return new Set(tops).size === 1;
+      });
       r.ineligibleCards = await p.locator('.ch-fx-ineligible').count();
       const tag = p.locator('.ch-fx-info').first();
       if (await tag.count()) {
@@ -81,6 +123,10 @@ const { chromium } = require('playwright');
     } else if (r.research) {
       await p.locator('#screener-root').scrollIntoViewIfNeeded(); await p.waitForTimeout(300);
       r.week = await p.locator('#research-week').innerText();
+      r.tableScroll = await p.evaluate(() => {
+        const t = document.querySelector('#screener-root .table-wrap');
+        return t && t.offsetParent !== null ? getComputedStyle(t).overflowX : 'hidden-on-phone';
+      });
       if (SHOTS) await p.screenshot({ path: `${SHOTS}/r4b_${STATE}_list_${w}.png` });
     }
     out.widths[w] = r; await ctx.close();
@@ -138,52 +184,88 @@ def test_home_states_in_the_browser_at_three_widths(stack, monkeypatch):
         results[state] = out["widths"]
         return out["widths"]
 
-    # preparation: no round, the opening 2 days 14 hours 32 minutes ahead
+    def common(state, r, w):
+        assert r["learnAlways"] == home.LEARN_ALWAYS, (state, w)
+        assert r["howTo"] == {"total": 1, "visible": 1, "open": False, "afterCards": True}, \
+            (state, w, r["howTo"])  # fmt: skip
+        wide = int(w) >= 768
+        assert r["cards"]["sideBySide"] is wide and (not wide or r["cards"]["sameHeight"]), (w, r)
+        if wide and r["cards"]["actionsAligned"] is not None:
+            assert r["cards"]["actionsAligned"], (state, w, r["cards"])
+        assert r["statusSize"] >= (16 if w == "390" else 17), (state, w)
+        if r.get("tableScroll") not in (None, "hidden-on-phone"):
+            assert r["tableScroll"] == "auto", (state, w)  # confined to its own container
+        if r["cdStyle"] is not None:  # the clock takes the countdown's colour; static
+            cd = r["cdStyle"]
+            assert cd["iconColor"] == cd["color"] and cd["anim"] == "none" and cd["centred"], cd
+            assert cd["size"] >= (20 if w == "1280" else 17) and int(cd["weight"]) >= 700, cd
+            assert cd["oneLine"], (state, w, cd)
+
+    def next_sast(weekday, hh, mm, gap=timedelta(0)):
+        """The next ``weekday hh:mm`` SAST at least ``gap`` from now (representative
+        rolling-weekend times: Friday 08:00 publication, Sunday 14:00 close)."""
+        loc = now_of(engine).astimezone(SAST)
+        at = (loc + timedelta(days=(weekday - loc.weekday()) % 7)).replace(
+            hour=hh, minute=mm, second=0, microsecond=0)  # fmt: skip
+        return at if at - loc > gap else at + timedelta(days=7)
+
+    BLUE, AMBER = "rgb(121, 168, 255)", "rgb(242, 184, 75)"
+
+    # scheduled opening: no round yet, publication targeted for the next Friday 08:00 SAST
     backend.round_id = None
     now = now_of(engine)
-    target = now + timedelta(days=2, hours=14, minutes=32)
+    target = next_sast(4, 8, 0, timedelta(hours=1))
     monkeypatch.setattr(home, "schedule_target", lambda b: (now, target))
-    for w, r in check("preparation").items():
+    for w, r in check("scheduled").items():
+        common("scheduled", r, w)
         assert r["state"] == "Upcoming" and r["research"] and not r["builder"], (w, r)
-        assert r["countdown"][0].startswith("Scheduled to open in 2d 14h"), (w, r)
-        assert "pb-cd-upcoming" in r["countdown"][1], (w, r)
-        assert r["actions"] == ["How to play", "Try the demonstration round"], (w, r)
+        assert "Friday at 08:00 SAST" in r["status"] or "at 08:00 SAST" in r["status"], (w, r)
+        assert r["countdown"][0].startswith("Scheduled to open in"), (w, r)
+        assert "pb-cd-upcoming" in r["countdown"][1] and r["cdStyle"]["color"] == BLUE, (w, r)
+        assert r["actions"] == ["Try the demonstration round"], (w, r)  # How to play is below
 
-    # open: a rolling round with one universe fixture unpriced in its latest edition
+    # open, more than two hours left: a rolling round closing the next Sunday 14:00 SAST,
+    # with one universe fixture unpriced in its latest edition
     def unpriced(snap):
         gone = min(snap.fixtures, key=lambda f: f.kickoff).fixture_id  # on the first page
         return dataclasses.replace(snap, outcomes=tuple(o for o in snap.outcomes
                                                         if o.fixture_id != gone))  # fmt: skip
 
-    view, snap, _ = publish_rolling(engine, op, seed=4501, close_in=timedelta(days=1),
+    close = next_sast(6, 14, 0, timedelta(hours=3))
+    view, snap, _ = publish_rolling(engine, op, seed=4501, close_in=close - now_of(engine),
                                     first_kickoff_in=timedelta(hours=3), transform=unpriced)  # fmt: skip
     backend.round_id = view.id
     for w, r in check("open").items():
+        common("open", r, w)
         assert r["state"] == "Open" and r["builder"] and not r["research"], (w, r)
-        assert r["countdown"][0].startswith("Time remaining: 1d") or \
-            r["countdown"][0].startswith("Time remaining: 23h"), (w, r)  # fmt: skip
-        assert "pb-cd-open" in r["countdown"][1], (w, r)
+        assert "Sunday at 14:00 SAST" in r["status"] or "today at 14:00" in r["status"], (w, r)
+        assert r["countdown"][0].startswith("Time remaining:"), (w, r)
+        assert "pb-cd-open" in r["countdown"][1] and r["cdStyle"]["color"] == AMBER, (w, r)
         assert r["actions"] == ["Build your portfolio"], (w, r)
         assert "research only" in r["count"] and r["ineligibleCards"] == 1, (w, r)
+        if w == "390":
+            assert r["outcomeRow"] is True  # the three Match Result outcomes on one row
 
-    # closing soon: under two hours, amber
+    # approaching the deadline (95 minutes left): still amber, no colour change
     soon, ssnap, _ = publish_rolling(engine, op, seed=4502, close_in=timedelta(minutes=95),
                                      first_kickoff_in=timedelta(hours=3))  # fmt: skip
     backend.round_id = soon.id
     for w, r in check("closing_soon").items():
+        common("closing_soon", r, w)
         assert r["countdown"][0].startswith("Time remaining: 1h 3"), (w, r)
-        assert "pb-cd-soon" in r["countdown"][1], (w, r)
+        assert "pb-cd-open" in r["countdown"][1] and r["cdStyle"]["color"] == AMBER, (w, r)
 
-    # temporarily unavailable: every price in the latest edition observed 7 hours ago
+    # paused: every price in the latest edition observed 7 hours ago
     editions.publish_edition(engine, rsvc.SYSTEM, soon.id,
                              reprice(ssnap, now_of(engine),
                                      observed=now_of(engine) - timedelta(hours=7)),
                              source="development")  # fmt: skip
-    for w, r in check("stale").items():
+    for w, r in check("paused").items():
+        common("paused", r, w)
         assert r["state"] == "Paused" and r["status"] == home.MSG_STALE, (w, r)
         assert r["builder"] and r["countdown"] is None and r["actions"] == [], (w, r)
 
-    # closed: the lock step has run; research after the close
+    # entries closed: the lock step has run; research after the close
     closed, _, _ = publish_rolling(engine, op, seed=4503, close_in=timedelta(seconds=5),
                                    first_kickoff_in=timedelta(hours=3))  # fmt: skip
     from svc_helpers import wait_until
@@ -192,6 +274,7 @@ def test_home_states_in_the_browser_at_three_widths(stack, monkeypatch):
     rsvc.lock_round(engine, rsvc.SYSTEM, closed.id)
     backend.round_id = closed.id
     for w, r in check("closed").items():
+        common("closed", r, w)
         assert r["state"] == "Entries closed" and r["research"] and not r["builder"], (w, r)
         assert r["status"] == home.MSG_CLOSED and r["countdown"] is None, (w, r)
 
@@ -199,5 +282,6 @@ def test_home_states_in_the_browser_at_three_widths(stack, monkeypatch):
     backend.round_id = None
     monkeypatch.setattr(home, "schedule_target", lambda b: (now, now - timedelta(days=1)))
     for w, r in check("none").items():
+        common("none", r, w)
         assert r["state"] == "No challenge" and r["status"] == home.MSG_NONE, (w, r)
         assert r["research"] and r["countdown"] is None, (w, r)

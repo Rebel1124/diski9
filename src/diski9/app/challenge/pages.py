@@ -362,7 +362,6 @@ def unavailable(service, state, mode, snap, avail, local) -> html.Div:
             [
                 html.Div(LOCKED_NOTICE, className="ch-ribbon ch-locked-notice"),
                 published,
-                _rules_or_notice(service, snap),
             ]
         )
     actions = []
@@ -396,14 +395,14 @@ def unavailable(service, state, mode, snap, avail, local) -> html.Div:
                 className="ch-ribbon warn",
             ),
             html.Div(actions, className="ch-actions ch-demo-actions"),
-            _rules_or_notice(service, snap),
         ]
     )
 
 
 def _rules_or_notice(service, snap):
     """How to play for the configuration that applies, or a notice when it cannot be
-    read (never another configuration's rules)."""
+    read (never another configuration's rules). Phase 8 R4: shown once, permanently,
+    on Home beneath the two cards (``home_rules``); the builder no longer repeats it."""
     try:
         return how_to_play(True, rules_config(snap, service))
     except ScheduleConfigUnavailable:
@@ -541,13 +540,11 @@ def builder(service, snap, sels, avail, prefs, local, personal=None, state=None)
         if notes
         else None
     )
-    new_user = not sels and not state.get("submitted")
     return html.Div(
         [
             c.demo_ribbon(snap),
             status_strip(snap, avail, local, service.round_view()),
             frozen_note(snap, service.round_view(), local),
-            how_to_play(new_user, snap.config),
             notes_box,
             lock_note,
             toggle,
@@ -624,20 +621,34 @@ def research_only(data, snap, now) -> list[dict]:
         f = r["fixture"]
         kick = datetime.fromisoformat(f["kickoff"])
         if str(f["id"]) not in universe and in_research_week(kick, now):
+            # the research table's own display values (cached Goal Model probabilities and
+            # the market consensus): no model fitting, no provider request
             out.append({"id": f["id"], "league": f.get("competition") or "", "home": f["home"],
-                        "away": f["away"], "kickoff": kick})  # fmt: skip
+                        "away": f["away"], "kickoff": kick,
+                        "row": data.row("1X2", r)})  # fmt: skip
     return out
 
 
-def week_fixture_count(data, now) -> int:
-    """Upcoming fixtures of this research week (Home's Learn & Research line)."""
+def week_fixture_count(data, now, snap=None) -> int:
+    """Distinct upcoming fixtures available for analysis this research week (Home's
+    Learn & Research line): the research data and the published challenge's own
+    fixtures, each fixture once; never the list's filters."""
     from .home import in_research_week
 
-    if data is None:
-        return 0
-    rows = data.filtered("1X2", None, None, None, "overall", "kickoff_earliest", None)
-    return sum(1 for r in rows if in_research_week(
-        datetime.fromisoformat(r["fixture"]["kickoff"]), now))  # fmt: skip
+    ids = set()
+    if data is not None:
+        for r in data.filtered("1X2", None, None, None, "overall", "kickoff_earliest", None):
+            if in_research_week(datetime.fromisoformat(r["fixture"]["kickoff"]), now):
+                ids.add(str(r["fixture"]["id"]))
+    if snap is not None and not snap.is_demo:
+        ids |= {str(f.fixture_id) for f in snap.fixtures if in_research_week(f.kickoff, now)}
+    return len(ids)
+
+
+def home_rules(service, snap):
+    """Home's single How to play expander (Phase 8 R4): the published round's rules,
+    else the schedule's (never the demonstration round's)."""
+    return _rules_or_notice(service, None if snap is None or snap.is_demo else snap)
 
 
 def list_context(service, snap) -> dict:

@@ -111,7 +111,7 @@ def test_upcoming_fixtures_of_the_week_exclude_started_and_next_week():
 def test_preparation_scheduled_awaiting_and_no_challenge_from_the_schedule():
     st = status(now=WED, target=FRI_0800)
     assert (st.state, st.target, st.countdown) == (home.PREPARATION, FRI_0800, "upcoming")
-    assert st.message == "Next challenge scheduled to open Friday 08:00 SAST."
+    assert st.message == "Next challenge scheduled to open Friday at 08:00 SAST."
     st = status(now=FRI_0700, target=FRI_0800)
     assert (st.state, st.countdown) == (home.SCHEDULED, "upcoming")
     assert st.message == "This weekend's challenge is scheduled to open at 08:00 SAST."
@@ -129,7 +129,7 @@ def test_a_historical_round_keeps_its_own_rules_and_frozen_snapshot():
     st = status(view(rules="settle/v1"), calls=calls)
     assert st.state == home.OPEN and not st.rolling and calls == []  # no edition logic
     assert st.available == 17 and st.target == SUN_1400 and st.countdown == "open"
-    assert st.message == "Open until Sunday 14:00 SAST — 17 matches available."
+    assert st.message == "Open until Sunday at 14:00 SAST — 17 matches available."
     assert home.builder_list_shown(st)
 
 
@@ -191,19 +191,26 @@ def test_prototype_mode_reports_no_challenge_with_a_verified_reason(data):  # no
      "upcoming"),
     (timedelta(days=1, hours=8, minutes=24), "open", "Time remaining: 1d 08h 24m", "open"),
     (timedelta(hours=2), "open", "Time remaining: 2h 00m", "open"),
-    (timedelta(hours=1, minutes=24), "open", "Time remaining: 1h 24m", "soon"),
-    (timedelta(seconds=30), "open", "Time remaining: 1m", "soon"),
-    (timedelta(seconds=-5), "open", "Time remaining: 0m", "soon"),
+    (timedelta(hours=1, minutes=24), "open", "Time remaining: 1h 24m", "open"),
+    (timedelta(seconds=30), "open", "Time remaining: 1m", "open"),
+    (timedelta(seconds=-5), "open", "Time remaining: 0m", "open"),
 ])  # fmt: skip
-def test_countdown_wording_and_amber_below_two_hours(left, kind, text, tone):
+def test_countdown_wording_blue_before_opening_and_amber_while_open(left, kind, text, tone):
+    """Owner, R4-B review: amber whenever open (no two-hour colour change)."""
     assert home.countdown_text(kind, left) == text
-    assert home.countdown_tone(kind, left) == tone
+    assert home.countdown_tone(kind) == tone
 
 
 def test_countdown_component_runs_in_the_browser_only():
     st = home.ChallengeStatus(home.OPEN, "m", target=SAT + timedelta(hours=1))
     line, store, timer = home.countdown(st, SAT)
-    assert line.id == "pb-countdown" and "pb-cd-soon" in line.className
+    assert line.id == "pb-countdown-line" and "pb-cd-open" in line.className
+    icon_, text = line.children  # a static outlined clock, then the text the browser updates
+    assert "ic-clock" in icon_.className and "pb-cd-icon" in icon_.className
+    assert text.id == "pb-countdown" and text.children == "Time remaining: 1h 00m"
+    up = home.countdown(home.ChallengeStatus(home.PREPARATION, "m", target=SAT + timedelta(days=1)),
+                        SAT)[0]  # fmt: skip
+    assert "pb-cd-upcoming" in up.className and "ic-clock" in up.children[0].className
     assert store.data == {"kind": "open", "target_ms": int((SAT + timedelta(hours=1))
                           .timestamp() * 1000), "server_ms": int(SAT.timestamp() * 1000)}  # fmt: skip
     assert timer.interval == 60_000 and timer.disabled is False
@@ -211,7 +218,7 @@ def test_countdown_component_runs_in_the_browser_only():
     assert none[0].hidden and none[1].data is None and none[2].disabled is True
     # the clientside function: one refresh per target, and the same wording rules
     js = home.COUNTDOWN_JS
-    assert "d9Fired !== data.target_ms" in js and "2 * 3600 * 1000" in js
+    assert "d9Fired !== data.target_ms" in js and "3600" not in js  # no colour threshold
     assert "Scheduled to open in" in js and "Time remaining:" in js
 
 
@@ -242,11 +249,15 @@ def test_countdown_function_in_javascript():
     t = int(SAT.timestamp() * 1000)
     d = {"kind": "open", "target_ms": t + 84 * 60_000, "server_ms": t}
     text, cls, refresh = _clientside(home.COUNTDOWN_JS, t, d)
-    assert (text, cls, refresh) == ("Time remaining: 1h 24m", "pb-countdown pb-cd-soon", "__nu__")
+    assert (text, cls, refresh) == (
+        "Time remaining: 1h 24m",
+        "pb-countdown-line pb-cd-open",
+        "__nu__",
+    )
     up = {"kind": "upcoming", "target_ms": t + (2 * 1440 + 14 * 60 + 32) * 60_000, "server_ms": t}
     assert _clientside(home.COUNTDOWN_JS, t, up)[:2] == [
         "Scheduled to open in 2d 14h 32m",
-        "pb-countdown pb-cd-upcoming",
+        "pb-countdown-line pb-cd-upcoming",
     ]
     past = {"kind": "open", "target_ms": t - 1000, "server_ms": t}
     assert _clientside(home.COUNTDOWN_JS, t, past)[2] == t - 1000  # one refresh ...
@@ -256,7 +267,7 @@ def test_countdown_function_in_javascript():
 
 
 # ------------------------------------------------------------------ Home layout
-def _home(st, now=SAT, **kw):
+def _home(st, now=SAT, **kw):  # noqa: D103
     return home.portfolio_home(SimpleNamespace(now=lambda: now), local, st, 23, **kw)
 
 
@@ -270,6 +281,89 @@ def test_home_always_shows_both_cards_and_no_toggle():
         assert "Training Ground" in text and "100 Credits. 9 Picks. 1 Challenge." in text
         assert "research-only" not in text and "Research only" not in text, state
         assert "European" not in text
+        assert "Research available throughout the week." in text
+
+
+def test_one_how_to_play_beneath_the_cards_in_every_state(data):  # noqa: F811
+    """One permanent, collapsed How to play on Home in every state, after the two cards;
+    the builder and its unavailable page no longer repeat it."""
+    service = ChallengeService(data)
+    rules = pages.home_rules(service, None)
+    assert rules.className == "ch-details ch-howto" and rules.open is False
+    for state in home.STATE_LABEL:
+        tree = _home(home.ChallengeStatus(state, "m"), rules=rules)
+        kids = [getattr(k, "className", "") for k in tree.children]
+        assert kids.index("pb-rules") == kids.index(next(k for k in kids if "pb-cards" in k)) + 1
+        assert jtext(tree).count("How to play") == 1, state
+    demo = service.demo()
+    built = pages.builder(service, demo, [], service.availability("demo"), {}, data.local)
+    assert "How to play" not in jtext(built)
+    from diski9.challenge.roundsheet import RoundAvailability, RoundStatus
+
+    for status in (RoundStatus.LOCKED, RoundStatus.INSUFFICIENT):
+        av = RoundAvailability(status, "t", "m", None)
+        assert "How to play" not in jtext(pages.unavailable(service, None, "live", None, av,
+                                                            data.local))  # fmt: skip
+    # the route renders it on Home, and the probability methodology follows (research list)
+    body = _named(_app(data), "route")("/", None, None, None, None)[0]
+    assert jtext(body).count("How to play") == 1
+
+
+def test_research_count_is_distinct_and_includes_challenge_fixtures(data):  # noqa: F811
+    service = ChallengeService(data)
+    rows = data.filtered("1X2", None, None, None, "overall", "kickoff_earliest", None)
+    kicks = sorted(datetime.fromisoformat(r["fixture"]["kickoff"]) for r in rows)
+    now = kicks[0] - timedelta(minutes=1)
+    end = home.research_week(now)[1]
+    research = {str(r["fixture"]["id"]) for r in rows
+                if now < datetime.fromisoformat(r["fixture"]["kickoff"]) < end}  # fmt: skip
+    assert pages.week_fixture_count(data, now) == len(research) > 0
+    snap = service.demo()
+    # a live challenge: one fixture shared with the research data, one only in the challenge
+    shared = next(iter(research))
+    k = now + timedelta(hours=2)
+    live = dataclasses.replace(snap, kind="live", fixtures=(
+        dataclasses.replace(snap.fixtures[0], fixture_id=int(shared), kickoff=k),
+        dataclasses.replace(snap.fixtures[1], fixture_id=987654, kickoff=k),
+        dataclasses.replace(snap.fixtures[2], fixture_id=987655, kickoff=now - timedelta(hours=1)),
+    ))  # fmt: skip
+    assert not live.is_demo
+    assert pages.week_fixture_count(data, now, live) == len(research) + 1  # each once
+    assert pages.week_fixture_count(data, now, snap) == len(research)  # never the demo
+
+
+def test_a_previous_weekends_round_running_into_tuesday_is_not_current():
+    """A historical weekend window ending on Tuesday (still settling on Monday) never
+    sets the new research week's state."""
+    mon = datetime(2026, 11, 30, 8, 0, tzinfo=UTC)  # Monday 10:00 SAST
+    last = view("settling", start=datetime(2026, 11, 26, 22, 0, tzinfo=UTC),
+                end=datetime(2026, 12, 1, 22, 0, tzinfo=UTC), rules="settle/v1")  # fmt: skip
+    st = status(last, now=mon, target=datetime(2026, 12, 4, 6, 0, tzinfo=UTC))
+    assert st.state == home.PREPARATION and st.round_code is None
+    # this week's own round (window from Friday) is current
+    this = view("open", start=datetime(2026, 12, 3, 22, 0, tzinfo=UTC),
+                end=datetime(2026, 12, 6, 22, 0, tzinfo=UTC),
+                deadline=datetime(2026, 12, 6, 12, 0, tzinfo=UTC), rules="settle/v1")  # fmt: skip
+    sat = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
+    assert status(this, now=sat).state == home.OPEN
+
+
+def test_a_pick_updates_the_build_label_without_re_rendering_home(data):  # noqa: F811
+    app = _app(data)
+    label = _named(app, "home_action_label")
+    service = ChallengeService(data)
+    snap = service.demo()
+    from diski9.app.challenge.service import key_str
+
+    state = {"mode": "demo", "selections": [key_str(snap.outcomes[0].key)], "fp": snap.fingerprint}
+    assert label(state, home.ACTION_BUILD) == home.ACTION_CONTINUE
+    assert label(state, home.ACTION_CONTINUE) is no_update
+    assert label({"mode": "demo"}, home.ACTION_CONTINUE) == home.ACTION_BUILD
+    from diski9.app.challenge import callbacks
+
+    # the Home signature ignores picks: only submission and demonstration mode
+    assert callbacks.home_signature(state, None) == callbacks.home_signature(
+        {**state, "selections": []}, None)  # fmt: skip
 
 
 def test_compete_actions_match_what_the_participant_can_do():
@@ -286,10 +380,12 @@ def test_compete_actions_match_what_the_participant_can_do():
     assert actions(home.CLOSED) == []
     assert actions(home.CLOSED, entered=True) == [(None, "/challenge/me", "My Challenge")]
     for state in (home.PREPARATION, home.SCHEDULED, home.NONE):
-        assert actions(state) == [
-            (None, "/learn", "How to play"),
-            ("pb-demo", None, "Try the demonstration round"),
-        ]
+        assert actions(state) == [("pb-demo", None, "Try the demonstration round")]
+    for state in home.STATE_LABEL:  # How to play is the one expander beneath the cards
+        assert all(
+            "How to play" not in str(a.children)
+            for a in home.compete_actions(home.ChallengeStatus(state, "m"), False, False)
+        )
     for state in home.STATE_LABEL:  # never a disabled button
         for a in home.compete_actions(home.ChallengeStatus(state, "m"), False, False):
             assert not getattr(a, "disabled", False)
@@ -298,7 +394,8 @@ def test_compete_actions_match_what_the_participant_can_do():
 def test_analyse_is_primary_except_while_the_challenge_is_open():
     def cls(state):
         card = home.learn_card(home.ChallengeStatus(state, "m"), 5)
-        return next(b.className for b in card.children[2].children if getattr(b, "id", "") ==
+        actions = next(k for k in card.children if getattr(k, "className", "") == "pb-actions")
+        return next(b.className for b in actions.children if getattr(b, "id", "") ==
                     "pb-analyse")  # fmt: skip
 
     assert "primary" in cls(home.PREPARATION) and "ghost" in cls(home.OPEN)
@@ -312,7 +409,7 @@ def test_phone_order_puts_apply_and_compete_first_friday_to_sunday():
 
 
 def test_compete_card_facts_and_championship():
-    st = home.ChallengeStatus(home.OPEN, "Open until Sunday 14:00 SAST — 9 matches available.",
+    st = home.ChallengeStatus(home.OPEN, "Open until Sunday at 14:00 SAST — 9 matches available.",
                               round_code="2026-W48", window=(FRI_0800, SUN_1400),
                               target=SUN_1400, championship="Championship Nov-26", counted=3,
                               required=10)  # fmt: skip
@@ -344,7 +441,7 @@ def test_route_home_and_list_mode_with_demo(data):  # noqa: F811
     route = _named(app, "route")
     body, content, _, _, mounted, mode, sig = route("/", None, None, None, None)
     assert "Apply & Compete" in jtext(body) and mounted == "/"
-    assert mode == "research" and sig == [False, False, None]  # no challenge: research list
+    assert mode == "research" and sig == [False, None]  # no challenge: research list
     # the demonstration round, entered from Home, is played in the builder
     demo = _named(app, "enter_demo")(1, None)
     assert demo["mode"] == "demo"
@@ -354,8 +451,8 @@ def test_route_home_and_list_mode_with_demo(data):  # noqa: F811
 
     callbacks.ctx = SimpleNamespace(triggered_id="ch-session")
     try:
-        assert refresh(None, None, "/", [False, False, None]) == (no_update,) * 3  # unchanged
-        assert refresh(demo, None, "/", [False, False, None])[1] == "builder"
+        assert refresh(None, None, "/", [False, None]) == (no_update,) * 3  # unchanged
+        assert refresh(demo, None, "/", [False, None])[1] == "builder"
         assert refresh(demo, None, "/leaderboards", None) == (no_update,) * 3
     finally:
         from dash import ctx
@@ -542,3 +639,29 @@ def test_browser_home_two_cards_no_toggle_at_three_widths(data):  # noqa: F811
         assert r["sideBySide"] is (int(w) >= 768), w
         assert r["overflow"] == 0 and r["idleRequests"] == 0, (w, r)
         assert r["demoScreenerHidden"] and r["scrolled"], w
+
+
+def test_research_only_cards_show_the_research_tables_values_with_sources(data):  # noqa: F811
+    """The research table's own display values (cached Goal Model, market consensus):
+    labelled D9 and Mkt, nothing calculated, a missing source said, never substituted;
+    still not selectable."""
+    from diski9.app.challenge import components as c
+
+    service = ChallengeService(data)
+    snap = service.demo()
+    rows = data.filtered("1X2", None, None, None, "overall", "kickoff_earliest", None)
+    now = min(datetime.fromisoformat(r["fixture"]["kickoff"]) for r in rows) - timedelta(minutes=1)
+    research = pages.research_only(data, snap, now)
+    assert research and all(r["row"] == data.row("1X2", next(
+        x for x in rows if x["fixture"]["id"] == r["id"])) for r in research)  # fmt: skip
+    card = c.info_card(research[0], "research", data.local)
+    text = jtext(card)
+    assert "D9" in text and '"t": "pick"' not in json.dumps(card.to_plotly_json(), default=str)
+    row = research[0]["row"]
+    if row["available"]:
+        assert f"Home {row['p_home']}" in text
+    probs = c.research_probabilities({"available": False, "market": "No odds"})
+    assert "estimate unavailable" in jtext(probs) and "Mkt" not in jtext(probs)
+    both = c.research_probabilities({"available": True, "p_home": "50.0%", "p_draw": "25.0%",
+                                     "p_away": "25.0%", "market": "48% · 27% · 25%"})  # fmt: skip
+    assert "Home 50.0%" in jtext(both) and "Mkt" in jtext(both) and "Home 48%" in jtext(both)

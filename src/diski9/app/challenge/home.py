@@ -52,10 +52,10 @@ STATE_LABEL = {PREPARATION: "Upcoming", SCHEDULED: "Upcoming", OPEN: "Open",
                CLOSED: "Entries closed", NONE: "No challenge",
                UNAVAILABLE: "Not available"}  # fmt: skip
 # Apply & Compete status lines (refinement §8, approved as the basis; final copy R4)
-MSG_PREPARATION = "Next challenge scheduled to open {at} SAST."
+MSG_PREPARATION = "Next challenge scheduled to open {day} at {time} SAST."
 MSG_SCHEDULED = "This weekend's challenge is scheduled to open at {at} SAST."
 MSG_AWAITING = "This weekend's challenge has not been published yet. Please check back shortly."
-MSG_OPEN = "Open until {at} SAST — {n} available."
+MSG_OPEN = "Open until {day} at {time} SAST — {n} available."
 MSG_CLOSING_TODAY = "Closes today at {at} SAST — {n} still available."
 MSG_SUBMITTED = "Your portfolio is in."
 MSG_STALE = "Prices are being updated — entries are temporarily unavailable."
@@ -72,6 +72,7 @@ DESCRIPTION = ("Analyse upcoming football matches, compare probabilities and dev
                "Challenge.")  # fmt: skip
 FOOTNOTE = "100 Credits. 9 Picks. 1 Challenge."
 LEARN_TITLE, LEARN_WHEN = "Learn & Research", "Monday–Thursday"
+LEARN_ALWAYS = "Research available throughout the week."
 COMPETE_TITLE, COMPETE_WHEN = "Apply & Compete", "Friday–Sunday"
 ACTION_ANALYSE = "Analyse matches"
 ACTION_BUILD = "Build your portfolio"
@@ -79,10 +80,8 @@ ACTION_CONTINUE = "Continue your portfolio"
 ACTION_VIEW = "View my portfolio"
 ACTION_BOARD = "View leaderboard"
 ACTION_MINE = "My Challenge"
-ACTION_HOW = "How to play"
 ACTION_DEMO = "Try the demonstration round"
 TRAINING = "Training Ground"
-CLOSING_SOON = timedelta(hours=2)  # amber below two hours (P8-CD)
 # assessment results that verifiably explain why no prototype round can open
 _VERIFIED_REASONS = (RoundStatus.NO_ROUND, RoundStatus.MISSING_MARKETS, RoundStatus.STALE_ODDS,
                      RoundStatus.INSUFFICIENT, RoundStatus.INFEASIBLE)  # fmt: skip
@@ -221,9 +220,11 @@ def challenge_status(
     if found is None and b.error:
         return ChallengeStatus(UNAVAILABLE, MSG_DATA_ERROR, **common)
     now = service.now()
-    # a round of an earlier research week (still settling) is a previous round
+    # a round belongs to the research week its fixture window starts in: a previous
+    # weekend's round (even one whose window runs into Monday or Tuesday, as historical
+    # windows may) never sets this week's state; its settlement shows in My Challenge
     current = (view is not None and view.status in ("open", "locked", "settling")
-               and view.window_end_at > research_week(now)[0])  # fmt: skip
+               and view.window_start_at >= research_week(now)[0])  # fmt: skip
     if current:
         snap = found[1]
         rolling = _is_rolling(view)
@@ -259,7 +260,8 @@ def challenge_status(
         if same_day:
             return ChallengeStatus(SCHEDULED, MSG_SCHEDULED.format(at=local(target, "%H:%M")),
                                    target=target, **common)  # fmt: skip
-        return ChallengeStatus(PREPARATION, MSG_PREPARATION.format(at=local(target, "%A %H:%M")),
+        msg = MSG_PREPARATION.format(day=local(target, "%A"), time=local(target, "%H:%M"))
+        return ChallengeStatus(PREPARATION, msg,
                                target=target, **common)  # fmt: skip
     if same_day:  # publication is manual: past the scheduled time is not "published"
         return ChallengeStatus(SCHEDULED, MSG_AWAITING, **common)
@@ -277,7 +279,7 @@ def open_message(local, deadline: datetime, now: datetime, n: int | None) -> str
     count = _matches(n) if n is not None else "matches"
     if local(now, "%Y-%m-%d") == local(deadline, "%Y-%m-%d"):
         return MSG_CLOSING_TODAY.format(at=local(deadline, "%H:%M"), n=count)
-    return MSG_OPEN.format(at=local(deadline, "%A %H:%M"), n=count)
+    return MSG_OPEN.format(day=local(deadline, "%A"), time=local(deadline, "%H:%M"), n=count)
 
 
 def _prototype_status(service, local, submitted: bool = False) -> ChallengeStatus:
@@ -319,10 +321,10 @@ def countdown_text(kind: str | None, remaining: timedelta) -> str:
     return f"Scheduled to open in {span}" if kind == "upcoming" else f"Time remaining: {span}"
 
 
-def countdown_tone(kind: str | None, remaining: timedelta) -> str:
-    if kind == "upcoming":
-        return "upcoming"
-    return "soon" if remaining < CLOSING_SOON else "open"
+def countdown_tone(kind: str | None) -> str:
+    """Blue to the scheduled opening; amber for the time remaining while open, whatever
+    is left (owner, R4-B review: supersedes the two-hour colour change)."""
+    return "upcoming" if kind == "upcoming" else "open"
 
 
 COUNTDOWN_JS = """function(n, data) {
@@ -344,8 +346,8 @@ COUNTDOWN_JS = """function(n, data) {
     const span = d ? `${d}d ${p(h)}h ${p(m)}m` : (h ? `${h}h ${p(m)}m` : `${m}m`);
     const upcoming = data.kind === 'upcoming';
     const text = upcoming ? `Scheduled to open in ${span}` : `Time remaining: ${span}`;
-    const tone = upcoming ? 'upcoming' : (left < 2 * 3600 * 1000 ? 'soon' : 'open');
-    return [text, 'pb-countdown pb-cd-' + tone, refresh];
+    const tone = upcoming ? 'upcoming' : 'open';
+    return [text, 'pb-countdown-line pb-cd-' + tone, refresh];
 }"""
 
 
@@ -354,14 +356,18 @@ def countdown(status: ChallengeStatus, now: datetime) -> list:
     there is nothing to count down to)."""
     kind = status.countdown
     data = None
-    line = html.P(id="pb-countdown", hidden=True)
+    line = html.P(html.Span(id="pb-countdown"), id="pb-countdown-line", hidden=True)
     if kind is not None:
         left = status.target - now
         data = {"kind": kind, "target_ms": int(status.target.timestamp() * 1000),
                 "server_ms": int(now.timestamp() * 1000)}  # fmt: skip
-        line = html.P(countdown_text(kind, left), id="pb-countdown",
-                      className=f"pb-countdown pb-cd-{countdown_tone(kind, left)}",
-                      **{"aria-live": "polite"})  # fmt: skip
+        # a static outlined clock in the line's colour (blue / amber); the browser
+        # updates only the text span each minute
+        line = html.P(
+            [icon("clock", "pb-cd-icon"),
+             html.Span(countdown_text(kind, left), id="pb-countdown", **{"aria-live": "polite"})],
+            id="pb-countdown-line", className=f"pb-countdown-line pb-cd-{countdown_tone(kind)}",
+        )  # fmt: skip
     return [
         line,
         dcc.Store(id="pb-countdown-data", data=data),
@@ -406,8 +412,8 @@ def compete_actions(status: ChallengeStatus, has_draft: bool, entered: bool) -> 
         return [_link(ACTION_BOARD, "/leaderboards", False)]
     if s == CLOSED:
         return [_link(ACTION_MINE, "/challenge/me", False)] if entered else []
-    if s in (PREPARATION, SCHEDULED, NONE):
-        return [_link(ACTION_HOW, "/learn", False), _button(ACTION_DEMO, "pb-demo", False)]
+    if s in (PREPARATION, SCHEDULED, NONE):  # practice only: never competitive results
+        return [_button(ACTION_DEMO, "pb-demo", False)]
     return []  # STALE, UNAVAILABLE: the status line explains; nothing to do
 
 
@@ -429,6 +435,7 @@ def learn_card(status: ChallengeStatus, research_count: int) -> html.Section:
                 className="pb-card-head",
             ),
             html.P(research_line(research_count), className="pb-status", id="pb-research-line"),
+            html.P(LEARN_ALWAYS, className="muted small pb-always"),
             html.Div(
                 [
                     _button(ACTION_ANALYSE, "pb-analyse", primary),
@@ -493,8 +500,10 @@ def compete_first(now: datetime) -> bool:
 
 
 def portfolio_home(service, local, status: ChallengeStatus, research_count: int,
-                   *, has_draft: bool = False, entered: bool = False) -> html.Div:  # fmt: skip
-    """The top of Home: the introduction and the two cards (always both)."""
+                   *, has_draft: bool = False, entered: bool = False,
+                   rules=None) -> html.Div:  # fmt: skip
+    """The top of Home: the introduction, the two cards (always both) and the single
+    How to play expander beneath them (``rules``; collapsed, in every state)."""
     now = service.now()
     order = " compete-first" if compete_first(now) else ""
     return html.Div(
@@ -520,6 +529,7 @@ def portfolio_home(service, local, status: ChallengeStatus, research_count: int,
                 ],
                 className="pb-cards" + order,
             ),  # fmt: skip
+            html.Div(rules, className="pb-rules") if rules is not None else None,
             html.Div(id="pb-list"),  # scroll target for the main actions
         ],
         className="pb-home page",

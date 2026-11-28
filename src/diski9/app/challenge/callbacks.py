@@ -466,17 +466,21 @@ def home_view(service, data, local, state, *, championship: bool = True):
         getattr(live, "fingerprint", None)  # fmt: skip
     status = home.challenge_status(service, local, submitted=sub is not None,
                                    championship=championship)  # fmt: skip
-    count = pages.week_fixture_count(data, service.now())
+    count = pages.week_fixture_count(data, service.now(), live)
     body = home.portfolio_home(service, local, status, count, has_draft=has_draft,
-                               entered=sub is not None)  # fmt: skip
+                               entered=sub is not None,
+                               rules=pages.home_rules(service, live))  # fmt: skip
     demo = state.get("mode") == "demo"  # the demonstration round is played in the builder
     mode = "builder" if home.builder_list_shown(status) or demo else "research"
     return body, mode, home_signature(state, live)
 
 
 def home_signature(state, live) -> list:
+    """What Home's layout depends on besides the round: the submission and the
+    demonstration mode. A pick never re-renders Home (``home_action_label`` updates the
+    Build / Continue wording only)."""
     sub = st.submission_for(state, live) if live is not None else None
-    return [sub is not None, bool(state.get("selections")), state.get("mode")]
+    return [sub is not None, state.get("mode")]
 
 
 def register(app, data, service: ChallengeService) -> None:
@@ -573,6 +577,20 @@ def register(app, data, service: ChallengeService) -> None:
         return home_view(service, data, local, state)
 
     @app.callback(
+        Output("pb-go", "children"),
+        Input("ch-session", "data"),
+        State("pb-go", "children"),
+        prevent_initial_call=True,
+    )
+    def home_action_label(state, shown):
+        """Build your portfolio / Continue your portfolio as the draft gains or loses
+        its first pick, without re-rendering Home."""
+        state = pages.sync(service, state)
+        label = home.ACTION_CONTINUE if state.get("selections") and not \
+            state.get("submitted") else home.ACTION_BUILD  # fmt: skip
+        return no_update if label == shown else label
+
+    @app.callback(
         Output("ch-session", "data", allow_duplicate=True),
         Input("pb-demo", "n_clicks"),
         State("ch-session", "data"),
@@ -589,7 +607,7 @@ def register(app, data, service: ChallengeService) -> None:
     app.clientside_callback(
         home.COUNTDOWN_JS,
         Output("pb-countdown", "children"),
-        Output("pb-countdown", "className"),
+        Output("pb-countdown-line", "className"),
         Output("pb-refresh", "data"),
         Input("pb-tick", "n_intervals"),
         State("pb-countdown-data", "data"),

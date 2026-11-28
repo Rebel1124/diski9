@@ -512,6 +512,32 @@ INELIGIBLE_NOTE = ("In this challenge, but no qualifying prices in the latest up
                    "become available if its markets qualify before its cutoff.")  # fmt: skip
 
 
+def research_probabilities(row: dict | None):
+    """A research-only fixture's match-result probabilities, as the research table shows
+    them (``ScreenerData.row``): the Diski 9 Goal Model where available and the market
+    consensus where fresh prices exist, each labelled with its source. Nothing is
+    calculated here; a missing source is said, never substituted."""
+    if not row:
+        return None
+    labels = (("home", "Home"), ("draw", "Draw"), ("away", "Away"))
+    if row.get("available"):
+        d9 = " · ".join(f"{lbl} {row[f'p_{k}']}" for k, lbl in labels)
+    else:
+        d9 = "estimate unavailable (see the Match Lab)"
+    lines = [
+        html.Div([html.Span("D9", className="ch-src"), " ", d9], className="small ch-research-p")
+    ]
+    market = (row.get("market") or "").split(" · ")
+    if len(market) == len(labels):  # fresh consensus for all three outcomes
+        mkt = " · ".join(f"{lbl} {v}" for (_, lbl), v in zip(labels, market, strict=True))
+        lines.append(
+            html.Div(
+                [html.Span("Mkt", className="ch-src"), " ", mkt], className="small ch-research-p"
+            )
+        )
+    return html.Div(lines, className="ch-research-probs")
+
+
 def info_card(fx, kind: str, local, round_id: str | None = None) -> html.Div:
     """A fixture in the unified list that cannot be picked now (Phase 8 R4): a
     research-only fixture (latest research data, ``fx`` is a research row) or a
@@ -555,6 +581,7 @@ def info_card(fx, kind: str, local, round_id: str | None = None) -> html.Div:
                 ],
                 className="ch-fx-note",
             ),
+            research_probabilities(fx.get("row")) if research else None,
         ],
         className=f"ch-fx ch-fx-info ch-fx-{cls}",
         **{"data-fixture": str(fid)},

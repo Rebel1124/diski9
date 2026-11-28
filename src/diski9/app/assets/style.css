@@ -942,7 +942,10 @@ table.results td.value-cell { white-space: nowrap; }
 @media (max-width: 960px) { .ch-side { max-height: none; overflow: visible; } }
 @media (max-width: 600px) {
   .ch-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .ch-outs.n3, .ch-outs.n2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ch-outs.n2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  /* Phase 8 R4-B review: the three Match Result outcomes on one row on phones */
+  .ch-outs.n3 { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+  .ch-outs.n3 .ch-out { padding: 5px 6px; font-size: 13px; }
   .ch-fx-head { grid-template-areas: "meta link" "teams teams"; }
 }
 
@@ -1694,12 +1697,34 @@ details.term-info > .info-pop { white-space: normal; text-align: left; max-width
 
 /* ---------------------------------------------------- Portfolio Build home (CP3A-2) */
 .pb-home { padding-bottom: 0; }
-.pb-hero { display: flex; align-items: center; gap: 14px; margin: 6px 0 4px; }
-.pb-ball { font-size: 52px; color: var(--accent); flex: 0 0 auto; }
+/* Phase 8 R4-B review: a larger introduction (responsive), compact balanced cards,
+   larger headings, a prominent status line and countdown */
+.pb-hero { display: flex; align-items: center; gap: 14px; margin: 8px 0 6px; }
+.pb-ball { font-size: clamp(56px, 7vw, 72px); color: var(--accent); flex: 0 0 auto; }
+.pb-h1 { font-size: clamp(28px, 3.4vw, 36px); line-height: 1.12; margin: 0; font-weight: 800; }
+.pb-h2 { font-size: clamp(21px, 2.4vw, 26px); line-height: 1.2; margin: 2px 0 0; color: var(--accent); font-weight: 700; }
+.pb-intro { margin: 10px 0 16px; color: var(--text); font-size: clamp(16px, 1.6vw, 18px); line-height: 1.5; max-width: 72ch; }
+.pb-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; display: flex; flex-direction: column; }
+.pb-card-head .ch-h2 { margin: 0; color: var(--accent); font-size: 22px; line-height: 1.2; }
+.pb-when { display: block; font-size: 13px; font-weight: 800; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); margin-bottom: 2px; }
+.pb-status { margin: 8px 0 2px; }
+.pb-compete .pb-status { font-size: 17px; font-weight: 600; line-height: 1.4; }
+.pb-countdown-line { display: flex; align-items: center; gap: 8px; margin: 4px 0 2px; font-size: clamp(17px, 1.65vw, 22px); font-weight: 800; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.pb-countdown-line .pb-cd-icon { font-size: 1.05em; flex: 0 0 auto; }  /* static: no animation */
+@media (max-width: 420px) {  /* one line on phones: "Scheduled to open in 5d 08h 07m" */
+  .pb-countdown-line { gap: 6px; }
+  .pb-compete .pb-status { font-size: 16px; }
+}
+.pb-cd-upcoming { color: var(--info); }
+.pb-cd-open { color: var(--warn); }  /* amber whenever the challenge is open (owner) */
+.pb-always { margin: 0 0 2px; }
+.pb-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 12px; }
+/* side by side: equal height (grid stretch); the actions sit on one line at the
+   bottom of both cards, so headings and actions align without filler */
+@media (min-width: 768px) { .pb-card > .pb-actions { margin-top: auto; padding-top: 12px; } }
+.pb-rules { margin-top: 14px; }
+.pb-rules .ch-howto { margin: 0; }
 .pb-headlines { min-width: 0; }
-.pb-h1 { font-size: 26px; line-height: 1.15; margin: 0; font-weight: 700; }
-.pb-h2 { font-size: 20px; line-height: 1.2; margin: 2px 0 0; color: var(--accent); font-weight: 600; }
-.pb-intro { margin: 10px 0 14px; color: var(--text); }
 /* full content width; with a second card (CP2B.2) two equal columns on wide screens */
 .pb-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 /* Phase 8 R4: two cards side by side from 768 px; stacked on phones, Apply & Compete
@@ -1709,16 +1734,10 @@ details.term-info > .info-pop { white-space: normal; text-align: left; max-width
 .pb-learn { border-color: rgba(121, 168, 255, 0.35); box-shadow: inset 3px 0 0 var(--info); }
 .pb-compete { border-color: rgba(45, 212, 191, 0.45); box-shadow: inset 3px 0 0 var(--accent); }
 .pb-card.pb-learn .pb-card-head .ch-h2 { margin: 0; color: var(--info); }
-.pb-when { display: block; font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .pb-tagline { margin: 4px 0 0; color: var(--muted); font-weight: 600; }
-.pb-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; margin-top: 12px; }
 .pb-actions .pb-go { text-decoration: none; text-align: center; }
 .pb-training { color: var(--info); font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; gap: 4px; }
 .pb-training:hover { text-decoration: underline; }
-.pb-countdown { margin: 4px 0; font-weight: 700; font-variant-numeric: tabular-nums; }
-.pb-cd-upcoming { color: var(--info); }
-.pb-cd-open { color: var(--accent); }
-.pb-cd-soon { color: var(--warn); }
 .pb-state.pb-state-submitted { color: var(--accent); border-color: var(--accent); background: var(--accent-dim); }
 .pb-state.pb-state-closed { color: var(--info); border-color: var(--info); background: var(--info-dim); }
 .pb-state.pb-state-preparation, .pb-state.pb-state-scheduled { color: var(--info); border-color: var(--info); background: var(--info-dim); }
@@ -1730,16 +1749,12 @@ details.term-info > .info-pop { white-space: normal; text-align: left; max-width
 .ch-fx-info { opacity: .92; }
 .ch-fx-note { margin: 6px 0 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
 .ch-fx-note .ch-fx-tag { flex: 0 0 auto; }
-.pb-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; }
-.pb-domestic { border-color: rgba(45, 212, 191, 0.45); box-shadow: inset 3px 0 0 var(--accent); }
+.ch-research-probs { margin-top: 6px; display: grid; gap: 2px; }
+.ch-src { display: inline-block; min-width: 30px; font-weight: 700; color: var(--muted); }
 .pb-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.pb-card-head .ch-h2 { margin: 0; color: var(--accent); }
 .pb-state { font-size: 12px; font-weight: 600; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
 .pb-state-open { color: var(--accent); border-color: var(--accent); background: var(--accent-dim); }
-.pb-state-locked, .pb-state-settling { color: var(--info); border-color: var(--info); background: var(--info-dim); }
-.pb-state-upcoming { color: var(--warn); border-color: var(--warn); background: var(--warn-dim); }
 .pb-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; }
-.pb-status { margin: 8px 0 4px; }
 .pb-reason { margin: 0 0 4px; }
 .pb-facts { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 6px 0 4px; }
 .pb-facts dt { color: var(--muted); }
@@ -1748,7 +1763,6 @@ details.term-info > .info-pop { white-space: normal; text-align: left; max-width
 /* Dash renders <label><span><input></span><span>text</span></label>: show the text first */
 .pb-go { width: 100%; }
 @media (min-width: 720px) { .pb-go { width: auto; } }
-.pb-footnote { margin: 12px 0 4px; font-weight: 600; }
 /* the Screener as the research list: Portfolio Build keeps its own heading */
 .on-portfolio .page-head { display: none; }
 .on-portfolio > .page { padding-top: 4px; }
