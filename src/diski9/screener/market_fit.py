@@ -10,8 +10,26 @@ consensus under independent Poisson.
   bounds 0.05-6.0, SVD identifiability check, the 2 pp / 4 pp quality bands) is
   called directly from :mod:`diski9.research.market_implied_xg`. Production adds
   only what CP1 recommended on top of it: the R-3 input rule, rejection of a
-  non-converged fit (CP1 report §7), and probabilities for display through the
-  production Poisson function (:func:`goal_model.markets`).
+  non-converged fit (CP1 report §7, refined by fit version 1.1 below), and
+  probabilities for display through the production Poisson function
+  (:func:`goal_model.markets`).
+* **Convergence (fit version 1.1, owner-approved 28 Nov 2026, register P8-CPU-FIX).**
+  A fit is converged when L-BFGS-B reports success. Otherwise it is recovered only
+  from an *abnormal line-search termination* (SciPy status 2, message ``ABNORMAL``)
+  at a point that is demonstrably a strict local minimum: interior to the bounds,
+  projected gradient of the objective <= :data:`GRADIENT_TOL` (central differences,
+  step :data:`GRADIENT_STEP`; interior, so the projection is the identity) and a
+  finite, symmetric, positive-definite Hessian (central second differences, step
+  :data:`HESSIAN_STEP`, smallest eigenvalue >= :data:`HESSIAN_MIN_EIGENVALUE`).
+  Everything else stays ``not_converged``: the iteration limit, any other
+  termination, a larger gradient, non-finite evidence or a Hessian that is not
+  positive definite. The termination evidence comes from replaying the prototype's
+  own deterministic multi-start (same starts, options and selection) and is used only
+  when the replay reproduces the prototype's solution exactly. Why: whether L-BFGS-B
+  reports success at machine precision depends on the CPU's OpenBLAS kernel (AVX-512
+  or not), which made one CP1 snapshot's acceptance hardware dependent; CP1 snapshot
+  55, rejected under 1.0 on the success flag alone, is a proper minimum (record
+  §15.24). All other safeguards are unchanged.
 * **Inputs (R-3).** A 1X2 consensus plus at least one goals market (BTTS or
   Over/Under 2.5), each from at least three independent bookmaker groups and
   fresh: live markets must be fresh *now* (display status ``fresh`` and Challenge
@@ -45,7 +63,15 @@ from datetime import datetime, timedelta
 from diski9.research import market_implied_xg as proto
 from diski9.screener import goal_model as gm
 
-FIT_VERSION = "1.0"  # the CP1 prototype methodology, as accepted
+# 1.1 (28 Nov 2026): convergence recovered from an abnormal line-search stop at a proven
+# strict minimum (module docstring); 1.0 was the CP1 prototype rule (success flag only)
+FIT_VERSION = "1.1"
+# convergence evidence for the abnormal line-search recovery (fit version 1.1)
+GRADIENT_TOL = 1e-6  # max |d objective / d lambda| (objective: summed KL divergence)
+GRADIENT_STEP = 1e-6  # central-difference step in goals
+HESSIAN_STEP = 1e-4  # central second-difference step in goals
+HESSIAN_MIN_EIGENVALUE = 1e-6  # positive definite with margin (CP1 fits: 0.3-0.9)
+RECOVERY_RULE = "lbfgsb-abnormal-linesearch/interior/gradient/hessian-pd"
 SOURCE_LABEL = "Market-implied Model"
 MIN_GROUPS = 3  # independent bookmaker groups per market used (R-3)
 MAX_INPUT_AGE = timedelta(hours=24)  # quote freshness (R-3; ConsensusRules default)
@@ -104,6 +130,7 @@ def methodology_fingerprint() -> str:
             proto.MARKETS,
             MIN_GROUPS,
             MAX_INPUT_AGE.total_seconds(),
+            [RECOVERY_RULE, GRADIENT_TOL, GRADIENT_STEP, HESSIAN_STEP, HESSIAN_MIN_EIGENVALUE],
         ]
     )
     return hashlib.sha256(blob.encode()).hexdigest()[:16]
@@ -209,6 +236,74 @@ def _consensus(inputs: proto.MarketInputs) -> dict[str, float]:
     return out
 
 
+def _replay_best(market: dict):
+    """The prototype's own deterministic multi-start (same starts, options, bounds and
+    selection rule as ``proto.fit``), returning SciPy's result for the chosen start:
+    the termination evidence the prototype does not keep."""
+    import numpy as np
+    from scipy.optimize import minimize
+
+    best = None
+    for start in proto.INITIAL_POINTS:
+        r = minimize(
+            proto._objective,
+            np.array(start),
+            args=(market,),
+            method="L-BFGS-B",
+            bounds=[proto.LAMBDA_BOUNDS, proto.LAMBDA_BOUNDS],
+            options={"ftol": 1e-15, "gtol": 1e-10, "maxiter": 500},
+        )
+        if best is None or r.fun < best.fun - 1e-14:
+            best = r
+    return best
+
+
+def stationarity(market: dict, lh: float, la: float) -> tuple[float, tuple[float, float]]:
+    """(max |gradient|, Hessian eigenvalues) of the prototype objective at (lh, la), by
+    central differences. Non-finite values are returned as they are (callers reject)."""
+    import numpy as np
+
+    def f(x, y):
+        return proto._objective((x, y), market)
+
+    h, k = GRADIENT_STEP, HESSIAN_STEP
+    g = ((f(lh + h, la) - f(lh - h, la)) / (2 * h), (f(lh, la + h) - f(lh, la - h)) / (2 * h))
+    hxx = (f(lh + k, la) - 2 * f(lh, la) + f(lh - k, la)) / (k * k)
+    hyy = (f(lh, la + k) - 2 * f(lh, la) + f(lh, la - k)) / (k * k)
+    hxy = (f(lh + k, la + k) - f(lh + k, la - k) - f(lh - k, la + k) + f(lh - k, la - k)) / (
+        4 * k * k
+    )
+    hess = np.array([[hxx, hxy], [hxy, hyy]])
+    if not np.all(np.isfinite(hess)):
+        return max(abs(g[0]), abs(g[1])), (math.nan, math.nan)
+    ev = np.linalg.eigvalsh(hess)
+    return max(abs(g[0]), abs(g[1])), (float(ev[0]), float(ev[1]))
+
+
+def recovered_convergence(res) -> bool:
+    """Fit version 1.1: True only for an abnormal line-search termination at a proven
+    strict interior minimum (module docstring). Never raises."""
+    try:
+        lh, la, market = float(res.lambda_home), float(res.lambda_away), res.market
+        lo, hi = proto.LAMBDA_BOUNDS
+        margin = max(GRADIENT_STEP, HESSIAN_STEP) * 10
+        if not market or not all(lo + margin < x < hi - margin for x in (lh, la)):
+            return False
+        best = _replay_best(market)
+        if best is None or best.success or int(best.status) != 2:
+            return False  # converged elsewhere, iteration limit (1) or another stop
+        if not str(best.message).upper().startswith("ABNORMAL"):
+            return False
+        if float(best.x[0]) != lh or float(best.x[1]) != la:
+            return False  # the replay must reproduce the prototype's solution exactly
+        grad, (e_min, e_max) = stationarity(market, lh, la)
+        if not all(math.isfinite(v) for v in (grad, e_min, e_max)):
+            return False
+        return grad <= GRADIENT_TOL and e_min >= HESSIAN_MIN_EIGENVALUE
+    except Exception:  # noqa: BLE001 - doubtful evidence is never a recovery
+        return False
+
+
 def _run(context: str, fid, inputs: proto.MarketInputs, iid: str) -> MarketFit:
     used = tuple(inputs.available())
     consensus = _consensus(inputs)
@@ -223,7 +318,8 @@ def _run(context: str, fid, inputs: proto.MarketInputs, iid: str) -> MarketFit:
         return _rejected(context, fid, reason, iid, used, consensus)
     if not res.identified:
         return _rejected(context, fid, "not_identified", iid, used, consensus)
-    if not res.converged:  # CP1 report §7: rejected in production
+    # CP1 report §7: a non-converged fit is rejected, except the 1.1 recovery
+    if not res.converged and not recovered_convergence(res):
         return _rejected(context, fid, "not_converged", iid, used, consensus)
     if res.at_boundary:
         return _rejected(context, fid, "at_boundary", iid, used, consensus)

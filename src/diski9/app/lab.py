@@ -313,6 +313,8 @@ def adjustment_notice(lab: dict | None, fid, r: dict | None) -> str | None:
             "the Diski 9 Goal Model now has an independent prediction for this match, which "
             "replaces the market-implied starting point"
         )
+    elif before == "market" and was.split(":", 1)[0] != now.split(":", 1)[0]:
+        why = "the Market-implied Model's methodology version has changed"
     elif before == "market":
         why = "the bookmaker prices behind the market-implied estimate have changed"
     elif was.split("|", 1)[0] != now.split("|", 1)[0]:

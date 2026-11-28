@@ -49,6 +49,19 @@ STATE_B, STATE_C = EXTRA[0], EXTRA[1]  # no Goal Model (teams without history)
 # prototype's own grid (observed difference <= 7.4e-13).
 LAMBDA_TOL = 1e-9
 PROB_TOL = 1e-9
+# Fit version 1.1 (record §15.24, owner-approved): the CP1 CSV was produced on one CPU;
+# L-BFGS-B's end point differs between OpenBLAS kernels (AVX-512 or not) by up to 6.8e-8
+# goals and 1.8e-8 in probability / residual. Reconciliation with the CSV therefore uses
+# a documented cross-CPU tolerance; same-process comparisons keep the tolerances above.
+CROSS_CPU_TOL = 1e-6
+# Revised accepted counts for the 131-snapshot CP1 dataset only (owner, 28 Nov 2026):
+# snapshot 55, rejected under 1.0 on the optimiser flag alone, is a proper minimum and
+# qualifies as approximate. Not a requirement that future fits qualify.
+CP1_STATUSES_V11 = {
+    ("good_fit", "True", "good", None): 101,
+    ("approximate_fit", "True", "approximate", None): 29,
+    ("approximate_fit", "False", "approximate", None): 1,
+}
 
 
 @pytest.fixture(autouse=True)
@@ -77,13 +90,13 @@ def _tup(r, m, n):
     return tuple(float(x) for x in v) if all(v) else None
 
 
-def test_reconciles_with_the_accepted_cp1_fits():
-    """All 131 qualifying CP1 snapshots: same rates, same quality, the one
-    non-converged fit rejected as CP1 recommended (report §7)."""
+def _reconcile_cp1():
+    """(status counts, worst rate difference, worst probability difference, worst
+    residual difference) of the production fit against the CP1 CSV, in this process."""
     rows = _cp1_rows()
     assert len(rows) == 131
     statuses = {}
-    worst_l = worst_p = 0.0
+    worst_l = worst_p = worst_r = 0.0
     keys = (("1x2", ("home", "draw", "away")), ("btts", ("btts_yes", "btts_no")),
             ("ou25", ("over", "under")))  # fmt: skip
     for i, r in enumerate(rows):
@@ -95,19 +108,22 @@ def test_reconciles_with_the_accepted_cp1_fits():
         if f.reliable:
             worst_l = max(worst_l, abs(f.lambda_home - float(r["lambda_home"])),
                           abs(f.lambda_away - float(r["lambda_away"])))  # fmt: skip
-            assert f.max_abs_residual == pytest.approx(float(r["max_abs_residual"]), abs=1e-12)
+            worst_r = max(worst_r, abs(f.max_abs_residual - float(r["max_abs_residual"])))
             for m, ks in keys:
                 for j, k in enumerate(ks):
                     v = r.get(f"fitted_{m}_{j}")
                     if v:
                         worst_p = max(worst_p, abs(f.probabilities[k] - float(v)))
-    assert statuses == {
-        ("good_fit", "True", "good", None): 101,
-        ("approximate_fit", "True", "approximate", None): 29,
-        ("approximate_fit", "False", "rejected", "not_converged"): 1,
-    }
-    assert worst_l <= LAMBDA_TOL
-    assert worst_p <= PROB_TOL
+    return statuses, worst_l, worst_p, worst_r
+
+
+def test_reconciles_with_the_accepted_cp1_fits():
+    """All 131 qualifying CP1 snapshots under this process's OpenBLAS kernel: the
+    revised fit-version 1.1 counts, rates and probabilities within the cross-CPU
+    tolerance (both kernel families: the subprocess test below)."""
+    statuses, worst_l, worst_p, worst_r = _reconcile_cp1()
+    assert statuses == CP1_STATUSES_V11
+    assert worst_l <= CROSS_CPU_TOL and worst_p <= CROSS_CPU_TOL and worst_r <= CROSS_CPU_TOL
 
 
 def test_identical_to_the_prototype_on_synthetic_inputs():
@@ -138,7 +154,9 @@ def test_methodology_constants_are_the_accepted_ones():
     assert proto.GOOD_FIT_MAX_RESIDUAL == 0.02 and proto.APPROX_FIT_MAX_RESIDUAL == 0.04
     assert proto.MARKETS == ("1x2", "btts", "ou25") and len(proto.INITIAL_POINTS) == 7
     assert mf.MIN_GROUPS == 3 and timedelta(hours=24) == mf.MAX_INPUT_AGE
-    assert mf.FIT_VERSION == "1.0" and mf.SOURCE_LABEL == "Market-implied Model"
+    assert mf.FIT_VERSION == "1.1" and mf.SOURCE_LABEL == "Market-implied Model"
+    assert mf.GRADIENT_TOL == 1e-6 and mf.HESSIAN_MIN_EIGENVALUE == 1e-6
+    assert mf.GRADIENT_STEP == 1e-6 and mf.HESSIAN_STEP == 1e-4
 
 
 def test_goal_model_unchanged():
@@ -477,7 +495,7 @@ def test_state_b_live_starting_point_and_no_edge(data):  # noqa: F811
     for _ in range(3):
         assert lab.model_context(_detail(data, STATE_B)[0].r) == stamp
     assert mf.stats()["fits"] == 1 and mf.stats()["hits"] >= 3
-    assert re.match(rf"^mi1\.0:[0-9a-f]{{12}}\|{STATE_B}\|\d\.\d\d\|\d\.\d\d$", stamp)
+    assert re.match(rf"^mi1\.1:[0-9a-f]{{12}}\|{STATE_B}\|\d\.\d\d\|\d\.\d\d$", stamp)
     yv._check_context(STATE_B, stamp)  # the server accepts the stamp format
 
 
@@ -530,7 +548,7 @@ def test_adjustments_never_transfer_between_starting_points(data, monkeypatch): 
     rb2 = dict(rb)
     rb2["_starting_point"] = dict(rb["_starting_point"])
     rb2["_starting_point"]["stamp"] = (
-        "mi1.0:0123456789ab|" + rb["_starting_point"]["stamp"].split("|", 1)[1]
+        f"mi{mf.FIT_VERSION}:0123456789ab|" + rb["_starting_point"]["stamp"].split("|", 1)[1]
     )
     assert lab.stored_adjustment(store, STATE_B, rb2) is None
     assert "bookmaker prices" in lab.adjustment_notice(store, STATE_B, rb2)
@@ -612,7 +630,7 @@ def test_frozen_market_payload_and_personal_probabilities(base):
     for o in fx_outs:
         assert personal[o.key] == pytest.approx(expect[lab.OUTCOME_KEY[Outcome(str(o.outcome))]])
     # a live-context stamp for the same fixture is never applied to the frozen context
-    store[lab.CONTEXT_KEY][key] = f"mi1.0:{'0' * 12}|{fid}|{base_r['home']:.2f}|" \
+    store[lab.CONTEXT_KEY][key] = f"mi{mf.FIT_VERSION}:{'0' * 12}|{fid}|{base_r['home']:.2f}|" \
                                    f"{base_r['away']:.2f}"  # fmt: skip
     assert integration.personal_probabilities(None, stripped, store) == {}
 

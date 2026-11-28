@@ -1888,3 +1888,85 @@ Consequences:
 - Your View contexts stamped `mi1.0` stop matching their baseline, and the existing ML-01 context safeguards handle that as a methodology change. Nothing persisted in hosted environments depends on it (rolling entry is dormant). The R2 review fingerprint picks up the new identity automatically.
 
 **Estimate once a decision is made:** Option A takes 2–3 h. That covers the implementation in `market_fit._run` (the prototype stays unchanged), parametrised SkylakeX/Haswell reconciliation tests with exact status counts and cross-CPU tolerances (1e-6), regression tests for genuine non-convergence (an iteration-limit case and a gradient above tolerance), and the version and identity tests.
+
+### 15.25 CP2B.1 market-implied fit version 1.1: convergence correction (owner-approved Option A, 28 Nov 2026)
+
+**Decision.**
+- The owner approved Option A of §15.24 after independent review.
+- The earlier requirement to keep rejecting CP1 snapshot 55 is **withdrawn**: it assumed genuine non-convergence, which the numerical evidence does not support.
+- Mathematical correctness and consistency across environments take precedence over the previously accepted status counts.
+
+**Root cause (recap, §15.22.1 and §15.24).**
+- Whether SciPy's L-BFGS-B reports `success` at machine precision depends on the OpenBLAS kernel: AVX-512 (SkylakeX) or not (Haswell, Zen, …).
+- Fit version 1.0 rejected every fit without `success` (CP1 report §7). As a result, CP1 snapshot 53's acceptance depended on the hosting CPU, and snapshot 55, which is a proper strict minimum, was rejected on every CPU.
+
+**Correction (`src/diski9/screener/market_fit.py`; the CP1 research prototype and all historical research evidence are unchanged):**
+- A fit is **converged** when L-BFGS-B reports success. All existing safeguards still apply.
+- Otherwise it is **recovered** (`recovered_convergence`) only if **all** of the following hold:
+  1. the termination is an **abnormal line-search stop**: SciPy status 2 with an `ABNORMAL` message;
+  2. the termination evidence comes from replaying the prototype's own deterministic multi-start (same seven starts, bounds, `ftol` / `gtol` / `maxiter` and selection rule), and the replay reproduces the prototype's solution **exactly**;
+  3. the point is interior: each rate lies at least 1e-3 inside the bounds 0.05–6.0, so the projected gradient equals the gradient;
+  4. **projected gradient** max |∂f/∂λ| ≤ `GRADIENT_TOL` = 1e-6, by central differences with step `GRADIENT_STEP` = 1e-6 goals. The objective f is the prototype's summed KL divergence;
+  5. the **Hessian** (central second differences, step `HESSIAN_STEP` = 1e-4, symmetrised) is finite and **positive definite**, with smallest eigenvalue ≥ `HESSIAN_MIN_EIGENVALUE` = 1e-6. CP1 fits have eigenvalues of 0.3–0.9.
+- **Always rejected (`not_converged`):**
+  - the iteration limit (status 1) and any other termination;
+  - a replay that does not reproduce the solution;
+  - a gradient above tolerance;
+  - non-finite numerical evidence;
+  - a Hessian that is not positive definite;
+  - a point at or near a bound;
+  - missing market evidence;
+  - any exception.
+- There are no fixture-specific exceptions.
+- **Unchanged:** input validation (R-3), identifiability (SVD), boundary rejection, the 2 pp / 4 pp quality bands, the poor-fit rejection, finite-probability checks, the production Poisson function, freshness and the bookmaker-group rules.
+- **Cost:** the replay and derivatives run only on the rare non-converged path (seven bounded L-BFGS-B starts plus 13 objective evaluations, about 50 ms) and are cached with the fit.
+
+**Methodology versioning.**
+- `FIT_VERSION` 1.0 → **1.1**. The recovery rule identifier and all four numerical parameters are now part of `methodology_fingerprint()`.
+- As a result, every `input_id` and LRU cache key, and the Your View / Match Lab stamp (`mi1.1:<input_id[:12]>|…`), differ from 1.0, so no 1.0 result can be reused.
+- The R2 review fingerprint picks up the new identity through `MarketFit.stamp_version`.
+
+**ML-01 and provenance.**
+- A Your View context saved against a 1.0 market-implied starting point never matches the 1.1 stamp, so its adjustments are not applied to the new baseline.
+- `lab.adjustment_notice` gains one branch so that the notice names the actual cause ("the Market-implied Model's methodology version has changed") rather than changed bookmaker prices.
+- Historical submitted portfolios are unaffected: submissions copy their values, and market-implied values are never written into snapshots or submissions. R3 records the methodology identity in `submission_views`.
+
+**Revised acceptance evidence (131-snapshot CP1 research dataset only).** The approved counts are **101 good, 30 approximate, 0 rejected**. Snapshot 55 is approximate, with a residual of 2.12 pp. These counts apply to this dataset only; they are not a requirement that future fits qualify.
+
+| Kernel (separate process, `OPENBLAS_CORETYPE` set before SciPy loads; active kernel read back from SciPy's OpenBLAS) | Counts | Worst rate / probability / residual difference from the CP1 CSV |
+|---|---|---|
+| SkylakeX (AVX-512) | 101 / 30 / 0 | 0 / 7.4e-13 / 0 |
+| Haswell (non-AVX-512; Zen uses the same kernels) | 101 / 30 / 0 | 6.8e-8 / 1.8e-8 / 1.8e-8 |
+
+The cross-CPU reconciliation tolerance is **1e-6**. It is documented in `test_phase8_cp2b1.py` and is 5000 times below the 0.005 display rounding. Same-process production-versus-prototype comparisons keep 1e-9.
+
+**Tests:**
+- `tests/test_cp2b1_fit_v11.py` (new, 16 tests):
+  - reconciliation under both kernel families in subprocesses, verifying the active kernel and the exact counts. A kernel the CPU cannot run (no AVX2 or AVX-512) is skipped with a reason; none were skipped here.
+  - snapshot 55 recovered, with gradient ≤ 1e-7 and Hessian eigenvalues in (0.3, 1.5).
+  - nine negative cases kept rejected: iteration limit, other stop, success elsewhere, replay not reproduced, gradient 2e-6, Hessian not positive definite, NaN, boundary, no market.
+  - identifiability and poor-fit safeguards still applied after recovery.
+  - no exception escapes.
+  - fingerprint, input identity and cache separation for each parameter and the version, plus the `mi1.1:` stamps.
+  - the ML-01 1.0-context refusal and its notice.
+- `tests/test_phase8_cp2b1.py`:
+  - the reconciliation uses the revised counts and the 1e-6 cross-CPU tolerance (previously 1e-12 / 1e-9, which held only on the AVX-512 kernel);
+  - version constants pinned (1.1 and the four parameters);
+  - stamps follow `FIT_VERSION`.
+- `tests/backend/test_backend_phase8_cp2b1.py`: the stamp prefix is `mi1.1:`.
+
+**Focused verification:**
+
+| Run | Result |
+|---|---|
+| CP2B.1 modules under `OPENBLAS_CORETYPE=Haswell` | 53 passed |
+| Default AVX-512 kernel with disposable PostgreSQL 16: CP2B.1 (both files), CP2A, Match Lab (`test_match_lab`, `test_match_context`, `test_match_universe`), CP3A-4 / 4B (ML-01), Your View persistence, backend CP2B.1, CP3A-4 and Your View, R2 (review fingerprint) and R2 membership | 238 passed, 0 skipped |
+| Lint and formatting | clean |
+
+No full CI run was started; none is authorised.
+
+**Remaining limitations:**
+- The recovery relies on SciPy's L-BFGS-B status code and message convention (status 2, `ABNORMAL`). A future SciPy that changes them would fail safe (no recovery; State C), and the version pins and tests would detect it.
+- The derivative checks use finite differences with fixed steps, which is adequate for the smooth KL objective on the interior of the bounds.
+- In CI, the AVX-512 subprocess case runs only on AVX-512 runners and is skipped elsewhere; the non-AVX-512 case runs on any AVX2 machine.
+- The Screener-payload limitation (§15.23) is unrelated and remains carried into R5.

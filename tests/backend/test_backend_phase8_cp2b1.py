@@ -79,7 +79,7 @@ def test_frozen_market_implied_your_view_context(engine, op):
     assert expect.reliable and expect.context == "frozen"
     ctx = yv.RoundContext(v.id, consistent)
     stamp = yv.resolved_context(engine, ctx)
-    assert stamp == expect.stamp() and stamp.startswith("mi1.0:")
+    assert stamp == expect.stamp() and stamp.startswith("mi1.1:")
     # the modelled fixture keeps its Goal Model stamp; the incoherent one has no baseline
     assert not yv.resolved_context(engine, yv.RoundContext(v.id, modelled)).startswith("mi")
     with pytest.raises(ValidationFailed) as exc:
