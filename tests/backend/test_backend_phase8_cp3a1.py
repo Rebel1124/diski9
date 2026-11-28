@@ -60,7 +60,7 @@ def test_routes_for_guest_and_signed_in_participant(server, provider):
     _check_routes(member)
     assert cookie(member) == token  # navigating and redirects never rotate or drop it
     menu = member.get("/_dash-layout").get_data(as_text=True)
-    assert "Sign out" in menu and '"Portfolio Build"' in menu
+    assert "Sign out" in menu and '"Home"' in menu
 
 
 def test_sign_in_from_the_builder_returns_to_portfolio_build(server, provider):

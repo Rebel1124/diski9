@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from uuid import UUID
 
 from dash import dcc, html
@@ -328,7 +329,7 @@ def frozen_note(snap, rv, local=None) -> html.P | None:
 
 LOCKED_NOTICE = (
     "Entries are closed for this Weekly Challenge. You can still view the published "
-    "fixtures or switch to Research only to analyse upcoming matches."
+    "fixtures, and research upcoming matches from Home."
 )
 
 
@@ -417,14 +418,13 @@ def _filter(label, control, cls="filter"):
 
 
 def builder(service, snap, sels, avail, prefs, local, personal=None, state=None) -> html.Div:
-    leagues = sorted({f.league for f in snap.fixtures})
-    days = sorted({local(f.kickoff, "%Y-%m-%d") for f in snap.fixtures})
-    day_label = {
-        d: local(
-            next(f.kickoff for f in snap.fixtures if local(f.kickoff, "%Y-%m-%d") == d), "%a %d %b"
-        )
-        for d in days
-    }
+    lc = list_context(service, snap)
+    listed = [(f.league, f.kickoff) for f in snap.fixtures]
+    listed += [(r["league"], r["kickoff"]) for r in lc.get("research", ())]
+    leagues = sorted({lg for lg, _ in listed})
+    days = sorted({local(k, "%Y-%m-%d") for _, k in listed})
+    day_label = {d: local(next(k for _, k in listed if local(k, "%Y-%m-%d") == d), "%a %d %b")
+                 for d in days}  # fmt: skip
     filters = html.Div(
         [
             _filter(
@@ -509,7 +509,7 @@ def builder(service, snap, sels, avail, prefs, local, personal=None, state=None)
         if locked(avail)
         else None
     )
-    cards, count = fixture_list(service, snap, sels, {}, local, locked(avail), 1, personal)
+    cards, count = fixture_list(service, snap, sels, {}, local, locked(avail), 1, personal, **lc)
     view = (prefs or {}).get("view", "matches")
     toggle = dcc.RadioItems(
         id=c.T("view"),
@@ -610,10 +610,76 @@ def builder(service, snap, sels, avail, prefs, local, personal=None, state=None)
 FIXTURES_PER_PAGE = 10  # rendering every outcome at once is slow in the browser
 
 
+def research_only(data, snap, now) -> list[dict]:
+    """Phase 8 R4: this research week's upcoming fixtures outside the challenge, with
+    the latest research information (the Screener's rows). Research is never
+    restricted to the competitive universe; these are never selectable."""
+    from .home import in_research_week
+
+    if data is None or now is None:
+        return []
+    universe = {str(f.fixture_id) for f in snap.fixtures}
+    out = []
+    for r in data.filtered("1X2", None, None, None, "overall", "kickoff_earliest", None):
+        f = r["fixture"]
+        kick = datetime.fromisoformat(f["kickoff"])
+        if str(f["id"]) not in universe and in_research_week(kick, now):
+            out.append({"id": f["id"], "league": f.get("competition") or "", "home": f["home"],
+                        "away": f["away"], "kickoff": kick})  # fmt: skip
+    return out
+
+
+def week_fixture_count(data, now) -> int:
+    """Upcoming fixtures of this research week (Home's Learn & Research line)."""
+    from .home import in_research_week
+
+    if data is None:
+        return 0
+    rows = data.filtered("1X2", None, None, None, "overall", "kickoff_earliest", None)
+    return sum(1 for r in rows if in_research_week(
+        datetime.fromisoformat(r["fixture"]["kickoff"]), now))  # fmt: skip
+
+
+def list_context(service, snap) -> dict:
+    """The unified list's extra inputs for a published (non-demonstration) round:
+    research-only fixtures, the time that removes started fixtures, and whether the
+    round follows rolling entry (its own bound rules)."""
+    if snap is None or snap.is_demo:
+        return {}
+    from diski9.backend.services.rolling import is_rolling
+
+    now = service.now()
+    rv = service.round_view()
+    return {"research": research_only(getattr(service, "data", None), snap, now), "now": now,
+            "rolling": is_rolling(getattr(rv, "rules_version", None))}  # fmt: skip
+
+
 def fixture_list(
-    service, snap, sels, filters: dict, local, is_locked: bool, page: int = 1, personal=None
+    service,
+    snap,
+    sels,
+    filters: dict,
+    local,
+    is_locked: bool,
+    page: int = 1,
+    personal=None,
+    *,
+    research=None,
+    now=None,
+    rolling: bool = False,
 ):
-    """(children for the fixture area, count text). Filters never touch the portfolio."""
+    """(children for the fixture area, count text). Filters never touch the portfolio.
+
+    Phase 8 R4 (one list, no toggle): the challenge's fixtures (their usual order),
+    then ``research`` (:func:`research_only`) by kickoff - selectable only where
+    eligible:
+    * a challenge fixture with offers: its outcome buttons (eligibility as before);
+    * a rolling round's fixture without offers in this edition: "not currently
+      eligible" (membership is frozen, eligibility is not: it may become eligible;
+      historical rounds are unchanged);
+    * a research-only fixture: labelled, with its Match Lab link, never selectable.
+    Fixtures that have kicked off leave the list (``now``), unless they hold one of
+    the participant's selections, which is never hidden."""
     cfg = snap.config
     chosen = service.outcomes_for(snap, sels)
     assess = {o.key: assess_outcome(o, snap.snapshot_at, cfg) for o in snap.outcomes}
@@ -630,30 +696,47 @@ def fixture_list(
     by_fx: dict = {}
     for o in snap.outcomes:
         by_fx.setdefault(o.fixture_id, []).append(o)
+    held = {o.fixture_id for o in chosen}
+    # outcome filters (market, bucket, availability, probability) apply to offers only
+    offer_filter = bool(market or bucket or avail_only or mmp > 0)
+
+    def kept(lg, kickoff, home, away) -> bool:
+        return not ((league and lg not in league)
+                    or (day and local(kickoff, "%Y-%m-%d") != day)
+                    or (q and q not in home.lower() and q not in away.lower()))  # fmt: skip
+
     matches = []
     for fx in snap.fixtures:
-        if league and fx.league not in league:
+        if now is not None and fx.kickoff <= now and fx.fixture_id not in held:
+            continue  # started: no longer an upcoming fixture
+        if not kept(fx.league, fx.kickoff, fx.home, fx.away):
             continue
-        if day and local(fx.kickoff, "%Y-%m-%d") != day:
-            continue
-        if q and q not in fx.home.lower() and q not in fx.away.lower():
-            continue
+        offers = by_fx.get(fx.fixture_id, [])
         outs = [
             o
-            for o in by_fx.get(fx.fixture_id, [])
+            for o in offers
             if (not market or str(o.market) == market)
             and (not bucket or (assess[o.key].eligible and assess[o.key].bucket == bucket))
             and (not avail_only or blocks.get(o.key) in (None, SelectionBlock.SELECTED))
             and (mmp <= 0 or o.market_probability >= mmp - 1e-12)
         ]
         if outs:
-            matches.append((fx, outs))
+            matches.append((fx.kickoff, "offers", fx, outs))
+        elif rolling and not offers and not offer_filter:
+            matches.append((fx.kickoff, "ineligible", fx, None))
+    if not offer_filter:
+        for r in research or ():
+            if kept(r["league"], r["kickoff"], r["home"], r["away"]):
+                matches.append((r["kickoff"], "research", r, None))
+    # challenge fixtures first, in their usual order; then research-only, by kickoff
+    matches.sort(key=lambda m: (m[1] == "research", m[0] if m[1] == "research" else 0))
+    total = len(snap.fixtures) + len(research or ())
     if not matches:
         empty = html.P(
             "No matches fit these filters. Your selected predictions are kept in your portfolio.",
             className="muted ch-empty",
         )
-        return [empty], f"0 of {len(snap.fixtures)} matches"
+        return [empty], f"0 of {total} matches"
     pages_n = max(1, -(-len(matches) // FIXTURES_PER_PAGE))
     page = min(max(int(page or 1), 1), pages_n)
     start = (page - 1) * FIXTURES_PER_PAGE
@@ -670,7 +753,9 @@ def fixture_list(
             config=cfg,
             round_id=None if snap.is_demo else snap.round_id,
         )
-        for fx, outs in shown
+        if kind == "offers"
+        else c.info_card(fx, kind, local, None if snap.is_demo else snap.round_id)
+        for _, kind, fx, outs in shown
     ]
     pager = html.Div(
         [
@@ -693,8 +778,11 @@ def fixture_list(
         className="pager",
     )
     text = f"Matches {start + 1}–{start + len(shown)} of {len(matches)}"
-    if len(matches) != len(snap.fixtures):
-        text += f" (filtered from {len(snap.fixtures)})"
+    if len(matches) != total:
+        text += f" (filtered from {total})"
+    n_research = sum(1 for m in matches if m[1] == "research")
+    if n_research:
+        text += f" · {n_research} research only"
     return [*cards, pager], text
 
 
@@ -2368,10 +2456,10 @@ def learn_page() -> html.Div:
             html.P(
                 "Guides to the Weekly Challenge, the Match Lab and the ideas behind them "
                 "will be added here. Until then, the information icons next to each term "
-                "in Portfolio Build and the Match Lab explain it where you meet it.",
+                "on Home and in the Match Lab explain it where you meet it.",
                 className="muted",
             ),
-            dcc.Link("Go to Portfolio Build", href="/", className="ch-lab-link"),
+            dcc.Link("Go to Home", href="/", className="ch-lab-link"),
         ],
         className="ch-page",
     )

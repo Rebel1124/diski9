@@ -10,8 +10,8 @@ frozen analysis always comes from the published snapshot).
 
 Journeys (proportionate, not every state at every width):
 
-1. guest, at 390, 768 and 1280 px: navigation, homepage card, Research only switching
-   and its tooltip, the competitive list (filters, Minimum Market Probability, Match
+1. guest, at 390, 768 and 1280 px: navigation, Home's two cards (R4: no Research only
+   toggle), the competitive list (filters, Minimum Market Probability, Match
    Lab links), frozen/latest analysis, the research list, My Challenge, Training
    Ground and Leaderboard; no horizontal overflow and no browser errors;
 2. guest to account (1280 px): picks and a frozen Your View made as a guest, sign-in
@@ -22,8 +22,8 @@ Journeys (proportionate, not every state at every width):
    withdrawal; latest-data analysis never changes the portfolio;
 4. another device (390 and 768 px): both saved Your View contexts of the same match and
    the confirmed entry restored from the account; then the entry is withdrawn;
-5. after the entry deadline: the locked round is read-only (builder and Match Lab), and
-   with no challenge available research stays open with the Research only default.
+5. after the entry deadline: the locked round is read-only (Match Lab) and Home shows
+   the research list (R4); with no challenge available research stays open.
 
 Screenshots are written only when ``DISKI9_SHOTS`` names a directory.
 """
@@ -274,11 +274,7 @@ async function signIn(p, u, onboard) {
     await Promise.all([p.waitForNavigation(), p.click('form button[type=submit]')]);
   }
 }
-async function openPB(p) { await p.goto(BASE); await p.waitForSelector('#pb-go', { state: 'visible', timeout: 25000 }); await idle(p, 600); }
-async function research(p, on) {
-  const box = p.locator('#research-only input[type=checkbox]');
-  if ((await box.isChecked()) !== on) { await box.click(); await idle(p, 600); }
-}
+async function openPB(p) { await p.goto(BASE); await p.waitForSelector('.pb-compete', { state: 'visible', timeout: 25000 }); await idle(p, 600); }
 const pickIn = async (p, k) => {
   // the builder shows ten matches per page: find the outcome on either page
   for (let i = 0; i < 3 && !(await p.locator(sel({ k, t: 'pick' })).count()); i++) {
@@ -324,17 +320,13 @@ GUEST = r"""
     await openPB(p);
     r.status = await txt(p, '#pb-status-line'); r.state = await txt(p, '.pb-state');
     r.go = await txt(p, '#pb-go');
-    r.researchOff = !(await p.locator('#research-only input').isChecked());
+    r.toggle = await p.locator('#research-only').count();  // R4: no Research only toggle
     r.howToCollapsed = await p.evaluate(() => { const d = [...document.querySelectorAll('details')]
       .find(x => /how to play/i.test((x.querySelector('summary') || {}).innerText || '')); return d ? !d.open : null; });
     r.european = /european/i.test(await p.locator('#pb-home').innerText());
     r.nav = await p.locator('#site-nav-links .nav-link').allInnerTexts();
     r.activeHome = await txt(p, '#site-nav-links .nav-link.on');
     r.overflowHome = await overflow(p); await shot(p, 'home_guest', w);
-    await p.locator('.pb-research-info summary').click();
-    r.tip = await txt(p, '.pb-research-info .info-pop');
-    await shot(p, 'research_tooltip', w);
-    await p.locator('.pb-research-info summary').click();
     // the competitive list: Minimum Market Probability and pages
     await p.locator('#pb-go').click(); await idle(p, 600);
     const count = () => txt(p, sel({ i: 0, t: 'fx-count' }));
@@ -369,19 +361,14 @@ GUEST = r"""
     r.overflowLatest = await overflow(p); await shot(p, 'lab_latest', w);
     await latest(p).click(); await until(p, 'frozen:');
     await p.locator('#lab-back').click(); await p.waitForSelector('.ch-lab-link:visible', { state: 'visible' });
-    // Research only: the latest-data list and a research match
-    await research(p, true);
-    r.goResearch = await txt(p, '#pb-go');
-    const item = w < 720 ? '#screener-root .fx-card' : '#screener-root tr.row';
-    await p.waitForSelector(item, { state: 'visible', timeout: 20000 });
-    r.researchNote = await txt(p, '#pb-mode-note');
-    r.overflowResearch = await overflow(p); await shot(p, 'research_list', w);
-    await p.locator(item).first().click(); await p.waitForURL(/ctx=research/); await until(p, 'model calculated');
+    // R4: while the challenge is open the one list is the challenge list; the research
+    // list is hidden (no toggle). A research match opens with the latest data.
+    r.researchHidden = await p.locator('#screener-root').isHidden();
+    await p.goto(BASE + `lab?fixture=${RFID}&ctx=research`); await until(p, 'model calculated');
     r.researchToggle = await p.locator('#lab-latest-wrap').isVisible();
     r.researchPanel = await txt(p, '#lab-challenge');
     r.overflowLabResearch = await overflow(p); await shot(p, 'lab_research', w);
-    await p.locator('#lab-back').click(); await p.waitForSelector(item, { state: 'visible' });
-    r.researchKept = await p.locator('#research-only input').isChecked();
+    await openPB(p);
     // the other tabs
     for (const [label, name] of [['My Challenge', 'my_challenge'], ['Training Ground', 'training'], ['Leaderboard', 'leaderboard']]) {
       await nav(p, label);
@@ -498,7 +485,7 @@ DEVICE = r"""
     r.latest = await ctxHome(p); r.overflowLatest = await overflow(p); await shot(p, 'lab_latest_signed_in', w);
     await nav(p, 'My Challenge'); r.me = await txt(p, '#ch-root');
     r.overflowMe = await overflow(p); await shot(p, 'my_challenge_signed_in', w);
-    await nav(p, 'Portfolio Build'); await idle(p, 800);
+    await nav(p, 'Home'); await idle(p, 800);
     r.builder = await txt(p, '#ch-root'); r.overflowBuilder = await overflow(p); await shot(p, 'builder_signed_in', w);
     out.widths[w] = r;
   }
@@ -532,15 +519,11 @@ AFTER = r"""
   errorsOf(p, out, MODE);
   await openPB(p);
   out.status = await txt(p, '#pb-status-line'); out.state = await txt(p, '.pb-state');
-  out.go = await txt(p, '#pb-go');
-  out.research = await p.locator('#research-only input').isChecked();
+  out.researchShown = await p.locator('#screener-root').isVisible();  // R4: closed -> research
+  out.builderHidden = await p.locator('#ch-root').isHidden();
   await shot(p, 'home_' + MODE, 1280);
   if (MODE === 'locked') {
-    await p.locator('#pb-go').click(); await idle(p, 800);
-    out.enabledPicks = await p.locator(`button[id*='"t":"pick"']:not([disabled])`).count();
-    out.disabledPicks = await p.locator(`button[id*='"t":"pick"'][disabled]`).count();
-    await shot(p, 'builder_locked', 1280);
-    await p.locator('.ch-lab-link:visible').first().click(); await p.waitForURL(/ctx=challenge/); await until(p, 'frozen:');
+    await p.goto(BASE + `lab?fixture=${FID}&ctx=challenge&round=${ROUND}`); await until(p, 'frozen:');
     await p.waitForFunction(() => document.querySelector('#lab-challenge').innerText.trim().length > 0, null, { timeout: 15000 }).catch(() => {});
     out.panel = await txt(p, '#lab-challenge');
     out.labPicks = await p.locator(`#lab-challenge button[id*='"t":"labpick"']:not([disabled])`).count();
@@ -557,9 +540,6 @@ AFTER = r"""
     out.researchLab = true;
     await p.goto(BASE + `lab?fixture=${FID}&ctx=challenge&round=${ROUND}`); await idle(p, 1500);
     out.oldChallengeLink = await txt(p, '#lab-root');
-    await openPB(p); await research(p, false); await idle(p, 800);
-    out.builderOff = await txt(p, '#ch-root');
-    await shot(p, 'builder_unavailable', 1280);
   }
   console.log(JSON.stringify(out)); await b.close();
 })().catch(e => { console.error(e); process.exit(1); });
@@ -575,22 +555,18 @@ def test_cp3a_integrated_journeys(stack):
     g = _run(GUEST, BASE=stack["base"], RFID=EPL_FIX)
     assert g["errors"] == [], g["errors"]
     for w, r in g["widths"].items():
-        assert r["nav"] == ["Portfolio Build", "Match Lab", "My Challenge", "Training Ground",
+        assert r["nav"] == ["Home", "Match Lab", "My Challenge", "Training Ground",
                             "Leaderboard"], w  # fmt: skip
-        assert r["activeHome"] == "Portfolio Build" and r["activeLab"] == "Match Lab", (w, r)
-        assert r["status"].startswith("Entries close") and r["researchOff"], (w, r)
-        assert (
-            r["go"] == "Build domestic portfolio" and r["goResearch"] == "Analyse domestic matches"
-        )
+        assert r["activeHome"] == "Home" and r["activeLab"] == "Match Lab", (w, r)
+        assert "SAST" in r["status"] and r["state"] == "Open" and r["toggle"] == 0, (w, r)
+        assert r["go"] == "Build your portfolio", (w, r)
         assert r["howToCollapsed"] is True and not r["european"], (w, r)
-        assert "does not form part of the Weekly Challenge" in r["tip"], (w, r)
         assert r["countMmp"] != r["countBefore"] and "filtered" in r["countMmp"], (w, r)
         assert r["page2"].startswith("Matches 11"), (w, r)
         assert "ctx=challenge" in r["link"] and "round=" in r["link"], (w, r)
         assert r["toggleShown"] and r["toggleOff"] and r["frozenPanel"] and r["frozenCard"], (w, r)
         assert r["latestPanel"] == "" and r["latestNote"], (w, r)
-        assert not r["researchToggle"] and r["researchPanel"] == "" and r["researchKept"], (w, r)
-        assert "research only" in r["researchNote"].lower(), (w, r)
+        assert not r["researchToggle"] and r["researchPanel"] == "" and r["researchHidden"], (w, r)
         assert (
             r["active_my_challenge"] == "My Challenge" and r["active_training"] == "Training Ground"
         )
@@ -639,16 +615,17 @@ def test_cp3a_integrated_journeys(stack):
     wait_until(engine, rsvc.get_round(engine, short.id).deadline_at)
     rsvc.lock_round(engine, rsvc.SYSTEM, short.id)
     stack["backend"].round_id = short.id
-    lk = _run(AFTER, BASE=stack["base"], MODE="locked", FID=0, ROUND="")
+    lk = _run(AFTER, BASE=stack["base"], MODE="locked", FID=int(keys[0].split("|")[0]),
+              ROUND=short.id)  # fmt: skip
     assert lk["errors"] == [], lk["errors"]
-    assert lk["status"] == "Entries closed. Awaiting match results." and not lk["research"], lk
-    assert lk["enabledPicks"] == 0 and lk["disabledPicks"] > 0, lk
+    assert lk["status"] == "Entries closed — results after settlement.", lk
+    assert lk["researchShown"] and lk["builderHidden"], lk  # R4: research after the close
     assert lk["labPicks"] == 0 and "closed" in lk["panel"].lower() and lk["toggle"], lk
     assert lk["latestPanel"] == "", lk
     stack["backend"].round_id = None
     un = _run(AFTER, BASE=stack["base"], MODE="unavailable", FID=int(keys[0].split("|")[0]),
               ROUND=snap.round_id)  # fmt: skip
     assert un["errors"] == [], un["errors"]
-    assert un["research"] and un["go"] == "Analyse domestic matches", un
+    assert un["researchShown"] and un["builderHidden"] and un["state"] == "No challenge", un
     assert un["rows"] > 0 and un["researchLab"], un
     assert "Weekly Challenge" in un["oldChallengeLink"], un  # safe message, never latest data

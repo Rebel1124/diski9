@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import math
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from dash import ALL, Dash, Input, Output, State, ctx, dcc, html, no_update
@@ -36,7 +36,6 @@ from .challenge.callbacks import register as register_challenge
 from .challenge.components import page_header
 from .challenge.integration import (
     challenge_cell,
-    challenge_cells,
     frozen_order,
     frozen_row,
     frozen_universe,
@@ -273,7 +272,7 @@ def build_shell(data: ScreenerData, service: ChallengeService | None = None) -> 
             # Portfolio Build introduction and Domestic Weekly Challenge card (CP3A-2)
             html.Div(id="pb-home"),
             html.Div(
-                build_layout(data, "all"),
+                build_layout(data),
                 id="screener-root",
                 style={"display": "none"},  # the research list; shown by ``layout_mode``
             ),
@@ -288,6 +287,11 @@ def build_shell(data: ScreenerData, service: ChallengeService | None = None) -> 
             dcc.Store(id="lab-rendered", storage_type="memory"),
             dcc.Store(id="ch-mounted", storage_type="memory"),
             html.Div(id="ch-root"),
+            # Home (Phase 8 R4): which list the participation state shows, the Home
+            # signature (draft / submission status) and the countdown's one refresh
+            dcc.Store(id="pb-mode", storage_type="memory"),
+            dcc.Store(id="pb-sig", storage_type="memory"),
+            dcc.Store(id="pb-refresh", storage_type="memory"),
             dcc.Store(id="ch-session", storage_type="session"),
             dcc.Store(id="ch-prefs", storage_type="session", data={"source": "market"}),
             dcc.Store(id="ch-flash", storage_type="memory"),
@@ -343,10 +347,9 @@ def account_menu() -> list:
     ]
 
 
-def build_layout(data: ScreenerData, universe: str = "all") -> html.Div:
+def build_layout(data: ScreenerData) -> html.Div:
     snap = data.snapshot()
     leagues = data.available_leagues()
-    today = data.clock().astimezone(data.tz).date()
     banner = []
     if snap.outdated_rows:
         banner.append(
@@ -380,27 +383,6 @@ def build_layout(data: ScreenerData, universe: str = "all") -> html.Div:
             methodology_section(),
             html.Div(
                 [
-                    # The global Challenge Mode control is not shown (Phase 8 CP3A-2). The
-                    # research list is always the latest data ("all"); the Match Lab takes
-                    # its context from the link it was opened with (CP3A-3), never from
-                    # this value. Kept as the list's internal state.
-                    html.Div(
-                        [
-                            html.Label("Matches"),
-                            dcc.RadioItems(
-                                id="universe",
-                                options=[
-                                    {"label": "Weekly Challenge", "value": "challenge"},
-                                    {"label": "All upcoming matches", "value": "all"},
-                                ],
-                                value=universe,
-                                className="segmented universe",
-                            ),
-                        ],
-                        className="filter f-matches",
-                        style={"display": "none"},
-                        hidden=True,
-                    ),
                     html.Div(
                         [
                             html.Label("Market", htmlFor="market"),
@@ -433,20 +415,16 @@ def build_layout(data: ScreenerData, universe: str = "all") -> html.Div:
                         ],
                         className="filter f-leagues",
                     ),
+                    # Phase 8 R4 (P8-WEEK): the fixed research week replaces the date
+                    # picker - Monday 00:00 to the following Monday 00:00 SAST, started
+                    # fixtures removed (``research_dates``)
                     html.Div(
                         [
-                            html.Label("Dates"),
-                            dcc.DatePickerRange(
-                                id="dates",
-                                start_date=today,
-                                end_date=today + timedelta(days=14),
-                                display_format="D MMM",
-                                minimum_nights=0,
-                                className="dates",
-                            ),
+                            html.Label("This week"),
+                            html.Div(week_label(data), id="research-week", className="week"),
                         ],
                         className="filter f-dates",
-                    ),
+                    ),  # fmt: skip
                     html.Div(
                         [
                             html.Label(education.term("Rank by", "edge", "ev")),
@@ -548,7 +526,7 @@ def build_lab(data: ScreenerData) -> html.Div:
     return html.Div(
         [
             dcc.Link(
-                ["← ", "Back to Portfolio Build"],
+                ["← ", "Back to Home"],
                 href="/",
                 className="ch-lab-link lab-back",
                 id="lab-back",
@@ -793,34 +771,26 @@ def register_callbacks(app: Dash, data: ScreenerData, service=None) -> None:
         Output("selected", "data"),
         Input("market", "value"),
         Input("leagues", "value"),
-        Input("dates", "start_date"),
-        Input("dates", "end_date"),
         Input("direction", "value"),
         Input("threshold", "value"),
         Input("prev", "n_clicks"),
         Input("next", "n_clicks"),
         Input({"type": "row", "index": ALL}, "n_clicks"),
         Input({"type": "fx", "index": ALL}, "n_clicks"),
-        Input("universe", "value"),
         State("page", "data"),
         State("selected", "data"),
-        State("ch-session", "data"),
     )
     def update_results(
         market,
         leagues,
-        start,
-        end,
         direction,
         threshold,
         _p,
         _n,
         _rows,
         _cards,
-        universe,
         page,
         selected,
-        ch_state=None,
     ):
         """Single source of truth for the list, the page and the selected fixture id.
 
@@ -840,34 +810,11 @@ def register_callbacks(app: Dash, data: ScreenerData, service=None) -> None:
             page = (page or 1) + 1
         else:
             page = 1
+        start, end, now = research_dates(data)
         return results_payload(
-            data,
-            market,
-            leagues,
-            start,
-            end,
-            "overall",
-            direction,
-            threshold,
-            page,
-            selected,
-            challenge=challenge_cells(service, ch_state, market)
-            if universe == "challenge"
-            else None,
-        )
-
-    @app.callback(
-        Output("dates", "start_date"),
-        Output("dates", "end_date"),
-        Input("universe", "value"),
-        State("ch-session", "data"),
-        prevent_initial_call=True,
-    )
-    def universe_changed(universe, ch_state):
-        """Switching match universe sets a compatible date range: the round snapshot's
-        kickoff dates for the Weekly Challenge, the default fortnight otherwise."""
-        rng = universe_dates(data, service, ch_state, universe)
-        return rng if rng else (no_update, no_update)
+            data, market, leagues, start, end, "overall", direction, threshold, page, selected,
+            after=now,
+        )  # fmt: skip
 
     @app.callback(
         Output("detail", "children"),
@@ -1212,9 +1159,9 @@ def lab_want(request, target, latest, trigger):
 LAB_MESSAGES = {
     lab_context.NO_TARGET: (
         "No match selected",
-        "Choose a match in Portfolio Build to analyse it here.",
+        "Choose a match on Home to analyse it here.",
     ),
-    lab_context.INVALID: ("This match link is not valid", "Choose a match in Portfolio Build."),
+    lab_context.INVALID: ("This match link is not valid", "Choose a match on Home."),
     lab_context.MISSING: (
         "This match is not available",
         "Its analysis data is not available at the moment. Choose another match in Portfolio "
@@ -1228,7 +1175,7 @@ LAB_MESSAGES = {
     lab_context.CHALLENGE_GONE: (
         "This Weekly Challenge match is no longer available",
         "It is not in the published challenge snapshot it was opened from, so it cannot be "
-        "analysed with that snapshot's frozen data. Choose a match in Portfolio Build.",
+        "analysed with that snapshot's frozen data. Choose a match on Home.",
     ),
 }
 
@@ -1240,7 +1187,7 @@ def lab_message(problem: str | None) -> html.Div:
         [
             html.H2(title, className="ch-h2"),
             html.P(text, className="muted"),
-            dcc.Link("Go to Portfolio Build", href="/", className="ch-btn primary"),
+            dcc.Link("Go to Home", href="/", className="ch-btn primary"),
         ],
         className="lab-empty",
         id="lab-empty",
@@ -1259,16 +1206,25 @@ def split_detail(detail):
     )
 
 
-def universe_dates(data, service, ch_state, universe: str):
-    """(start, end) dates in local time for a match universe, or None to keep."""
-    today = data.clock().astimezone(data.tz).date()
-    if universe != "challenge":
-        return today, today + timedelta(days=14)
-    snap = (challenge_cells(service, ch_state, "1X2") or {}).get("snapshot")
-    if snap is None or not snap.fixtures:
-        return None
-    days = [f.kickoff.astimezone(data.tz).date() for f in snap.fixtures]
-    return min(days), max(days)
+def research_dates(data) -> tuple[str, str, datetime]:
+    """The research list's fixed week (Phase 8 R4, P8-WEEK): (first date, last date,
+    now). Today (fixtures that have already kicked off are removed) to the Sunday
+    before the next Monday 00:00 SAST; a new week starts each Monday."""
+    from .challenge.home import research_week
+
+    now = data.clock()
+    _, end = research_week(now)
+    first = now.astimezone(data.tz).date()
+    last = (end - timedelta(seconds=1)).astimezone(data.tz).date()
+    return first.isoformat(), last.isoformat(), now
+
+
+def week_label(data) -> str:
+    from .challenge.home import research_week
+
+    start, end = research_week(data.clock())
+    last = end - timedelta(seconds=1)
+    return f"{data.local(start, '%a %d %b')} – {data.local(last, '%a %d %b')}"
 
 
 def header_sort(market: str, key: str, current: str | None) -> str:
@@ -1304,6 +1260,7 @@ def results_payload(
     page,
     selected=None,
     challenge: dict | None = None,
+    after: datetime | None = None,
 ):
     """Pure function behind the results callback (also used by tests). All filters
     apply before ranking and pagination. "All upcoming matches" includes fixtures
@@ -1335,6 +1292,9 @@ def results_payload(
             if leagues
             else []
         )
+    if after is not None:  # Phase 8 R4: started fixtures leave the upcoming list
+        results = [r for r in results
+                   if datetime.fromisoformat(r["fixture"]["kickoff"]) > after]  # fmt: skip
     # selection is the fixture id; cleared when filters remove it from the list
     if selected is not None and selected not in {r["fixture"]["id"] for r in results}:
         selected = None

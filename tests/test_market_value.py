@@ -46,6 +46,7 @@ from diski9.screener.rank import rank_by_value
 
 from .factories import T0, full_book, odds_item
 from .test_app import (  # noqa: F401
+    APP_NOW,
     DAY,
     EPL_FIX,
     EXTRA,
@@ -236,7 +237,9 @@ def valued(populated):
     with populated.begin() as conn:
         page = OddsPage(T0 - timedelta(minutes=30), items)
         reconcile_pages(conn, 39, 2026, [page], clock=lambda: T0 - timedelta(minutes=30))
-    return ScreenerData(populated, ttl_seconds=0, clock=lambda: T0)
+    # Phase 8 R4: the app's clock on the Monday of the fixtures' research week (the
+    # research list is the fixed Monday–Sunday week; T0 is a Sunday)
+    return ScreenerData(populated, ttl_seconds=0, clock=lambda: APP_NOW)
 
 
 def run(d, market="1X2", direction="edge", thr=0, page=1, leagues=(39, 288)):

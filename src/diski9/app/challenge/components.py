@@ -505,6 +505,62 @@ def outcome_button(
     )
 
 
+RESEARCH_ONLY_TAG = "Research only"
+RESEARCH_ONLY_NOTE = "Latest research information. Not part of this challenge; no picks here."
+INELIGIBLE_TAG = "Not currently eligible"
+INELIGIBLE_NOTE = ("In this challenge, but no qualifying prices in the latest update. It can "
+                   "become available if its markets qualify before its cutoff.")  # fmt: skip
+
+
+def info_card(fx, kind: str, local, round_id: str | None = None) -> html.Div:
+    """A fixture in the unified list that cannot be picked now (Phase 8 R4): a
+    research-only fixture (latest research data, ``fx`` is a research row) or a
+    challenge fixture without qualifying offers in the latest edition (``fx`` is a
+    round fixture). Each keeps its Match Lab link; nothing here is selectable."""
+    research = kind == "research"
+    if research:
+        fid, league, home, away, kickoff = fx["id"], fx["league"], fx["home"], fx["away"], \
+            fx["kickoff"]  # fmt: skip
+        href = lab_href(fid, RESEARCH)
+        tag, note, cls = RESEARCH_ONLY_TAG, RESEARCH_ONLY_NOTE, "research"
+    else:
+        fid, league, home, away, kickoff = fx.fixture_id, fx.league, fx.home, fx.away, fx.kickoff
+        href = lab_href(fid, CHALLENGE if round_id else RESEARCH, round_id)
+        tag, note, cls = INELIGIBLE_TAG, INELIGIBLE_NOTE, "ineligible"
+    return html.Div(
+        [
+            html.Div(
+                [
+                    html.Div(
+                        [
+                            html.Span(league, className="ch-league"),
+                            html.Span(local(kickoff), className="muted small"),
+                        ],
+                        className="ch-fx-meta",
+                    ),
+                    html.Div(f"{home} v {away}", className="ch-fx-teams"),
+                    dcc.Link(
+                        ["Match Lab ", icon("arrow-right", "ic-sm")],
+                        href=href,
+                        className="ch-lab-link",
+                        title="Analyse this match in the Match Lab",
+                    ),
+                ],
+                className="ch-fx-head",
+            ),
+            html.Div(
+                [
+                    html.Span(tag, className=f"ch-fx-tag {cls}"),
+                    html.Span(note, className="muted small"),
+                ],
+                className="ch-fx-note",
+            ),
+        ],
+        className=f"ch-fx ch-fx-info ch-fx-{cls}",
+        **{"data-fixture": str(fid)},
+    )
+
+
 def fixture_card(
     fx,
     outs,

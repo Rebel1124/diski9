@@ -49,18 +49,18 @@ def test_card_status_from_a_real_round(engine, op):
     v, _ = publish_dev(engine, op, deadline_in=timedelta(seconds=4), seed=8301)
     rv = svc.get_round(engine, v.id)
     st = home.challenge_status(_service(engine, v.id), _local)
-    assert st.state == home.OPEN and not st.default_research
+    assert st.state == home.OPEN and home.builder_list_shown(st) and not st.rolling
     assert st.round_code == rv.code and st.deadline == rv.deadline_at
     assert st.window == (rv.window_start_at, rv.window_end_at)
-    assert st.frozen_at == rv.snapshot_at
-    assert st.message == f"Entries close {_local(rv.deadline_at)} SAST."
+    assert st.frozen_at == rv.snapshot_at and st.target == rv.deadline_at
+    assert "available" in st.message and st.countdown == "open"
     wait_until(engine, rv.deadline_at)
     st = home.challenge_status(_service(engine, v.id), _local)
-    assert st.state == home.LOCKED  # deadline passed, lock step not yet run
+    assert st.state == home.CLOSED  # deadline passed, lock step not yet run
     svc.lock_round(engine, svc.SYSTEM, v.id)
     st = home.challenge_status(_service(engine, v.id), _local)
-    assert st.state == home.LOCKED and st.message == "Entries closed. Awaiting match results."
-    assert not st.default_research  # locked rounds stay on the challenge list by default
+    assert st.state == home.CLOSED and st.message == home.MSG_CLOSED
+    assert not home.builder_list_shown(st) and st.countdown is None  # R4: research list
 
 
 def test_publication_target_comes_from_the_weekend_schedule(engine):
@@ -92,9 +92,10 @@ def test_portfolio_home_for_guest_and_member(engine, store):
     for headers in ({}, {"Cookie": f"d9_session={cookie(member)}"}):
         with server.test_request_context("/", headers=headers):
             server.preprocess_request()
-            pb, content, *_ = route("/", None, None, None)  # five outputs since CP3A-3
+            pb, content, *_ = route("/", None, None, None)
         text = str(pb)
-        assert "Domestic Weekly Challenge" in text and "Research only" in text
+        assert "Apply & Compete" in text and "Learn & Research" in text  # R4: two cards
+        assert "Research only" not in text  # the toggle is retired
         assert "European" not in text
         assert content is not None  # the builder is rendered beneath, as before
 
@@ -124,4 +125,4 @@ def test_schedule_failure_is_temporary_unavailability_not_no_challenge():
     assert home.schedule_target(backend) is None
     st = home.challenge_status(SimpleNamespace(backend=backend, now=lambda: None), _local)
     assert st.state == home.UNAVAILABLE and st.message == home.MSG_DATA_ERROR
-    assert st.default_research and st.championship is None
+    assert not home.builder_list_shown(st) and st.championship is None

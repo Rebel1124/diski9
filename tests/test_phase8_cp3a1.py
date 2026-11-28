@@ -46,7 +46,7 @@ def _app(data):  # noqa: F811
 
 def test_five_tabs_in_the_approved_order():
     assert cb.NAV == (
-        ("/", "Portfolio Build"),
+        ("/", "Home"),
         ("/lab", "Match Lab"),
         ("/challenge/me", "My Challenge"),
         ("/learn", "Training Ground"),
@@ -85,23 +85,23 @@ def test_router_shows_each_page(data):  # noqa: F811
     list is visible is decided by ``layout_mode``, tested in test_phase8_cp3a2)."""
     route = _named(_app(data), "route")
     # CP3A-3: the Match Lab leaves the page beneath (the builder) mounted and untouched
-    home, content, nav, sig, mounted = route("/lab", None, None, None, "/")
+    home, content, nav, sig, mounted, *_ = route("/lab", None, None, None, "/")
     assert home is None and content is no_update and sig is no_update and mounted is no_update
     for path in ("/", "/challenge"):  # Portfolio Build, and the legacy alias
-        home, content, nav, sig, mounted = route(path, None, None, None, None)
-        assert "Domestic Weekly Challenge" in jtext(home)
+        home, content, nav, sig, mounted, *_ = route(path, None, None, None, None)
+        assert "Apply & Compete" in jtext(home) and "Learn & Research" in jtext(home)
         assert "Weekly Challenge" in jtext(content) and sig is not None and mounted == "/"
         assert [x.href for x in nav if x.className.endswith(" on")] == ["/"]
     # back from the Match Lab: the builder is kept exactly as it was (not re-rendered)
-    _, content, _, sig, _ = route("/", None, None, None, "/")
+    _, content, _, sig, *_ = route("/", None, None, None, "/")
     assert content is no_update and sig is no_update
     for path, words in (("/challenge/me", "My Challenge"), ("/leaderboards", "Leaderboard"),
                         ("/learn", "Training Ground")):  # fmt: skip
-        home, content, _, sig, mounted = route(path, None, None, None, "/")
+        home, content, _, sig, mounted, *_ = route(path, None, None, None, "/")
         assert home is None and words in jtext(content) and sig is None and mounted == path
-    home, content, _, _, _ = route("/nowhere", None, None, None, None)
+    home, content, *_ = route("/nowhere", None, None, None, None)
     text = jtext(content)
-    assert home is None and "Page not found" in text and "Back to Portfolio Build" in text
+    assert home is None and "Page not found" in text and "Back to Home" in text
 
 
 def test_screener_is_hidden_until_the_router_shows_it(data):  # noqa: F811
@@ -139,8 +139,8 @@ def test_match_lab_only_callbacks_follow_the_lab_route(data):  # noqa: F811
     assert strip(None, "/") is None and strip(None, "/learn") is None
     assert strip(None, "/lab", {"fixture": 7, "ctx": "research"}) is None
     context = _named(app, "data_context")  # above the research list only
-    assert context("all", "/learn") is no_update and context("all", "/lab") is no_update
-    assert context("all", "/") is not no_update
+    assert context("/learn") is no_update and context("/lab") is no_update
+    assert context("/") is not no_update
     sync = _named(app, "sync_round_views")
     assert sync("/lab", {}, None) is no_update and sync("/leaderboards", {}, None) is no_update
 
@@ -165,13 +165,14 @@ def test_internal_links_use_the_new_routes():
     assert 'href="/challenge"' not in sources and "next=/challenge" not in sources
     assert 'href=f"/?fixture=' not in sources and 'href=f"/lab?fixture=' not in sources
     # CP3A-3: every Match Lab link names its context (builder card and guidance panel)
-    assert sources.count("CHALLENGE if round_id else RESEARCH, round_id)") == 2
+    # (builder card, guidance panel and, R4, the not-currently-eligible card)
+    assert sources.count("CHALLENGE if round_id else RESEARCH, round_id)") == 3
     # the rendered risk-panel links are checked in test_a3_guidance
 
 
 def test_learn_page_is_a_plain_page():
     text = jtext(pages.learn_page())
-    assert "Training Ground" in text and "Go to Portfolio Build" in text
+    assert "Training Ground" in text and "Go to Home" in text
     assert "coming soon" not in text.lower()
 
 
@@ -193,14 +194,14 @@ const fs = require('fs');
     const shot = async (name) => { if (SHOTS) await p.screenshot({ path: `${SHOTS}/cp3a1_${name}_${w}.png`, fullPage: false }); };
     // Portfolio Build is the home page; the Match Lab stays hidden there
     await p.goto(BASE);  // CP3A-2: no challenge in the test data, Research only starts ON
-    await p.waitForSelector('#research-only'); if (await p.locator('#research-only input').isChecked()) { await p.locator('#research-only .pb-switch-label').click(); } await p.waitForSelector('.ch-page', { state: 'visible' });
+    await p.waitForSelector('.pb-compete');  // R4: Home's two cards (no toggle)
     r.homeActive = await active();
-    r.labHiddenOnHome = await p.locator('#screener-root').isHidden();
+    r.labHiddenOnHome = await p.locator('#lab-root').isHidden();
     r.tabs = await p.locator('#site-nav-links .nav-link').allInnerTexts();
     r.overflowHome = await overflow();
     await shot('portfolio');
     // demonstration picks survive a trip to the Match Lab and back
-    await p.locator(sel({ m: 'demo', t: 'mode' })).click();
+    await p.locator('#pb-demo').click();  // R4: the demonstration round from Home
     await p.waitForSelector('text=Demonstration round.');
     const picks = p.locator("[id*='\"t\":\"pick\"']");
     await picks.first().waitFor();
@@ -214,7 +215,7 @@ const fs = require('fs');
     r.labActive = await active();
     r.overflowLab = await overflow();
     await shot('matchlab');
-    await p.locator('#site-nav-links .nav-link', { hasText: 'Portfolio Build' }).click();
+    await p.locator('#site-nav-links .nav-link', { hasText: 'Home' }).click();
     await p.waitForSelector('.ch-page');
     await p.waitForFunction((t) => document.querySelector('.ch-total') && document.querySelector('.ch-total').innerText === t, r.totalBefore);
     r.totalAfter = await p.locator('.ch-total').first().innerText();
@@ -229,7 +230,7 @@ const fs = require('fs');
                        || getComputedStyle(document.querySelector('#site-nav-links')).overflowX !== 'visible' };
     });
     await p.locator('#site-nav-links .nav-link', { hasText: 'Training Ground' }).click();
-    await p.waitForSelector('text=Go to Portfolio Build');
+    await p.waitForSelector('text=Go to Home');
     r.learnActive = await active();
     r.overflowLearn = await overflow();
     await shot('learn');
@@ -243,7 +244,7 @@ const fs = require('fs');
     const u = new URL(p.url()); r.deepLink = u.pathname + u.search;
     r.deepLinkActive = await active();
     // in-app Match Lab link (what the cards render), from Portfolio Build
-    await p.locator('#site-nav-links .nav-link', { hasText: 'Portfolio Build' }).click();
+    await p.locator('#site-nav-links .nav-link', { hasText: 'Home' }).click();
     await p.waitForSelector('.ch-page');
     await p.evaluate((fid) => { window.history.pushState({}, '', '/lab?fixture=' + fid + '&ctx=research');
       window.dispatchEvent(new CustomEvent('_dashprivate_pushstate')); }, FID);
@@ -285,13 +286,13 @@ def test_browser_navigation_at_three_widths(data):  # noqa: F811
         server.shutdown()
     assert out["errors"] == []
     for w, r in out["widths"].items():
-        assert r["tabs"] == ["Portfolio Build", "Match Lab", "My Challenge", "Training Ground",
+        assert r["tabs"] == ["Home", "Match Lab", "My Challenge", "Training Ground",
                              "Leaderboard"], w  # fmt: skip
-        assert r["homeActive"] == ["Portfolio Build"] and r["labHiddenOnHome"], w
+        assert r["homeActive"] == ["Home"] and r["labHiddenOnHome"], w
         assert r["labActive"] == ["Match Lab"] and r["learnActive"] == ["Training Ground"], w
         assert r["navFit"] == {"oneLine": True, "inside": True}, (w, r["navFit"])
         assert r["totalBefore"] == r["totalAfter"] and r["totalBefore"].startswith("1"), w
-        assert r["legacyUrl"] == "/" and r["legacyActive"] == ["Portfolio Build"], w
+        assert r["legacyUrl"] == "/" and r["legacyActive"] == ["Home"], w
         assert r["deepLink"] == f"/lab?fixture={EPL_FIX}" and r["deepLinkActive"] == ["Match Lab"]
         assert r["linkOpened"] == "/lab", w  # the in-app link reached the Match Lab callback
         assert r["overflowHome"] == r["overflowLab"] == r["overflowLearn"] == 0, (w, r)

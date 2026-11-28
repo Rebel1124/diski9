@@ -138,9 +138,16 @@ def give_history(engine, fixtures=None) -> None:
         cache.refresh(conn, [EPL_FIX, PSL_FIX, PROMOTED_FIX, *EXTRA], T0, T0)
 
 
+# Phase 8 R4: the research list is the fixed Monday–Sunday week (P8-WEEK). T0 is a
+# Sunday, whose week has no upcoming fixtures left, so the app's clock is the start of
+# the following week (Monday 01:00 SAST), before every upcoming fixture of that week and
+# with the controlled prices still well within the 24-hour freshness rule.
+APP_NOW = T0 + timedelta(hours=11)
+
+
 @pytest.fixture
 def data(populated):
-    return ScreenerData(populated, ttl_seconds=0, clock=lambda: T0)
+    return ScreenerData(populated, ttl_seconds=0, clock=lambda: APP_NOW)
 
 
 def payload(
@@ -179,7 +186,7 @@ def test_app_starts_and_serves_layout(data):
     for cid in (
         "market",
         "leagues",
-        "dates",
+        "research-week",
         "direction",
         "threshold",
         "results-table",
@@ -311,16 +318,13 @@ def test_page_and_selection_transitions(data):
         args = (
             "1X2",
             [39],
-            None,
-            None,
             "kickoff_earliest",
             0,
             1,
             1,
             [],
             [],
-            "all",
-        )  # no odds toggle
+        )  # no odds toggle; R4: no date picker or universe (the fixed research week)
         for prop, page, expected_page in (
             ("next.n_clicks", 1, 2),
             ("prev.n_clicks", 2, 1),

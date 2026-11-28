@@ -212,7 +212,7 @@ const { chromium } = require('playwright');
   await openB();
   out.afterRebuild = await p.locator('#ctx-home').inputValue();
   // and it stays cleared when the match is shown again (store, not just the inputs)
-  await p.locator('#site-nav-links .nav-link', { hasText: 'Portfolio Build' }).click();
+  await p.locator('#site-nav-links .nav-link', { hasText: 'Home' }).click();
   await p.locator('#site-nav-links .nav-link', { hasText: 'Match Lab' }).click();
   await until(() => !!document.querySelector('#ctx-home')); await openB();
   out.afterReturn = await p.locator('#ctx-home').inputValue();
@@ -251,7 +251,7 @@ const { chromium } = require('playwright');
   // D. latest, away and back through the tab: the remembered latest view
   await p.locator('#lab-latest input').click();
   await until(() => ((document.querySelector('#detail') || {}).innerText || '').toLowerCase().includes('model calculated'));
-  await p.locator('#site-nav-links .nav-link', { hasText: 'Portfolio Build' }).click();
+  await p.locator('#site-nav-links .nav-link', { hasText: 'Home' }).click();
   await p.locator('#site-nav-links .nav-link', { hasText: 'Match Lab' }).click();
   await until(() => document.querySelector('#lab-latest input')?.checked &&
     ((document.querySelector('#detail') || {}).innerText || '').toLowerCase().includes('model calculated'));

@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import inspect
-from datetime import timedelta
+from datetime import date, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
@@ -97,11 +97,11 @@ def test_odds_toggle_is_gone_from_layout_callback_and_data_layer(data):
     assert "odds-only" not in layout and "Only show matches with odds" not in layout
     cb = next(v for k, v in app.callback_map.items() if "results-table.children" in k)
     assert not any(i["id"] == "odds-only" for i in cb["inputs"])
-    assert any(i["id"] == "universe" for i in cb["inputs"])
     assert "odds_only" not in inspect.signature(results_payload).parameters
     assert "odds_only" not in inspect.signature(type(data).filtered).parameters
-    assert '"id":"universe"' in layout
-    assert '"value":"challenge"' in layout and "All upcoming matches" in layout
+    # Phase 8 R4: the universe selector is removed (one list; no toggle)
+    assert not any(i["id"] in ("universe", "dates") for i in cb["inputs"])
+    assert '"id":"universe"' not in layout and "All upcoming matches" not in layout
 
 
 @pytest.mark.parametrize("market", list(MARKETS))
@@ -166,23 +166,20 @@ def test_pick_marker_and_incomplete_market(data):
     assert missing["main"] == "Not in this market"
 
 
-def test_universe_switch_resets_page_and_dates(data):
-    app = create_app(data)
-    keys = [k for k in app.callback_map if "dates.start_date" in k and "universe" in str(
-        app.callback_map[k]["inputs"])]  # fmt: skip
-    assert keys, "switching universe must update the date range"
-    from diski9.app.app import universe_dates
-    from diski9.app.challenge.service import ChallengeService
+def test_research_list_is_the_fixed_week_without_started_fixtures(data):
+    """Phase 8 R4 (P8-WEEK): the research list covers today to the Sunday before the
+    next Monday 00:00 SAST; started fixtures leave it; a date picker no longer exists."""
+    from diski9.app.app import research_dates
 
-    svc = ChallengeService(data)
-    today = data.clock().astimezone(data.tz).date()
-    assert universe_dates(data, svc, None, "all") == (today, today + timedelta(days=14))
-    demo = svc.demo()
-    start, end = universe_dates(data, svc, {"mode": "demo"}, "challenge")
-    days = {f.kickoff.astimezone(data.tz).date() for f in demo.fixtures}
-    assert (start, end) == (min(days), max(days))
-    # no playable round: the date range is left alone
-    assert universe_dates(data, svc, None, "challenge") in (None, (start, end))
+    start, end, now = research_dates(data)
+    assert now == data.clock()
+    s, e = date.fromisoformat(start), date.fromisoformat(end)
+    assert s == now.astimezone(data.tz).date() and e.weekday() == 6 and 0 <= (e - s).days <= 6
+    every = results_payload(data, "1X2", [39, 288, 40], None, None, "overall",
+                            "kickoff_earliest", 0, 1)  # fmt: skip
+    later = results_payload(data, "1X2", [39, 288, 40], None, None, "overall",
+                            "kickoff_earliest", 0, 1, after=now + timedelta(days=400))  # fmt: skip
+    assert every != later  # every fixture "started" by then: removed from the list
 
 
 # ------------------------------------------- Phase 6B.3: frozen probability ranking

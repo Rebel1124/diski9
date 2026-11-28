@@ -256,7 +256,7 @@ const sel = (o) => `[id='${JSON.stringify(o)}']`;
   out.strip = (await p.locator('#ch-strip').innerText()).trim() === '';
   out.fpRewritten = JSON.parse(await p.evaluate(() => sessionStorage.getItem('ch-session'))).fp !== JSON.parse(stored).fp;
   // a later interaction changes only what was clicked
-  await p.locator('.nav-link', { hasText: 'Portfolio Build' }).click(); await p.waitForSelector('.ch-total'); await idle();
+  await p.locator('.nav-link', { hasText: 'Home' }).click(); await p.waitForSelector('.ch-total'); await idle();
   await p.locator(sel({ k: KEYS[0], t: 'pick' })).click(); await idle();
   out.afterClick = await txt('.ch-total');
   await p.reload(); await p.waitForSelector('.ch-total'); await idle();

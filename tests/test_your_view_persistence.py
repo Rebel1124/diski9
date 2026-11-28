@@ -143,7 +143,7 @@ const row = `[id='${JSON.stringify({ index: FID, type: 'row' })}']`;
   out.base = await p.locator('#lab-home-input').inputValue();
   await p.locator('#lab-home-input').fill('3.10'); await p.locator('#lab-home-input').press('Enter'); await idle();
   // navigation away and back
-  await p.locator('.nav-link', { hasText: 'Portfolio Build' }).click(); await idle();
+  await p.locator('.nav-link', { hasText: 'Home' }).click(); await idle();
   await p.locator('.nav-link', { hasText: 'Match Lab' }).click(); await restored();
   out.afterNav = await p.locator('#lab-home-input').inputValue();
   // refresh

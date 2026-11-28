@@ -34,7 +34,7 @@ PORTFOLIO = "/"
 LAB = "/lab"
 LEGACY_PORTFOLIO = "/challenge"
 NAV = (
-    (PORTFOLIO, "Portfolio Build"),
+    (PORTFOLIO, "Home"),
     (LAB, "Match Lab"),
     ("/challenge/me", "My Challenge"),
     ("/learn", "Training Ground"),
@@ -451,11 +451,32 @@ def account_action(service, state, action, arg=None, personal=None):
 
 
 # ------------------------------------------------------------- registration
-def research_list_shown(service, prefs) -> bool:
-    """Research only, as the participant chose it this session or by the status default."""
-    if "research" in (prefs or {}):
-        return bool(prefs["research"])
-    return home.challenge_status(service, lambda dt, *a: "", championship=False).default_research
+def home_view(service, data, local, state, *, championship: bool = True):
+    """(Home children, list mode, signature) from one state resolution (Phase 8 R4).
+
+    The list mode is ``builder`` (the challenge list with research-only matches) or
+    ``research``; it follows the participation state, never a toggle. The signature
+    changes only when the participant's draft or submission status changes, so a
+    pick does not re-render Home."""
+    state = pages.sync(service, state)
+    live = service.snapshot("live") if service.availability("live").playable or \
+        service.round_view() is not None else None  # fmt: skip
+    sub = st.submission_for(state, live)
+    has_draft = bool(state.get("selections")) and sub is None and state.get("fp") == \
+        getattr(live, "fingerprint", None)  # fmt: skip
+    status = home.challenge_status(service, local, submitted=sub is not None,
+                                   championship=championship)  # fmt: skip
+    count = pages.week_fixture_count(data, service.now())
+    body = home.portfolio_home(service, local, status, count, has_draft=has_draft,
+                               entered=sub is not None)  # fmt: skip
+    demo = state.get("mode") == "demo"  # the demonstration round is played in the builder
+    mode = "builder" if home.builder_list_shown(status) or demo else "research"
+    return body, mode, home_signature(state, live)
+
+
+def home_signature(state, live) -> list:
+    sub = st.submission_for(state, live) if live is not None else None
+    return [sub is not None, bool(state.get("selections")), state.get("mode")]
 
 
 def register(app, data, service: ChallengeService) -> None:
@@ -472,6 +493,8 @@ def register(app, data, service: ChallengeService) -> None:
         Output("site-nav-links", "children"),
         Output("ch-rendered", "data"),
         Output("ch-mounted", "data"),
+        Output("pb-mode", "data"),
+        Output("pb-sig", "data"),
         Input("url", "pathname"),
         State("ch-session", "data"),
         State("ch-prefs", "data"),
@@ -494,29 +517,83 @@ def register(app, data, service: ChallengeService) -> None:
                 content = pages.challenge_shell(service, state, explore, local,
                                                 your_view(state, lab_store))  # fmt: skip
                 sig = pages.stage_signature(service, state)
-            return home.portfolio_home(service, local, explore), content, nav_links(path), sig, \
-                PORTFOLIO  # fmt: skip
+            body, mode, hsig = home_view(service, data, local, state)
+            return body, content, nav_links(path), sig, PORTFOLIO, mode, hsig
+        keep = (no_update, no_update)  # the list mode and Home signature are unchanged
         if path == LAB:  # the page beneath stays as it is (hidden)
-            return None, no_update, nav_links(path), no_update, no_update
+            return None, no_update, nav_links(path), no_update, no_update, *keep
         if path == "/challenge/me":
-            return None, pages.my_challenge(service, state, local), nav_links(path), None, path
+            return None, pages.my_challenge(service, state, local), nav_links(path), None, path, \
+                *keep  # fmt: skip
         if path == "/leaderboards":
-            return None, pages.leaderboards(service), nav_links(path), None, path
+            return None, pages.leaderboards(service), nav_links(path), None, path, *keep
         if path == "/learn":
-            return None, pages.learn_page(), nav_links(path), None, path
+            return None, pages.learn_page(), nav_links(path), None, path, *keep
         return (
             None,
             html.Div(
                 [
                     html.H1("Page not found", className="ch-h1"),
-                    dcc.Link("Back to Portfolio Build", href=PORTFOLIO),
+                    dcc.Link("Back to Home", href=PORTFOLIO),
                 ],
                 className="ch-page",
             ),
             nav_links(path),
             None,
             path,
+            *keep,
         )
+
+    @app.callback(
+        Output("pb-home", "children", allow_duplicate=True),
+        Output("pb-mode", "data", allow_duplicate=True),
+        Output("pb-sig", "data", allow_duplicate=True),
+        Input("ch-session", "data"),
+        Input("pb-refresh", "data"),
+        State("url", "pathname"),
+        State("pb-sig", "data"),
+        prevent_initial_call=True,
+    )
+    def refresh_home(state, refresh, path, sig):
+        """Home follows the participant's draft and submission status (not every pick)
+        and, once, the countdown reaching its target: the real round state then
+        replaces the countdown (a scheduled opening never implies publication; the
+        backend enforces the close)."""
+        if norm_path(path) != PORTFOLIO:
+            return no_update, no_update, no_update
+        if ctx.triggered_id == "pb-refresh":
+            b = persist.backend_of(service)
+            if b is not None:
+                b.refresh()  # read the round again: one query, no provider request
+        else:
+            live = service.snapshot("live") if service.round_view() is not None or \
+                service.availability("live").playable else None  # fmt: skip
+            if home_signature(pages.sync(service, state), live) == sig:
+                return no_update, no_update, no_update
+        return home_view(service, data, local, state)
+
+    @app.callback(
+        Output("ch-session", "data", allow_duplicate=True),
+        Input("pb-demo", "n_clicks"),
+        State("ch-session", "data"),
+        prevent_initial_call=True,
+    )
+    def enter_demo(n, state):
+        """Home's demonstration-round action (no challenge open): the same reducer
+        action as the builder's own button."""
+        if not n:
+            return no_update
+        new, _ = account_action(service, state, "mode", "demo", None)
+        return new
+
+    app.clientside_callback(
+        home.COUNTDOWN_JS,
+        Output("pb-countdown", "children"),
+        Output("pb-countdown", "className"),
+        Output("pb-refresh", "data"),
+        Input("pb-tick", "n_intervals"),
+        State("pb-countdown-data", "data"),
+    )
 
     @app.callback(
         Output("ch-session", "data", allow_duplicate=True),
@@ -556,15 +633,14 @@ def register(app, data, service: ChallengeService) -> None:
 
     @app.callback(
         Output("data-context", "children"),
-        Input("universe", "value"),
         Input("url", "pathname"),
     )
-    def data_context(universe, path):
-        """Frozen (Weekly Challenge) versus latest-data information above the list,
-        with the actual stored times."""
+    def data_context(path):
+        """The latest-data line above the research list, with the stored update time
+        (the research list is always the latest data; R4)."""
         if norm_path(path) != PORTFOLIO:  # above the research list only (CP3A-3)
             return no_update
-        return integration.data_context(service, data, universe)
+        return integration.data_context(service, data, "all")
 
     @app.callback(
         Output("ch-session", "data"),
@@ -703,8 +779,9 @@ def register(app, data, service: ChallengeService) -> None:
             "mmp": first(mmp) or 0,
         }
         cards, count = pages.fixture_list(
-            service, snap, sels, filters, local, pages.locked(avail), page or 1
-        )
+            service, snap, sels, filters, local, pages.locked(avail), page or 1,
+            **pages.list_context(service, snap),
+        )  # fmt: skip
         return [cards] * len(ids), [count] * len(ids)
 
     @app.callback(
@@ -777,56 +854,28 @@ def register(app, data, service: ChallengeService) -> None:
             return max(1, page + (1 if trig["d"] == "next" else -1))
         return 1  # a filter changed: back to the first page
 
-    # ------------------------------------------------- Portfolio Build (CP3A-2)
-    @app.callback(
-        Output("ch-prefs", "data", allow_duplicate=True),
-        Input("research-only", "value"),
-        State("ch-prefs", "data"),
-        prevent_initial_call=True,
-    )
-    def set_research(value, prefs):
-        """Only an explicit change of the Research only toggle is stored (this browser
-        session); rendering the toggle never writes, so until the participant chooses,
-        the status default applies."""
-        new = dict(prefs or {})
-        new["research"] = home.RESEARCH_VALUE in (value or [])
-        return no_update if new == (prefs or {}) else new
-
-    @app.callback(
-        Output("pb-go", "children"),
-        Output("pb-mode-note", "children"),
-        Input("research-only", "value"),
-        State("pb-state", "data"),
-    )
-    def research_widgets(value, state=None):
-        on = home.RESEARCH_VALUE in (value or [])
-        return home.action_label(state, on), home.mode_note(on)
-
+    # ------------------------------------------------- Home (R4: no toggle)
     @app.callback(
         Output("screener-root", "style"),
         Output("screener-root", "className"),
         Output("ch-root", "style"),
-        Output("universe", "value", allow_duplicate=True),
         Output("lab-root", "style"),
         Input("url", "pathname"),
-        Input("ch-prefs", "data"),
-        State("universe", "value"),
-        prevent_initial_call="initial_duplicate",
+        Input("pb-mode", "data"),
     )
-    def layout_mode(path, prefs, universe):
-        """What shows. /lab: the Match Lab only (CP3A-3). Portfolio Build: the challenge
-        builder (Research only OFF) or the research list with latest data (ON). Every
-        list stays mounted, so moving between them and the Match Lab never discards
-        selections, drafts, filters, pages or adjustments."""
+    def layout_mode(path, mode):
+        """What shows. /lab: the Match Lab only (CP3A-3). Home: one list, chosen by the
+        participation state (R4, ``home_view``): the challenge list (with research-only
+        matches) while a challenge accepts entries, otherwise the research list with
+        the latest data. Every list stays mounted, so moving between them and the
+        Match Lab never discards selections, drafts, filters, pages or adjustments."""
         shown, hidden = {"display": "block"}, {"display": "none"}
         path = norm_path(path)
         if path == LAB:
-            return hidden, "", hidden, no_update, shown
-        if path != PORTFOLIO:
-            return hidden, "", shown, no_update, hidden
-        if not research_list_shown(service, prefs):
-            return hidden, "", shown, no_update, hidden
-        return shown, "on-portfolio", hidden, (no_update if universe == "all" else "all"), hidden
+            return hidden, "", hidden, shown
+        if path != PORTFOLIO or mode == "builder":
+            return hidden, "", shown, hidden
+        return shown, "on-portfolio", hidden, hidden
 
     app.clientside_callback(
         """function(n) {
@@ -838,6 +887,18 @@ def register(app, data, service: ChallengeService) -> None:
         }""",
         Output("pb-list", "className"),
         Input("pb-go", "n_clicks"),
+    )
+    app.clientside_callback(
+        """function(n) {
+            if (n) {
+                const el = document.getElementById('pb-list');
+                if (el) { el.scrollIntoView({behavior: 'smooth', block: 'start'}); }
+            }
+            return window.dash_clientside.no_update;
+        }""",
+        Output("pb-list", "className", allow_duplicate=True),
+        Input("pb-analyse", "n_clicks"),
+        prevent_initial_call=True,
     )
 
     @app.callback(

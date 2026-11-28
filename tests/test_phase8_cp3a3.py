@@ -104,7 +104,7 @@ def test_match_lab_restores_the_last_valid_match(data):  # noqa: F811
     # nothing at all: the empty state, never an arbitrary match
     body, _, _, saved, active, *_ = detail(None, "1X2", "/lab", [], None, {})
     text = jtext(body)
-    assert "No match selected" in text and "Go to Portfolio Build" in text and active is None
+    assert "No match selected" in text and "Go to Home" in text and active is None
 
 
 def test_match_lab_has_no_selectors(data):  # noqa: F811

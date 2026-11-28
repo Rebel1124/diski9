@@ -84,14 +84,30 @@ class Availability:
     usable_fixtures: int
     feasible: bool
     problems: dict[str, int]
+    # Phase 8 R4: a paused round that would be feasible with fresh prices (the
+    # participant sees "prices are being updated"); otherwise too few eligible
+    # selections remain. Display only: no rule depends on it.
+    feasible_if_fresh: bool = False
 
     @property
     def status(self) -> str:
         return "open" if self.feasible else "paused"
 
+    @property
+    def pause_reason(self) -> str | None:
+        """None when open; ``stale`` or ``insufficient`` when paused."""
+        if self.feasible:
+            return None
+        return "stale" if self.feasible_if_fresh else "insufficient"
+
 
 def usable_outcomes(
-    snap: RoundSnapshot, config: ChallengeConfig, now: datetime, buffer_minutes: int
+    snap: RoundSnapshot,
+    config: ChallengeConfig,
+    now: datetime,
+    buffer_minutes: int,
+    *,
+    check_fresh: bool = True,
 ) -> tuple[list[ChallengeOutcome], dict[str, int]]:
     kickoff = {f.fixture_id: f.kickoff for f in snap.fixtures}
     out, problems = [], {}
@@ -101,7 +117,7 @@ def usable_outcomes(
             why = "ineligible"
         elif rolling.closed_fixtures(kickoff, [o.fixture_id], now, buffer_minutes):
             why = "fixture_closed"
-        else:
+        elif check_fresh:
             why = offer_problem(o, now)
         if why is None:
             out.append(o)
@@ -110,18 +126,26 @@ def usable_outcomes(
     return out, problems
 
 
-def availability(
-    snap: RoundSnapshot, config: ChallengeConfig, now: datetime, buffer_minutes: int
-) -> Availability:
-    usable, problems = usable_outcomes(snap, config, now, buffer_minutes)
+def _feasible(usable: list[ChallengeOutcome], config: ChallengeConfig) -> tuple[bool, int]:
     bands: dict = {}
     for o in usable:
         b = config.classify(o.market_probability)
         if b is not None:
             bands.setdefault(o.fixture_id, set()).add(b)
     need = dict(zip(config.bucket_codes, config.sizes, strict=True))
-    feasible = len(bands) >= sum(config.sizes) and bool(_match(need, bands))
-    return Availability(now, len(usable), len(bands), feasible, problems)
+    return len(bands) >= sum(config.sizes) and bool(_match(need, bands)), len(bands)
+
+
+def availability(
+    snap: RoundSnapshot, config: ChallengeConfig, now: datetime, buffer_minutes: int
+) -> Availability:
+    usable, problems = usable_outcomes(snap, config, now, buffer_minutes)
+    feasible, fixtures = _feasible(usable, config)
+    if_fresh = feasible
+    if not feasible:  # would fresh prices be enough? (the pause reason shown in R4)
+        ignoring, _ = usable_outcomes(snap, config, now, buffer_minutes, check_fresh=False)
+        if_fresh = _feasible(ignoring, config)[0]
+    return Availability(now, len(usable), fixtures, feasible, problems, if_fresh)
 
 
 def round_availability(engine: Engine, round_id: UUID) -> Availability:

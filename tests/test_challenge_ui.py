@@ -505,12 +505,12 @@ def test_routes_and_existing_screener(data):  # noqa: F811
     route = _callback(app, "ch-root.children")
     # Phase 8 CP3A-1/2: the Match Lab at /lab; the Screener's visibility is ``layout_mode``
     mode = _callback(app, "screener-root.style")
-    assert mode("/lab", {}, "all")[4] == {"display": "block"}  # CP3A-3: the Match Lab page
+    assert mode("/lab", None)[3] == {"display": "block"}  # CP3A-3: the Match Lab page
     for path, words in (("/", "Weekly Challenge"), ("/challenge", "Weekly Challenge"),
                         ("/challenge/me", "My Challenge"), ("/leaderboards", "Leaderboard"),
                         ("/learn", "Training Ground")):  # fmt: skip
-        _, content, nav, _, _ = route(path, None, None, None, None)
-        assert mode(path, {"research": False}, "all")[0] == {"display": "none"}
+        _, content, nav, _, _, _, _ = route(path, None, None, None, None)
+        assert mode(path, "builder")[0] == {"display": "none"}
         assert words in jtext(content)
         assert any("on" in link.className for link in nav)
 
@@ -552,8 +552,7 @@ def test_browser_journey_demo_round(data):  # noqa: F811
       p.on('pageerror', e => out.errors.push(e.message));
       const idle = async () => {{ await p.waitForTimeout(400); await p.waitForLoadState('networkidle'); }};
       await p.goto('http://127.0.0.1:{port}/');  // CP3A-2: the challenge list (Research only OFF)
-      await p.waitForSelector('#research-only'); if (await p.locator('#research-only input').isChecked()) {{ await p.locator('#research-only .pb-switch-label').click(); }} await p.waitForSelector('.ch-page', {{ state: 'visible' }});
-      await p.locator(sel({{m: 'demo', t: 'mode'}})).tap();
+      await p.waitForSelector('#pb-demo'); await p.locator('#pb-demo').click(); await p.waitForSelector('#ch-root .ch-page', {{ state: 'visible' }});  // R4: the demonstration round from Home
       await p.waitForSelector('text=Demonstration round.'); await idle();
       await p.waitForSelector(sel({{k: KEYS[0], t: 'pick'}}));
       for (const k of KEYS) {{ await p.locator(sel({{k, t: 'pick'}})).tap(); await idle(); }}
