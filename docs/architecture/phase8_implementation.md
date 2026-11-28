@@ -2247,3 +2247,47 @@ No full CI was run (not authorised).
 
 **Authorised:** R4-A and R4-B, focused local tests on disposable databases. **Not authorised:** full CI, migration, hosted activation, protected-database changes, live provider requests, deployment, merging, tagging or releasing. R4-C starts only after explicit acceptance of R4-B.
 
+
+### 15.30 R4-A and R4-B: participation states, research week, Home, countdown and one list (implementation, 28 Nov 2026; awaiting review)
+
+Authorised in §15.29. **No migration**, no new table or column, no provider request. R4-C and R4-D are not started.
+
+#### 15.30.1 R4-A: one state resolver and the list model
+
+- **Research week** (`home.research_week`): Monday 00:00 SAST to the following Monday 00:00 SAST, end exclusive; `in_research_week` keeps only fixtures that have not kicked off. A fixed calendar week, not a rolling seven days and not a snapshot. Separate from the round lifecycle: a round whose fixture window ended before this week began is a previous round and never sets this week's state.
+- **State resolver** (`home.challenge_status`, the existing function extended; no second state module). States: preparation, scheduled (publication day; also "awaiting publication" after the scheduled time, because publication is manual), open, submitted, temporarily unavailable (stale prices / too few eligible selections), closed, no challenge, and the technical "temporarily unavailable".
+  - Each round's own rules: a historical (`settle/v1`) round uses its frozen snapshot and common deadline and never consults edition availability; a rolling (`rolling/v1`) round uses `editions.round_availability` of its latest edition.
+  - Pause reason: `editions.Availability.feasible_if_fresh` (computed only when paused, by the same feasibility rule with the freshness check skipped) gives `pause_reason` `stale` or `insufficient`. Display only; no rule depends on it.
+  - Display only: the backend enforces the close; the resolver reports closed at the deadline.
+- **List model** (`pages.fixture_list`, `pages.research_only`, `pages.list_context`):
+  - challenge fixtures with offers keep their outcome buttons (eligibility unchanged);
+  - a rolling round's universe fixture without offers in the latest edition: "Not currently eligible" (historical rounds unchanged);
+  - this week's fixtures outside the universe, from the latest research data: "Research only", Match Lab link (`ctx=research`), never selectable;
+  - the challenge's fixtures first (their usual order, so the builder's pages are unchanged), then research-only fixtures by kickoff; started fixtures leave the list unless they hold one of the participant's selections; outcome filters (market, bucket, available, probability) show offers only; team, league and date filters apply to all.
+
+#### 15.30.2 R4-B: Home, one list, countdown
+
+- **No toggle or selector.** The Research only toggle, the hidden universe selector and the research list's date picker are removed. The research list shows this week (today to Sunday; started fixtures removed).
+- **Which list** (`home.builder_list_shown`, written to the `pb-mode` store): the challenge list (with research-only fixtures) while a challenge is open, paused or submitted - a draft is never hidden by a pause; otherwise the research list. The demonstration round (reachable from Home's "Try the demonstration round" when no challenge is open) is played in the builder.
+- **Home**: two cards, always both - Learn & Research (Monday–Thursday; "N matches to analyse this week", Analyse matches, Training Ground) and Apply & Compete (Friday–Sunday; status line, countdown, fixture window, the state's action). Side by side from 768 px; on phones Apply & Compete first Friday–Sunday. Actions follow §8; never a disabled button. The navigation tab "Portfolio Build" is renamed **Home** (route `/` unchanged).
+- **Countdown**: the server supplies `{kind, target, server time}` once; a clientside callback (`dcc.Interval`, 60 s) updates the text with the server-clock offset; no server or provider request. Blue before opening, teal while open, amber below two hours. At zero the browser triggers **one** Home refresh (`pb-refresh`), which re-reads the round; the shown state is the actual one (a scheduled opening never implies publication).
+- **Home refresh on change**: Home re-renders when the participant's submission, draft or demonstration status changes (a signature), not on every pick.
+
+#### 15.30.3 Tests (focused)
+
+- `tests/test_phase8_r4ab.py` (new, 37): research week boundaries; the state matrix; historical versus rolling rules; previous-week rounds; countdown wording and tones (Python and the JavaScript function in node, including the single refresh and clock skew); Home cards and actions in every state; phone order; layout mode; route, demo and refresh callbacks; the unified list; pause reasons; a browser journey at 390, 768 and 1280 px (two cards, no toggle, no idle server requests, the demonstration round from Home).
+- `tests/backend/test_backend_phase8_r4ab.py` (new, 4, PostgreSQL): a rolling round open → stale (seven-hour-old edition) → recovered; too few eligible selections; a historical round never uses edition availability; Home and the "Not currently eligible" card for a real round.
+- `tests/backend/test_backend_phase8_r4ab_browser.py` (new, PostgreSQL + browser): preparation, open, closing soon, stale, closed and no challenge at three widths, with screenshots.
+- Updated for the removed toggle, selectors, date picker and the Home tab: CP3A-1, CP3A-2 (Research only tests replaced), CP3A-3, CP3A-4B, CP3A-5 (adapted; needs a real Supabase Auth server, not run here), CP2A, challenge UI, challenge state, playtest, Your View persistence, match universe, A3 guidance, app.
+- Test data: the shared `data` and `valued` fixtures now use a Monday clock (T0 + 20 h): T0 is a Sunday, whose fixed week has no upcoming fixtures left.
+
+#### 15.30.4 Limitations and items carried forward
+
+1. **Drafts across editions (R4-C).** A rolling round's new edition with a changed price still takes that selection out of the draft with a listed note (`state.migrate_draft`, unchanged). Clarification 3 (no silent removal; continue when eligibility returns) is implemented with the builder, review and confirmation in R4-C. R4-B only guarantees the draft stays visible while paused.
+2. **Frozen/latest toggle, frozen-snapshot notice and the builder's status strip (R4-C).** Decision 1 (latest edition, toggle retired for rolling rounds) is applied with the Match Lab and builder in R4-C. Until then the builder beneath Home still shows its own strip ("Round open", frozen note) during a pause; Home's card shows the actual state.
+3. **Per-fixture cutoff in the list (R4-C).** Fixtures past their 15-minute cutoff are not yet labelled in the builder; the backend refuses them (R1/R2).
+4. **"Awaiting publication" wording** on the publication day after the scheduled time is new wording within the §8 matrix; for visual acceptance.
+5. Research-only cards show no probabilities (the Match Lab has them).
+6. `results_payload`'s frozen Weekly Challenge table path is no longer reachable from the interface; kept (tested) and listed for R5 clean-up.
+7. The CP3A-5 integrated journey is adapted but not executed here (it needs a real Supabase Auth server); R5 rewrites it as the simulated weekend.
+8. `test_a3_guidance_browser::test_browser_challenge_guidance_terms_and_underdog_warning` failed once in one of two long focused runs and passed in the other and in three separate runs; recorded as intermittent (cause not captured).
