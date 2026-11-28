@@ -2291,3 +2291,27 @@ Authorised in §15.29. **No migration**, no new table or column, no provider req
 6. `results_payload`'s frozen Weekly Challenge table path is no longer reachable from the interface; kept (tested) and listed for R5 clean-up.
 7. The CP3A-5 integrated journey is adapted but not executed here (it needs a real Supabase Auth server); R5 rewrites it as the simulated weekend.
 8. `test_a3_guidance_browser::test_browser_challenge_guidance_terms_and_underdog_warning` failed once in one of two long focused runs and passed in the other and in three separate runs; recorded as intermittent (cause not captured).
+
+### 15.31 R4-A/R4-B review refinements (owner and independent review, 28 Nov 2026; awaiting acceptance)
+
+Focused refinements; no new stage, no migration, no provider request. R4-C not started.
+
+**Approved decisions recorded**
+- **Countdown colour (supersedes the two-hour transition of P8-CD only):** blue before the scheduled opening; **amber whenever the challenge is open**, whatever time remains. No teal countdown, no colour change at two hours. Browser-side execution, the single refresh at expiry and the manual publication safeguards are unchanged.
+- **Countdown icon:** a static outlined clock from the existing icon library (`ic-clock`, drawn in `currentColor`), left of the text, blue or amber with it; no animation. The browser updates only the text span.
+- **Typography:** the Apply & Compete status sentence and the countdown are larger and bolder (countdown responsive, 17–22 px, one line at every width); card day labels and headings larger; the Home introduction larger with responsive sizes.
+- **Wording:** "Next challenge scheduled to open Friday at 08:00 SAST." and "Open until Sunday at 14:00 SAST — N matches available." (times from the schedule and round, never hard-coded).
+- **Cards:** equal width side by side from 768 px with equal height; the actions sit at the bottom of both cards so headings and actions align; natural heights and the state-dependent order on phones. Simple CSS (flex column, `margin-top: auto`), no layout mechanism.
+- **One How to play:** a single permanent expander directly beneath the two cards, collapsed, in every Home state (`pages.home_rules`: the published round's rules, else the schedule's; never the demonstration round's). Removed from the Apply & Compete actions, the builder and the builder's unavailable page. The research list's probability methodology section follows it.
+- **Learn & Research:** "Research available throughout the week." The count is the number of **distinct** upcoming fixtures available for analysis this research week: the research data and the published challenge's own fixtures, each once, independent of list filters (`pages.week_fixture_count`).
+- **Additions approved:** "Try the demonstration round" (practice only: never competitive results, championships or achievements) and the awaiting-publication wording.
+
+**Findings and changes**
+1. **Research-only cards show probabilities** from the research table's own display values (`ScreenerData.row`: the cached Goal Model 1X2 probabilities, "D9", and the fresh market consensus, "Mkt"). No model fitting and no provider request. A missing source is said, never substituted. Market-implied Estimated Goals are not shown on these cards because they need a fit; the Match Lab shows them, following the approved hierarchy. Still never selectable.
+2. **Responsive:** the research table's horizontal scroll stays inside `.table-wrap` (`overflow-x: auto`; the page never scrolls sideways at 390, 768 or 1280 px; phones use the research cards). The three Match Result outcomes sit on one row on phones (≤ 600 px).
+3. **Mobile navigation footprint** (account row plus a two-column tab grid, about 170 px tall at 390 px) is recorded as a future usability consideration; not redesigned.
+4. **Previous weekend's round (corrected):** a round now belongs to the research week its fixture window **starts** in. Before, a historical window ending on Monday or Tuesday (still locked or settling) set the new week's state to "Entries closed". Now this week's schedule decides.
+5. **Edition consistency (finding; R4-C):** Home's availability count (`editions.round_availability`, its own read of the current edition) and the list (the backend's cached published snapshot) are separate reads, so during a concurrent edition publication they can briefly describe adjacent editions. Display only; confirmation is unaffected (R2/R3 pin one edition). R4-C will compute Home's availability from the same snapshot the list uses (the existing `editions.availability` on that snapshot); no new service or locking.
+6. **Intermittent A3 browser test:** the failure was not captured. Since R4-B, the first pick in the builder re-rendered all of Home (the draft flag was part of Home's signature), adding a server round-trip and a DOM replacement above the list while the test's next pick was in flight. This is the only R4 change in that journey's path, and the only plausible cause found. Home's signature now holds only the submission and demonstration mode. A small callback (`home_action_label`) updates only the Build / Continue wording, so a pick never re-renders Home. No assertion, wait or retry was changed.
+
+**Screenshots** (synthetic data in a disposable database, labelled on each image): scheduled opening (the next Friday 08:00 SAST), open with more than two hours left (closing the next Sunday 14:00 SAST), approaching the deadline (95 minutes), paused, entries closed, no challenge; at 390, 768 and 1280 px.
