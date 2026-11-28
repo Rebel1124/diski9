@@ -281,7 +281,8 @@ def _check_fixture_cutoffs(conn: Connection, r, snap, fixture_ids) -> None:
         )
 
 
-def _check_rolling_review(conn, snap, config, model_version, outcomes, reviewed, round_id, uid):
+def _check_rolling_review(conn, snap, config, model_version, outcomes, reviewed, round_id, uid,
+                          snap_id=None):  # fmt: skip
     """Rolling entry (R2): every selected price must be fresh at the actual time, and
     the participant's reviewed items must equal the current edition's (display
     precision; accepted values are still copied at full precision)."""
@@ -297,7 +298,8 @@ def _check_rolling_review(conn, snap, config, model_version, outcomes, reviewed,
             "once prices refresh, or choose other predictions.",
             stale,
         )
-    views = review_svc.personal_views(conn, uid, round_id, [o.fixture_id for o in outcomes])
+    views = review_svc.personal_views(conn, uid, round_id, [o.fixture_id for o in outcomes],
+                                      snap_id)  # fmt: skip
     items = review_svc.items_for(outcomes, config, model_version or "", snap, views)
     current = [review_svc.digest(i) for i in items]
     reviewed = list(reviewed or [])
@@ -431,7 +433,7 @@ def confirm_entry(
         if is_rolling:
             _check_fixture_cutoffs(conn, r, snap, [o.fixture_id for o in outcomes])
             views = _check_rolling_review(conn, snap, config, cfg_version.model_version,
-                                          outcomes, reviewed, round_id, uid)  # fmt: skip
+                                          outcomes, reviewed, round_id, uid, snap_id)  # fmt: skip
         try:
             portfolio = validate_portfolio(outcomes, snap.snapshot_at, config, pool=snap.outcomes)
         except PortfolioValidationError as exc:

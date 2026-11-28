@@ -266,10 +266,12 @@ class _Resolved:
 
 
 def _resolve(conn: Connection, ctx: Context, cache: dict | None = None, *,
-             allow_missing: bool = False) -> _Resolved:  # fmt: skip
+             allow_missing: bool = False, edition_id: int | None = None) -> _Resolved:  # fmt: skip
     """The requested context on the server. ``allow_missing`` (reads only): a
     rolling-entry fixture with no baseline now still resolves (``model_context``
-    None), so a preserved absolute view can be read; writes always need a baseline."""
+    None), so a preserved absolute view can be read; writes always need a baseline.
+    ``edition_id`` pins a rolling round's latest baseline to that edition (review and
+    confirmation pass the edition of the reviewed selections)."""
     if isinstance(ctx, LiveContext):
         fid = _fixture(ctx.fixture_id)
         _check_context(fid, ctx.model_context)
@@ -277,7 +279,7 @@ def _resolve(conn: Connection, ctx: Context, cache: dict | None = None, *,
     if not isinstance(ctx, RoundContext):
         raise ValidationFailed("Unknown analysis context.", [{"reason": "context"}])
     fid = _fixture(ctx.fixture_id)
-    key = ("round", ctx.round_id)
+    key = ("round", ctx.round_id, edition_id)
     if cache is None or key not in cache:
         head = conn.execute(
             select(round_snapshots.c.id, rounds.c.model_version, rounds.c.status,
@@ -292,7 +294,10 @@ def _resolve(conn: Connection, ctx: Context, cache: dict | None = None, *,
         rolling_round = is_rolling(head.rules_version)
         # the latest baseline: the current edition for rolling-entry rounds (R3), the
         # published snapshot otherwise (historical rounds have only edition 1)
-        latest_id = _current_edition_id(conn, ctx.round_id) if rolling_round else head.id
+        if not rolling_round:
+            latest_id = head.id
+        else:
+            latest_id = edition_id or _current_edition_id(conn, ctx.round_id)
         fixtures = _snapshot_fixtures(conn, head.id)
         latest = fixtures if latest_id == head.id else _snapshot_fixtures(conn, latest_id)
         found = (head, rolling_round, latest_id, fixtures, latest)
@@ -398,9 +403,11 @@ def _view(row, r: _Resolved, research=None) -> YourView:
     return made(INCOMPATIBLE, None)
 
 
-def view_in(conn: Connection, uid: UUID, ctx: Context, cache: dict | None = None) -> YourView:
-    """The participant's view inside an open transaction (submission, review)."""
-    r = _resolve(conn, ctx, cache, allow_missing=True)
+def view_in(conn: Connection, uid: UUID, ctx: Context, cache: dict | None = None, *,
+            edition_id: int | None = None) -> YourView:  # fmt: skip
+    """The participant's view inside an open transaction (submission, review);
+    ``edition_id``: the edition whose baseline is the latest (see ``_resolve``)."""
+    r = _resolve(conn, ctx, cache, allow_missing=True, edition_id=edition_id)
     row = _row(conn, uid, r)
     research = _row(conn, uid, r, live=True) if row is None and r.carries_research else None
     return _view(row, r, research)

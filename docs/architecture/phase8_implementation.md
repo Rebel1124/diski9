@@ -2135,3 +2135,74 @@ No full CI was run (not authorised).
   - `tests/test_your_view_persistence.py`;
   - `tests/test_cp2b1_fit_v11.py`
 - this record and the decision register
+
+#### 15.27.4 Review refinements (independent review of `44e91d5`, 28 Nov 2026)
+
+ChatGPT's inspection raised four edge cases. I investigated each, demonstrated the defects on the `44e91d5` code, and corrected them with the smallest change: no migration and no storage redesign. The precedence rule, historical compatibility and the R4 interface deferral are unchanged.
+
+**1. Saved personal opinion with zero effective adjustment: frontend defect, corrected.**
+- **Scenario:** baseline 1.80 / 1.20, saved 2.10 / 1.20 (+0.30 home), latest baseline 2.10 / 1.20.
+- **Backend: correct already.** It returns `preserved` with saved goals 2.10 / 1.20, the review slot is `personal`, and the submission records a personal row with the original provenance.
+- **Match Lab: defect.** The re-expressed state was all zeros, so `has_adjustment` was False and `user_estimates` returned None. The "Adjusted by you" pill and the Your View probabilities disappeared.
+- **Second issue:** an input that changed nothing (for example an unusable value) still saved the re-expressed state with the new stamp. That is a persistence write that replaced the original provenance without any revision.
+- **Correction (`lab.py`, `app.py`):**
+  - A re-expressed preserved view carries a `_kept` marker. `has_adjustment` treats it as a personal view, and `normalise_state` keeps the marker through the mount and restore paths, so ML-01 still sees no edit.
+  - The Match Lab callback writes nothing when an input leaves the numbers unchanged.
+  - An explicit edit or Reset removes the marker and is the revision. Reset still returns to the latest baseline.
+- If the baseline moves again, the original stamp and adjustment are untouched, so the estimate stays 2.10 / 1.20.
+
+**2. Limits and absolute consistency: defect at the clipping boundary, corrected.**
+- **Defect:** re-expression added the baseline difference to the manual adjustment. When the original raw estimate was clipped (outside 0–10 goals), the re-expressed manual could exceed the server's ±19 limit. Example: 0.05 → 9.99 gave a manual of −19.94, so the participant's next save would be refused, although the displayed estimate was correct.
+- **Correction:** the manual adjustment is now re-expressed from the saved **final** estimate (`final − new baseline − B − C`). The final value is already within 0–10 and on 2-decimal steps, so the estimate cannot change and the manual adjustment always stays within ±19.
+- **Verification:** 30 baseline pairs × 5 states (context and category limits, ±10 manual with clipping above 10 and below 0, sub-cent edges). Displayed estimate = Your View probabilities = server `saved_goals` (the submitted value) in every case. The re-expressed numbers always pass the server's validation, and moving back to the earlier baseline keeps the same estimate.
+
+**3. Context validation: frontend defect, corrected.**
+- **Defect:** the Match Lab stamp parser accepted `nan`, `inf`, exponent and negative baselines, which the server rejects.
+- **Correction:** the parser now uses `lab.STAMP_RE`, identical to the server's `_CONTEXT_RE` (a test asserts the patterns are equal).
+- **Verification:**
+  - Malformed, non-finite, negative, wrong-precision, oversized, extra-field and other-fixture stamps are rejected by both sides and never used.
+  - Earlier methodology identities (`1.0`, `mi1.0:…`, `goal-model-0.9`) stay valid.
+
+**4. Review and submission consistency: a narrow review race, corrected.**
+- **Confirmation was already coherent.** Prices, views and records are read after the round lock in one transaction, and an edition writer waits for that lock.
+- **Defect:** `review_portfolio` read the current edition for the selections and then resolved Your View with a separate "current edition" lookup. Under READ COMMITTED, an edition committed between the two could mix editions in one review. Confirmation would then refuse with `ReviewChanged`, so this failed safe, but the review itself was inconsistent.
+- **Correction:** `personal_views(..., edition_id)` and `your_view.view_in(..., edition_id=)` pin the latest baseline to the edition of the reviewed or confirmed selections, in both review and confirmation.
+- **Tests:**
+  - Pinned resolution uses the reviewed edition, not a later one.
+  - A Your View save committed during a confirmation (after its views were read) is not mixed into the record: the reviewed estimate is recorded.
+  - An edition published during a confirmation waits; the submission's edition and the recorded latest baseline are the reviewed edition's, and the new edition lands afterwards.
+  - `submission_views` rejects TRUNCATE, in addition to the existing UPDATE and DELETE checks.
+
+**New tests:**
+- `tests/test_phase8_r3_edges.py`, 46 tests:
+  - zero-effective preserved view (display, probabilities, notice, no write, a second baseline move, server agreement);
+  - no-op inputs write nothing, while Reset and edits revise;
+  - 30 limit and clipping cases;
+  - stamp parity and invalid stamps never used.
+- `tests/backend/test_backend_phase8_r3.py`, +5:
+  - zero-effective view through review and submission;
+  - edition pinning;
+  - concurrent Your View edit;
+  - concurrent edition;
+  - TRUNCATE refusal.
+- **Proof against the original code:** zero-effective `has_adjustment` = False and estimate None; clipped re-expression manual −19.94 refused by the server; `nan` stamp parsed.
+
+**Focused verification (disposable PostgreSQL 16):**
+
+| Run | Result |
+|---|---|
+| R3 backend + edges | 63 passed |
+| Affected regressions: R3, R2, R1, Your View, app persistence, entries, refinements, runtime role, CP2B.1 and fit 1.1, CP2A, CP3A-1 / 3 / 4 / 4B (ML-01, including the browser tests), CP3A-5, Match Lab, challenge UI, playtest, `test_app` | 504 passed, 1 skipped (real Supabase Auth) |
+| Lint and formatting | clean |
+
+No full CI was run (not authorised).
+
+**Files:**
+- `src/diski9/app/lab.py`
+- `src/diski9/app/app.py`
+- `src/diski9/backend/services/your_view.py`
+- `src/diski9/backend/services/review.py`
+- `src/diski9/backend/services/entries.py`
+- `tests/test_phase8_r3_edges.py` (new)
+- `tests/backend/test_backend_phase8_r3.py`
+- this record

@@ -25,6 +25,7 @@ plain dict passed in from the browser's memory store and are never persisted.
 from __future__ import annotations
 
 import math
+import re
 from typing import Any
 
 from dash import dcc, html
@@ -260,15 +261,20 @@ def model_context(r: dict) -> str:
     return f"{gm.GOAL_MODEL_VERSION}|{r['fixture']['id']}|{b['home']:.2f}|{b['away']:.2f}"
 
 
+# The model-context stamp format, identical to the server's validation
+# (``backend.services.your_view._CONTEXT_RE``; a test keeps them equal): any earlier
+# methodology identity, the fixture, and two finite 2-decimal baselines.
+STAMP_RE = re.compile(r"^[^|\s]{1,32}\|(\d{1,19})\|\d{1,2}\.\d{2}\|\d{1,2}\.\d{2}$")
+KEPT_KEY = "_kept"  # a preserved saved estimate re-expressed against a new baseline (R3)
+
+
 def _stamp_parts(stamp: str | None) -> tuple[str, str, float, float] | None:
-    """(methodology, fixture, home, away) of a model-context stamp, or None."""
-    parts = (stamp or "").split("|")
-    if len(parts) != 4:
+    """(methodology, fixture, home, away) of a valid model-context stamp, or None
+    (malformed, non-finite or otherwise invalid stamps are never used)."""
+    if not isinstance(stamp, str) or not STAMP_RE.match(stamp):
         return None
-    try:
-        return parts[0], parts[1], float(parts[2]), float(parts[3])
-    except ValueError:
-        return None
+    method, fid, home, away = stamp.split("|")
+    return method, fid, float(home), float(away)
 
 
 def is_research_key(fid) -> bool:
@@ -327,7 +333,13 @@ def stored_adjustment(lab: dict | None, fid, r: dict | None) -> dict | None:
     state = normalise_state(stored, kept["was"])
     now = baseline_rounded(r)
     for side in SIDES:
-        state["manual"][side] = round(state["manual"][side] + kept["was"][side] - now[side], 2)
+        # from the saved *final* estimate (already within 0-10 goals), so clipping,
+        # rounding and the manual limit can never change it: final = now + B + C + manual
+        manual = kept[side] - now[side] - context_total(state, side) - category_total(state, side)
+        state["manual"][side] = round(manual, 2)
+    # a saved personal opinion even when it now equals the baseline (zero effective
+    # adjustment): never shown as "no adjustment", never reset or rewritten by itself
+    state[KEPT_KEY] = True
     return state
 
 
@@ -433,6 +445,8 @@ def normalise_state(stored: dict | None, base_r: dict | None = None) -> dict:
     state = new_state()
     if not stored:
         return state
+    if stored.get(KEPT_KEY):
+        state[KEPT_KEY] = True
     if "cats" not in stored and "manual" not in stored and "context" not in stored:
         if base_r:
             for s in SIDES:  # earlier format: final estimates only
@@ -464,8 +478,13 @@ def context_total(state: dict, side: str) -> float:
 
 
 def has_adjustment(state: dict | None) -> bool:
+    """True when the state is a personal view: any adjustment, or a preserved saved
+    estimate re-expressed against a new baseline (R3), even with zero effective
+    adjustment."""
     if not state:
         return False
+    if state.get(KEPT_KEY):
+        return True
     return any(
         abs(state["manual"][s]) > 1e-9
         or abs(category_total(state, s)) > 1e-9

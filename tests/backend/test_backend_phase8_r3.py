@@ -339,3 +339,115 @@ def test_carried_research_view_is_recorded_with_its_origin(engine, op):
                        "AND v.view_kind = 'personal'", r=view.id)  # fmt: skip
     assert len(got) == 1 and (got[0][0], got[0][1]) == (1.90, 1.05)
     assert got[0][2]["origin"] == "research"
+
+
+# ------------------------------------------------------------------ review refinements
+def test_zero_effective_adjustment_is_still_a_personal_view(engine, op):
+    """1.80 / 1.20 + 0.30 = 2.10 / 1.20, then the baseline becomes 2.10 / 1.20 and later
+    2.40 / 1.10: preserved (not none or fallback), recorded as personal with the original
+    provenance, the estimate always 2.10 / 1.20."""
+    view, snap, _ = publish_rolling(engine, op, seed=4312)
+    keys = keys_excluding(snap)
+    fid = keys[0]["fixture_id"]
+    p = principal(engine)
+    ctx = yv.RoundContext(view.id, fid)
+    edition(engine, view, with_goals(reprice(snap, now_of(engine)), fid, (1.80, 1.20)))
+    saved = yv.save_your_view(engine, p, ctx, adjusted(0.30), expected_version=0)
+    edition(engine, view, with_goals(reprice(snap, now_of(engine)), fid, (2.10, 1.20)))
+    now = yv.get_your_view(engine, p, ctx)
+    assert now.status == yv.PRESERVED and now.saved_goals == {"home": 2.10, "away": 1.20}
+    assert now.stored_context == saved.stored_context and now.version == saved.version
+    d = save(engine, p, view, keys)
+    rv = review.review_portfolio(engine, p, view.id)
+    assert rv.items[0]["view"]["kind"] == "personal"
+    assert rv.items[0]["view"]["eg"] == ["2.10", "1.20"]
+    edition(engine, view, with_goals(reprice(snap, now_of(engine)), fid, (2.40, 1.10)))
+    assert yv.get_your_view(engine, p, ctx).saved_goals == {"home": 2.10, "away": 1.20}
+    confirm(engine, p, view, d)
+    v = rows(engine, "SELECT v.view_kind, v.saved_goals_home, v.saved_goals_away, "
+                     "v.original_baseline_home, v.latest_baseline_home FROM app.submission_views v "
+                     "JOIN app.submissions s ON s.id = v.submission_id WHERE s.round_id = :r "
+                     "AND v.view_kind = 'personal'", r=view.id)  # fmt: skip
+    assert tuple(v[0]) == ("personal", 2.10, 1.20, 1.80, 2.40)
+
+
+def test_views_resolve_against_the_reviewed_edition(engine, op):
+    """Review and confirmation pin Your View's latest baseline to the edition of the
+    reviewed selections, never a later one committed in between."""
+    view, snap, _ = publish_rolling(engine, op, seed=4313)
+    fid = snap.fixtures[0].fixture_id
+    p = principal(engine)
+    e2 = edition(engine, view, with_goals(reprice(snap, now_of(engine)), fid, (1.50, 1.00)))
+    yv.save_your_view(engine, p, yv.RoundContext(view.id, fid), adjusted(0.2), expected_version=0)
+    edition(engine, view, with_goals(reprice(snap, now_of(engine)), fid, (1.90, 1.00)))
+    with transaction(engine) as conn:
+        pinned = review.personal_views(conn, p.user_id, view.id, [fid], e2.snapshot_id)[fid]
+        latest = review.personal_views(conn, p.user_id, view.id, [fid])[fid]
+    assert yv.parse_stamp(pinned.current_context).home == 1.50 and pinned.status == yv.ACTIVE
+    assert yv.parse_stamp(latest.current_context).home == 1.90 and latest.status == yv.PRESERVED
+    assert pinned.saved_goals == latest.saved_goals == {"home": 1.70, "away": 1.00}
+
+
+def test_concurrent_your_view_edit_cannot_change_the_recorded_provenance(engine, op, monkeypatch):
+    """A Your View save committed while the confirmation runs (after its views were
+    read) is not mixed into the submission: the record is exactly what was reviewed."""
+    view, snap, keys, p, ctx, saved, d = _submit_with_view(engine, op, 4314)
+    digests = reviewed(engine, p, view)
+    real = review.personal_views
+    done = {}
+
+    def racing(conn, uid, round_id, fids, edition_id=None):
+        out = real(conn, uid, round_id, fids, edition_id)
+        if not done:  # another tab saves a new view now (its own transaction commits)
+            done["v"] = yv.save_your_view(engine, p, ctx, adjusted(0.80),
+                                          expected_version=saved.version)  # fmt: skip
+        return out
+
+    monkeypatch.setattr(review, "personal_views", racing)
+    confirm(engine, p, view, d, reviewed=digests)
+    got = rows(engine, "SELECT saved_goals_home, original_baseline_identity FROM "
+                       "app.submission_views v JOIN app.submissions s ON s.id = v.submission_id "
+                       "WHERE s.round_id = :r AND v.view_kind = 'personal'", r=view.id)  # fmt: skip
+    assert got[0][0] == pytest.approx(2.10)  # the reviewed estimate, not 2.95
+    assert got[0][1]["adjustment"] == saved.state
+    assert done["v"].saved_goals["home"] == pytest.approx(2.95)  # the later save happened
+
+
+def test_edition_published_during_confirmation_waits_and_provenance_stays_coherent(
+        engine, op, monkeypatch):  # fmt: skip
+    import threading
+
+    view, snap, keys, p, ctx, saved, d = _submit_with_view(engine, op, 4315)
+    digests = reviewed(engine, p, view)
+    reviewed_edition = rows(engine, "SELECT max(id) FROM app.round_snapshots WHERE "
+                                    "round_id = :r", r=view.id)[0][0]  # fmt: skip
+    real = review.personal_views
+    started = {}
+
+    def racing(conn, uid, round_id, fids, edition_id=None):
+        out = real(conn, uid, round_id, fids, edition_id)
+        if not started:
+            cand = with_goals(reprice(snap, now_of(engine)), ctx.fixture_id, (3.00, 0.50))
+            t = threading.Thread(target=edition, args=(engine, view, cand))
+            t.start()
+            started["t"] = t
+        return out
+
+    monkeypatch.setattr(review, "personal_views", racing)
+    confirm(engine, p, view, d, reviewed=digests)
+    started["t"].join(timeout=30)
+    sub = rows(engine, "SELECT s.snapshot_id, v.latest_baseline_home FROM app.submissions s JOIN "
+                       "app.submission_views v ON v.submission_id = s.id WHERE s.round_id = :r "
+                       "AND v.view_kind = 'personal'", r=view.id)  # fmt: skip
+    assert sub[0][0] == reviewed_edition and sub[0][1] == 2.15  # the reviewed edition's
+    assert rows(engine, "SELECT max(id) FROM app.round_snapshots WHERE round_id = :r",
+                r=view.id)[0][0] > reviewed_edition  # the edition landed afterwards  # fmt: skip
+
+
+def test_submission_views_cannot_be_truncated(engine, op):
+    view, snap, keys, p, ctx, saved, d = _submit_with_view(engine, op, 4316)
+    confirm(engine, p, view, d)
+    with pytest.raises(sa.exc.DBAPIError), transaction(engine) as conn:
+        conn.execute(sa.text("TRUNCATE app.submission_views CASCADE"))
+    assert rows(engine, "SELECT count(*) FROM app.submission_views v JOIN app.submissions s ON "
+                        "s.id = v.submission_id WHERE s.round_id = :r", r=view.id)[0][0] == 9  # fmt: skip

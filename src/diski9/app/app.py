@@ -56,6 +56,7 @@ from .lab import (
     ADJUST_MAX,
     CATEGORY_MAX,
     CONTEXT_MAX,
+    KEPT_KEY,
     SIDES,
     adjustment_notice,
     adjustment_text,
@@ -1016,12 +1017,20 @@ def register_callbacks(app: Dash, data: ScreenerData, service=None) -> None:
             state, messages = stored, []
             new_store = no_update
         else:
-            state, messages = lab_update(r, trig, value, stored_adjustment(lab, lc.key, r))
-            lab = store_adjustment(lab, lc.key, r, None if is_empty(state) else state)
-            lab, problem = lab_persist.save(service, lab, lc, state)
-            if problem:
-                messages = [*messages, problem]
-            new_store = {**lab, "_rev": revision(lab) + 1}
+            prior = stored_adjustment(lab, lc.key, r)
+            state, messages = lab_update(r, trig, value, prior)
+            if trig not in RESET_BUTTONS and unchanged(state, prior):
+                # R3: nothing the participant did changed the numbers (for example an
+                # unusable value): no write, so a preserved saved estimate keeps its
+                # original baseline and provenance
+                state, new_store = normalise_state(prior), no_update
+            else:
+                state.pop(KEPT_KEY, None)  # an explicit edit or reset is a revision
+                lab = store_adjustment(lab, lc.key, r, None if is_empty(state) else state)
+                lab, problem = lab_persist.save(service, lab, lc, state)
+                if problem:
+                    messages = [*messages, problem]
+                new_store = {**lab, "_rev": revision(lab) + 1}
         b = breakdown(baseline_rounded(r), state)
         h, a = b["home"]["final"], b["away"]["final"]
         cat_out = [
@@ -1080,6 +1089,14 @@ def register_callbacks(app: Dash, data: ScreenerData, service=None) -> None:
 
 
 RESET_BUTTONS = ("lab-reset", "ctx-clear")  # never first in a rebuild's own call
+
+
+def unchanged(state: dict | None, prior: dict | None) -> bool:
+    """The same numbers (the R3 preserved marker aside): an input that changed nothing."""
+    a, b = normalise_state(state), normalise_state(prior)
+    a.pop(KEPT_KEY, None)
+    b.pop(KEPT_KEY, None)
+    return a == b
 
 
 def is_mount(triggered) -> bool:

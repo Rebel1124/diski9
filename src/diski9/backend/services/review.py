@@ -119,16 +119,19 @@ def baseline(o: ChallengeOutcome, model_version: str, snapshot: RoundSnapshot | 
 
 
 # ------------------------------------------------------------------ Your View (R3)
-def personal_views(conn, uid, round_id, fixture_ids) -> dict:
+def personal_views(conn, uid, round_id, fixture_ids, edition_id: int | None = None) -> dict:
     """{fixture id: the participant's Your View in this round} resolved on the server
-    inside the caller's transaction (None when the fixture has no usable context)."""
+    inside the caller's transaction (None when the fixture has no usable context).
+    ``edition_id``: the edition of the selections being reviewed or confirmed, so the
+    latest baseline and the prices always come from the same edition."""
     from .common import NotFound
 
     cache: dict = {}
     out: dict = {}
     for fid in dict.fromkeys(int(f) for f in fixture_ids):
         try:
-            out[fid] = your_view.view_in(conn, uid, your_view.RoundContext(round_id, fid), cache)
+            out[fid] = your_view.view_in(conn, uid, your_view.RoundContext(round_id, fid), cache,
+                                         edition_id=edition_id)  # fmt: skip
         except (NotFound, ValidationFailed):
             out[fid] = None
     return out
@@ -302,7 +305,7 @@ def review_portfolio(engine: Engine, principal: Principal, round_id: UUID) -> Re
                     fids.append(int(x["fixture_id"]))
                 except (TypeError, KeyError, ValueError):
                     continue
-            views = personal_views(conn, principal.user_id, round_id, fids)
+            views = personal_views(conn, principal.user_id, round_id, fids, sid)
     config = get_config(r.config_version)
     return evaluate(round_id, sid, edition, snap, config, r.model_version or "",
                     list(draft or []), now, r.buffer, competitive, views)  # fmt: skip
