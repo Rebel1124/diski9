@@ -2315,3 +2315,28 @@ Focused refinements; no new stage, no migration, no provider request. R4-C not s
 6. **Intermittent A3 browser test:** the failure was not captured. Since R4-B, the first pick in the builder re-rendered all of Home (the draft flag was part of Home's signature), adding a server round-trip and a DOM replacement above the list while the test's next pick was in flight. This is the only R4 change in that journey's path, and the only plausible cause found. Home's signature now holds only the submission and demonstration mode. A small callback (`home_action_label`) updates only the Build / Continue wording, so a pick never re-renders Home. No assertion, wait or retry was changed.
 
 **Screenshots** (synthetic data in a disposable database, labelled on each image): scheduled opening (the next Friday 08:00 SAST), open with more than two hours left (closing the next Sunday 14:00 SAST), approaching the deadline (95 minutes), paused, entries closed, no challenge; at 390, 768 and 1280 px.
+
+### 15.32 R4-A/R4-B final presentation refinements (owner, 28 Nov 2026; awaiting acceptance)
+
+Presentation only; no change to states, schedules, business logic, historical rounds or the R4-C items. No migration, dependency, service or provider request.
+
+1. **Introduction:** no width limit; it spans the content width, aligned with the cards, and wraps naturally (same wording, typography and left alignment).
+2. **Informational cards.** Neither card holds a button or link any more.
+   - **Learn & Research:** the distinct weekly count, "Research available throughout the week." and "Explore matches in the Match Lab and develop your skills in the Training Ground."
+   - **Apply & Compete:** day label, heading, status badge, credits / picks / challenge line, championship, status sentence, countdown and fixture dates.
+   - **Layout:** the bottom-aligned action rows, the flex column and its spacer are removed. Heights follow the content; side by side the grid keeps equal widths and heights; phones keep natural heights and the state-dependent order.
+3. **Access verified before removal** (every former destination stays reachable in every applicable state):
+
+| Removed | Still reached by |
+|---|---|
+| Analyse matches (scrolled to the list) | The research list shows directly below Home whenever no challenge accepts entries; while one is open, research-only fixtures are in the challenge list below |
+| Training Ground link | The Training Ground tab |
+| Build / Continue your portfolio (scrolled to the builder) | The builder, with any existing draft, shows directly below Home whenever the challenge is open, paused or submitted |
+| View my portfolio, My Challenge (submitted, closed) | The My Challenge tab |
+| View leaderboard (too few eligible) | The Leaderboard tab |
+| Try the demonstration round (card) | The **only** Home route, so it moved, as instructed, inside the single How to play expander (same `pb-demo` action and reducer; offered only in preparation, scheduled and no challenge), with a note that it is practice only and never counts toward results, championships or achievements |
+
+   The scroll-to-list callbacks and the Build / Continue label callback are removed with their buttons.
+4. **Countdown colour (supersedes the blue scheduled-opening colour of §15.31 / P8-R4AB-REFINE):** amber (#F2B84B) in every countdown state - scheduled to open, open, approaching the deadline. The outlined clock always takes the text colour. Calculations, minute updates, the single refresh at zero and the server-side safeguards are unchanged. Headings and status badges keep their colours.
+
+**Tests:** the card tests now assert no buttons or links in either card in any state; the demonstration action appears inside How to play only when no challenge is open; the introduction spans the content width; amber countdown and clock in every state at 390, 768 and 1280 px; no page-level horizontal overflow. The browser journeys that entered the demonstration round open How to play first.
