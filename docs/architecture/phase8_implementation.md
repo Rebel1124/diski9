@@ -3362,3 +3362,28 @@ The design, layout, colours, grid size and model-baseline approach are kept.
 - The full 516-test related suite was not rerun, as agreed; broader regression belongs to CP3B-3, subject to authorisation.
 
 **Next:** stop for independent review, owner testing and formal CP3B-2 acceptance. CP3B-3 remains unauthorised.
+
+### 15.56 CP3B-2 accepted and closed; CP3B-3 planning authorised (owner, 29 Nov 2026)
+
+**CP3B-2 Match Lab education formally accepted and closed (P8-CP3B2-ACCEPT).**
+- **Commits:** `5f2279e` (implementation) and `cc52565` (review refinements), following an independent review.
+- **Accepted:**
+  - the model-baseline scoreline grid and market reconciliation table;
+  - the Training Ground links;
+  - the aligned EV wording;
+  - the 390 px Your View clipping fix;
+  - the methodology-specific CSS regression assertion;
+  - the independent mathematical validation;
+  - the rounding and zero-probability explanations.
+- **Validation accepted:**
+  - 24 focused tests;
+  - 46 tests in the combined affected suites;
+  - clean lint.
+- **Limitations carried:**
+  - the grid shows the model baseline only (not Your View);
+  - no grid for market-implied matches;
+  - higher-scoring results rely on the separate other-scores line.
+
+**Outstanding for CP3B-3:** the broader 22-file related-suite regression, last run at `5f2279e` (515 passed, 1 failed; the failure since fixed and its suite rerun individually).
+
+**Next:** read-only CP3B-3 planning is authorised; execution is not. CP2B.2, CP4, Phase 9 and all other restricted areas remain unauthorised. No full CI regression.
