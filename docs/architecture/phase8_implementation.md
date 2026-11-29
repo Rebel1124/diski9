@@ -2828,7 +2828,7 @@ The historical CP3A-5 journey is retained for CI unchanged, and all historical b
   - The report must confirm: the three earlier failures pass; the four new tests pass; the complete CP3A-5 journey (including its final two steps) passes with real Supabase Auth; all ten R5 tests pass; the market-implied reconciliation passes; and historical and rolling coverage is present.
 - **Not authorised:** CP3B and later; protected databases; live provider requests; hosted deployment; production migration; merge, tag, release. CP3B follows integrated acceptance.
 
-### 15.44 Integrated CI run 183: the CP3A-5 calendar dependency and its correction (29 Nov 2026; awaiting review)
+### 15.44 Integrated CI run 183: the CP3A-5 calendar dependency and its correction (29 Nov 2026; accepted §15.45)
 
 **CI run 183** (run ID 46238940439, manual dispatch, full suite) tested `8718430`.
 - **Result:** the `checks` job failed with **1 failed, 2,722 passed, 0 skipped, 0 errors** (the expected 2,723). The test step took 40 min 18 s; the whole run about 42 min.
@@ -2883,3 +2883,18 @@ The historical CP3A-5 journey is retained for CI unchanged, and all historical b
 - In the week's last five minutes the run takes up to about five minutes longer.
 - The next run is expected to execute 2,733 tests (2,723 + 10).
 - The R1–R5 integrated closure remains conditional on a successful full regression.
+
+### 15.45 CP3A-5 calendar correction accepted; one full CI regression authorised (owner, 29 Nov 2026)
+
+- **Accepted:** the CP3A-5 calendar correction at `3e677d4` and its documentation at `654ff94`, with their documented limitations. The owner considers it proportionate: production behaviour and existing assertions are preserved, and no unnecessary complexity is added.
+- **One full CI regression authorised:** manually started on the latest branch head, with the existing configuration and 60-minute timeout.
+  - Expected: **2,733 passed, 0 failed, 0 skipped, 0 errors**.
+  - The report must confirm:
+    - all six CP3A-5 steps pass with real Supabase Auth;
+    - the ten calendar and data-consistency tests pass;
+    - the earlier corrected failures remain resolved;
+    - the ten R5 tests pass;
+    - the market-implied reconciliation passes under both maths backends;
+    - historical and rolling behaviour, settlement, corrections, leaderboards, achievements, rewards, migrations and security pass.
+- **The R1–R5 integrated regression gate** closes only after independent review and formal acceptance of that run.
+- **Not authorised:** CP3B and later; protected databases; live provider requests; hosted deployment; production migration; merge, tag, release.
