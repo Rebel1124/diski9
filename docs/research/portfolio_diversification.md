@@ -16,7 +16,21 @@ staking advice. Credits earn no interest and have no monetary value.
 | Historical feasibility memo | `docs/research/cp3b0/historical_feasibility.md` |
 | Validation tests | `tests/test_research_cp3b0.py` (50 tests, about 1.5 s) |
 
-Reproduce the results (about 45 seconds; fixed seed 20261129):
+**Status and use (owner, 29 Nov 2026; record §15.50).** CP3B-0 is **formally
+accepted and closed**. This report is **Level 3, internal research**: it is the
+complete evidence base for product decisions and future educational content, and it
+is kept in full.
+
+| Level | Purpose | What it draws from this research |
+|---|---|---|
+| **1. Diski 9 Training Ground** (in the app) | Fundamentals, kept simple | Only what materially helps a typical football fan: separating predictions (A against B), payout against recovery, estimate quality, perceived against genuine edge, and a concise responsible-decision message |
+| **2. Future Diski 9 YouTube channel** (not authorised) | Depth for interested viewers | Diversification detail, annual Monte Carlo, alternative portfolios (C, B2, G, H), EV −5 / 0 / +5%, estimation uncertainty, dependence, exposure, savings and mixed savings, opportunity cost, football probability modelling |
+| **3. Internal research** (this report, its script, results, charts and tests) | Evidence base | Everything, including assumptions, limitations and validation |
+
+Nothing here is to be simplified or removed merely because Training Ground presents
+less of it.
+
+Reproduce the results (about 60 seconds; fixed seed 20261129):
 
 ```bash
 .venv/bin/python tools/research/cp3b0/diversification.py
@@ -58,7 +72,8 @@ the year ahead.
 3. **No free lunch.** With fair odds, splitting only changes the *shape* of the
    results. With any pricing disadvantage, every prediction strategy loses credits on
    average. At an illustrative 5% disadvantage per pick:
-   - B's typical year ends at **3,794** (mean 4,134).
+   - B's typical year ends at **3,794** (simulated mean 4,134; analytical expected
+     4,133).
    - Only **14.8%** of years finish above the starting 5,000.
 4. **Most of B's expected-return advantage over A is a pricing effect.** Shorter
    accumulators multiply fewer pricing disadvantages together: at 5%, B loses 17.35
@@ -74,8 +89,10 @@ the year ahead.
 6. **Saving is a real alternative.** At the hypothetical 10% annual rate:
    - Saving 100 a week ends the year at **5,231.48**, and saving 5,000 upfront at
      **5,479.88**.
-   - Both are above the *median* year of every prediction strategy at every pricing
-     level studied.
+   - Both are above the *median* year of every prediction strategy with fair odds or
+     a pricing disadvantage (EV 0 to −10% per pick). Under the hypothetical genuine
+     +5% EV of §14, B's median (5,233) exceeds keeping (5,000) and weekly saving
+     (5,231) but stays below the lump sum (5,480); see §14.9.
    - At 5%, B beat weekly saving in **12.1%** of simulated years.
 7. **What remains uncertain.**
    - **Dependence.** If outcomes share a positive common factor (an uncalibrated
@@ -297,6 +314,17 @@ at fair odds, 59.1% at 5% and 24.2% at 10%.
 **This is an educational abstraction.** The real Diski 9 competition gives **100
 fresh credits every week**, with no running balance.
 
+**Two kinds of "average" year-end balance are reported.**
+- **Analytical expected year-end:** 5,000 + 50 × the exact weekly expectation, plus
+  the savings interest for G and H. It is exact, given the assumptions.
+- **Simulated mean year-end:** the average over the 100,000 simulated years. It
+  carries sampling error, shown as ± one standard error.
+- **When they differ most.** The difference is largest where rare nine-fold payouts
+  dominate the average. For example, A at +5% has an analytical expected 7,757
+  against a simulated mean of 7,831 ± 89.
+- **Labelling.** Unlabelled "mean" figures taken from the simulation are simulated
+  means. Exact figures are labelled "analytical expected".
+
 ### 5.2 Year-end balances
 
 The tables show 5% pricing (headline) and fair odds. All four pricing levels are in
@@ -306,8 +334,8 @@ The tables show 5% pricing (headline) and fair odds. All four pricing levels are
 
 | | A | B | C | B2 | D | E (weekly saving) | F (lump sum) |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Mean year-end (± s.e.) | 3,182 ± 36 | 4,134 ± 5 | 4,818 ± 4 | 4,913 ± 0.5 | 5,000 | 5,231.48 | 5,479.88 |
-| Exact mean (50 × weekly expectation) | 3,151 | 4,133 | 4,815 | 4,913 | — | — | — |
+| Simulated mean year-end (± s.e.) | 3,182 ± 36 | 4,134 ± 5 | 4,818 ± 4 | 4,913 ± 0.5 | 5,000 | 5,231.48 | 5,479.88 |
+| Analytical expected year-end (5,000 + 50 × exact weekly expectation) | 3,151 | 4,133 | 4,815 | 4,913 | — | — | — |
 | Median | **0** | **3,794** | 4,500 | 4,879 | — | — | — |
 | 5th / 25th percentile | 0 / 0 | 2,481 / 3,203 | 4,500 / 4,500 | 4,748 / 4,820 | — | — | — |
 | 75th / 95th / 99th percentile | 0 / 40,969 / 40,969 | 4,494 / 8,197 / 9,661 | 4,500 / 8,597 / 8,597 | 4,949 / 5,320 / 5,466 | — | — | — |
@@ -344,7 +372,7 @@ The tables show 5% pricing (headline) and fair odds. All four pricing levels are
 
 | | A | B | C | B2 |
 |---|---:|---:|---:|---:|
-| Mean year-end (± s.e.; exact 5,000) | 5,048 ± 57 | 5,003 ± 7 | 5,005 ± 6 | 5,000 ± 0.7 |
+| Simulated mean year-end (± s.e.; analytical expected 5,000) | 5,048 ± 57 | 5,003 ± 7 | 5,005 ± 6 | 5,000 ± 0.7 |
 | Median | 0 | 4,499 | 4,500 | 4,950 |
 | P(above 5,000) | 7.5% | **32.5%** | 7.5% | 32.5% |
 | P(beats weekly saving / lump sum) | 7.5% / 7.5% | 25.8% / 20.6% | 7.5% / 7.5% | 7.8% / 7.4% |
@@ -456,7 +484,7 @@ At 5%:
 
 | Measure | C | B |
 |---|---:|---:|
-| Mean year-end | 4,818 | 4,134 |
+| Simulated mean year-end | 4,818 | 4,134 |
 | Median year-end | 4,500 | 3,794 |
 | Peak-to-trough drawdown (simulated median) | 500 | 1,602 |
 | P(above 5,000) | 7.5% | 14.8% |
@@ -526,7 +554,7 @@ Results at all four levels are tabulated in §3 and §5. As d rises:
 - Expectations were computed exactly by quadrature over the 512 states. The
   independent-outcome formulas were **not** reused.
 
-| Latent rho | P(nine-fold) | A: exp. net, fair / 5% | B: exp. net, fair / 5% | B: recover at 5% | Year at 5%: A mean, B mean, B P(> 5,000) |
+| Latent rho | P(nine-fold) | A: exp. net, fair / 5% | B: exp. net, fair / 5% | B: recover at 5% | Year at 5% (simulated): A mean, B mean, B P(> 5,000) |
 |---|---:|---:|---:|---:|---|
 | 0 (primary) | 0.154% | 0 / −36.98 | 0 / −17.35 | 15.7% | 3,182 · 4,134 · 14.8% |
 | 0.05 | 0.352% | +128.8 / +44.2 | +19.7 / −3.4 | 16.9% | 7,300 · 4,835 · 26.9% |
@@ -560,7 +588,7 @@ B's**.
 
 The reference odds are held fixed at the estimates.
 
-| True probabilities | A: exp. net at 5% | B: exp. net at 5% | Year at 5%: A mean, B mean, B P(> 5,000) |
+| True probabilities | A: exp. net at 5% | B: exp. net at 5% | Year at 5% (simulated): A mean, B mean, B P(> 5,000) |
 |---|---:|---:|---|
 | Equal to the estimates | −36.98 | −17.35 | 3,182 · 4,134 · 14.8% |
 | 3 points lower (estimates too optimistic) | −68.71 | −35.13 | 1,589 · 3,246 · 4.7% |
@@ -577,7 +605,7 @@ The nine-fold multiplies nine estimation errors together:
 
 Each week draws one of the 1,000 sampled portfolios. At 5%:
 
-| Strategy | Mean year-end | Median | P(above 5,000) | Weeks recovering the stake |
+| Strategy | Simulated mean year-end | Median | P(above 5,000) | Weeks recovering the stake |
 |---|---:|---:|---:|---:|
 | A | 3,208 | 0 | 11.7% | — |
 | B | 4,140 | 3,841 | 16.5% | 15.5 |
@@ -670,8 +698,9 @@ attempted. Theoretical and simulated research is sufficient, with the limitation
    nine-fold, A ends far ahead.
 5. Lower exposure gives higher average balances and much smaller falls. C and B2 beat
    B on both, and B2 keeps the same chance as B of finishing above 5,000.
-6. **Both savings benchmarks beat the median year** of every prediction strategy, at
-   every pricing level.
+6. **Both savings benchmarks beat the median year** of every prediction strategy with
+   fair odds or a pricing disadvantage. This does not hold for every strategy under the
+   hypothetical genuine advantage (§14.9).
 
 ### Inconclusive
 
@@ -742,8 +771,10 @@ football predictions every week for a year, but structured them differently?"*
 **Part 4. What if you saved instead?** Approved by the owner to be stated plainly
 and not downplayed (§15.48).
 - Keeping the original credits, or saving them at the hypothetical 10% a year, ended
-  better than the **median prediction year of every strategy examined**, at every
-  pricing level studied, including fair odds.
+  better than the **median prediction year of every strategy examined** with fair odds
+  or a pricing disadvantage.
+- The hypothetical genuine +5% advantage of §14 is the exception: B's median then
+  beats keeping and weekly saving, but not the lump sum (§14.9).
 - Saving 100 a week ends at about 5,231; saving 5,000 upfront ends at about 5,480.
 - Say clearly that the rate is hypothetical and that Diski 9 credits never earn
   interest.
@@ -887,26 +918,27 @@ Prediction component only: savings interest is annual (§14.5).
 
 ### 14.4 A year at EV −5%, 0 and +5% (100,000 simulated years; 5,000 start)
 
-| Strategy | EV per pick | Mean (exact) | Median | 5th / 95th pct | P(year ahead) | P(losing year) | P(beats E / F) |
-|---|---|---:|---:|---|---:|---:|---|
-| A | −5% | 3,151 | 0 | 0 / 40,969 | 7.5% | 92.5% | 7.5% / 7.5% |
-| A | 0 | 5,000 | 0 | 0 / 65,004 | 7.5% | 92.5% | 7.5% / 7.5% |
-| A | **+5%** | **7,757** | **0** | 0 / 100,843 | **7.5%** | **92.5%** | 7.5% / 7.5% |
-| B | −5% | 4,133 | 3,794 | 2,481 / 8,197 | 14.8% | 85.2% | 12.1% / 10.1% |
-| B | 0 | 5,000 | 4,499 | 2,950 / 11,315 | 32.5% | 67.6% | 25.8% / 20.6% |
-| B | **+5%** | **6,046** | **5,233** | 3,483 / 15,719 | **58.9%** | **41.1%** | 50.3% / 43.4% |
-| C | +5% | 5,276 | 4,500 | 4,500 / 14,584 | 7.5% | 92.5% | 7.5% / 7.5% |
-| B2 | +5% | 5,105 | 5,023 | 4,848 / 6,072 | 58.9% | 41.1% | 10.8% / 7.5% |
-| G | −5% | 4,682 | 4,513 | 3,856 / 6,714 | 18.7% | 81.3% | 12.1% / 9.0% |
-| G | 0 | 5,116 | 4,865 | 4,091 / 8,273 | 39.4% | 60.6% | 25.8% / 16.4% |
-| G | +5% | 5,639 | 5,232 | 4,357 / 10,475 | 66.1% | 33.9% | 50.3% / 36.0% |
-| H | −5% | 5,122 | 5,088 | 4,956 / 5,528 | **85.1%** | 15.0% | 12.1% / 6.4% |
-| H | 0 | 5,208 | 5,158 | 5,003 / 5,840 | 95.3% | 4.7% | 25.8% / 7.6% |
-| H | +5% | 5,313 | 5,232 | 5,057 / 6,280 | 98.8% | 1.2% | 50.3% / 9.0% |
-| D / E / F | — | 5,000 / 5,231 / 5,480 (fixed) | same | — | — / 100% / 100% | 0% | — |
+| Strategy | EV per pick | Analytical expected | Simulated mean (± s.e.) | Median | 5th / 95th pct | P(year ahead) | P(losing year) | P(beats E / F) |
+|---|---|---:|---:|---:|---|---:|---:|---|
+| A | −5% | 3,151 | 3,182 ± 36 | 0 | 0 / 40,969 | 7.5% | 92.5% | 7.5% / 7.5% |
+| A | 0 | 5,000 | 5,048 ± 57 | 0 | 0 / 65,004 | 7.5% | 92.5% | 7.5% / 7.5% |
+| A | **+5%** | **7,757** | 7,831 ± 89 | **0** | 0 / 100,843 | **7.5%** | **92.5%** | 7.5% / 7.5% |
+| B | −5% | 4,133 | 4,134 ± 5 | 3,794 | 2,481 / 8,197 | 14.8% | 85.2% | 12.1% / 10.1% |
+| B | 0 | 5,000 | 5,003 ± 7 | 4,499 | 2,950 / 11,315 | 32.5% | 67.6% | 25.8% / 20.6% |
+| B | **+5%** | **6,046** | 6,051 ± 10 | **5,233** | 3,483 / 15,719 | **58.9%** | **41.1%** | 50.3% / 43.4% |
+| C | +5% | 5,276 | 5,283 ± 9 | 4,500 | 4,500 / 14,584 | 7.5% | 92.5% | 7.5% / 7.5% |
+| B2 | +5% | 5,105 | 5,105 ± 1 | 5,023 | 4,848 / 6,072 | 58.9% | 41.1% | 10.8% / 7.5% |
+| G | −5% | 4,682 | 4,683 ± 3 | 4,513 | 3,856 / 6,714 | 18.7% | 81.3% | 12.1% / 9.0% |
+| G | 0 | 5,116 | 5,117 ± 4 | 4,865 | 4,091 / 8,273 | 39.4% | 60.6% | 25.8% / 16.4% |
+| G | +5% | 5,639 | 5,641 ± 5 | 5,232 | 4,357 / 10,475 | 66.1% | 33.9% | 50.3% / 36.0% |
+| H | −5% | 5,122 | 5,122 ± 0.5 | 5,088 | 4,956 / 5,528 | **85.1%** | 15.0% | 12.1% / 6.4% |
+| H | 0 | 5,208 | 5,209 ± 0.7 | 5,158 | 5,003 / 5,840 | 95.3% | 4.7% | 25.8% / 7.6% |
+| H | +5% | 5,313 | 5,314 ± 1 | 5,232 | 5,057 / 6,280 | 98.8% | 1.2% | 50.3% / 9.0% |
+| D / E / F | — | 5,000 / 5,231 / 5,480 (fixed) | — | same | — | — / 100% / 100% | 0% | — |
 
 **Reading the table.** "Ahead" means ending above 5,000. Simulated means agree with the
-exact means within sampling error (§14.7). Weeks with any payout average 21.8 for B, B2,
+analytical expectations within sampling error (§14.7). The widest gap is for A at +5%
+(7,831 ± 89 against 7,757), where rare nine-fold payouts dominate the average. Weeks with any payout average 21.8 for B, B2,
 G and H at every level; full-recovery weeks average 7.8 at −5% and 21.8 at fair and +5%.
 
 **Positive EV and the probability of a losing year.**
@@ -946,7 +978,7 @@ G and H at every level; full-recovery weeks average 7.8 at −5% and 21.8 at fai
    at −5%, because the interest (208) exceeds its expected prediction loss (87). Its
    expected result is still below saving the full 100 (E):
 
-   | EV per pick | H expected | E |
+   | EV per pick | H analytical expected | E |
    |---|---:|---:|
    | −5% | 5,122 | 5,231 |
    | Fair | 5,208 | 5,231 |
@@ -963,6 +995,13 @@ G and H at every level; full-recovery weeks average 7.8 at −5% and 21.8 at fai
 
    Protecting part of the budget changes how much is at stake, not the chance of doing
    better than saving everything.
+
+   **Qualification.** The identity holds exactly only under exact proportional
+   scaling. Settlement rounding (half-up to 0.01 per accumulator) makes G's and H's
+   payouts not quite a half or a tenth of B's. It could therefore classify a boundary
+   year differently. For the illustrative portfolio, the simulated proportions were
+   identical to the reported precision at every level: 0.12062, 0.25843 and 0.50281
+   for B, G and H alike.
 5. **Exposure, not structure, dominates the spread.** H's 5th–95th percentile range at
    −5% is 4,956–5,528, against B's 2,481–8,197.
 
@@ -972,7 +1011,7 @@ Suppose the odds give what *looks like* a +5% edge on every pick, because they a
 priced at 1.05 / estimate, but the true probabilities differ from the estimates. The
 existing estimation-error cases, run with these odds, give:
 
-| True probabilities | Genuine EV per pick (85% … 15% pick) | B: expected net per week | B: year mean / median / P(ahead) | A: expected net per week |
+| True probabilities | Genuine EV per pick (85% … 15% pick) | B: expected net per week | B: year simulated mean / median / P(ahead) | A: expected net per week |
 |---|---|---:|---|---:|
 | Equal to the estimates (genuine +5%) | +5% … +5% | +20.91 | 6,051 / 5,233 / 58.9% | +55.13 |
 | 3 points lower | +1.3% … **−16%** | **−6.63** | 4,675 / 4,218 / 25.2% | −22.98 |
@@ -1034,8 +1073,23 @@ existing estimation-error cases, run with these odds, give:
      a 5% pricing disadvantage, thanks to the hypothetical interest.
    - Saving everything (E) still had the higher expected result unless the advantage
      was genuine.
-   - Keeping or saving beat the median prediction year of every prediction-only
-     strategy (§13).
+   - With fair odds or a pricing disadvantage, keeping or saving beat the median
+     prediction year of every strategy (§13).
+   - **Under the hypothetical genuine +5% EV this no longer holds for every
+     strategy:**
+
+     | Strategy | Median year-end | Compared with keeping (5,000), weekly saving (5,231.48) and the lump sum (5,479.88) |
+     |---|---:|---|
+     | B | 5,233.28 | above keeping and weekly saving (by under 2 credits); below the lump sum |
+     | G | 5,232.30 | above keeping and weekly saving (by under 2 credits); below the lump sum |
+     | H | 5,231.69 | above keeping and weekly saving (by 0.21); below the lump sum |
+     | B2 | 5,023 | above keeping only |
+     | A, C | 0, 4,500 | below all three |
+
+   - The complete conclusion: saving beat the typical prediction year unless the
+     predictions carried a genuine advantage. Even then, only the lump sum stayed
+     ahead of every median, and the margin over weekly saving was negligible. A
+     genuine advantage is hypothetical here (§14.8).
 
 **Suggested introduction.** Introduce **edge** first, as "how much more likely you
 think something is than the market does". Then introduce **expected value** as "what

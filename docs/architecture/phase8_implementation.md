@@ -3112,3 +3112,39 @@ The owner is comfortable with the approach, the findings, the savings methodolog
 - The savings rate is a hypothetical constant.
 
 **Next:** stop for independent review and formal CP3B-0 acceptance. CP3B-1 and all later checkpoints remain unauthorised.
+
+### 15.50 CP3B-0 accepted and closed; three levels of educational material; CP3B-1 planning authorised (owner, 29 Nov 2026)
+
+**Final documentation clarifications** (`docs/research/portfolio_diversification.md`; results unchanged):
+1. **The saving conclusion is qualified.** It holds with fair odds or a pricing disadvantage: §1 item 6, §11, §13 and §14.9. Under the hypothetical genuine +5% EV, the medians compare as follows:
+   - B (5,233.28), G (5,232.30) and H (5,231.69) exceed keeping (5,000) and weekly saving (5,231.48), by under 2 credits for the latter.
+   - All three stay below the lump sum (5,479.88).
+   - A and C stay below all three benchmarks.
+2. **Proportional scaling and rounding.** The identical chance of B, G and H beating weekly saving is exact only under exact scaling; settlement rounding could change boundary cases. The observed values were identical to the reported precision: 0.12062, 0.25843 and 0.50281 (§14.5).
+3. **Analytical expected against simulated mean.** The two are now labelled consistently (§5.1 convention, §5.2, §6.4, §8 and the §14.4 table with both columns, §14.5 and §14.6). Example: B at +5% has an analytical expected 6,046 and a simulated mean of 6,051 ± 10. A at +5% has 7,757 against 7,831 ± 89, where rare nine-folds dominate.
+
+**CP3B-0 formally accepted and closed (P8-CP3B0-ACCEPT).**
+- **Commits:** `cfaaaee` (implementation), `1d8e1dd` (review refinements), `c2b5f30` (edge and savings extension) and this closure.
+- **Carried:** all documented assumptions, methodological limitations, historical data limitations and approved conclusions.
+- **The quantitative research is complete.** There are no further scenarios, allocations, horizons, rate sensitivities or optimisation.
+
+**Owner decision: Training Ground simplicity (P8-CP3B-LEVELS).** The research is sophisticated; the product must feel simple. Training Ground priorities are simplicity, accessibility, ease of understanding, progressive learning and engagement. Assume a football fan with limited statistics knowledge. Include something only if it materially improves a typical user's understanding. Simplicity takes precedence over comprehensiveness.
+
+**Three levels of educational material:**
+
+| Level | Scope | Status |
+|---|---|---|
+| **1. Training Ground** (app) | How Diski 9 works; why predictions are grouped; probability and odds; combining predictions; payout against recovery and profit; estimate accuracy; Estimated Goals and Match Lab; developing and critically assessing your own view | CP3B-1 (planning authorised) |
+| **2. Future YouTube channel** | Detailed diversification research, annual Monte Carlo, alternative portfolios, positive and negative EV scenarios, estimation uncertainty, dependence, exposure, savings and mixed savings, opportunity cost, detailed probability modelling | Future opportunity only; **no content creation or implementation authorised** |
+| **3. Internal research** | The complete CP3B-0 report, script, results, charts, tests and assumptions | Retained in full; never simplified because Training Ground shows less |
+
+**Approved educational direction for Training Ground:**
+- **Diversification.** A simple comparison of A (nine-fold) and B (40/30/20/10), using the same nine picks and 100 credits. Use a few statistics and simple visuals. Separate any payout from recovery. Never imply that diversification guarantees profit, creates EV or removes uncertainty. C, B2, G and H are not required.
+- **Edge and EV.** Introduce edge intuitively, and EV once probability and odds are understood. Production definitions are unchanged. Cover:
+  - what the market thinks and what you think;
+  - why a difference from the market does not automatically overcome the margin;
+  - why accuracy matters.
+  Link to Match Lab and Your View without implying that an estimate proves an advantage. Distinguish a hypothetical genuine EV from an estimated or perceived edge.
+- **Saving.** Keep the responsible-decision message concise. Include a savings comparison only if it is simple, with the hypothetical 10% rate stated, illustrative money distinguished from credits, and credits described as having no value and earning no interest. Otherwise keep it for YouTube.
+
+**CP3B-1:** read-only planning and investigation authorised; implementation not authorised. CP3B-2, CP3B-3, CP2B.2, CP4, Phase 9 and all other restricted areas remain unauthorised. No full CI regression.
