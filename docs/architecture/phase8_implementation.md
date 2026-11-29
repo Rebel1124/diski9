@@ -3444,3 +3444,24 @@ The research `results.json` and script are unchanged since `c2b5f30` (SHA-256 of
 - **Level 2 / 3 material:** the full research is retained in `docs/research/` for possible future YouTube content (§15.50).
 
 **Full integrated CI:** run on the commit carrying this record (code identical to `c1b0372`). Expected **2,816** = 2,733 (run 184) + 50 + 9 + 24. The result is recorded in a follow-up documentation-only commit.
+
+**Full integrated CI result: run 186 failed (2 of 2,816). Stopped for owner decision; no changes made.**
+- **The run:** run ID 46270747345, `workflow_dispatch` (always the full suite), commit `d91d9a0` (code identical to `c1b0372`), job `checks` 141370875259.
+- **Steps that passed:** lint, formatting, competition-schema migration from an empty database, the real Supabase Auth server (official image), PostgreSQL 17 and the pinned Playwright / Chromium set-up.
+- **Test step:** 38 min 01 s. **2,814 passed, 2 failed, 0 skipped, 0 errors.**
+- **The count reconciles:** 2,816 = 2,733 (run 184) + 50 + 9 + 24.
+- **Failed tests:** `tests/backend/test_backend_phase8_r4ab_browser.py::test_home_states_in_the_browser_at_three_widths` and `tests/backend/test_backend_phase8_r4c_browser.py::test_rolling_participant_journey_at_three_widths`. Both raise `PublicationRefused: The submission deadline for these fixtures has already passed.` from `rounds.py:627`, while the test is still setting up its rolling round, before any page is checked.
+
+**Preliminary cause: a calendar dependency in the test set-up (R4-C helpers), not a CP3B defect.**
+- **What the tests do:** they choose a close of "the next Sunday 14:00 SAST at least 3 hours away". When run after this Sunday's 14:00 SAST, that is next Sunday.
+- **What the service does:** `publish_rolling` builds the round window from the current time (this weekend). The service resolves the rolling entry close as the first Sunday 14:00 at or after the window start (`rolling.entry_close`), which is today's close, already passed. Publication is therefore correctly refused.
+- **Why it ran in this window:** CI ran at 14:05–14:43 UTC (16:05–16:43 SAST), after the Sunday close. CI run 184 ran on Sunday morning (10:45 SAST) and passed.
+- **Not related to CP3B:** CP3B changed no backend code, schema or these tests (`git diff f7daf8d d91d9a0 -- src/diski9/backend tests/backend migrations_app src/diski9/challenge` is empty).
+- **Reproduced locally:** at Sunday 16:50 SAST on the disposable PostgreSQL, the R4-C test fails with the same error at `d91d9a0`.
+- **Expected window:** it should fail whenever the suite runs between Sunday 14:00 SAST and the end of that round window, and pass otherwise. This is the same family as the CI run 183 CP3A-5 calendar dependency.
+
+**Proposed resolution (needs owner authorisation, then one further CI run):** a test-only correction in the shared helper or the two tests, so that the chosen close always falls inside the round's own window, following the service's rule. For example, during the late-Sunday period, build the development snapshot and round for the next weekend's window, or choose a close later in the current window when enough time remains. No product change, no weakened assertions and no skips.
+
+**Alternative (not recommended on its own):** re-run CI outside the late-Sunday window. That would very likely pass but leaves the dependency in place.
+
+**Status:** CP3B-3 local checks complete; the full CI gate is not met. CP3B-3 and CP3B remain open pending the owner's decision.
