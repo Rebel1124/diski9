@@ -2537,7 +2537,7 @@ Exactly four changes, reusing the existing amber (`--warn`, #F2B84B) through a b
 - **Carried forward to R5 (not started):** all outstanding R5 verification items, including the integrated Match Lab browser journey.
 - **Not authorised:** full CI, protected databases, hosted deployment, merge, tag, release.
 
-### 15.37 R4-D: Credit Recovery Probability tracker (implementation, 29 Nov 2026; awaiting review)
+### 15.37 R4-D: Credit Recovery Probability tracker (implementation, 29 Nov 2026; accepted §15.38)
 
 Authorised in §15.36. No migration, dependency, provider request, new callback or calculation engine. Amber branding, teal functional accents and bucket colours unchanged. R5 not started.
 
@@ -2575,3 +2575,17 @@ Authorised in §15.36. No migration, dependency, provider request, new callback 
 2. **The tracker is shown for the builder's draft only:** the review page keeps its existing estimate cards (same figures).
 3. **Carried into R5 (not started):** the integrated Match Lab browser journey, the missing Screener payload, the initial universe limitation, the CP3A-5 rewrite as a simulated weekend, and the unreachable frozen `results_payload` and Screener challenge paths.
 
+
+### 15.38 R4-D accepted; R4 closed; R5 authorised (owner, 29 Nov 2026)
+
+- **R4-D accepted** at `bdb2887` (tracker and tests) and `dfa279d` (record), with its documented limitations (§15.37.3), after independent review of the implementation, tests, documentation and screenshots.
+- **R4 checkpoint closed:** R4-A, R4-B (§15.33), R4-C with its refinement (§15.36) and R4-D are all accepted.
+- **Design baseline:** the teal Credit Recovery tracker (76 px gauge) joins the amber branding as the product design baseline. No further cosmetic changes are required. It continues to follow the existing Market / Diski 9 / Your View selector, Market by default.
+- **R5 authorised** (integrated verification and consolidation; not new features):
+  1. a simulated weekly lifecycle replacing the CP3A-5 journey (Monday–Thursday research, Friday publication, weekend editions, construction, review, final submission, Sunday close, settlement, finalisation) on representative, internally consistent synthetic data and the approved windows;
+  2. the integrated Match Lab browser journey (research-to-competition continuity, saved absolute Your View, latest prices, voluntary revision, navigation, draft preservation, immutable submissions, mobile);
+  3. fixture universe and availability: the missing Screener payload and initial universe limitations; unpriced at publication, unavailable then recovered, payload arriving later, a fixture outside the universe appearing later. Membership stays frozen; eligibility and prices do not. No universe expansion or new architecture without approval;
+  4. integrated portfolio verification (editions, bucket changes, repair, cutoffs, review fingerprint changes, confirmation safeguards, immutability), the tracker consistent with the Analyser throughout, populated values up to 100.0% fitting inside the ring at the supported widths, and no misleading recovery estimate for a portfolio that is no longer valid for submission;
+  5. removing only demonstrably unreachable frozen-price paths (`results_payload`, the Screener challenge view), preserving historical behaviour; no broad refactoring;
+  6. focused tests on the disposable database; full CI only after the focused results are reviewed.
+- **Not authorised:** full CI, protected databases, live provider requests, hosted deployment, merge, tag, release; CP3B, CP2B2, CP4 and later checkpoints.
