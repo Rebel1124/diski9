@@ -506,7 +506,12 @@ def home_view(service, data, local, state, *, championship: bool = True):
     sub = st.submission_for(state, live)
     status = home.challenge_status(service, local, submitted=sub is not None,
                                    championship=championship)  # fmt: skip
-    count = pages.week_fixture_count(data, service.now(), live)
+    from . import rolling_ui
+
+    rv = rolling_ui.context(service, live) if live is not None else None
+    count = pages.week_fixture_count(
+        data, service.now(), live, rv.universe.fixtures if rv is not None else ()
+    )
     rules = pages.home_rules(service, live, demo=home.demo_available(status))
     body = home.portfolio_home(service, local, status, count, rules=rules)
     demo = state.get("mode") == "demo"  # the demonstration round is played in the builder

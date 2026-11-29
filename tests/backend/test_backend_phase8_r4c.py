@@ -48,9 +48,10 @@ class FixedBackend(persist.Backend):
         self.round_id = round_id
 
     def published(self):
-        return svc.get_round(self.engine, self.round_id), svc.current_snapshot(
-            self.engine, self.round_id
-        )
+        found = (svc.get_round(self.engine, self.round_id),
+                 svc.current_snapshot(self.engine, self.round_id))  # fmt: skip
+        self._views[found[0].code] = found[0]  # as the real backend records each round
+        return found
 
 
 def _service(engine, round_id, now=None):

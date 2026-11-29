@@ -86,7 +86,18 @@ const wait = async (name) => { console.log('READY ' + name);
     r.cutoffs = await p.locator('.ch-cutoff').count();
     r.closed = await p.locator('.ch-fx-closed').count();
     r.overflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    // R4-C refinement: league, kickoff and cutoff each on one line; on phones the cutoff
+    // takes its own line below the league and kickoff
+    r.meta = await p.evaluate(() => {
+      const m = document.querySelector('.ch-fx-meta .ch-cutoff').parentElement;
+      const [lg, ko, co] = [...m.children].map(e => e.getBoundingClientRect());
+      const line = parseFloat(getComputedStyle(m.children[1]).lineHeight) || 20;
+      return { oneLine: [lg, ko, co].every(r => r.height < line * 1.5),
+               sameRow: Math.abs(lg.top - ko.top) < 4, cutoffBelow: co.top > ko.top + 4 };
+    });
     await p.locator('.ch-rolling-strip').scrollIntoViewIfNeeded(); await shot(p, 'builder', w);
+    const open = p.locator('.ch-cutoff').first();
+    await open.scrollIntoViewIfNeeded(); await p.waitForTimeout(300); await shot(p, 'fixture_card', w);
     const cl = p.locator('.ch-fx-closed').first();
     if (await cl.count()) { await cl.scrollIntoViewIfNeeded(); await p.waitForTimeout(300);
       await shot(p, 'closed_match', w); }
@@ -251,6 +262,8 @@ def test_rolling_participant_journey_at_three_widths(stack):
         assert view.code not in b["strip"] and "Frozen" not in b["strip"], b
         assert "Prices updated" in b["strip"] and "Closes" in b["strip"], b
         assert b["frozenNote"] == 0 and b["cutoffs"] > 0 and b["closed"] >= 1, b
+        m = b["meta"]
+        assert m["oneLine"] and m["sameRow"] and m["cutoffBelow"] is (w == "390"), (w, m)
         e = s["edition2_" + w]
         assert len(e["notes"]) == 2 and any("price updated" in n for n in e["notes"]), e
         assert any("temporarily unavailable" in n for n in e["notes"]), e

@@ -120,8 +120,11 @@ def validate_selections(snap: RoundSnapshot, selections: list[dict], config: Cha
     (not offered, or not eligible at the latest prices) is kept as held: it stays in
     the draft, occupies its match, and takes no part in the bucket rules. A held
     selection is never confirmable (confirmation passes no ``keep`` and refuses it), and
-    a new selection is never accepted this way. Without ``keep`` (every other caller)
-    the rules are unchanged."""
+    a new selection is never accepted this way. Likewise an already saved selection whose
+    latest bucket no longer fits (a full bucket, or completion no longer possible) is kept
+    rather than refusing the whole save, so the participant can repair the draft by
+    ordinary removal and replacement. Without ``keep`` (every other caller) the rules are
+    unchanged."""
     chosen, issues, seen, held = [], [], set(), set()
     for pos, s in enumerate(selections):
         key = (s["fixture_id"], s["market"], s["outcome"])
@@ -139,6 +142,17 @@ def validate_selections(snap: RoundSnapshot, selections: list[dict], config: Cha
             reason = "not_on_sheet"
         else:
             reason = selection_blocks(chosen, snap.outcomes, snap.snapshot_at, config).get(o.key)
+            if (
+                keep is not None
+                and key in keep
+                and reason in (SelectionBlock.BUCKET_FULL, SelectionBlock.WOULD_BLOCK_COMPLETION)
+            ):
+                # R4-C refinement: an already saved selection whose latest bucket no longer
+                # fits (it returned in another bucket) stays, unchanged and unclassified by
+                # us, so the participant can repair the portfolio one step at a time
+                seen.add(key)
+                held.add(int(key[0]))
+                continue
         seen.add(key)
         if reason is None:
             chosen.append(o)

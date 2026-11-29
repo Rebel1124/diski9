@@ -49,6 +49,7 @@ class Backend:
         self._sched: dict[str, tuple] = {}  # code -> (config, cached-until monotonic)
         self.schedule_ttl = 30.0  # maximum staleness after a schedule change commits
         self._extras: dict = {}  # round id -> (cutoff minutes, edition-1 snapshot)
+        self._views: dict = {}  # round code -> last round record read
 
     def schedule_config(self, code: str = "weekend"):
         """The configuration of the ``code`` schedule row valid now (database clock):
@@ -107,7 +108,16 @@ class Backend:
             found, error = None, True
         with self._lock:
             self._found, self.error, self._at = found, error, time.monotonic()
+            if found is not None:  # R4-C: each round's record, by code (see ``view_for``)
+                self._views[found[0].code] = found[0]
         return found
+
+    def view_for(self, code):
+        """The last round record read for ``code`` (R4-C refinement): so a snapshot that
+        came from this backend is always matched to its own round's rules, even after a
+        newer edition, a cache expiry or a failed read in between."""
+        with self._lock:
+            return self._views.get(code)
 
     def round_extras(self, view):
         """``(fixture cutoff minutes, edition-1 snapshot)`` of a published round (Phase 8

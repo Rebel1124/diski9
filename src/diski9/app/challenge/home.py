@@ -381,8 +381,10 @@ def countdown(status: ChallengeStatus, now: datetime) -> list:
 
 
 # ------------------------------------------------------------------ layout
-def football_icon() -> html.Span:
-    return icon("football", "pb-ball")
+def brand_icon() -> html.Span:
+    """The hero's outlined shield (owner-approved branding, R4-C refinement): the existing
+    icon set, drawn in the amber brand colour; same size and position as before."""
+    return icon("shield", "pb-ball")
 
 
 def _window_text(local, window) -> str | None:
@@ -480,7 +482,7 @@ def portfolio_home(service, local, status: ChallengeStatus, research_count: int,
         [
             html.Div(
                 [
-                    football_icon(),
+                    brand_icon(),
                     html.Div(
                         [
                             html.H1(HEADLINE_1, className="pb-h1"),

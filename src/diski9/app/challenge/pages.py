@@ -699,10 +699,12 @@ def research_only(data, snap, now) -> list[dict]:
     return out
 
 
-def week_fixture_count(data, now, snap=None) -> int:
+def week_fixture_count(data, now, snap=None, universe=()) -> int:
     """Distinct upcoming fixtures available for analysis this research week (Home's
     Learn & Research line): the research data and the published challenge's own
-    fixtures, each fixture once; never the list's filters."""
+    fixtures, each fixture once; never the list's filters. ``universe`` (rolling rounds,
+    R4-C refinement): the published fixtures a later edition no longer prices, which the
+    list still shows and the Match Lab still opens."""
     from .home import in_research_week
 
     ids = set()
@@ -712,6 +714,7 @@ def week_fixture_count(data, now, snap=None) -> int:
                 ids.add(str(r["fixture"]["id"]))
     if snap is not None and not snap.is_demo:
         ids |= {str(f.fixture_id) for f in snap.fixtures if in_research_week(f.kickoff, now)}
+        ids |= {str(f.fixture_id) for f in universe if in_research_week(f.kickoff, now)}
     return len(ids)
 
 

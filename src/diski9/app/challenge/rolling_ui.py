@@ -127,29 +127,37 @@ def availability_of(snap, view, now, buffer: int):
 
 
 def context(service, snap=None) -> Rolling | None:
-    """The rolling view of the published round, or None (no backend, the
-    demonstration round, a historical round, or ``snap`` is not the published
-    latest edition). One cached pair read; never a provider request."""
+    """The rolling view of a rolling-entry round, or None only for a round that is not
+    rolling (no backend, the demonstration round, a historical round).
+
+    ``snap`` (an edition the caller is rendering or migrating against) is used **as
+    given**: an edition published between two reads never turns a rolling round into
+    "not rolling" (R4-C refinement). Its round is identified by its code from the
+    backend's own records, so a cache expiry or a failed read in between does not either.
+    If the round's extras cannot be read, the view falls back to the edition itself as
+    the universe and the rolling cutoff constant (display only; the services enforce the
+    real cutoff at confirmation). One cached read; never a provider request."""
+    from diski9.backend.services import rolling
+
     from . import persist
 
     b = persist.backend_of(service)
     if b is None or (snap is not None and snap.is_demo):
         return None
     found = b.published()
-    if not found:
-        return None
-    view, current = found
-    if not is_rolling_view(view) or current is None:
-        return None
-    if snap is not None and snap.fingerprint != current.fingerprint:
+    view, current = found if found else (None, None)
+    if snap is None:
+        snap = current
+    elif view is None or view.code != snap.round_id:
+        view = b.view_for(snap.round_id) if hasattr(b, "view_for") else None
+    if view is None or snap is None or not is_rolling_view(view):
         return None
     try:
         buffer, universe = b.round_extras(view)
-    except Exception:  # noqa: BLE001 - shown without the rolling details
-        return None
+    except Exception:  # noqa: BLE001 - degraded display, still the rolling rules
+        buffer, universe = rolling.ROLLING_FIXTURE_CUTOFF_MINUTES, snap
     now = service.now()
-    return Rolling(view, current, universe, now, buffer,
-                   availability_of(current, view, now, buffer))  # fmt: skip
+    return Rolling(view, snap, universe, now, buffer, availability_of(snap, view, now, buffer))
 
 
 __all__ = ["CLOSED", "REASON_TAG", "REASON_TEXT", "Rolling", "STALE", "UNAVAILABLE", "context",
