@@ -2537,3 +2537,41 @@ Exactly four changes, reusing the existing amber (`--warn`, #F2B84B) through a b
 - **Carried forward to R5 (not started):** all outstanding R5 verification items, including the integrated Match Lab browser journey.
 - **Not authorised:** full CI, protected databases, hosted deployment, merge, tag, release.
 
+### 15.37 R4-D: Credit Recovery Probability tracker (implementation, 29 Nov 2026; awaiting review)
+
+Authorised in §15.36. No migration, dependency, provider request, new callback or calculation engine. Amber branding, teal functional accents and bucket colours unchanged. R5 not started.
+
+#### 15.37.1 Design (smallest change)
+
+- **Where:** the portfolio sidebar's existing summary block beneath the bucket rows (where "Get 100+ back" was plain text) becomes the tracker. There is no second copy elsewhere; the phone mini bar is unchanged.
+- **Gauge:** a compact circular gauge (76 px) next to:
+  - "Credit recovery", with the Lucide **recycle** icon added to the existing icon set;
+  - "Get 100+ back · {basis} estimate";
+  - the expected gross, kept from the earlier summary.
+- **Drawing:** a CSS conic ring filled to the probability in the existing teal accent on the existing surface colour. No thresholds, risk classes or new colours.
+- **Number:** `analysis.evaluate_with(portfolio, probability_for(basis, …))`, the very evaluation the Portfolio Analyser renders, computed in `pages.tracker_view` as before. The component only formats it (`pct(p_recover, 1)`, the Analyser's own formatting). There is no new calculation.
+- **Basis:** the existing Market / Diski 9 / Your View selector, Market by default. This supersedes R4 decision 3 (always Market).
+- **Updates:** the existing tracker callback refreshes it on every change of predictions, basis or Your View, and the page meets a new price edition on its next action or load (the accepted R4-C behaviour). No new callback.
+- **Neutral state, never 0%:** a grey ring with "—" in two cases:
+  - until the nine predictions form a complete, valid 4/3/2 portfolio, where it says what is needed;
+  - when the Diski 9 basis is chosen and some pick has no independent Diski 9 estimate. This is the Analyser's rule; it gives the same message and suggests Market or Your View.
+
+#### 15.37.2 Tests (focused; disposable PostgreSQL 16)
+
+- **`tests/backend/test_backend_phase8_r4d.py` (new, 4):**
+  - **Exact reconciliation:** for Market, Diski 9 and Your View, the gauge text equals `pct(Analyser p_recover, 1)`, its fill equals `p_recover`, and the Analyser panel shows the same figure. An **independent enumeration of all 2^9 prediction outcomes** gives the same P(gross ≥ 100) to 1e-12, using the same stakes, odds and payout rounding with the configured 100.00-credit target. The basis changes the figure, and Market is the default.
+  - **Neutral states:** 0, 1 and 8 picks, and nine picks that are not a valid 4/3/2 (five Foundation), never show 0%.
+  - **Unavailable Diski 9 estimate:** neutral with the Analyser's rule; Market and Your View still shown.
+  - **Rolling edition change:** the tracker follows the latest edition and equals the Analyser on it.
+- **`tests/backend/test_backend_phase8_r4d_browser.py` (new):** a representative rolling round on the approved window, a complete portfolio in the tab, at 390, 768 and 1280 px:
+  - Market by default, then Diski 9 and Your View, each equal to the Analyser's figure on the same page;
+  - removing a pick gives the neutral state;
+  - the 76 px gauge, the value inside the ring's hole, no page-level overflow.
+- Focused regression (52 files: the R4-C refinement list plus R4-D, its browser test and the Stage E UI file), disposable PostgreSQL: **759 passed, 1 skipped** (real Supabase Auth), 17 min. `ruff check` and `ruff format --check` clean on the changed files; the icon stylesheet regenerated from `icons.py` (its sync test passes). No full CI (not authorised).
+
+#### 15.37.3 Limitations and items carried forward
+
+1. **New price editions** reach an open page on its next action or load (accepted in R4-C).
+2. **The tracker is shown for the builder's draft only:** the review page keeps its existing estimate cards (same figures).
+3. **Carried into R5 (not started):** the integrated Match Lab browser journey, the missing Screener payload, the initial universe limitation, the CP3A-5 rewrite as a simulated weekend, and the unreachable frozen `results_payload` and Screener challenge paths.
+
