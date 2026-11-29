@@ -8,6 +8,11 @@ research list and the latest-data context have fresh prices). The development ro
 matches take their latest-data analysis from that store (a controlled mapping; the
 frozen analysis always comes from the published snapshot).
 
+(Phase 8 R5: this historical-round journey is retained for CI, which has a real Supabase
+Auth server. The rolling weekly lifecycle that replaces it as the integrated
+verification is ``test_backend_phase8_r5_week.py``, with the Match Lab journey in
+``test_backend_phase8_r5_lab_browser.py``.)
+
 Journeys (proportionate, not every state at every width):
 
 1. guest, at 390, 768 and 1280 px: navigation, Home's two cards (R4: no Research only

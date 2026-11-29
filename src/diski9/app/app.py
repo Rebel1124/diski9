@@ -34,12 +34,6 @@ from .challenge.callbacks import (
 )
 from .challenge.callbacks import register as register_challenge
 from .challenge.components import page_header
-from .challenge.integration import (
-    challenge_cell,
-    frozen_order,
-    frozen_row,
-    frozen_universe,
-)
 from .challenge.service import ChallengeService
 from .data import (
     DIRECTIONS,
@@ -1261,39 +1255,20 @@ def results_payload(
     threshold,
     page,
     selected=None,
-    challenge: dict | None = None,
     after: datetime | None = None,
 ):
     """Pure function behind the results callback (also used by tests). All filters
     apply before ranking and pagination. "All upcoming matches" includes fixtures
     without bookmaker odds (shown as "No odds"); odds are never an eligibility test.
-
-    ``challenge`` (the Weekly Challenge view) restricts the list to the frozen
-    Challenge pool and shows its frozen reference odds and portfolio markers."""
+    (Phase 8 R5: the frozen Weekly Challenge view of this list was unreachable from the
+    interface and has been removed; the list always shows the latest research data.)"""
     direction = valid_direction(market, direction)
     thr = _threshold_value(market, direction, threshold)
-    if challenge is not None:
-        # The Weekly Challenge universe is exactly the round snapshot's fixtures. Its
-        # probabilities, estimated goals, market probabilities, odds, edge and EV, and
-        # every ranking and minimum-probability filter, come from the frozen snapshot
-        # - never from the live model cache or live odds.
-        results = (
-            frozen_order(
-                challenge,
-                frozen_universe(data, challenge, market, leagues, _date(start), _date(end)),
-                market,
-                direction,
-                thr,
-            )
-            if leagues
-            else []
-        )
-    else:
-        results = (
-            data.filtered(market, leagues, _date(start), _date(end), "overall", direction, thr)
-            if leagues
-            else []
-        )
+    results = (
+        data.filtered(market, leagues, _date(start), _date(end), "overall", direction, thr)
+        if leagues
+        else []
+    )
     if after is not None:  # Phase 8 R4: started fixtures leave the upcoming list
         results = [r for r in results
                    if datetime.fromisoformat(r["fixture"]["kickoff"]) > after]  # fmt: skip
@@ -1301,27 +1276,12 @@ def results_payload(
     if selected is not None and selected not in {r["fixture"]["id"] for r in results}:
         selected = None
     pg = paginate(results, page)
-    if challenge is not None:
-        mode = "ev" if direction == "ev" else "edge"
-        rows = [
-            frozen_row(challenge, market, data.row(market, r), r)
-            | {"value": challenge_cell(challenge, market, r["fixture"]["id"], mode, thr)}
-            for r in pg.results
-        ]
-    else:
-        rows = [
-            data.row(market, r) | {"value": data.value_cell(market, r, direction, thr)}
-            for r in pg.results
-        ]
+    rows = [
+        data.row(market, r) | {"value": data.value_cell(market, r, direction, thr)}
+        for r in pg.results
+    ]
     if not leagues:
         empty = html.Div("Select at least one league to see fixtures.", className="empty")
-    elif challenge is not None and not results:
-        empty = html.Div(
-            challenge.get("message")
-            or "No Weekly Challenge matches fit these filters. Switch to All upcoming matches "
-            "to analyse every fixture.",
-            className="empty",
-        )
     elif not results:
         empty = html.Div(
             "No fixtures match these filters. Try a wider date range or a lower Minimum "
@@ -1434,13 +1394,6 @@ def value_lines(v: dict) -> list:
     out = [html.Span(v["main"], className="v-main")]
     if v["sub"]:
         out.append(html.Span(v["sub"], className="v-sub muted small"))
-    if v.get("picked"):  # Weekly Challenge view: this match's pick in the portfolio
-        out.append(
-            html.Span(
-                [icon("check", "ic-sm"), f"Your pick: {v['picked']}"],
-                className="v-pick small",
-            )
-        )
     return out
 
 

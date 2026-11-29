@@ -19,7 +19,6 @@ from dash import no_update
 from diski9.app import app as appmod
 from diski9.app import lab, lab_context
 from diski9.app.challenge import callbacks as cb
-from diski9.app.challenge import integration
 
 from .test_app import EPL_FIX, PSL_FIX, data, populated  # noqa: F401  (fixtures)
 from .test_challenge_ui import jtext
@@ -319,20 +318,6 @@ def test_no_outdated_list_name_or_page_level_calculation_time(data):  # noqa: F8
 
 
 # ------------------------------------------------- research-list line: one published read
-def test_research_list_frozen_line_reads_one_published_round(data):  # noqa: F811
-    a, b = _two_rounds(data)
-    va, sa = a
-    va.snapshot_at, va.deadline_at = sa.snapshot_at, sa.deadline
-    vb, sb = b
-    vb.snapshot_at = sa.snapshot_at.replace(year=sa.snapshot_at.year - 1)
-    vb.deadline_at = sa.deadline.replace(year=sa.deadline.year - 1)
-    svc, backend = _changing(data, a, b)  # a second read would see round B
-    text = jtext(integration.data_context(svc, data, "challenge"))
-    assert backend.reads == 1
-    assert data.local(va.snapshot_at) in text and data.local(va.deadline_at) in text
-    assert data.local(vb.deadline_at) not in text
-
-
 @pytest.mark.parametrize("fid", [PSL_FIX])
 def test_research_match_outside_the_snapshot_stays_research(data, fid):  # noqa: F811
     svc, snap = _live(data)

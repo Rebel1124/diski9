@@ -677,15 +677,18 @@ def builder(service, snap, sels, avail, prefs, local, personal=None, state=None)
 FIXTURES_PER_PAGE = 10  # rendering every outcome at once is slow in the browser
 
 
-def research_only(data, snap, now) -> list[dict]:
+def research_only(data, snap, now, universe_fixtures=()) -> list[dict]:
     """Phase 8 R4: this research week's upcoming fixtures outside the challenge, with
     the latest research information (the Screener's rows). Research is never
-    restricted to the competitive universe; these are never selectable."""
+    restricted to the competitive universe; these are never selectable.
+    ``universe_fixtures`` (rolling rounds, R5): the published universe, whose fixtures
+    the list shows as challenge matches even when a later edition no longer prices
+    them, so they are never listed a second time as research only."""
     from .home import in_research_week
 
     if data is None or now is None:
         return []
-    universe = {str(f.fixture_id) for f in snap.fixtures}
+    universe = {str(f.fixture_id) for f in (*snap.fixtures, *universe_fixtures)}
     out = []
     for r in data.filtered("1X2", None, None, None, "overall", "kickoff_earliest", None):
         f = r["fixture"]
@@ -755,8 +758,9 @@ def list_context(service, snap) -> dict:
     # and the builder); historical rounds: False (unchanged)
     rolling = is_rolling(getattr(rv, "rules_version", None))
     rolling = (rolling_ui.context(service, snap) or rolling) if rolling else False
-    return {"research": research_only(getattr(service, "data", None), snap, now), "now": now,
-            "rolling": rolling}  # fmt: skip
+    members = rolling.universe.fixtures if rolling not in (True, False) else ()
+    return {"research": research_only(getattr(service, "data", None), snap, now, members),
+            "now": now, "rolling": rolling}  # fmt: skip
 
 
 def fixture_list(
@@ -840,13 +844,13 @@ def fixture_list(
             matches.append((fx.kickoff, "ineligible", fx, None))
     if rv is not None and not offer_filter:
         # universe fixtures the latest edition no longer prices (membership is frozen at
-        # publication, eligibility is not); a closed one only while it holds a selection
+        # publication, eligibility is not); never also listed as research only (R5)
         listed = {fx.fixture_id for fx in snap.fixtures}
         for fx in rv.universe.fixtures:
             if fx.fixture_id in listed or not kept(fx.league, fx.kickoff, fx.home, fx.away):
                 continue
-            if rv.closed(fx.fixture_id):
-                if fx.fixture_id in held:
+            if rv.closed(fx.fixture_id):  # until kick-off, or while it holds a selection
+                if fx.fixture_id in held or now is None or fx.kickoff > now:
                     matches.append((fx.kickoff, "closed", fx, None))
             elif now is None or fx.kickoff > now:
                 matches.append((fx.kickoff, "ineligible", fx, None))
@@ -985,6 +989,15 @@ def tracker_view(service, snap, sels, is_locked: bool, prefs=None, personal=None
         pending = (f"Diski 9 estimate unavailable: {pa.missing_models(port.selections)} of 9 "
                    "predictions have no independent Diski 9 estimate. Choose Market or "
                    "Your View.")  # fmt: skip
+    # R5: never an estimate for a rolling draft that cannot be submitted now (a pick
+    # past its cutoff, unavailable or with its price updating; listed under Needs
+    # attention); the Analyser keeps its analysis of the same picks
+    blocked = _unsubmittable(service, snap, sels)
+    if blocked:
+        ev, pending = None, (f"Not submittable now: {blocked} of your predictions "
+                             f"need{'s' if blocked == 1 else ''} attention. Replace "
+                             f"{'it' if blocked == 1 else 'them'}, or wait for a fresh "
+                             "price, to see the estimate.")  # fmt: skip
 
     def label(o):
         fx = snap.fixture(o.fixture_id)
@@ -1008,6 +1021,15 @@ def tracker_view(service, snap, sels, is_locked: bool, prefs=None, personal=None
     )
     attention = attention_box(service, snap, sels, meta, is_locked)
     return html.Div([attention, body]) if attention is not None else body
+
+
+def _unsubmittable(service, snap, sels) -> int:
+    """How many draft selections of a rolling round cannot be submitted now (0 for
+    historical rounds and the demonstration round)."""
+    from . import rolling_ui
+
+    rv = rolling_ui.context(service, snap) if sels else None
+    return len(rv.problems(sels)) if rv is not None else 0
 
 
 def attention_box(service, snap, sels, meta=None, is_locked: bool = False) -> html.Div | None:

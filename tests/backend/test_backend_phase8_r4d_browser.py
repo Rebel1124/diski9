@@ -2,7 +2,8 @@
 portfolio sidebar at 390, 768 and 1280 px on a representative rolling round (the approved
 window), for a complete portfolio held in the tab: Market by default, then Diski 9 and
 Your View, each equal to the Portfolio Analyser's figure on the same page; the neutral
-state after removing a pick; no page-level overflow. Guest; no provider request.
+state after removing a pick; no page-level overflow; populated values, including the
+widest formatted value (100.0%), inside the ring's hole (R5). Guest; no provider request.
 Screenshots only when ``DISKI9_SHOTS`` names a directory."""
 
 from __future__ import annotations
@@ -52,8 +53,23 @@ const { chromium } = require('playwright');
         document.body.appendChild(b); });
       await p.locator('#ch-recovery').scrollIntoViewIfNeeded(); await p.waitForTimeout(300);
       await p.screenshot({ path: `${SHOTS}/r4d_${name}_${w}.png` }); };
+    // R5: a populated value, and the widest formatted value (100.0%), fit inside the
+    // ring's hole (58 px) at this width (measured on the live gauge, then restored)
+    const fit = () => p.evaluate(() => { const v = document.querySelector('#ch-recovery .ch-rec-value');
+      const range = document.createRange(); range.selectNodeContents(v);
+      const g = document.querySelector('#ch-recovery .ch-rec-gauge').getBoundingClientRect();
+      const t = range.getBoundingClientRect();
+      return { text: v.innerText, width: t.width, inside: t.width <= 56 && t.left >= g.left + 9
+               && t.right <= g.right - 9 && t.top >= g.top + 9 && t.bottom <= g.bottom - 9 }; });
+    const widest = () => p.evaluate(() => { const v = document.querySelector('#ch-recovery .ch-rec-value');
+      const was = v.textContent; v.textContent = '100.0%'; const range = document.createRange();
+      range.selectNodeContents(v); const w = range.getBoundingClientRect().width;
+      const g = document.querySelector('#ch-recovery .ch-rec-gauge').getBoundingClientRect();
+      const t = range.getBoundingClientRect(); v.textContent = was;
+      return { width: w, inside: w <= 56 && t.left >= g.left + 9 && t.right <= g.right - 9 }; });
     const r = {};
-    r.market = await read(); r.marketAnalyser = await analyser(); await shot('market');
+    r.market = await read(); r.populatedFit = await fit(); r.widestFit = await widest();
+    r.marketAnalyser = await analyser(); await shot('market');
     for (const [name, label] of [['model', 'Diski 9'], ['personal', 'Your View']]) {
       await p.locator(`.ch-source label:has-text("${label}")`).click(); await p.waitForTimeout(1500);
       r[name] = await read(); r[name + 'Analyser'] = await analyser();
@@ -65,11 +81,6 @@ const { chromium } = require('playwright');
     r.overflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     r.ring = await p.evaluate(() => { const g = document.querySelector('#ch-recovery .ch-rec-gauge').getBoundingClientRect();
       return [Math.round(g.width), Math.round(g.height)]; });
-    // the value fits inside the ring's hole (58 px)
-    await p.locator('.ch-source label:has-text("Market")').click();
-    r.fits = await p.evaluate(() => { const v = document.querySelector('#ch-recovery .ch-rec-value');
-      const range = document.createRange(); range.selectNodeContents(v);
-      return range.getBoundingClientRect().width <= 56; });
     out.widths[w] = r; await ctx.close();
   }
   console.log(JSON.stringify(out)); await b.close();
@@ -104,4 +115,7 @@ def test_recovery_tracker_in_the_browser_at_three_widths(stack):  # noqa: F811
             assert "Diski 9 estimate" in model["text"] and model["value"] in r["modelAnalyser"]
         assert r["pending"]["value"] == "—" and not r["pending"]["fill"], (w, r["pending"])
         assert "complete, valid portfolio" in r["pending"]["text"], (w, r["pending"])
-        assert r["ring"] == [76, 76] and r["fits"] and r["overflow"] == 0, (w, r)
+        assert r["ring"] == [76, 76] and r["overflow"] == 0, (w, r)
+        # populated values fit inside the ring, including the widest (100.0%)
+        assert r["populatedFit"]["text"].endswith("%") and r["populatedFit"]["inside"], (w, r)
+        assert r["widestFit"]["inside"], (w, r["widestFit"])

@@ -211,6 +211,16 @@ def snapshot_from_research_pool(
     )
 
 
+def _team_names(conn, teams, home_id, away_id) -> tuple[str, str] | None:
+    from sqlalchemy import select
+
+    rows = dict(conn.execute(select(teams.c.id, teams.c.name)
+                             .where(teams.c.id.in_([home_id, away_id]))).all())  # fmt: skip
+    if home_id not in rows or away_id not in rows:
+        return None
+    return rows[home_id], rows[away_id]
+
+
 def build_live_snapshot(
     engine,
     as_of: datetime,
@@ -233,11 +243,19 @@ def build_live_snapshot(
     kept as a fixture **without outcomes**, so it belongs to the published universe and
     a later price edition may offer it once its coverage qualifies. It is never
     selectable while it has no eligible offer. Default False: every other round keeps
-    the original rule (a fixture without an eligible offer is left out)."""
+    the original rule (a fixture without an eligible offer is left out).
+
+    R5 (the same rule, applied to the Screener cache gap): with ``include_unpriced``, a
+    scheduled fixture whose Screener payload is missing is also kept as a member
+    without outcomes (team names from the football store; no model, no estimated
+    goals); it is never priced while the payload is missing, and a later edition
+    prices it normally once the cache holds its payload. Still counted in
+    ``fixtures_without_screener_payload``. Default False: still left out."""
     from sqlalchemy import select
 
     from diski9.api_football.markets import Market
     from diski9.db.schema import fixtures as fx_table
+    from diski9.db.schema import teams as teams_table
     from diski9.ingestion.classify import UPCOMING_STATUSES
     from diski9.leagues import odds_competitions
     from diski9.odds.consensus import fixture_consensus, load_bookmakers
@@ -265,7 +283,13 @@ def build_live_snapshot(
         if competitions is not None:
             allowed &= {int(c) for c in competitions}
         rows = conn.execute(
-            select(fx_table.c.id, fx_table.c.competition_id, fx_table.c.kickoff_utc)
+            select(
+                fx_table.c.id,
+                fx_table.c.competition_id,
+                fx_table.c.kickoff_utc,
+                fx_table.c.home_team_id,
+                fx_table.c.away_team_id,
+            )  # fmt: skip
             .where(
                 fx_table.c.competition_id.in_(sorted(allowed)),
                 fx_table.c.status_short.in_(UPCOMING_STATUSES),
@@ -282,6 +306,13 @@ def build_live_snapshot(
                 continue  # already started
             if payload is None:  # cache not refreshed since the fixture was ingested
                 diag["fixtures_without_screener_payload"] += 1
+                if include_unpriced:  # R5: a member without outcomes until it is cached
+                    names = _team_names(conn, teams_table, row.home_team_id, row.away_team_id)
+                    if names is not None:
+                        fixtures.append(RoundFixture(
+                            row.id, row.competition_id,
+                            league_names.get(row.competition_id, str(row.competition_id)),
+                            names[0], names[1], kickoff, None))  # fmt: skip
                 continue
             gm = payload.get("goal_model") or {}
             has_model = bool(gm.get("available"))

@@ -692,14 +692,6 @@ def test_complete_your_view_hierarchy_and_sources(base):
     no_tier3 = pa.evaluate_sources(port, adjusted)["personal"]
     if counts["implied"]:
         assert no_tier3.p_recover != evs["personal"].p_recover  # tier 3 is really used
-    # frozen market-value view: still no edge or EV for market-only fixtures
-    fid = absent[0].fixture_id
-    assert (
-        integration.frozen_market_value(
-            [o for o in stripped.outcomes if o.fixture_id == fid], "1X2"
-        )
-        is None
-    )
 
 
 def test_review_and_tracker_state_the_market_implied_tier(base):

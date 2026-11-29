@@ -220,19 +220,6 @@ def test_builder_minimum_filters_outcomes_on_frozen_consensus_only(data):  # noq
     assert sels == keys
 
 
-def test_frozen_ordering_uses_frozen_market_probabilities():
-    ch = {"frozen": {1: {"market": {"home": 0.62, "draw": 0.23, "away": 0.15}},
-                     2: {"market": {"home": 0.40, "draw": 0.30, "away": 0.30}}}, "values": {}}  # fmt: skip
-    rows = [{"fixture": {"id": i, "kickoff": "2026-11-28T12:00:00+00:00"},
-             "goal_model": {"available": False, "probabilities": {}}} for i in (1, 2)]  # fmt: skip
-
-    def ids(t, d="kickoff_earliest"):
-        return [r["fixture"]["id"] for r in integration.frozen_order(ch, rows, "1X2", d, t)]
-
-    assert ids(None) == [1, 2] and ids(0.60) == [1] and ids(0.62) == [1] and ids(0.63) == []
-    assert ids(0.60, "home_win") == [1]  # model-absent: kept and ranked last, never dropped
-
-
 # ------------------------------------------------------------------ locked access, wording
 def test_locked_round_shows_published_fixtures_read_only(data, monkeypatch):  # noqa: F811
     from diski9.app.challenge import callbacks as cb

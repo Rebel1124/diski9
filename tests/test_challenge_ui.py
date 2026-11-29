@@ -666,29 +666,6 @@ def test_your_view_uses_match_lab_maths_and_never_changes_official_values(snap):
     assert integration.personal_probabilities(data, snap, other) == {}
 
 
-def test_screener_challenge_view_matches_builder_pool(svc, snap):
-    from diski9.app.challenge import integration
-
-    s, _ = cb.apply_action(svc, None, "mode", "demo")
-    keys = valid_keys(snap)
-    for k in keys[:3]:
-        s, _ = cb.apply_action(svc, s, "pick", k)
-    info = integration.challenge_cells(svc, s, "1X2")
-    assert info["ids"] == {f.fixture_id for f in snap.fixtures} and info["snapshot"] is snap
-    # Phase 6B.2: the raw odds sequence was replaced by the standard edge cell; the
-    # frozen odds are still carried (odds column / tooltip) and come from the snapshot
-    for fid, text in info["odds"].items():
-        frozen = [o for o in snap.outcomes if o.fixture_id == fid and str(o.market) == "1X2"]
-        if frozen:
-            assert text == " · ".join(f"{o.reference_odds:.2f}" for o in frozen)
-            cell = integration.challenge_cell(info, "1X2", fid, "edge", None)
-            assert "Challenge odds" not in str(cell) and text in cell["title"]
-    picked = {parse_key(k)[0] for k in keys[:3]}
-    assert set(info["picked"]) == picked
-    none = integration.challenge_cells(ChallengeService(_Data()), None, "1X2")  # live unavailable
-    assert none["ids"] == set() and none["message"]
-
-
 def test_match_lab_actions_share_reducer_and_validation(svc, snap):
     keys = valid_keys(snap)
     s, _ = cb.apply_action(svc, None, "mode", "demo")

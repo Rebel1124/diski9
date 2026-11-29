@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import pytest
 
 from diski9.app.challenge import callbacks as cb
-from diski9.app.challenge import integration, pages
+from diski9.app.challenge import pages
 from diski9.app.challenge.service import ChallengeService, key_str
 from diski9.backend.services import rounds as rounds_svc
 from diski9.challenge import analysis as pa
@@ -299,26 +299,6 @@ def test_builder_review_and_submission_with_missing_models(base, n_missing):
     assert sub["p_recover_market"] is not None and "market" in sub["estimates"]
     mk, md = svc.evaluate(stripped, keys)
     assert (md is None) == bool(n_missing) and mk.p_recover == sub["p_recover_market"]
-
-
-def test_frozen_view_without_model_shows_market_not_edge(base):
-    keys, outs = _keys_and_fixtures(base)
-    fid = outs[0].fixture_id
-    stripped = strip_models(base, [fid])
-    fx_outs = [o for o in stripped.outcomes if o.fixture_id == fid]
-    market = {"MATCH_RESULT": "1X2", "BTTS": "BTTS", "OVER_UNDER_25": "OU25"}
-    m = next(v for k, v in market.items() if str(fx_outs[0].market) in (k, v))
-    assert integration.frozen_market_value(fx_outs, m) is None  # no fabricated edge / EV
-    probs = integration.frozen_probabilities(fx_outs)
-    assert probs["model"] == {} and probs["market"]
-    challenge = {"values": {fid: None}, "odds": {fid: "1.50 · 3.00"}, "picked": {},
-                 "snapshot": stripped}  # fmt: skip
-    cell = integration.challenge_cell(challenge, m, fid, "edge", None)
-    assert cell["main"] == "No model"
-    challenge["odds"][fid] = "Not in this market"
-    assert integration.challenge_cell(challenge, m, fid, "edge", None)["main"] == (
-        "Not in this market"
-    )
 
 
 def test_historical_snapshot_fingerprints_unchanged(base):
