@@ -2590,7 +2590,7 @@ Authorised in §15.36. No migration, dependency, provider request, new callback 
   6. focused tests on the disposable database; full CI only after the focused results are reviewed.
 - **Not authorised:** full CI, protected databases, live provider requests, hosted deployment, merge, tag, release; CP3B, CP2B2, CP4 and later checkpoints.
 
-### 15.39 R5: integrated verification and consolidation (implementation, 29 Nov 2026; refined §15.40; awaiting acceptance)
+### 15.39 R5: integrated verification and consolidation (implementation, 29 Nov 2026; refined §15.40; accepted §15.41)
 
 Authorised in §15.38. No migration, dependency, provider request or new callback. Design baseline (amber branding, teal tracker) unchanged. Not started: CP3B, CP2B2, CP4.
 
@@ -2689,7 +2689,7 @@ Each removed path was shown to have no interface caller: `results_payload` is ca
 6. **New editions** reach an open page on its next action or load (accepted in R4-C).
 7. **Not exercised in the simulated week:** achievements and rewards. They are unchanged and covered by their own suites.
 
-### 15.40 R5 review refinement (owner and independent review, 29 Nov 2026; awaiting acceptance)
+### 15.40 R5 review refinement (owner and independent review, 29 Nov 2026; accepted §15.41)
 
 A narrow refinement of R5: no migration, dependency, provider request, new infrastructure or feature. Not started: CP3B, CP2B2, CP4.
 
@@ -2719,7 +2719,7 @@ The approved behaviour is exactly the implementation already in place:
   - the window starts on Friday at 00:00, ends on Monday at 00:00 and closes on Sunday at 14:00 SAST, three days long;
   - every fixture lies inside it;
   - the Match Lab shows the round match's own names and its exact kick-off (local SAST string) in both the research and the competition context.
-- In the refreshed screenshots the researched match kicks off on Sunday 29 November at 07:35 SAST, inside the window that closes that day at 14:00.
+- In the supplied screenshots the researched match kicks off on **Sunday 29 November at 07:39 SAST**, inside the window that closes that day at 14:00. Each run places the synthetic kick-offs relative to its own start time, so an earlier run showed 07:35.
 
 #### 15.40.3 B. Research-to-competition chronology
 
@@ -2771,3 +2771,21 @@ The historical CP3A-5 journey is retained for CI unchanged, and all historical b
 - `ruff check` and `ruff format --check` clean on the changed files.
 - No full CI (not authorised).
 - **Accepted limitations (owner):** compressed-time simulation; test authentication; post-submission Your View editing; edition pick-up on the next action or load; portfolio analysis remaining available while the tracker is neutral; separate achievements and rewards coverage.
+
+### 15.41 R5 accepted; R1–R5 rolling competition redesign closed subject to CI (owner, 29 Nov 2026)
+
+- **R5 accepted** at `e021446` (implementation) and `d8de9c2` (refinement), with documentation `ed0db72` and `ef02478`, after independent review of the implementation, refinement, documentation and screenshots. All five review observations (§15.40) are addressed.
+- **Accepted limitations:**
+  - compressed-time simulation;
+  - test authentication in the browser journeys;
+  - post-submission Your View editing;
+  - edition pick-up on the next action or load;
+  - portfolio analysis remaining available while the tracker is neutral;
+  - separate achievements and rewards coverage;
+  - the days between research and publication not simulated (§15.40.3).
+- **Confirmed:** the missing Screener payload behaviour (P8-R5-PAYLOAD, §15.40.1).
+- **Design baseline unchanged:** amber branding and the teal Credit Recovery tracker.
+- **R1–R5 rolling competition redesign: formally closed, subject to a successful integrated CI regression.** All approved decisions and documented limitations of R1–R5 are preserved.
+- **One full CI regression authorised** on the current `feature/phase-6c6-operations` head, using the existing configuration: the 60-minute timeout and the report header and durations diagnostics. The suite is not reduced, assertions are not weakened, and no new skips are added. Results are reported for review before anything further.
+- **Next checkpoint after the regression is accepted:** CP3B (Training Ground).
+- **Not authorised:** CP3B and later development; live provider requests; protected databases; hosted deployment; production migration; merge, tag, release.
