@@ -2947,3 +2947,82 @@ The historical CP3A-5 journey is retained for CI unchanged, and all historical b
 5. **The GitHub Actions move from Node 20 to Node 24** (a housekeeping notice, not a test issue).
 
 **Next:** CP3B planning (read-only investigation) is authorised; CP3B implementation is not. CP2B.2, CP4, Phase 9, live provider requests, protected databases, hosted deployment, production migrations, merge, tag and release remain unauthorised.
+
+### 15.47 CP3B approval and CP3B-0 diversification research (owner, 29 Nov 2026; implementation for review)
+
+**CP3B approved as the planning baseline (P8-CP3B):**
+
+| Checkpoint | Scope | Estimate | Status |
+|---|---|---:|---|
+| CP3B-0 | Diversification research | 9–13 h | **Authorised; implemented below; awaiting review** |
+| CP3B-1 | Training Ground | 8–11 h | Not authorised |
+| CP3B-2 | Match Lab education | 6–8 h | Not authorised |
+| CP3B-3 | Integrated verification and acceptance | 3–4 h | Not authorised |
+| **Total** | | **26–36 h** | Each checkpoint needs separate review and acceptance |
+
+**Approved CP3B design decisions:**
+- **Examples and layout.** Fixed illustrative examples. A single Training Ground page with expandable topic cards and direct-link anchors. Progressive disclosure, plain football language and optional mathematical detail.
+- **Seven topics, in order:**
+  1. How Diski 9 works.
+  2. Why diversify?
+  3. Understanding odds and probabilities.
+  4. Combining predictions.
+  5. Understanding credit recovery.
+  6. Understanding Estimated Goals.
+  7. From goals to match probabilities.
+- **"Why diversify?" narrative.** Why diversify; what happens over a year; the trade-off; what if you saved instead.
+- **Match Lab.** A 0–5 scoreline matrix with an explicit outside-the-grid probability that reconciles to the production market totals (never renormalised or silently discarded).
+- **Carried fix.** The 390 px Your View clipping fix stays in scope.
+- **Unchanged.** The proposed exclusions and deferrals. Reuse of production calculations, components and patterns.
+- **Correction recorded.** The illustrative 15% Challenger pick is **valid under A3** (10% to under 40%) and is a high-risk underdog. The 20–40% range was Broad-60.
+
+**CP3B-0 scope (as approved):**
+- **Research question.** Probability-based segmentation of nine predictions against a traditional nine-fold, after controlling for pricing, exposure, estimation error and dependence.
+- **Portfolios.** A (nine-fold 100), B (A3 40/30/20/10), C (nine-fold 10, 90 kept), B2 (4/3/2/1, 90 kept), D (no exposure).
+- **Savings benchmarks.** E (100 a week) and F (5,000 upfront), at a hypothetical 10% effective annual rate (52-week conversion, 50-week horizon).
+- **Exact analysis.** 512-state enumeration at fair odds and uniform per-selection disadvantages of 2/5/10%.
+- **Sensitivity.** A one-factor Gaussian copula with latent correlations 0.05/0.10/0.20; estimation error with reference odds held fixed.
+- **Annual Monte Carlo.** 5,000 credits, 50 weeks, 100,000 histories, common random numbers, fixed seed.
+- **Historical work.** A feasibility memo only; the estimated-odds replay was excluded.
+- **Deferred.** The 260- and 1,000-week horizons. No starting-balance sensitivity.
+
+**CP3B-0 implementation (research only; no production code changed):**
+
+| File | Content |
+|---|---|
+| `tools/research/cp3b0/diversification.py` | Reproducible script (NumPy only, about 45 s, seed 20261129): exact enumeration, copula by quadrature, payout rounding, production cross-checks, savings, Monte Carlo, validation, SVG charts |
+| `docs/research/cp3b0/results.json` | Structured results |
+| `docs/research/cp3b0/chart1…chart4*.svg` | Weekly recovery; balance over 50 weeks (median, 25–75 and 10–90 bands); year-end distribution (explicit overflow bin); predicting against saving |
+| `docs/research/portfolio_diversification.md` | Report: findings, attribution, sensitivity, validation, limitations, suggested Training Ground takeaways |
+| `docs/research/cp3b0/historical_feasibility.md` | Feasibility memo: a historical validation is not supported (no observed historical odds) |
+| `tests/test_research_cp3b0.py` | 40 focused validation tests (about 1 s) |
+
+**Headline findings** (illustrative portfolio, independent outcomes; full detail in the report):
+- **Frequency.**
+  - Payouts: B pays in 43.6% of weeks, A in 0.15%.
+  - Recovery at fair odds: B in 21.8 weeks a year on average, A in 0.08.
+- **Swings.** At fair odds and equal exposure the expected result is unchanged (zero). The weekly standard deviation is 318 for B against 2,548 for A. The median year ends at 4,499 for B and 0 for A.
+- **Pricing.** At 5%, A's expected net is −36.98 a week and B's is −17.35. This gap is a **pricing effect** from compounding (1 − d)^k, not diversification.
+- **Annual results at 5%.**
+  - B: median 3,794, mean 4,134, 14.8% of years above 5,000.
+  - C: median 4,500, mean 4,818. B2: median 4,879, mean 4,913.
+  - Savings: weekly 5,231.48, lump sum 5,479.88. Both are above every prediction strategy's median at every pricing level.
+- **Exposure.** Scaling stakes changes magnitudes, not probabilities. B2 finished on the same side of 5,000 as B in every simulated year.
+- **Inconclusive.**
+  - Positive latent dependence reverses the A–B expected-value ranking (uncalibrated assumption); B's frequency advantages persist.
+  - Estimation errors move the nine-fold's expectation about twice as much as B's.
+- **Historical validation.** Not feasible with the current inventory.
+
+**Validation:**
+- **Exact results.** The enumeration matches the closed form within 4.3e-14. It agrees with production `structured.evaluate_groups`, `analysis.correct_count_analysis` (on a production-validated A3 portfolio, all 512 states identical), Phase 6A.1 `risk_structure.evaluate` and production payout rounding.
+- **Monte Carlo.** 277 diagnostics, none beyond 3 standard errors (largest |z| 2.57). Rare events were checked against exact binomial values. Fixed seeds reproduce the results.
+- **Tests and lint.** The focused tests pass (40); ruff check and format are clean.
+
+**Limitations and notes:**
+- **Odds floor.** At d = 10%, a 90% pick would have odds of 1.00, below the production minimum of 1.01 (a stylised case).
+- **Small stakes.** B2's small stakes may be impractical under real minimum stakes (documented only).
+- **Research abstraction.** The annual balance does not reflect the competition's 100 fresh credits a week.
+
+**Possible content decision for CP3B-1 (owner):** how plainly the lesson states that keeping or saving credits ended ahead of the typical prediction year in the research.
+
+**Next:** CP3B-0 stops for independent review, discussion of the findings and formal acceptance. CP3B-1, CP3B-2 and CP3B-3 remain unauthorised. No full CI regression is authorised. CP2B.2, CP4, Phase 9, live provider requests, protected databases, hosted deployment, production migrations, merge, tag and release remain unauthorised.
