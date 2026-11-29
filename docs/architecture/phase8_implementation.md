@@ -4096,3 +4096,33 @@ No additional end-to-end scenario is needed: the R5 week and CP4A cover the inte
 - both switches `False`;
 - no provider request, full CI, protected database, enablement, CP4B or CP4C execution, hosting change, merge, tag or release;
 - all acceptance obligations, operational dependencies (hosted European refresh and API-Football subscription to 14 Dec, hosted hourly results collection, IPv6 verification before invited Beta, Hostinger refund decision by 17 Dec), future enhancements and known limitations as recorded.
+
+### 15.68 CP4A formally accepted; intermediate full CI authorised (owner, 29 Nov 2026)
+
+**Accepted (owner, after independent review of `11f3369e668fb09272269358d96ffe8393910aa0`):** the CP4A implementation and local verification findings (§15.67). This covers:
+- the 9 CP4A tests: 8 root test items in `tests/test_phase8_cp4a.py` (7 functions, one run with the switches off and enabled in the test) and 1 PostgreSQL test in `tests/backend/test_backend_phase8_cp4a.py`;
+- the approved corrections: "Rewards" interface wording, the empty research-week message, and the R5 calendar-dependent test (test only);
+- the loading-time observation;
+- the evidence map (`phase8_acceptance_evidence.md`).
+
+**Gates that remain separate (not covered by this acceptance):**
+1. **Intermediate full CI** (authorised now): the first full run including the icons, CP2B.2 and CP4A, with the CP3A-5 signed-in journey (real Supabase Auth) and the CP3A-1 browser test (intermittent timeout observed locally) as specific observations. The result is recorded separately.
+2. **CP2B.2 live European gate:** the 7 Dec validation (CP4B), separately approved; both switches stay `False`.
+3. **CP4C:** the final integrated CI, the closure report and **final Phase 8 acceptance**.
+
+**Expected intermediate CI count: 2,861** (collected locally at `11f3369`, all files):
+
+| Source | Tests |
+|---|---|
+| Run 187 (`c208990`) | 2,820 |
+| Page and navigation icons (`tests/test_page_icons.py`) | +3 |
+| CP2B.2: `tests/test_phase8_cp2b2.py` | +24 |
+| CP2B.2: `tests/backend/test_backend_phase8_cp2b2.py` | +2 |
+| CP2B.2: `tests/backend/test_backend_phase8_cp2b2_browser.py` | +3 |
+| CP4A: `tests/test_phase8_cp4a.py` (8 root items) | +8 |
+| CP4A: `tests/backend/test_backend_phase8_cp4a.py` | +1 |
+| **Total** | **2,861** |
+
+The other test files changed since run 187 (`test_app.py`, `test_achievements_ui.py`, `test_playtest_refinement.py`, `test_backend_phase8_r5.py`, `test_backend_phase8_r4ab_browser.py`) keep their test counts.
+
+**Unchanged:** no provider request, CP4B, CP4C, Phase 9, protected database, hosting change, merge, tag or release.
