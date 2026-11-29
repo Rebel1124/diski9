@@ -3781,3 +3781,68 @@ The new drawings use the 24 px grid and 2 px round strokes of the existing set.
 3. **`challenge_eligible`:** `DisplayedMarket.challenge_eligible` = a **fresh** display consensus (quotes in effect, observed by us within 24 h, provider update within 24 h, eligible non-exchange bookmakers, complete markets) **and** at least **3 independent bookmaker groups** (`ConsensusRules.min_bookmakers`; no competition override). It is the production consensus-reliability rule, and the same one the market-implied fit requires. It imposes no Weekly Challenge-specific requirement: no bucket, probability range, competition eligibility, publication or edition freshness rule. The name is historical. Proposed: keep it as the "usable, fresh Match Result" measure (consistent with State B) and also report the display-level count (fresh with at least 1 group) for information only.
 
 **Status:** CP2B.2 stays open pending the separately authorised live validation and formal owner acceptance. CP4 and Phase 9 remain unauthorised.
+
+### 15.64 Calendar corrections accepted; validation module refinements (owner, 29 Nov 2026; CP2B.2 stays open)
+
+**Accepted (owner, after independent review of `4e45120`):** both test-only calendar corrections (R4-A/B research match through the CP3A-5 helpers; the CP2B.2 browser test's wait for Monday instead of a skip) and their documented limitations (§15.63).
+
+**Validation module refinements (owner-approved; `research/european_validation.py`; no production change):**
+- **A. Coverage by identity.**
+  - `expected_fixtures(source, competition)` reads the expected matchday-6 identities and recorded kick-offs from the recorded research store and refuses anything but exactly 18 distinct identities. Another matchday's fixture is never counted.
+  - `evaluate(..., expected, config=...)` reports coverage as expected identities found ÷ 18, and lists missing expected fixtures, unexpected fixtures (stored on the matchday, not expected) and found fixtures with a changed kick-off separately.
+  - A changed kick-off keeps a valid identity (found, not missing).
+  - An unexpected fixture never counts: coverage, reliable fresh Match Result and State B are all measured over expected identities only.
+- **B. Excluded-stage check.**
+  - It runs only when the competition is enabled in the running process: the disposable validation process enables it; committed code never does.
+  - Otherwise the report shows "not run (competition not enabled)" and the threshold is not met, so it can never pass merely because the competition is off.
+  - Both committed `research_enabled` switches remain `False`.
+- **C. Market-data quality.**
+  - `challenge_eligible` (unchanged, not renamed) stays the measure of reliable fresh Match Result consensus: fresh and at least 3 independent groups.
+  - The display-level fresh consensus (at least 1 group) is reported for information only.
+- **Thresholds unchanged:**
+  - 100% expected fixture coverage;
+  - at least 80% reliable fresh Match Result consensus;
+  - at least 50% State B;
+  - zero excluded-stage fixtures visible;
+  - zero European fixtures in any Weekly Challenge pathway.
+
+**Focused verification (29 Nov 2026):** `tests/test_phase8_cp2b2.py`, **24 passed**, including:
+- all five stored matchday fixtures expected: reliable fresh 2 of 5, display-level 3 of 5 (the two-group fixture is display-only), State B 1 of 5;
+- **an unexpected fixture no longer compensates:** four stored plus one missing expected fixture, with a stored unexpected fixture that is fresh with three groups. This previously counted 5 of 5; it now gives coverage 4 of 5, the gap and the stranger listed, and the stranger adds to neither the reliable nor the display-level count nor State B;
+- a changed kick-off is found and listed, not missing;
+- the excluded-stage check with the competition off is not run and fails the threshold; enabled in-process, both stored excluded-stage fixtures (third qualifying round, an unknown name) are examined and none is visible; a deliberately broken gate is caught;
+- the recorded-store reader refuses 17 identities, ignores another matchday and accepts exactly 18.
+
+With `tests/test_config_version_guard.py`: **39 passed, 0 failed, 0 skipped**. Lint and formatting clean.
+
+**Unchanged for the live validation (not authorised):** about 6 counted requests, hard maximum 12, no `/leagues` requests, 7 Dec fallback.
+
+### 15.65 Late Sunday domestic fixtures: read-only investigation (owner request, 29 Nov 2026)
+
+**Question:** are late Sunday matches (for example La Liga at 22:00 SAST) excluded by kick-off time, and do they settle correctly? **Finding: the architecture already accommodates them. No change is required.**
+
+- **Latest eligible Sunday kick-off (rolling entry, schedule v4, `rolling.ROLLING_WINDOW_RULE`):**
+  - The window is Friday 00:00 to Monday 00:00 SAST, end exclusive, and the pool builder applies `start <= kickoff < end`.
+  - Any kick-off up to Sunday 23:59:59 SAST is inside it, so 22:00 and 22:05 are eligible, subject to the usual price rules.
+  - Tested: `tests/test_phase8_r1_rolling.py::test_friday_to_sunday_membership_excludes_monday_fixtures` asserts Sunday 23:59 SAST is included and Monday 00:00 excluded.
+  - The historical schedule (rows v1–v3, `settle/v1`, window Friday 00:00 to Tuesday 00:00 UTC) also includes it.
+- **No Sunday 20:00 restriction exists** anywhere in production code or configuration. The only 20:00 effect was the R4-A/B browser test's data set-up (§15.63), now corrected.
+- **Research:** a Sunday 22:00 match is in that week's research list until kick-off (research week to Monday 00:00 SAST).
+- **Selection:** unchanged. It must be submitted by the fixed entry close, Sunday 14:00 SAST, and each fixture's own cutoff (kick-off − 15 min) is later. The deadline and the cutoff are untouched.
+- **Round association:** by fixture identity in the published universe, never by finishing time. A match finishing after Monday 00:00 stays in its round.
+- **Settlement timing:**
+  - The settlement cutoff is fixed at publication as the later of the latest kick-off and the entry close, plus 24 hours (`rolling.settle_cutoff`). A Sunday 22:00 match moves it to **Monday 22:00 SAST** automatically.
+  - Tested: `test_settlement_cutoff_is_the_later_of_latest_kickoff_and_close_plus_24_hours`, `test_backend_phase8_r1::test_rolling_cutoff_when_the_last_kickoff_is_after_the_close`.
+  - Finalisation is no earlier than max(cutoff, last material change) + the 24-hour correction window (S-02, `settlement.earliest_finalisation`), so Tuesday 22:00 SAST at the earliest in that case.
+- **Delayed, suspended and unresolved matches:** they stay `pending` until the cutoff; the existing void rules (status at the cutoff decides) apply only after it (`challenge/settle.py`). Nothing is forced at Monday 00:00 or 02:00.
+- **Result collection:**
+  - While a round is locked or settling, the reconciler imports results every `results_refresh` (60 minutes) with no time-of-day restriction, settles on new evidence, and makes a full re-check before finalisation (`backend/jobs/reconciler.py`).
+  - A match ending around Sunday 23:55 SAST is picked up within about an hour of the provider's final status.
+  - It requires the hosted scheduler with provider calls enabled, an existing operational dependency (§15.46).
+- **Leaderboards and championship:** updated from official results at finalisation, so a late match only delays finalisation by hours within the existing rules.
+
+**Recommendation:**
+- Keep the Monday-to-Monday research week, the Sunday 14:00 close and the fixture cutoff unchanged.
+- No 22:05 extension is needed (no 20:00 limit exists).
+- A Monday 02:00 buffer is not needed (the cutoff is already 24 hours after the latest kick-off) and must not become a deadline.
+- For CP4 (not authorised), consider one deterministic check with an explicit Sunday 22:05 SAST kick-off: inside the window, in the pool, settlement cutoff Monday 22:05. This extends `tests/test_phase8_r1_rolling.py` or the R5 simulated week.

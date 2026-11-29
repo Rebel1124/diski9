@@ -9,12 +9,17 @@ two quota-free ``/status`` checks use a separate client.
 * :func:`seed_reference` copies the Champions League / Europa League competition and
   season rows from the recorded research store into a **disposable** football store,
   checking that they are the expected competitions and season.
+* :func:`expected_fixtures` reads the 18 expected matchday identities from the
+  recorded store (exactly 18 distinct, or it refuses).
 * :func:`evaluate` measures one competition's matchday against the owner's MVP
   acceptance thresholds, using the production definitions unchanged: the display
   consensus (24-hour freshness, eligible independent bookmaker groups), the live
   market-implied fit (``screener.market_fit.live_fit``), the research gate
   (``leagues.research_visible``) and the domestic Weekly Challenge pool builder.
-  It never relaxes a rule to reach a threshold.
+  It never relaxes a rule to reach a threshold. Coverage and every percentage count
+  expected identities only (an unexpected fixture is listed, never counted), and the
+  excluded-stage check runs only with the competition enabled in the disposable
+  validation process.
 """
 
 from __future__ import annotations
@@ -87,14 +92,41 @@ def seed_reference(source, target, season: int = SEASON) -> dict[str, Any]:
     return {"ids": ids, "season": season, **copied}
 
 
+def expected_fixtures(
+    source, competition_id: int, matchday: str = MATCHDAY, season: int = SEASON
+) -> dict[int, datetime]:
+    """The expected matchday fixtures (identity -> recorded kick-off) from the recorded
+    research store (``source``). Refuses anything but exactly ``EXPECTED_FIXTURES``
+    distinct identities, so coverage always has the full, known denominator."""
+    with source.connect() as s:
+        rows = s.execute(
+            select(fixtures.c.id, fixtures.c.kickoff_utc).where(
+                fixtures.c.competition_id == competition_id,
+                fixtures.c.season == season,
+                fixtures.c.round_name == matchday,
+            )
+        ).all()
+    ids = {r.id: r.kickoff_utc for r in rows}
+    if len(rows) != EXPECTED_FIXTURES or len(ids) != EXPECTED_FIXTURES:
+        raise ReferenceMismatch(
+            f"competition {competition_id} {matchday}: {len(ids)} distinct recorded "
+            f"fixtures ({len(rows)} rows), expected {EXPECTED_FIXTURES}"
+        )
+    return ids
+
+
 @dataclass
 class CompetitionReport:
     competition_id: int
     name: str
     matchday: str
-    expected: int
-    stored: int = 0
-    fresh_match_result: int = 0
+    expected: int  # the denominator: the recorded expected identities (18)
+    found: int = 0  # expected identities stored (an unexpected fixture never counts)
+    missing: list[int] = field(default_factory=list)
+    unexpected: list[int] = field(default_factory=list)  # stored on the matchday, not expected
+    changed_kickoff: list[int] = field(default_factory=list)  # found, kick-off moved
+    fresh_match_result: int = 0  # reliable: fresh and >= 3 groups (challenge_eligible)
+    display_match_result: int = 0  # information only: fresh with >= 1 group
     state_b_good: int = 0
     state_b_approximate: int = 0
     rejections: Counter = field(default_factory=Counter)
@@ -102,6 +134,8 @@ class CompetitionReport:
     groups: list[int] = field(default_factory=list)  # 1X2 independent groups per fixture
     bookmakers: list[int] = field(default_factory=list)  # quoting bookmakers per fixture
     ages_hours: list[float] = field(default_factory=list)  # 1X2 observation age
+    stage_check_run: bool = False  # only with the competition enabled in this process
+    excluded_stage_fixtures: int = 0  # stored fixtures outside the main stage, examined
     wrongly_visible: list[int] = field(default_factory=list)  # excluded stages shown
     in_challenge: list[int] = field(default_factory=list)  # in a Weekly Challenge pool
 
@@ -114,11 +148,12 @@ class CompetitionReport:
 
     def checks(self) -> dict[str, bool]:
         return {
-            "coverage": self.share(self.stored) >= THRESHOLDS["coverage"],
+            "coverage": self.share(self.found) >= THRESHOLDS["coverage"],
             "fresh_match_result": self.share(self.fresh_match_result)
             >= THRESHOLDS["fresh_match_result"],
             "state_b": self.share(self.state_b) >= THRESHOLDS["state_b"],
-            "no_excluded_stage_visible": not self.wrongly_visible,
+            # never passes merely because the competition is switched off
+            "no_excluded_stage_visible": self.stage_check_run and not self.wrongly_visible,
             "no_challenge_pathway": not self.in_challenge,
         }
 
@@ -131,14 +166,20 @@ def evaluate(
     engine,
     competition_id: int,
     now: datetime,
+    expected: dict[int, datetime],
     matchday: str = MATCHDAY,
-    expected: int = EXPECTED_FIXTURES,
     season: int = SEASON,
     *,
     config,
 ) -> CompetitionReport:
-    """Measure one competition's matchday at ``now`` (read-only). ``config`` is the
-    challenge configuration the pool check is built with (the bound schedule's)."""
+    """Measure one competition's matchday at ``now`` (read-only) against the expected
+    fixture identities (:func:`expected_fixtures`). Every percentage counts expected
+    identities only: an unexpected fixture is listed, never counted. A changed kick-off
+    keeps a valid identity (found, listed separately). The excluded-stage check runs
+    only when the competition is enabled in this process (the disposable validation
+    process enables it; committed code never does); otherwise it is reported as not
+    run and the thresholds are not met. ``config`` is the challenge configuration the
+    pool check is built with (the bound schedule's)."""
     from diski9.app.data import LEAGUE_SHORT
     from diski9.challenge.roundsheet import build_live_snapshot
     from diski9.leagues import research_visible
@@ -147,7 +188,7 @@ def evaluate(
     from diski9.screener import market_fit
 
     cfg = EUROPEAN_COMPETITIONS[competition_id]
-    rep = CompetitionReport(competition_id, cfg.name, matchday, expected)
+    rep = CompetitionReport(competition_id, cfg.name, matchday, len(expected))
     with engine.connect() as conn:
         books = load_bookmakers(conn)
         rows = conn.execute(
@@ -155,14 +196,21 @@ def evaluate(
                 fixtures.c.competition_id == competition_id, fixtures.c.season == season
             )
         ).all()
-        day = [r for r in rows if r.round_name == matchday]
-        rep.stored = len(day)
-        for r in day:
+        stored = {r.id: r for r in rows}
+        rep.missing = sorted(set(expected) - set(stored))
+        rep.unexpected = sorted(
+            r.id for r in rows if r.round_name == matchday and r.id not in expected
+        )
+        found = [stored[f] for f in sorted(set(expected) & set(stored))]
+        rep.found = len(found)
+        rep.changed_kickoff = [r.id for r in found if r.kickoff_utc != expected[r.id]]
+        for r in found:  # expected identities only
             markets = display_consensus(conn, r.id, now, books=books)
             fresh = [m for m, dm in markets.items() if dm.status == "fresh"]
             rep.market_complete[len(fresh)] += 1
             dm = markets.get(Market.MATCH_RESULT)
             if dm is not None and dm.status == "fresh" and dm.consensus is not None:
+                rep.display_match_result += 1
                 rep.fresh_match_result += dm.challenge_eligible
                 rep.groups.append(dm.consensus.sources)
                 rep.bookmakers.append(
@@ -178,17 +226,19 @@ def evaluate(
                     rep.state_b_approximate += 1
             else:
                 rep.rejections[fit.reason or "unknown"] += 1
-        # a stage outside the allowlist must never be shown, whatever the switch says
-        rep.wrongly_visible = [
-            r.id
-            for r in rows
-            if not european_main_stage(r.round_name)
-            and research_visible(competition_id, r.round_name)
-        ]
+        # a stage outside the allowlist must never be shown, even with the competition on
+        rep.stage_check_run = cfg.research_enabled
+        if rep.stage_check_run:
+            excluded = [r for r in rows if not european_main_stage(r.round_name)]
+            rep.excluded_stage_fixtures = len(excluded)
+            rep.wrongly_visible = [
+                r.id for r in excluded if research_visible(competition_id, r.round_name)
+            ]
+    day = [stored[f] for f in expected if f in stored]
     if day:
         start = min(r.kickoff_utc for r in day) - timedelta(days=1)
         end = max(r.kickoff_utc for r in day) + timedelta(days=1)
-        ids = {r.id for r in rows}
+        ids = set(stored)
         for comps in (None, [competition_id]):
             snap = build_live_snapshot(
                 engine,
@@ -227,10 +277,18 @@ def report_markdown(
     def row(label, fn):
         out.append(f"| {label} | " + " | ".join(fn(r) for r in reports) + " |")
 
-    row("Expected matchday fixtures", lambda r: str(r.expected))
-    row("Stored (coverage, needs 100%)", lambda r: _pct(r.stored, r.expected))
+    row("Expected matchday fixtures (recorded identities)", lambda r: str(r.expected))
+    row("Expected identities found (coverage, needs 100%)", lambda r: _pct(r.found, r.expected))
+    row("Missing expected fixtures", lambda r: _ids(r.missing))
+    row("Unexpected fixtures (never counted)", lambda r: _ids(r.unexpected))
+    row("Found with a changed kick-off", lambda r: _ids(r.changed_kickoff))
     row(
-        "Fresh Match Result consensus (needs 80%)", lambda r: _pct(r.fresh_match_result, r.expected)
+        "Reliable fresh Match Result consensus, >= 3 groups (needs 80%)",
+        lambda r: _pct(r.fresh_match_result, r.expected),
+    )
+    row(
+        "Display-level fresh Match Result, >= 1 group (information only)",
+        lambda r: _pct(r.display_match_result, r.expected),
     )
     row("State B, good + approximate (needs 50%)", lambda r: _pct(r.state_b, r.expected))
     row("  of which good", lambda r: str(r.state_b_good))
@@ -246,12 +304,23 @@ def report_markdown(
     row("Independent groups, 1X2 (min / median / max)", lambda r: _spread(r.groups))
     row("Bookmakers quoting 1X2 (min / median / max)", lambda r: _spread(r.bookmakers))
     row("1X2 observation age, hours (max)", lambda r: str(max(r.ages_hours, default="-")))
-    row("Excluded stages visible (needs 0)", lambda r: str(len(r.wrongly_visible)))
+    row(
+        "Excluded stages visible (needs 0; competition enabled for the check)",
+        lambda r: (
+            f"{len(r.wrongly_visible)} of {r.excluded_stage_fixtures} examined"
+            if r.stage_check_run
+            else "not run (competition not enabled)"
+        ),
+    )
     row("In a Weekly Challenge pool (needs 0)", lambda r: str(len(r.in_challenge)))
     row("Meets all thresholds", lambda r: "yes" if r.meets_thresholds else "no")
     if requests:
         out += ["", "Requests: " + ", ".join(f"{k} {v}" for k, v in requests.items())]
     return "\n".join(out)
+
+
+def _ids(xs: list[int]) -> str:
+    return ", ".join(str(x) for x in xs) if xs else "none"
 
 
 def _spread(xs: list[int]) -> str:

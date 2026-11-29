@@ -331,32 +331,118 @@ def test_wording_corrections():
 
 
 # ------------------------------------------------------------------ 7 Dec tooling
-def test_validation_report_on_synthetic_matchday(euro, monkeypatch):
-    """The evaluation uses the production definitions; on the synthetic matchday (8
-    stored of 18 expected, one State B) every coverage threshold fails, as it must."""
+def _expected(engine, ids, moved=()):
+    """Expected identities -> recorded kick-off (``moved`` ones recorded an hour later)."""
+    with engine.connect() as conn:
+        k = dict(conn.execute(select(fixtures.c.id, fixtures.c.kickoff_utc)
+                              .where(fixtures.c.id.in_(ids))).all())  # fmt: skip
+    return {f: (k[f] + timedelta(hours=1) if f in moved else k.get(f, T0)) for f in ids}
+
+
+MD6 = [UCL_B, UCL_C, UCL_STALE, UCL_FEW, UCL_NOGOALS]  # stored "League Stage - 6"
+
+
+def test_validation_report_on_synthetic_matchday(euro):
+    """All five stored matchday fixtures expected: production definitions throughout.
+    Reliable fresh Match Result (>= 3 groups) and the display-level count (>= 1 group,
+    information only) differ by the two-group fixture."""
     from diski9.research import european_validation as ev
 
-    rep = ev.evaluate(euro, 2, APP_NOW, config=CFG)
-    assert rep.stored == 5 and rep.expected == 18  # main-stage matchday 6 only
+    rep = ev.evaluate(euro, 2, APP_NOW, _expected(euro, MD6), config=CFG)
+    assert (rep.expected, rep.found, rep.missing, rep.unexpected) == (5, 5, [], [])
+    assert rep.changed_kickoff == []
+    assert rep.fresh_match_result == 2  # UCL_B, UCL_NOGOALS (three groups each)
+    assert rep.display_match_result == 3  # also UCL_FEW (two groups): display only
     assert rep.state_b == 1 and rep.state_b_good + rep.state_b_approximate == 1
     assert rep.rejections == {"no_odds": 1, "stale": 1, "insufficient_groups": 1,
                               "missing_goals_market": 1}  # fmt: skip
-    assert rep.fresh_match_result == 2  # UCL_B and UCL_NOGOALS (three groups each)
-    assert rep.groups and max(rep.groups) == 3 and max(rep.bookmakers) == 3
-    assert rep.wrongly_visible == [] and rep.in_challenge == []
+    assert rep.in_challenge == []
     checks = rep.checks()
-    assert not checks["coverage"] and not checks["state_b"] and not checks["fresh_match_result"]
-    assert checks["no_excluded_stage_visible"] and checks["no_challenge_pathway"]
-    assert not rep.meets_thresholds
-    # a matchday of 5 that all qualify passes the share thresholds exactly at 100%
-    full = ev.evaluate(euro, 2, APP_NOW, expected=1, config=CFG)
-    assert full.share(full.stored) >= 1
-    md = ev.report_markdown([rep, ev.evaluate(euro, 3, APP_NOW, config=CFG)], {"counted": 6})
-    for s in ("2/18 (11%)", "1/18 (6%)", "Meets all thresholds", "counted 6"):
+    assert checks["coverage"] and not checks["fresh_match_result"] and not checks["state_b"]
+    md = ev.report_markdown([rep], {"counted": 6})
+    for s in ("5/5 (100%)", "2/5 (40%)", "3/5 (60%)", "1/5 (20%)", "information only",
+              "never counted", "counted 6"):  # fmt: skip
         assert s in md, s
-    # even with the switch on, a qualifying or unknown stage is never shown
+
+
+def test_an_unexpected_fixture_never_compensates_or_inflates(euro):
+    """Expected: four stored fixtures plus one the provider never returned. The stored
+    but unexpected UCL_NOGOALS (fresh, three groups) used to make the count 5 of 5; now
+    coverage is 4 of 5 with the gap and the stranger listed, and the stranger adds to
+    no percentage."""
+    from diski9.research import european_validation as ev
+
+    ghost = 999_999
+    expected = _expected(euro, [UCL_B, UCL_C, UCL_STALE, UCL_FEW, ghost])
+    rep = ev.evaluate(euro, 2, APP_NOW, expected, config=CFG)
+    assert (rep.expected, rep.found) == (5, 4)
+    assert rep.missing == [ghost] and rep.unexpected == [UCL_NOGOALS]
+    assert not rep.checks()["coverage"] and not rep.meets_thresholds
+    assert rep.fresh_match_result == 1  # UCL_B only: UCL_NOGOALS is not counted
+    assert rep.display_match_result == 2  # UCL_B, UCL_FEW
+    assert rep.state_b == 1 and sum(rep.rejections.values()) == 3  # four expected found
+    md = ev.report_markdown([rep])
+    assert "4/5 (80%)" in md and str(ghost) in md and str(UCL_NOGOALS) in md
+
+
+def test_a_changed_kickoff_keeps_a_valid_identity(euro):
+    from diski9.research import european_validation as ev
+
+    rep = ev.evaluate(euro, 2, APP_NOW, _expected(euro, MD6, moved=[UCL_B]), config=CFG)
+    assert rep.found == 5 and rep.missing == [] and rep.changed_kickoff == [UCL_B]
+    assert rep.checks()["coverage"]
+
+
+def test_excluded_stage_check_never_passes_with_the_competition_off(euro, monkeypatch):
+    """Off (the committed default): the check is not run and the thresholds are not
+    met. Enabled inside this process only: both stored excluded-stage fixtures (third
+    qualifying round, an unknown name) are examined and none is visible; a gate that
+    let them through is caught."""
+    from diski9.research import european_validation as ev
+
+    exp = _expected(euro, MD6)
+    off = ev.evaluate(euro, 2, APP_NOW, exp, config=CFG)
+    assert not off.stage_check_run and not off.checks()["no_excluded_stage_visible"]
+    assert "not run (competition not enabled)" in ev.report_markdown([off])
     enable(monkeypatch, 2)
-    assert ev.evaluate(euro, 2, APP_NOW, config=CFG).wrongly_visible == []
+    on = ev.evaluate(euro, 2, APP_NOW, exp, config=CFG)
+    assert on.stage_check_run and on.excluded_stage_fixtures == 2 and on.wrongly_visible == []
+    assert on.checks()["no_excluded_stage_visible"]
+    assert "0 of 2 examined" in ev.report_markdown([on])
+    monkeypatch.setattr(leagues, "research_visible", lambda cid, stage: True)  # broken gate
+    bad = ev.evaluate(euro, 2, APP_NOW, exp, config=CFG)
+    assert sorted(bad.wrongly_visible) == [UCL_QUAL, UCL_UNKNOWN]
+    assert not bad.checks()["no_excluded_stage_visible"]
+
+
+def test_expected_identities_come_from_the_recorded_store(tmp_path):
+    """Exactly 18 distinct recorded matchday identities, or the validation refuses."""
+    from diski9.db import make_engine, upgrade
+    from diski9.research import european_validation as ev
+
+    url = f"sqlite:///{tmp_path / 'recorded.sqlite'}"
+    upgrade(url)
+    src = make_engine(url)
+    k = T0 + 20 * DAY
+    with src.begin() as conn:
+        seed_competition(conn, 2, years=(2026,), name="UEFA Champions League")
+        store_fixtures(conn, [fixture_item(50_000 + i, 600 + 2 * i, 601 + 2 * i, league=2,
+                                           kickoff=k, status="NS", round_name=MATCHDAY6)
+                              for i in range(17)]
+                       + [fixture_item(50_100, 700, 701, league=2, kickoff=k, status="NS",
+                                       round_name="League Stage - 7")], lambda: T0)  # fmt: skip
+    with pytest.raises(ev.ReferenceMismatch, match="17 distinct"):
+        ev.expected_fixtures(src, 2)  # another matchday's fixture is never counted
+    with src.begin() as conn:
+        store_fixtures(conn, [fixture_item(50_017, 640, 641, league=2, kickoff=k, status="NS",
+                                           round_name=MATCHDAY6)], lambda: T0)  # fmt: skip
+    got = ev.expected_fixtures(src, 2)
+    assert len(got) == 18 and set(got) == {50_000 + i for i in range(18)}
+    assert all(v == k for v in got.values())
+    src.dispose()
+
+
+MATCHDAY6 = "League Stage - 6"
 
 
 def test_reference_rows_come_from_the_recorded_store_and_are_checked(tmp_path, engine):
