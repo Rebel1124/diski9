@@ -2827,3 +2827,59 @@ The historical CP3A-5 journey is retained for CI unchanged, and all historical b
   - No reduction, weakened assertion or new skip.
   - The report must confirm: the three earlier failures pass; the four new tests pass; the complete CP3A-5 journey (including its final two steps) passes with real Supabase Auth; all ten R5 tests pass; the market-implied reconciliation passes; and historical and rolling coverage is present.
 - **Not authorised:** CP3B and later; protected databases; live provider requests; hosted deployment; production migration; merge, tag, release. CP3B follows integrated acceptance.
+
+### 15.44 Integrated CI run 183: the CP3A-5 calendar dependency and its correction (29 Nov 2026; awaiting review)
+
+**CI run 183** (run ID 46238940439, manual dispatch, full suite) tested `8718430`.
+- **Result:** the `checks` job failed with **1 failed, 2,722 passed, 0 skipped, 0 errors** (the expected 2,723). The test step took 40 min 18 s; the whole run about 42 min.
+- **Runner:** Intel Xeon 6975P-C, SkylakeX.
+- **Warnings:** only GitHub's notice that actions are being moved from Node 20 to Node 24.
+
+**Confirmed passing:**
+- the weekday test and the participant-results test from run 182;
+- all four new tests (three alias tests, the Home day-range test);
+- all ten R5 tests (both browser journeys and the simulated week);
+- the market-implied fit reconciliation under both kernel families (SkylakeX and Haswell);
+- historical and rolling coverage;
+- CP3A-5 steps 1–5 with real Supabase Auth, including step 5 (the locked round), which was previously unverified.
+
+**Failure:** CP3A-5 step 6 (no challenge, research only) waited 20 s for a research-list row and none was shown.
+
+**Root cause: a calendar dependency in the test data; the product behaved as approved.**
+- R4's research list shows only this research week's upcoming matches, from now to Monday 00:00 SAST (P8-WEEK).
+- CP3A-5's controlled football store places its upcoming matches a day or more after the stack starts.
+- The run began on Sunday 29 November at 07:40 UTC, when the week had less than a day left, so the list was correctly empty.
+- Reproduced locally with the test's own data: 0 upcoming matches in the week at the run's time, 14 on a Wednesday.
+- The step had not run since R4: run 182 stopped at step 5.
+
+**Correction (test only; approved scope):** immediately before the final journey, CP3A-5 prepares one more upcoming match in its own football store (`add_research_fixture`).
+- The match is fixture 9300, between teams with history, so it has an independent model.
+- **Kick-off** comes from `research_kickoff(now)`: halfway to the end of the current research week. That leaves at least 2.5 minutes, because with less than 5 minutes left the test first waits (at most 5 min 5 s) for Monday 00:00 and uses the new week, at noon on Monday.
+  - The match is therefore upcoming and inside the research week for the whole journey on any day and time, including late Sunday and the Sunday-to-Monday boundary.
+  - There is no remaining time window in which it fails.
+- **Kick-off timing is separate from the odds and analysis times:**
+  - the existing odds and their observation times are untouched;
+  - the new match's Screener analysis is calculated at that moment (`cache.refresh` at now).
+- **Unchanged:**
+  - the shared football-store builder (`_football`) and every earlier journey;
+  - all browser assertions (opening a research match from the list, the safe message for an old challenge link);
+  - production code;
+  - no clock framework and no shared infrastructure was added.
+
+**Verification:** `tests/backend/test_backend_phase8_cp3a5_research.py` (10 tests; no browser or auth server needed).
+- **Timing** at seven representative times: Wednesday 10:00, Saturday 22:00, Sunday 09:40 (as in run 183), Sunday 23:00, Sunday 23:55 (exactly the guard), Sunday 23:58:30, and Monday 00:00:30.
+  - At each, the match is inside the research week and upcoming at the start and the end of a 2-minute journey, with at least 30 s to spare.
+  - The research week does not change during the journey.
+  - The test only waits in the week's final minutes, never for more than 5 min 5 s.
+- **Store consistency** at Wednesday, late Sunday and the final minutes:
+  - the match appears in the research list's own query, with the chosen kick-off and an independent model;
+  - its Match Lab detail resolves, and the analysis is calculated at that moment;
+  - an existing match's odds and freshness status are unchanged.
+- **Related files:** every test file that imports from the CP3A-5 module (the R4-A/B, R4-C and R5 browser tests), plus CP3A-5 itself and the new file, on disposable PostgreSQL 16: **13 passed, 1 skipped** (CP3A-5: real Supabase Auth).
+- `ruff check` and `ruff format --check` are clean.
+
+**Remaining limitations:**
+- CP3A-5's step 6 is still unverified with real Supabase Auth until the next full CI run (not yet authorised).
+- In the week's last five minutes the run takes up to about five minutes longer.
+- The next run is expected to execute 2,733 tests (2,723 + 10).
+- The R1–R5 integrated closure remains conditional on a successful full regression.
