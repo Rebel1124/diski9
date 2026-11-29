@@ -2590,7 +2590,7 @@ Authorised in §15.36. No migration, dependency, provider request, new callback 
   6. focused tests on the disposable database; full CI only after the focused results are reviewed.
 - **Not authorised:** full CI, protected databases, live provider requests, hosted deployment, merge, tag, release; CP3B, CP2B2, CP4 and later checkpoints.
 
-### 15.39 R5: integrated verification and consolidation (implementation, 29 Nov 2026; awaiting review)
+### 15.39 R5: integrated verification and consolidation (implementation, 29 Nov 2026; refined §15.40; awaiting acceptance)
 
 Authorised in §15.38. No migration, dependency, provider request or new callback. Design baseline (amber branding, teal tracker) unchanged. Not started: CP3B, CP2B2, CP4.
 
@@ -2610,7 +2610,7 @@ Authorised in §15.38. No migration, dependency, provider request or new callbac
    - It is still counted in `fixtures_without_screener_payload`, and the operator warning is unchanged.
    - Historical rounds still leave it out (default False). The offer fingerprint is unaffected.
    - Until it is cached, its Match Lab shows the existing "no analysis" state.
-   - **For owner confirmation:** this extends membership to fixtures that were previously excluded at publication. It is the same "freeze membership, not eligibility" principle, adds no new mechanism, and can be reverted by removing one branch.
+   - **Approved by the owner (§15.40, P8-R5-PAYLOAD).**
 
 #### 15.39.2 Fixture universe and availability (verified)
 
@@ -2688,3 +2688,86 @@ Each removed path was shown to have no interface caller: `results_payload` is ca
 5. **For a draft that cannot be submitted**, the Analyser still shows its analysis of the picks while the tracker is neutral and the review blocks submission.
 6. **New editions** reach an open page on its next action or load (accepted in R4-C).
 7. **Not exercised in the simulated week:** achievements and rewards. They are unchanged and covered by their own suites.
+
+### 15.40 R5 review refinement (owner and independent review, 29 Nov 2026; awaiting acceptance)
+
+A narrow refinement of R5: no migration, dependency, provider request, new infrastructure or feature. Not started: CP3B, CP2B2, CP4.
+
+#### 15.40.1 Decision recorded: missing Screener payload (approved, P8-R5-PAYLOAD)
+
+The owner approved the §15.39.1 item 3 behaviour:
+- A known scheduled fixture without a Screener payload is included in a rolling round's initial competitive universe, consistent with freezing membership, not prices or eligibility.
+- It stays unselectable until the required data and qualifying offers are available.
+- Every existing safeguard is preserved: competition scope, fixture window, freshness, market completeness, eligibility and kickoff.
+- Fixtures outside the initial published universe stay excluded from competition.
+- Historical rounds are unchanged.
+
+The approved behaviour is exactly the implementation already in place:
+- the builder applies the same window, competition, status and started-fixture filters before a fixture is considered;
+- such a fixture has no outcomes until a later build can price it from qualifying offers;
+- `restrict_to_universe` and the R2 database guard admit nothing outside edition 1.
+
+#### 15.40.2 A. Match Lab browser fixture dates
+
+- **Cause: solely the synthetic test setup.** Production scheduling was not changed.
+  - `rolling_helpers.publish_rolling` builds its own window (first kick-off − 1 day to after the last), and its default 20 fixtures run two hours apart from two hours after now. On a Sunday morning this reaches Monday and Tuesday.
+  - The test's controlled analysis also copied a stored template fixture's kick-off (Monday 05:55) into the Match Lab header.
+- **Correction (test only):**
+  - The journey now uses the representative round of the approved schedule v4 window. `representative_snapshot` and `publish_representative` were split out of `representative_round` so the data can be prepared before publication. That window is this weekend's (or next weekend's, when fewer than three hours remain) Friday 00:00 – Monday 00:00 SAST window, with the Sunday 14:00 close.
+  - The Match Lab analysis carries each round match's own names and kick-off.
+- **Assertions:**
+  - the window starts on Friday at 00:00, ends on Monday at 00:00 and closes on Sunday at 14:00 SAST, three days long;
+  - every fixture lies inside it;
+  - the Match Lab shows the round match's own names and its exact kick-off (local SAST string) in both the research and the competition context.
+- In the refreshed screenshots the researched match kicks off on Sunday 29 November at 07:35 SAST, inside the window that closes that day at 14:00.
+
+#### 15.40.3 B. Research-to-competition chronology
+
+- **Match Lab browser journey: fully chronological on the real clock.**
+  - The server starts with **no published round**. The participant researches the match in the live Match Lab and saves an absolute estimate; the Home page has no builder yet.
+  - The test then checks that the database holds one live Your View row (no snapshot) and **no round** with that code.
+  - It then publishes the round (Friday) and asserts that the research row's `updated_at` is earlier than the round's `published_at`.
+  - The competition context shows the same absolute estimate.
+- **Simulated week: research saved before the round exists**, using the existing `publish_rolling(transform=…)` hook, which runs on the prepared data before the round is created.
+  - Inside it, the test asserts that no round has that code yet and saves the research Your View.
+  - After publication it asserts `updated_at < published_at` and the unchanged carried estimate.
+- No clock framework was introduced.
+- *Limitation:* the days between Tuesday and Friday are not simulated; the transition is real (before and after publication) but seconds apart.
+
+#### 15.40.4 C. Tracker: closed selections and unreadable availability
+
+- **Deterministic closed-selection check.** `test_tracker_never_estimates_a_draft_that_cannot_be_submitted` always includes the first match (open at publication, cutoff in 25 minutes) by exchanging a same-bucket pick, and asserts the portfolio stays a valid 4/3/2.
+  - When that pick passes its cutoff, the tracker necessarily shows no estimate and says "Not submittable now: 1 of your predictions needs attention", with "Closed" under Needs attention.
+- **Unreadable availability (smallest correction, `pages._rolling_view`).** The tracker shows no recovery estimate, with a short explanation (`AVAILABILITY_UNKNOWN`) and no error, when:
+  - reading the rolling view raises; or
+  - the backend's latest read failed (it records `error`) and either the round is rolling (its availability may be out of date) or the round's record was never read, so it cannot be told apart from a rolling round.
+  - Needs attention uses the same guarded read.
+  - A historical round whose record is known keeps its estimate.
+  - The review and confirmation services still enforce every rule.
+  - Test: `test_no_estimate_when_rolling_availability_cannot_be_read`, covering three failure modes and the historical case.
+
+#### 15.40.5 D. Provisional leaderboard privacy: existing evidence
+
+Covered by `tests/backend/test_backend_phase8_r1.py` (in the focused list), so not duplicated. Its `private` fixture settles a development rolling round with **three submitted participants**, before finalisation:
+- `test_provisional_board_shows_only_my_own_row`: an entrant sees exactly one row (their own), with no position and no others' settled or pending counts;
+- `test_guests_and_non_entrants_see_no_provisional_rows`: guests and non-entrants see no rows;
+- `test_published_results_become_visible_through_finalisation`: all three rows become visible to entrants and guests after finalisation;
+- `test_historical_provisional_board_is_unchanged`: the historical round's provisional board is unchanged.
+
+#### 15.40.6 E. What each verification establishes
+
+| Verification | What it establishes | Where |
+|---|---|---|
+| Representative calendar | The approved rules for ISO week 49 of 2026 on representative synthetic kick-offs: research Monday–Monday; the Friday–Monday window; the Sunday 14:00 close; 19 sweeps before the close; 15-minute cutoffs; settlement cutoff and earliest finalisation. Pure functions; no database. | `test_backend_phase8_r5_week.py::test_representative_week_calendar`, `test_backend_phase8_r4c_refine.py` |
+| Compressed-time lifecycle (service level) | The real services on the disposable database, from research to finalisation, in seconds: a short close and declared result receipt times, with settlement and finalisation through the development-only time override. It is not the real wall clock over days, and its window is the test helper's synthetic one. | `test_backend_phase8_r5_week.py::test_simulated_week_from_research_to_finalisation` |
+| Chronological research-to-competition transition | Research saved before the round exists, then publication, then the same absolute estimate in the competition context, proven by database timestamps (research `updated_at` < round `published_at`) and by the absence of the round beforehand. | The Match Lab browser journey (real clock, browser) and the simulated week (service level) |
+| Browser verification | Real Chromium against the real application and the disposable database, at 1280, 768 and 390 px, on synthetic data (approved window, controlled analysis), signing in with the **test authentication provider**. Real Supabase Auth runs only in CI (CP3A-5 and the auth suites). | `test_backend_phase8_r5_lab_browser.py`, `test_backend_phase8_r4d_browser.py`, `test_backend_phase8_r4c_browser.py` |
+
+The historical CP3A-5 journey is retained for CI unchanged, and all historical behaviour is preserved.
+
+#### 15.40.7 Results
+
+- Focused regression (the same 55 files as §15.39), disposable PostgreSQL: **754 passed, 1 skipped** (real Supabase Auth, CP3A-5), 18 min 45 s. This is one more than §15.39 because of the new unreadable-availability test.
+- `ruff check` and `ruff format --check` clean on the changed files.
+- No full CI (not authorised).
+- **Accepted limitations (owner):** compressed-time simulation; test authentication; post-submission Your View editing; edition pick-up on the next action or load; portfolio analysis remaining available while the tracker is neutral; separate achievements and rewards coverage.
