@@ -36,7 +36,8 @@ LIMITATIONS = [
     "Serie A.",
     "BTTS and Over/Under probabilities usually stay close to the league average, because past "
     "goals say less about these markets.",
-    "The model is not validated for UEFA competitions, so no probabilities are shown for them.",
+    "The model is not validated for UEFA competitions, so Diski 9 shows no model "
+    "probabilities for them. The Match Lab may show market-implied estimated goals instead.",
     "Probabilities are uncertain estimates. They do not guarantee outcomes or betting profits.",
 ]
 
@@ -371,8 +372,9 @@ def methodology_section() -> html.Details:
                         ),
                         _p(
                             "The Champions League and Europa League were tested too, but teams "
-                            "play too few matches in them for this model to be reliable, so no "
-                            "probabilities are shown for European competitions yet.",
+                            "play too few matches in them for this model to be reliable, so "
+                            "Diski 9 shows no model probabilities for European competitions. The "
+                            "Match Lab may show market-implied estimated goals instead.",
                             "muted small",
                         ),
                         cls="wide",

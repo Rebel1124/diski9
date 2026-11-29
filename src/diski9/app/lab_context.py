@@ -229,6 +229,10 @@ def service_context(ctx: LabContext):
     if ctx.kind == "round" and ctx.round_id is not None:
         return yv.RoundContext(ctx.round_id, ctx.fixture_id)
     if ctx.kind == "live":
+        if lab.starting_point(ctx.r) is None:
+            # State C (record §15.62): no baseline, so no saved-view context - nothing is
+            # loaded or saved, and Your View stays unavailable
+            return None
         return yv.LiveContext(ctx.fixture_id, lab.model_context(ctx.r))
     return None
 

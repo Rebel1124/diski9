@@ -46,6 +46,8 @@ LEAGUE_SHORT = {
     61: "Ligue 1",
     78: "Bundesliga",
     135: "Serie A",
+    2: "UCL",  # Phase 8 CP2B.2: European research only (leagues.EUROPEAN_COMPETITIONS)
+    3: "UEL",
 }
 MARKET_OF = {"1X2": Market.MATCH_RESULT, "BTTS": Market.BTTS, "OU25": Market.OVER_UNDER_25}
 MARKET_OUTCOME_ORDER = {
@@ -171,6 +173,32 @@ class Page:
         return f"Showing {self.first}–{self.last} of {self.total} {noun}"
 
 
+def _research_gate(conn, results: dict[str, dict[int, dict]]) -> None:
+    """Phase 8 CP2B.2: keep only fixtures research may show (``research_visible``):
+    the domestic leagues and the main stage of European competitions the owner has
+    accepted. Ingested or cached data alone never makes a competition visible."""
+    from diski9.leagues import COMPETITIONS, research_visible
+
+    other = {
+        fid
+        for rows in results.values()
+        for fid, r in rows.items()
+        if r["fixture"]["competition_id"] not in COMPETITIONS
+    }
+    stage = (
+        dict(conn.execute(select(fixtures.c.id, fixtures.c.round_name)
+                          .where(fixtures.c.id.in_(sorted(other)))).all())
+        if other else {}
+    )  # fmt: skip
+    for rows in results.values():
+        for fid in [
+            f
+            for f, r in rows.items()
+            if not research_visible(r["fixture"]["competition_id"], stage.get(f))
+        ]:
+            del rows[fid]  # fmt: skip
+
+
 def paginate(results: list[dict], page: int, size: int = PAGE_SIZE) -> Page:
     total = len(results)
     pages = max(1, -(-total // size))
@@ -248,6 +276,7 @@ class ScreenerData:
                 }
                 for basis in ("overall",)  # Engine 3.0 computes the overall basis only
             }
+            _research_gate(conn, results)
             ids = set(results["overall"])
             books = load_bookmakers(conn)
             comps_with_odds = {

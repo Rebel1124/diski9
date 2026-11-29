@@ -28,6 +28,7 @@ from diski9.db.schema import (
     team_seasons,
     teams,
 )
+from diski9.leagues import european_final
 
 from .classify import (
     TeamGround,
@@ -247,16 +248,24 @@ def refresh_venue_classification(
             fixtures.c.home_team_id,
             fixtures.c.away_team_id,
             fixtures.c.kickoff_utc,
+            fixtures.c.round_name,
         ).where(fixtures.c.competition_id == competition_id, fixtures.c.season == season)
     ).all()
     for r in rows:
-        cls, reason = classify_venue(
-            r.venue_id,
-            grounds.get(r.home_team_id, TeamGround()),
-            grounds.get(r.away_team_id, TeamGround()),
-            overrides.get(r.id),
-            approved(r.home_team_id, r.kickoff_utc),
-        )
+        if european_final(competition_id, r.round_name) and r.id not in overrides:
+            # CP2B.2: a European final is played at a pre-selected neutral venue. An
+            # accurate venue designation only (no modelling: European matches are
+            # never in statistical windows or the Goal Model); an explicit fixture
+            # override still wins.
+            cls, reason = "neutral", "european_final"
+        else:
+            cls, reason = classify_venue(
+                r.venue_id,
+                grounds.get(r.home_team_id, TeamGround()),
+                grounds.get(r.away_team_id, TeamGround()),
+                overrides.get(r.id),
+                approved(r.home_team_id, r.kickoff_utc),
+            )
         conn.execute(
             update(fixtures)
             .where(fixtures.c.id == r.id)

@@ -27,7 +27,6 @@ from diski9.leagues import (
     CURRENT_SEASON,
     ODDS_TRIAL_COMPETITIONS,
     odds_competitions,
-    screener_competitions,
 )
 from diski9.odds.collect import collect_odds, summarise_fetch
 from diski9.odds.consensus import fixture_consensus, load_bookmakers
@@ -231,10 +230,12 @@ def cmd_screener_refresh(args, engine) -> None:
 
     now = datetime.now(UTC)
     as_of = datetime.fromisoformat(args.as_of) if args.as_of else now
-    comps = args.competitions or screener_competitions()
     with engine.begin() as conn:
-        ids = args.fixtures or cache.upcoming_fixture_ids(
-            conn, comps, as_of, as_of + timedelta(days=args.days)
+        end = as_of + timedelta(days=args.days)
+        ids = args.fixtures or (
+            cache.upcoming_fixture_ids(conn, args.competitions, as_of, end)
+            if args.competitions
+            else cache.research_fixture_ids(conn, as_of, end)
         )
         counts = cache.refresh(conn, ids, as_of, now)
     print(f"{len(ids)} fixtures: {counts}")

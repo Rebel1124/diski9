@@ -63,3 +63,58 @@ def odds_competitions() -> list[int]:
 def screener_competitions() -> list[int]:
     """All supported domestic leagues (Engine 3.0 Screener and Goal Model 1.0)."""
     return [c.id for c in COMPETITIONS.values() if c.screener]
+
+
+# ---------------------------------------------------------------- European research
+# Phase 8 CP2B.2 (P8-EURO): the Champions League and Europa League are research only.
+# They are deliberately **outside** ``COMPETITIONS``: every competitive path (Weekly
+# Challenge pools, editions, publication, the weekend refresh sweeps, setup) reads
+# only the domestic registry, so a European fixture can never reach it, whatever its
+# odds. No independent Goal Model is ever computed for them (``goal_model``).
+@dataclass(frozen=True)
+class EuropeanCompetition:
+    id: int
+    name: str
+    short: str  # the label in the fixture list and the Screener (UCL / UEL)
+    # The owner's acceptance switch (P8-EURO-VIS): a competition is shown for research
+    # only when True, so ingested or cached data alone never makes it visible. Turned
+    # on per competition, by a reviewed commit, after the provider validation.
+    research_enabled: bool = False
+
+
+EUROPEAN_COMPETITIONS: dict[int, EuropeanCompetition] = {
+    2: EuropeanCompetition(2, "UEFA Champions League", "UCL"),
+    3: EuropeanCompetition(3, "UEFA Europa League", "UEL"),
+}
+
+# Main stage only (P8-EURO, owner 29 Nov 2026): the provider's exact stage names. The
+# qualifying rounds, the August "Play-offs" and any unknown name are excluded.
+EUROPEAN_MAIN_STAGES = frozenset(
+    {*(f"League Stage - {n}" for n in range(1, 9)), "Round of 32", "Round of 16",
+     "Quarter-finals", "Semi-finals", "Final"}
+)  # fmt: skip
+EUROPEAN_FINAL = "Final"  # played at a pre-selected neutral venue
+
+
+def european_main_stage(round_name: str | None) -> bool:
+    """True only for an allowlisted main-stage name (exact match; unknown refused)."""
+    return round_name in EUROPEAN_MAIN_STAGES
+
+
+def european_research_competitions() -> list[int]:
+    """European competitions the owner has accepted for research (may be empty)."""
+    return [c.id for c in EUROPEAN_COMPETITIONS.values() if c.research_enabled]
+
+
+def research_visible(competition_id: int, round_name: str | None) -> bool:
+    """Whether a fixture may appear in the research list and the Match Lab: every
+    supported domestic league, or an accepted European competition's main stage."""
+    if competition_id in COMPETITIONS:
+        return COMPETITIONS[competition_id].screener
+    cfg = EUROPEAN_COMPETITIONS.get(competition_id)
+    return bool(cfg and cfg.research_enabled and european_main_stage(round_name))
+
+
+def european_final(competition_id: int, round_name: str | None) -> bool:
+    """A European competition's final (neutral venue)."""
+    return competition_id in EUROPEAN_COMPETITIONS and round_name == EUROPEAN_FINAL

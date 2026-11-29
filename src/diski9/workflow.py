@@ -42,7 +42,6 @@ from diski9.leagues import (
     COMPETITIONS,
     CURRENT_SEASON,
     odds_competitions,
-    screener_competitions,
     seasons_for,
 )
 from diski9.odds.collect import FATAL_ERRORS, collect_odds
@@ -131,9 +130,8 @@ def _ingest_season(
 
 
 def _screener(engine: Engine, now: datetime, days: int, res: WorkflowResult) -> None:
-    comps = screener_competitions()
-    with engine.begin() as conn:
-        ids = cache.upcoming_fixture_ids(conn, comps, now, now + timedelta(days=days))
+    with engine.begin() as conn:  # domestic leagues and accepted European research
+        ids = cache.research_fixture_ids(conn, now, now + timedelta(days=days))
         res.screener = cache.refresh(conn, ids, now, now)
         res.screener_fixtures = len(ids)
 

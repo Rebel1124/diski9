@@ -659,7 +659,6 @@ def _league_step(run, week, slot: Slot, league: int, week_now: datetime):
 
 
 def _screener_step(run, week, slot: Slot, close_as: str):
-    from diski9.leagues import screener_competitions
     from diski9.screener import cache
 
     from .reconciler import JOB_STATUS, Outcome, StepReport, _begin, _classify, _end
@@ -678,8 +677,8 @@ def _screener_step(run, week, slot: Slot, close_as: str):
         run.lock.verify()
         now = datetime.now(UTC)
         with store.begin() as conn:
-            ids = cache.upcoming_fixture_ids(conn, screener_competitions(), now,
-                                             now + timedelta(days=SCREENER_DAYS))  # fmt: skip
+            # domestic leagues and accepted European research (stored data only)
+            ids = cache.research_fixture_ids(conn, now, now + timedelta(days=SCREENER_DAYS))
             counts = cache.refresh(conn, ids, now, now)
         detail = (f"{close_as} sweep {len(st.done)}/{st.total} for {slot.label}; Screener "
                   f"cache {len(ids)} fixtures, {counts.get('inserted', 0)} new, "

@@ -37,7 +37,7 @@ the call."*
 
 | Situation | Result |
 |---|---|
-| UEFA competitions (ids 2, 3) | Never modelled. Message: "Diski 9 model probabilities are not yet available for European competitions." UEFA is not in the competition registry, so no UEFA fixtures appear today. |
+| UEFA competitions (ids 2, 3) | Never modelled. Message: "Diski 9 model probabilities are not available for European competitions." Phase 8 CP2B.2: research only, from a separate European registry (`leagues.EUROPEAN_COMPETITIONS`), shown only when the owner has accepted the competition (`research_enabled`, both off pending validation); the Match Lab then uses the market-implied States B and C (Phase 8 record §15.62). |
 | No previous season stored and fewer than 30 current-season league matches | Unavailable, with a reason. Nothing is substituted. |
 | A team with no matches yet | Uses league averages, labelled "League average only". |
 | Either team has fewer than five matches | "Early season". |

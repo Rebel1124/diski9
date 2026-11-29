@@ -1902,3 +1902,10 @@ table.grid.sc-recon td:first-child { white-space: nowrap; }
 @media (min-width: 481px) and (max-width: 1023px) {
   .nav-link .nav-ic { display: none; }
 }
+
+/* Phase 8 CP2B.2 (record §15.62): on phones the State B comparison table's row labels
+   ("Bookmaker consensus (actual)", "Market-implied Model (fitted)") may wrap, so the
+   table fits a 390 px screen; desktop and tablet are unchanged */
+@media (max-width: 480px) {
+  table.fitted-cmp tbody th { white-space: normal; }
+}

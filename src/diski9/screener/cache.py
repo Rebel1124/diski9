@@ -160,3 +160,28 @@ def upcoming_fixture_ids(
         fixtures.c.status_short.in_(["NS", "TBD"]),
     )
     return [r.id for r in conn.execute(q.order_by(fixtures.c.kickoff_utc))]
+
+
+def research_fixture_ids(conn: Connection, start: datetime, end: datetime) -> list[int]:
+    """Upcoming fixtures the research cache covers (Phase 8 CP2B.2): every supported
+    domestic league, plus the main stage of each European competition the owner has
+    accepted for research (``leagues.research_visible``). Never used for any
+    Weekly Challenge pool, which reads the domestic registry only."""
+    from diski9.leagues import (
+        european_research_competitions,
+        research_visible,
+        screener_competitions,
+    )
+
+    comps = [*screener_competitions(), *european_research_competitions()]
+    q = select(fixtures.c.id, fixtures.c.competition_id, fixtures.c.round_name).where(
+        fixtures.c.competition_id.in_(comps),
+        fixtures.c.kickoff_utc >= start,
+        fixtures.c.kickoff_utc < end,
+        fixtures.c.status_short.in_(["NS", "TBD"]),
+    )
+    return [
+        r.id
+        for r in conn.execute(q.order_by(fixtures.c.kickoff_utc))
+        if research_visible(r.competition_id, r.round_name)
+    ]

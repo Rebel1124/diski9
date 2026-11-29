@@ -41,7 +41,7 @@ from typing import Any
 
 GOAL_MODEL_VERSION = "1.1"
 UEFA_COMPETITIONS = frozenset({2, 3})  # Champions League, Europa League: never modelled
-UEFA_MESSAGE = "Diski 9 model probabilities are not yet available for European competitions."
+UEFA_MESSAGE = "Diski 9 model probabilities are not available for European competitions."
 TEAM_MIN = 2  # eligible current-season matches each team needs
 COMPETITION_MIN = 20  # eligible current-season competition matches needed
 EARLY_SEASON_MATCHES = 5  # below this (either team) the limited-data warning is shown

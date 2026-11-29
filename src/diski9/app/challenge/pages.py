@@ -688,6 +688,15 @@ def builder(service, snap, sels, avail, prefs, local, personal=None, state=None)
 FIXTURES_PER_PAGE = 10  # rendering every outcome at once is slow in the browser
 
 
+def _research_league(f: dict) -> str:
+    """The research row's competition label: European research fixtures show UCL / UEL
+    (Phase 8 CP2B.2); domestic ones keep the competition name, as before."""
+    from diski9.leagues import EUROPEAN_COMPETITIONS
+
+    cfg = EUROPEAN_COMPETITIONS.get(f.get("competition_id"))
+    return cfg.short if cfg else (f.get("competition") or "")
+
+
 def research_only(data, snap, now, universe_fixtures=()) -> list[dict]:
     """Phase 8 R4: this research week's upcoming fixtures outside the challenge, with
     the latest research information (the Screener's rows). Research is never
@@ -707,7 +716,7 @@ def research_only(data, snap, now, universe_fixtures=()) -> list[dict]:
         if str(f["id"]) not in universe and in_research_week(kick, now):
             # the research table's own display values (cached Goal Model probabilities and
             # the market consensus): no model fitting, no provider request
-            out.append({"id": f["id"], "league": f.get("competition") or "", "home": f["home"],
+            out.append({"id": f["id"], "league": _research_league(f), "home": f["home"],
                         "away": f["away"], "kickoff": kick,
                         "row": data.row("1X2", r)})  # fmt: skip
     return out
