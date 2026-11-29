@@ -3261,3 +3261,15 @@ The owner accepted keeping the Home cards informational (P8-R4AB-FINAL). Only ed
 - Ruff check and format are clean. No full CI regression was run.
 
 **Next:** stop for independent review, owner testing and formal CP3B-1 acceptance. CP3B-2 and CP3B-3 remain unauthorised.
+
+### 15.53 CP3B-1 accepted and closed; CP3B-2 planning authorised (owner, 29 Nov 2026)
+
+**CP3B-1 Training Ground formally accepted and closed (P8-CP3B1-ACCEPT).**
+- **Commits:** `36fa2a8` (implementation) and `7ea179f` (review refinements), following an independent review with no material outstanding concerns.
+- **Validation accepted:**
+  - 9 focused tests (`tests/test_phase8_cp3b1.py`);
+  - 172 tests in the related suites;
+  - clean lint.
+- **Kept as accepted:** the design, branding and educational content. That includes the seven topics in the approved order, the collapsed cards with takeaways, the anchors, the How to play entry point and Home cards that stay informational (P8-R4AB-FINAL).
+
+**Next:** read-only CP3B-2 (Match Lab education) planning is authorised; implementation is not. CP3B-3, CP2B.2, CP4, Phase 9 and all other restricted areas remain unauthorised. No full CI regression.
