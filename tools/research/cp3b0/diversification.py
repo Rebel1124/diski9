@@ -726,6 +726,15 @@ def chart_paths(path: Path, paths: dict, d: float, sav: dict):
         above = float(np.mean(paths[(d, c)][:, -1] > START * 100))
         body.append(_text(ox + pw - 2, oy + 12, f"years ending above 5,000: {100 * above:.1f}%",
                           10, TEXT, "end"))  # fmt: skip
+        if float(q[c][0][-1]) == float(q[c][4][-1]):  # the bands collapse onto the median
+            lost = (START - WEEKS * STRATEGIES[c].exposure) * 100
+            none = float(np.mean(paths[(d, c)][:, -1] == lost))
+            for i, line in enumerate((
+                f"{100 * none:.1f}% of years had no winning nine-fold, so",
+                "every percentile band lies on this one line.",
+                "The other years are shown in Chart 3.",
+            )):  # fmt: skip
+                body.append(_text(ox + 8, oy + ph - 44 + 13 * i, line, 10, TEXT))
     body.append(
         _text(
             left,

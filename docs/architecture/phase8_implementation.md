@@ -3026,3 +3026,42 @@ The historical CP3A-5 journey is retained for CI unchanged, and all historical b
 **Possible content decision for CP3B-1 (owner):** how plainly the lesson states that keeping or saving credits ended ahead of the typical prediction year in the research.
 
 **Next:** CP3B-0 stops for independent review, discussion of the findings and formal acceptance. CP3B-1, CP3B-2 and CP3B-3 remain unauthorised. No full CI regression is authorised. CP2B.2, CP4, Phase 9, live provider requests, protected databases, hosted deployment, production migrations, merge, tag and release remain unauthorised.
+
+### 15.48 CP3B-0 review refinements and owner content decision (owner and independent review, 29 Nov 2026; awaiting formal acceptance)
+
+**Review outcome.** The independent review of `cfaaaee` confirmed:
+- the research is isolated from production application logic;
+- it broadly follows the approved methodology.
+
+The owner is comfortable with the approach, the findings, the savings methodology, the validation approach and the deferral of the longer horizons. Six minor points were addressed with documentation, terminology and chart-annotation refinements only. There are no new scenarios, allocations, horizons or rate sensitivities, and the results are unchanged.
+
+**Refinements (all in `docs/research/portfolio_diversification.md` unless stated):**
+1. **Payout against full recovery.** §1 item 1 has a new table, §13 Part 1 prominent wording and §3 the existing table and Chart 1. Exact figures for B, illustrative portfolio:
+
+   | | Fair odds | 5% disadvantage |
+   |---|---:|---:|
+   | Any payout | 0.436193; 21.81 expected weeks of 50 | 0.436193; **21.81** |
+   | Full recovery | 0.436193; 21.81 | 0.156609; **7.83** |
+   | Simulated mean (any / recovery) | 21.81 / 21.81 | 21.81 / 7.82 |
+
+   So at 5%, about 22 weeks bring some payout but only about 8 a full recovery.
+2. **Dependence.** §1 item 7 and §8.2 now state that the reversal of the expected-return ranking is conditional on the assumed dependence structure and on reference odds fixed at independence-based prices. It does not establish that correlated accumulators generally outperform diversified structures; jointly fair pricing could produce a different relationship.
+3. **Exposure scaling and rounding.** §6.3 now separates two things:
+   - Exact proportionality before rounding.
+   - Settlement rounding effects. For example, 98.28 for B against 9.83 for B2. These could change classifications at boundaries.
+   Observed: identical weekly recovery probabilities for the illustrative portfolio; the same side of 5,000 in all 100,000 years; 99.997% agreement with varying portfolios. No further investigation was needed.
+4. **Drawdown terminology.** The §5.2 table now has separate rows for the simulated peak-to-trough drawdown and the largest possible cumulative loss relative to the start (50 × weekly exposure). A definitions note follows the table. C's 500 is described as its typical drawdown in the 50-week set-up, not as a general maximum possible drawdown. §1 item 5 and §6.4 wording were aligned.
+5. **Chart 2.** The A and C panels now explain that 92.5% of simulated years had no winning nine-fold, so every percentile band lies on one declining line; the other years appear in Chart 3. A caption with the same explanation was added under Chart 2 in the report. `tools/research/cp3b0/diversification.py` was changed for the annotation only, and the regenerated `results.json` differs only in its runtime field.
+6. **Owner content decision (P8-CP3B0-CONTENT).** The savings findings are to be communicated plainly in Training Ground, not downplayed. Keeping the original credits, or saving them under the hypothetical 10% assumption, produced better outcomes than the median prediction year for every strategy examined.
+   - **Approved messages:**
+     - More frequent payouts do not guarantee profitability.
+     - Diversification changes the distribution of outcomes.
+     - Total exposure matters.
+     - Saving is a meaningful alternative to exposing money to uncertain outcomes.
+     - Diski 9 allows users to enjoy football analysis and competition without risking real money.
+   - **Preferred design.** A simple median year-end comparison across all seven scenarios, with the fuller distributions through progressive disclosure. The research charts are retained. Report §13 now carries the median table and the messages.
+   - **Status.** This is an educational design decision for CP3B-1, not authorisation to implement it.
+
+**Validation:** the focused research tests pass (40) and ruff is clean. No full CI regression was run.
+
+**Next:** stop for formal CP3B-0 acceptance. CP3B-1, CP3B-2, CP3B-3 and all other restricted areas remain unauthorised.

@@ -34,11 +34,21 @@ much the results swing**. Splitting the nine predictions does **not** create a
 positive expected return. Recovering credits more often is not the same as finishing
 the year ahead.
 
-1. **Much more frequent returns.** With the illustrative portfolio, the Diski 9 split
-   (B) pays something in **43.6%** of weeks. The nine-fold (A) pays in **0.15%** of
-   weeks (about 1 week in 650). Over a simulated 50-week year at fair prices, B
-   recovers its 100 credits in about **22 weeks**; A does so in **0.08 weeks** on
-   average.
+1. **Much more frequent returns, but a payout is not a recovery.** With the
+   illustrative portfolio, the Diski 9 split (B) pays something in **43.6%** of weeks.
+   The nine-fold (A) pays in **0.15%** of weeks (about 1 week in 650). Receiving
+   *some* payout and getting *the full 100 credits back* are different things:
+
+   | B, illustrative portfolio | Fair odds | 5% disadvantage |
+   |---|---:|---:|
+   | Weeks with **any payout** (exact probability; expected weeks of 50) | 43.62%; **21.81** | 43.62%; **21.81** |
+   | Weeks with **full recovery** of the 100 credits (exact; expected of 50) | 43.62%; 21.81 | **15.66%; 7.83** |
+   | Simulated mean over 100,000 years (any payout / full recovery) | 21.81 / 21.81 | 21.81 / **7.82** |
+
+   At 5%, B receives something in about **22 weeks** of a year but fully recovers its
+   allocation in only about **8**. The Foundation bucket alone pays 98.28, less than
+   the 100 staked. A recovers in 0.08 weeks a year on average at every pricing level.
+   Exact probabilities: any payout 0.436193; full recovery 0.156609 at 5%.
 2. **Far smaller swings at the same exposure.** With fair odds both strategies have
    the same expected result (zero), but B's weekly standard deviation is 318 credits
    against A's 2,548. A's typical year ends at **0**; B's typical year ends at
@@ -57,7 +67,7 @@ the year ahead.
    gains, losses and swings tenfold, and in every simulated year B2 finished on the
    same side of 5,000 as B.
    - The reduced nine-fold (C) and B2 have **higher average year-end balances** and
-     much smaller drawdowns than B.
+     much smaller peak-to-trough falls than B (§5.2 defines the two loss measures).
    - B still finishes above 5,000 about twice as often as C (14.8% against 7.5% at 5%).
 6. **Saving is a real alternative.** At the hypothetical 10% annual rate:
    - Saving 100 a week ends the year at **5,231.48**, and saving 5,000 upfront at
@@ -67,9 +77,12 @@ the year ahead.
    - At 5%, B beat weekly saving in **12.1%** of simulated years.
 7. **What remains uncertain.**
    - **Dependence.** If outcomes share a positive common factor (an uncalibrated
-     assumption), joint success becomes more likely than accumulator prices imply.
-     The expected-value ranking of A and B then reverses. B's frequency advantages
-     remain.
+     assumption) *and* the reference odds stay fixed at independence-based prices,
+     joint success becomes more likely than the prices imply, and the expected-value
+     ranking of A and B reverses. This is conditional on that assumed structure. It
+     does **not** show that correlated accumulators generally outperform diversified
+     ones; jointly fair pricing could produce a different relationship (§8.2). B's
+     frequency advantages remain.
    - **Estimation error.** It changes the nine-fold's expected result about twice as
      much as B's, in both directions.
 
@@ -303,8 +316,27 @@ The tables show 5% pricing (headline) and fair odds. All four pricing levels are
 | P(beats lump sum F) | 7.5% | 10.1% | 7.5% | 0.8% | — | — | — |
 | Weeks recovering the stake (mean of 50) | 0.08 | 7.8 | 0.08 | 7.8 | — | — | — |
 | Weeks with no payout (mean of 50) | 49.9 | 28.2 | 49.9 | 28.2 | 50 | — | — |
-| Largest fall from a peak (median / 95th) | 5,000 / 5,000 | 1,602 / 2,672 | 500 / 500 | 160 / 267 | 0 | — | — |
+| Peak-to-trough drawdown, simulated (median / 95th) | 5,000 / 5,000 | 1,602 / 2,672 | 500 / 500 | 160 / 267 | 0 | — | — |
+| Largest possible cumulative loss vs the start (50 × weekly exposure) | 5,000 | 5,000 | 500 | 500 | 0 | — | — |
 | Credits exposed over the year | 5,000 | 5,000 | 500 | 500 | 0 | — | — |
+
+**Two different loss measures.**
+- **Cumulative loss relative to the start** is 5,000 minus the balance. Its largest
+  possible value over 50 weeks is 50 × the weekly exposure: 5,000 for A and B, 500 for
+  C and B2.
+- **Peak-to-trough drawdown** is the largest fall from the highest balance reached so
+  far, with the start counting as the first peak. This is what the simulation
+  measures.
+- After a win, a later fall is measured from the new, higher peak. In such years the
+  drawdown can differ from the loss relative to the start, and for B it can exceed it.
+- For C, a fall of 500 occurs in the 92.5% of years with no winning nine-fold: the
+  whole year is then a steady 10-credit weekly decline from the start, so the two
+  measures coincide. In years with a winning nine-fold, C's drawdown is smaller,
+  giving a simulated mean of 490 across all years. Within 50 weeks it can never exceed
+  500, because C loses at most 10 credits a week.
+- The 500 is therefore C's typical drawdown in this 50-week set-up. It is not a
+  general maximum possible drawdown for the strategy, which would grow with a longer
+  horizon.
 
 **Fair odds (no pricing disadvantage):**
 
@@ -341,6 +373,12 @@ B finishes ahead of A in **every year without a winning nine-fold**, and behind 
 every year with one.
 
 ![Chart 2](cp3b0/chart2_balance_over_year.svg)
+
+*Why A's and C's bands collapse into one declining line: 92.5% of simulated years had
+no winning nine-fold. In those years A loses 100 and C loses 10 every week, so every
+percentile from the 10th to the 90th follows the same path. The other 7.5% of years,
+which contain at least one winning nine-fold, lie above the 90th percentile; they are
+shown in Chart 3 and in the percentile table above.*
 
 ![Chart 3](cp3b0/chart3_year_end_distribution.svg)
 
@@ -393,11 +431,20 @@ up.**
 
 - Scaling every stake by a tenth leaves **every weekly probability unchanged** (payout,
   recovery, no payout).
-- It scales the expected loss, standard deviation and drawdown by a tenth, apart from
-  rounding.
-- In all 100,000 simulated years, B2 finished on the same side of 5,000 as B. It did
-  so in 99.997% when a different portfolio was drawn each week, where rounding at
-  small stakes differs.
+- **Before rounding**, the scaling is exactly proportional: every B2 payout is
+  exactly a tenth of the corresponding B payout, so expected values, spreads and
+  drawdowns scale by exactly a tenth.
+- **Settlement rounding** (half-up to 0.01 per accumulator) breaks exact
+  proportionality slightly. At 5%, Foundation pays 98.28 for B but 9.83 for B2, not
+  9.828. In boundary cases this could put B and B2 on different sides of a
+  threshold: a weekly recovery, or year-end 5,000.
+  - For the illustrative portfolio, the weekly recovery probabilities of B and B2 are
+    identical at every pricing level studied.
+  - In all 100,000 simulated years, B2 finished on the same side of 5,000 as B.
+  - With a different portfolio drawn each week, they agreed in 99.997% of years: 3 of
+    100,000 differed because of rounding.
+  - These differences are immaterial for this research. No further investigation was
+    needed.
 - **Lower exposure changes how much is won or lost, not the chance of finishing
   ahead.**
 
@@ -409,11 +456,12 @@ At 5%:
 |---|---:|---:|
 | Mean year-end | 4,818 | 4,134 |
 | Median year-end | 4,500 | 3,794 |
-| Largest fall from a peak | 500 | 1,602 (median) |
+| Peak-to-trough drawdown (simulated median) | 500 | 1,602 |
 | P(above 5,000) | 7.5% | 14.8% |
 | Weeks with a payout | 0.08 | 22 |
 
-C beats B on mean, median and largest fall. B finishes above 5,000 about twice as
+C beats B on mean, median and drawdown (C's 500 is its typical drawdown over this
+50-week horizon; see §5.2). B finishes above 5,000 about twice as
 often and pays out in far more weeks.
 
 At fair odds, the medians are almost equal (4,500 against 4,499), and B finishes
@@ -491,10 +539,20 @@ B's**.
 **B's frequency advantages persist** at every rho: any payout 44.8–47.6% against A's
 0.35–1.46%.
 
-**This sensitivity is inconclusive about expected value.** Positive dependence across
-nine selections from different matches and leagues is a strong assumption. Real
-markets may price or restrict correlated accumulators. Negative dependence was not
-studied.
+**This sensitivity is inconclusive about expected value.**
+- **Conditional.** The reversal depends on two assumptions together: the assumed
+  dependence structure (one positive common factor shared by all nine selections) and
+  reference odds held fixed at prices that are fair for each pick on its own but treat
+  the picks as independent.
+- **Not a general result.** It does **not** establish that correlated football
+  accumulators generally outperform diversified structures. With jointly fair pricing
+  (accumulator odds that reflect the true joint probability), the nine-fold's
+  expected advantage would disappear. At fair joint prices every accumulator's
+  expected result would again be zero, and with a pricing disadvantage applied to
+  joint prices the relationship could be quite different.
+- **Assumptions not tested.** Positive dependence across nine selections from
+  different matches and leagues is a strong, uncalibrated assumption. Real markets may
+  price or restrict correlated accumulators. Negative dependence was not studied.
 
 ### 8.3 Probability-estimation error
 
@@ -657,6 +715,11 @@ football predictions every week for a year, but structured them differently?"*
 - Splitting the same nine predictions into Foundation, Balanced and Challenger means
   one good group can still return credits. Something came back in about 44 weeks out
   of 100.
+- **Getting something back is not getting everything back.** Show this prominently.
+  With a 5% pricing disadvantage, the split portfolio received *some* payout in about
+  **22 weeks** of a 50-week year, but returned the *full* 100 credits in only about
+  **8** (exactly 21.81 and 7.83 expected weeks). A winning Foundation group alone
+  paid 98.28, slightly less than the 100 staked.
 
 **Part 2. What happens over a year?**
 - In a typical simulated year, the single nine-fold returned nothing and the whole
@@ -674,12 +737,37 @@ football predictions every week for a year, but structured them differently?"*
   ahead.**
 - A rare huge win is what you give up for steadier results.
 
-**Part 4. What if you saved instead?**
-- Saving 100 a week at a hypothetical 10% a year ends at about 5,231. Saving 5,000
-  upfront ends at about 5,480.
-- Both are ahead of the typical year of every prediction approach studied.
-- Present this factually and without judgement. Say clearly that the rate is
-  hypothetical and that Diski 9 credits never earn interest.
+**Part 4. What if you saved instead?** Approved by the owner to be stated plainly
+and not downplayed (§15.48).
+- Keeping the original credits, or saving them at the hypothetical 10% a year, ended
+  better than the **median prediction year of every strategy examined**, at every
+  pricing level studied, including fair odds.
+- Saving 100 a week ends at about 5,231; saving 5,000 upfront ends at about 5,480.
+- Say clearly that the rate is hypothetical and that Diski 9 credits never earn
+  interest.
+
+**Suggested main view (owner preference for CP3B-1): a simple median year-end
+comparison across all seven scenarios.** The fuller distributions (Charts 2–4) stay
+available through progressive disclosure. The 5% pricing case is shown, with fair
+odds for comparison:
+
+| Scenario | Median year-end at 5% | Median year-end, fair odds |
+|---|---:|---:|
+| A: one 100-credit nine-fold a week | 0 | 0 |
+| B: Diski 9 split (40/30/20/10) | 3,794 | 4,499 |
+| C: one 10-credit nine-fold, 90 kept | 4,500 | 4,500 |
+| B2: Diski 9 split at a tenth (4/3/2/1), 90 kept | 4,879 | 4,950 |
+| D: keep 5,000 | 5,000 (fixed) | 5,000 (fixed) |
+| E: save 100 a week at a hypothetical 10% | 5,231 (fixed) | 5,231 (fixed) |
+| F: save 5,000 upfront at a hypothetical 10% | 5,480 (fixed) | 5,480 (fixed) |
+
+**Educational messages (owner-approved; factual, accessible, non-judgemental):**
+- More frequent payouts do not guarantee profitability.
+- Diversification changes the distribution of outcomes.
+- Total exposure matters.
+- Saving is a meaningful alternative to exposing money to uncertain outcomes.
+- Diski 9 lets you enjoy football analysis and competition without risking real
+  money.
 
 **Progressive disclosure (optional detail):**
 - the (1 − d)^k compounding of pricing disadvantages;
@@ -691,7 +779,6 @@ football predictions every week for a year, but structured them differently?"*
 optimisation and risk-adjusted returns. Never suggest that diversification guarantees
 recovery or profit, and give no real-money staking guidance.
 
-**Content decision for the owner (CP3B-1).** The lesson should say plainly that, in
-the research, keeping credits (D) or saving them (E, F) ended ahead of the typical
-prediction year. This is a factual finding; whether and how to word it is the
-owner's call.
+**Owner content decision (29 Nov 2026, §15.48).** The savings findings are to be
+communicated plainly in Training Ground, as above. This is an educational design
+decision for CP3B-1, not authorisation to implement it.
