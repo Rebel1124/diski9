@@ -1798,3 +1798,19 @@ details.term-info > .info-pop { white-space: normal; text-align: left; max-width
 .ch-attn-item { display: grid; gap: 4px; justify-items: start; }
 .ch-fx-tag.closed, .ch-fx-tag.unavailable, .ch-fx-tag.stale { color: var(--warn); border-color: var(--warn); }
 .ch-cutoff { white-space: nowrap; }
+
+/* Phase 8 R4-D: Credit Recovery Probability tracker (existing teal accent and surfaces;
+   no new colours or thresholds). The ring fills to P(100+ back); neutral until valid. */
+.ch-trk-summary.ch-recovery { grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px; }
+.ch-rec-gauge { position: relative; width: 76px; height: 76px; flex: none; }
+.ch-rec-ring { --p: 0%; position: absolute; inset: 0; border-radius: 50%;
+  background: conic-gradient(var(--accent) var(--p), var(--surface-2) 0);
+  -webkit-mask: radial-gradient(circle, transparent 0 29px, #000 30px);
+  mask: radial-gradient(circle, transparent 0 29px, #000 30px); }
+.ch-rec-ring.is-pending { background: var(--border); }
+.ch-rec-value { position: absolute; inset: 0; display: grid; place-items: center; font-size: 14px;
+  font-weight: 750; font-variant-numeric: tabular-nums; color: var(--text); }
+.ch-rec-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ch-rec-title { font-weight: 700; color: var(--accent); display: inline-flex; align-items: center; gap: 4px; }
+.ch-trk-summary.ch-recovery.is-pending { background: var(--surface-2); border-color: var(--border); }
+.ch-recovery.is-pending .ch-rec-title, .ch-recovery.is-pending .ch-rec-value { color: var(--muted); }

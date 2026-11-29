@@ -979,6 +979,12 @@ def tracker_view(service, snap, sels, is_locked: bool, prefs=None, personal=None
     port = service.portfolio(snap, sels)
     ev = pa.evaluate_with(port, prob) if port is not None and pa.available(port, source) else None
     note = source_note(source, chosen, personal, nine.selected, implied)
+    # R4-D: the tracker's neutral state follows the Portfolio Analyser's rules
+    pending = None
+    if port is not None and ev is None:
+        pending = (f"Diski 9 estimate unavailable: {pa.missing_models(port.selections)} of 9 "
+                   "predictions have no independent Diski 9 estimate. Choose Market or "
+                   "Your View.")  # fmt: skip
 
     def label(o):
         fx = snap.fixture(o.fixture_id)
@@ -997,6 +1003,8 @@ def tracker_view(service, snap, sels, is_locked: bool, prefs=None, personal=None
         is_locked,
         risk_panel=risk,
         note=note,
+        basis=pa.SOURCE_LABEL[source],
+        pending=pending,
     )
     attention = attention_box(service, snap, sels, meta, is_locked)
     return html.Div([attention, body]) if attention is not None else body

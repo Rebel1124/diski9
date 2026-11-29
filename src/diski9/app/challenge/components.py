@@ -712,6 +712,8 @@ def tracker(
     review_enabled_label="Review & Submit →",
     risk_panel=None,
     note=None,
+    basis="Market",
+    pending=None,
 ) -> html.Div:
     rows = []
     for st in stats:
@@ -780,25 +782,7 @@ def tracker(
         )
     )
     total = nine.selected
-    summary = None
-    if complete_ev is not None:
-        summary = html.Div(
-            [
-                html.Div(
-                    [
-                        html.Span("Get 100+ back", className="muted small"),
-                        html.Strong(pct(complete_ev.p_recover, 1), className="ch-big"),
-                    ]
-                ),
-                html.Div(
-                    [
-                        html.Span("Expected gross", className="muted small"),
-                        html.Strong(f"{complete_ev.expected_gross:,.2f}", className="ch-big"),
-                    ]
-                ),
-            ],
-            className="ch-trk-summary",
-        )
+    summary = recovery_tracker(complete_ev, basis, pending)
     mini = html.A(
         [
             html.Span(
@@ -852,6 +836,55 @@ def tracker(
             ),
         ],
         className="ch-card ch-tracker",
+    )
+
+
+RECOVERY_TITLE = "Credit recovery"
+RECOVERY_PENDING = ("Shown once your nine predictions form a complete, valid portfolio "
+                    "(4 Foundation, 3 Balanced, 2 Challenger).")  # fmt: skip
+
+
+def recovery_tracker(ev, basis: str = "Market", pending: str | None = None) -> html.Div:
+    """Phase 8 R4-D: the Credit Recovery Probability tracker - a compact circular,
+    recycling-inspired gauge of P(getting at least 100 virtual credits back) for the
+    selected probability basis. ``ev`` is the Portfolio Analyser's own evaluation
+    (``analysis.evaluate_with``) of a complete, valid portfolio, never recalculated
+    here; without it a neutral state (``pending`` explains why), never 0%."""
+    if ev is None:
+        ring = html.Div([html.Div(className="ch-rec-ring is-pending"),
+                         html.Span("—", className="ch-rec-value")],
+                        className="ch-rec-gauge")  # fmt: skip
+        detail = [html.Span(pending or RECOVERY_PENDING, className="muted small")]
+    else:
+        ring = html.Div(
+            [
+                html.Div(className="ch-rec-ring",
+                         style={"--p": f"{max(0.0, min(1.0, ev.p_recover)) * 100:.2f}%"}),
+                html.Span(pct(ev.p_recover, 1), className="ch-rec-value"),
+            ],
+            className="ch-rec-gauge",
+            role="img",
+            **{"aria-label": f"{pct(ev.p_recover, 1)} chance of getting 100+ credits back"},
+        )  # fmt: skip
+        detail = [
+            html.Span(["Get 100+ back · ", html.Strong(f"{basis} estimate")], className="small"),
+            html.Span(f"Expected gross {ev.expected_gross:,.2f}", className="muted small"),
+        ]
+    return html.Div(
+        [
+            ring,
+            html.Div(
+                [
+                    html.Span(
+                        [icon("recycle", "ic-sm"), " ", RECOVERY_TITLE], className="ch-rec-title"
+                    ),
+                    *detail,
+                ],
+                className="ch-rec-text",
+            ),
+        ],
+        className="ch-trk-summary ch-recovery" + (" is-pending" if ev is None else ""),
+        id="ch-recovery",
     )
 
 

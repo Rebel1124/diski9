@@ -85,6 +85,12 @@ ICONS: dict[str, str] = {
     "mountain": '<path d="m8 3 4 8 5-5 5 15H2L8 3z"/>',
     "goal": '<path d="M12 13V2l8 4-8 4"/><path d="M20.561 10.222a9 9 0 1 1-12.55-5.29"/>'
     '<path d="M8.002 9.997a5 5 0 1 0 8.9 2.02"/>',
+    # Phase 8 R4-D: the Credit Recovery tracker (Lucide "recycle")
+    "recycle": '<path d="M7 19H4.815a1.83 1.83 0 0 1-1.57-.881 1.785 1.785 0 0 1-.004-1.784'
+    'L7.196 9.5"/><path d="M11 19h8.203a1.83 1.83 0 0 0 1.556-.89 1.784 1.784 0 0 0 0-1.775'
+    'l-1.226-2.12"/><path d="m14 16-3 3 3 3"/><path d="M8.293 13.596 7.196 9.5 3.1 10.598"/>'
+    '<path d="m9.344 5.811 1.093-1.892A1.83 1.83 0 0 1 11.985 3a1.784 1.784 0 0 1 1.546.888'
+    'l3.943 6.843"/><path d="m13.378 9.633 4.096 1.098 1.097-4.096"/>',
     # a football (Diski 9 drawing in the Lucide style: 24 px grid, 2 px round strokes)
     "football": '<circle cx="12" cy="12" r="10"/>'
     '<path d="m12 7.5 4.3 3.1-1.6 5h-5.4l-1.6-5Z"/>'
