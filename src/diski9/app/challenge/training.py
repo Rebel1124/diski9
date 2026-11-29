@@ -39,6 +39,7 @@ LADDER = (1, 2, 3, 4, 9)
 TWO_WAY_ODDS = Decimal("1.90")
 VIEWS = (0.52, 0.55)
 LONGSHOT = (0.15, 0.12)  # estimated, actual (optional detail in topic 7)
+FAVOURITE = (0.85, 0.82)  # the same 3-point error on a short price
 
 
 def example_odds(q: float, d: float = DISADVANTAGE) -> Decimal:
@@ -70,7 +71,9 @@ def portfolio_example() -> dict:
         "B": stats(b),
         "payouts": [x.payout for x in b.buckets],
         "nine_a": a.nine_fold.payout,
+        "nine_b": b.nine_fold.payout,
         "p_nine": a.nine_fold.win_probability,
+        "grosses": sorted({s.gross for s in b.states}),
     }
 
 
@@ -91,15 +94,20 @@ def view_example() -> list[dict]:
 
 
 def longshot_example() -> dict:
-    est, actual = LONGSHOT
-    odds = example_odds(est, -0.05)  # priced to look like +5% at the estimate
-    return {
-        "odds": float(odds),
-        "est": est,
-        "actual": actual,
-        "ev_est": expected_value(est, odds),
-        "ev_actual": expected_value(actual, odds),
-    }
+    """The same 3-point error at long odds and at short odds (each priced to look like
+    +5% EV at the estimate)."""
+
+    def one(est, actual):
+        odds = example_odds(est, -0.05)
+        return {
+            "odds": float(odds),
+            "est": est,
+            "actual": actual,
+            "ev_est": expected_value(est, odds),
+            "ev_actual": expected_value(actual, odds),
+        }
+
+    return {**one(*LONGSHOT), "favourite": one(*FAVOURITE)}
 
 
 def pct(x: float, digits: int = 1) -> str:
@@ -197,30 +205,47 @@ def topic_odds() -> list:
     o = odds_example()
     return [
         _p(
-            "Decimal odds and chances are two ways of saying the same thing. Odds of 2.00 "
-            "pay back twice your stake, so they break even if the outcome happens half "
-            "the time: ",
-            html.Strong("1 ÷ odds"),
-            " is the ",
-            html.Strong("break-even probability"),
-            ".",
+            "Odds tell you about chances, but three different probabilities are worth "
+            "keeping apart:"
+        ),
+        html.Ul(
+            [
+                html.Li(
+                    [
+                        html.Strong("Break-even probability"),
+                        " = 1 ÷ odds: how often "
+                        "the outcome must happen for the price to pay its way. Odds of "
+                        "2.00 break even at 50%.",
+                    ]
+                ),
+                html.Li(
+                    [
+                        html.Strong("Market probability"),
+                        ": the market's estimate, once the bookmaker's margin is removed.",
+                    ]
+                ),
+                html.Li(
+                    [
+                        html.Strong("True probability"),
+                        ": the real chance - which nobody knows for certain.",
+                    ]
+                ),
+            ]
         ),  # fmt: skip
         _p(
-            "Bookmakers build in a margin. Take a two-way market priced ",
+            "Take a two-way market priced ",
             html.Strong("1.90 and 1.90"),
-            ": each side breaks even at ",
+            ". Each side breaks even at ",
             html.Strong(pct(o["break_even"])),
             ", and the two add up to ",
             html.Strong(pct(o["book"])),
-            ", not 100%. Removing that extra gives the ",
-            html.Strong("market probability"),
-            " of ",
+            ", not 100% - that extra is the margin. Removing it gives a market probability of ",
             html.Strong(pct(o["market"], 0)),
             " each.",
         ),  # fmt: skip
         key_idea(
-            "The market probability is the market's estimate after removing the "
-            "margin. Neither number is the true chance - nobody knows that for sure."
+            "A price gives you a break-even chance and, after removing the margin, the "
+            "market's estimate. Neither is the true chance."
         ),
         more(
             _p(
@@ -241,13 +266,13 @@ def topic_combining() -> list:
                     pct(LADDER_CHANCE**k)) for k in LADDER]  # fmt: skip
     return [
         _p(
-            f"If each prediction has a {pct(LADDER_CHANCE, 0)} chance, the chance that "
-            "they all come in shrinks with every pick you add:"
+            f"Suppose each prediction has a {pct(LADDER_CHANCE, 0)} chance and the matches "
+            "don't affect each other (we call this independence). Then the chance that "
+            "they all come in is found by multiplying, and it falls with every pick you add:"
         ),
         html.Div(rows, className="tg-bars"),
         _p(
-            "We multiply the chances, which assumes the matches don't affect each other "
-            "(independence).",
+            "Real matches are not always independent, so treat this as a simplified picture.",
             cls="muted small",
         ),
         _p(
@@ -255,9 +280,20 @@ def topic_combining() -> list:
             "disadvantage built into each pick."
         ),
         key_idea(
-            "More picks in one combination means a much smaller chance that everything comes in."
+            "With independent picks, each extra uncertain pick lowers the chance that "
+            "everything comes in."
         ),  # fmt: skip
     ]
+
+
+def _example_groups() -> html.Div:
+    rows, k = [], 0
+    for b in A3_432_V1.buckets:
+        picks = EXAMPLE[k : k + b.selections]
+        k += b.selections
+        rows.append(html.Div([c.chip(b.code), html.Span(", ".join(pct(q, 0) for q in picks))],
+                             className="tg-group"))  # fmt: skip
+    return html.Div(rows, className="tg-groups")
 
 
 def topic_diversify() -> list:
@@ -269,46 +305,51 @@ def topic_diversify() -> list:
             html.Strong("A"),
             " puts all 100 on one nine-fold; ",
             html.Strong("B"),
-            " splits them the Diski 9 way (40 / 30 / 20 / 10). Our example assumes a "
-            f"hypothetical {pct(DISADVANTAGE, 0)} price disadvantage on every pick.",
-        ),
+            " splits them the Diski 9 way (40 / 30 / 20 / 10). The example assumes "
+            "independent outcomes and a ",
+            html.Strong(f"hypothetical {pct(DISADVANTAGE, 0)} price disadvantage on every pick"),
+            ".",
+        ),  # fmt: skip
         html.Div(
             [
-                html.P("Weeks with some payout", className="tg-bars-title"),
-                bar_row("A: one nine-fold", a["any"], one_in(a["any"]), "is-a"),
-                bar_row(
-                    "B: Diski 9 split", b["any"], f"about {round(100 * b['any'])} in 100", "is-b"
+                html.P("Chance of any payout in a week", className="tg-bars-title"),
+                bar_row("A: one nine-fold", a["any"], pct(a["any"], 2), "is-a"),
+                bar_row("B: Diski 9 split", b["any"], pct(b["any"]), "is-b"),
+                html.P(
+                    "Chance of getting all 100 credits back (or more)", className="tg-bars-title"
                 ),
-                html.P("Weeks with all 100 credits back (or more)", className="tg-bars-title"),
-                bar_row("A: one nine-fold", a["recover"], one_in(a["recover"]), "is-a"),
-                bar_row(
-                    "B: Diski 9 split",
-                    b["recover"],
-                    f"about {round(100 * b['recover'])} in 100",
-                    "is-b",
-                ),
+                bar_row("A: one nine-fold", a["recover"], pct(a["recover"], 2), "is-a"),
+                bar_row("B: Diski 9 split", b["recover"], pct(b["recover"]), "is-b"),
             ],
             className="tg-bars",
         ),  # fmt: skip
         _p(
-            "Something comes back much more often with B, but ",
+            f"A's {pct(a['any'], 2)} is {one_in(a['any'])}. With B, something comes back "
+            "far more often and results go up and down less from week to week, because no "
+            "single week depends on all nine picks. But ",
             html.Strong("some payout is not the same as getting everything back"),
             f": the Foundation group alone pays {ex['payouts'][0]:.2f}, less than the 100 staked.",
         ),  # fmt: skip
         key_idea(
-            "Splitting changes how often you see a return. It does not make your "
-            "predictions better, guarantee a profit or remove the uncertainty."
+            "Splitting changes how often you see a return and how much results swing. It "
+            "does not make your predictions better, guarantee a profit or remove the "
+            "uncertainty."
         ),
         more(
+            _p("The nine example predictions:"),
+            _example_groups(),
             _p(
-                "With fair prices, A and B have the same average result; with a price "
-                "disadvantage, both lose on average. B loses less on average only because "
-                "short combinations multiply fewer disadvantages together."
+                "Under this example's assumptions (independent outcomes, the same price "
+                "adjustment on every pick): with fair prices, A and B have the same average "
+                f"result; with the {pct(DISADVANTAGE, 0)} disadvantage, both lose on "
+                "average, and B loses less only because shorter combinations multiply "
+                "fewer disadvantages together."
             ),
             _p(
-                f"The nine-fold paid {ex['nine_a']:,.2f} when it came in - "
-                f"{one_in(ex['p_nine'])}. B gives up that rare big win for more frequent, "
-                "smaller returns."
+                f"If all nine came in, A's 100-credit nine-fold would pay "
+                f"{ex['nine_a']:,.2f} - {one_in(ex['p_nine'])}. B keeps a smaller "
+                f"10-credit nine-fold, which would pay {ex['nine_b']:,.2f}, so it reduces "
+                "its exposure to that rare outcome rather than giving it up entirely."
             ),  # fmt: skip
         ),
     ]
@@ -318,32 +359,37 @@ def topic_recovery() -> list:
     ex = portfolio_example()
     found, bal = ex["payouts"][0], ex["payouts"][1]
     return [
-        _p("Three different things can happen in a week:"),
+        _p("When some credits come back, compare them with the 100 you put in:"),
         html.Ul(
             [
                 html.Li(
                     [
-                        html.Strong("A payout: "),
-                        "some credits come back. Example: only "
-                        f"Foundation wins and pays {found:.2f}.",
+                        html.Strong("Partial recovery: "),
+                        f"{found:.2f} credits back - a "
+                        f"loss of {100 - found:.2f}. (Only Foundation wins in our example.)",
                     ]
                 ),
                 html.Li(
                     [
-                        html.Strong("Credit recovery: "),
-                        "100 or more come back - your "
-                        f"whole allocation. Example: only Balanced wins and pays {bal:.2f}.",
+                        html.Strong("Break-even: "),
+                        "exactly 100 back - neither a gain "
+                        "nor a loss. (A simple illustration, not an outcome of our example.)",
                     ]
                 ),
                 html.Li(
                     [
-                        html.Strong("A positive return: "),
-                        "more than 100 comes back. "
-                        f"The Balanced example finishes {bal - 100:.2f} ahead.",
+                        html.Strong("Positive return: "),
+                        f"{bal:.2f} back - a gain of "
+                        f"{bal - 100:.2f}. (Only Balanced wins in our example.)",
                     ]
                 ),
             ]
         ),  # fmt: skip
+        _p(
+            html.Strong("Full credit recovery"),
+            " means getting at least 100 back, so it includes both break-even and a "
+            "positive return.",
+        ),
         html.Div(
             [
                 gauge(ex["B"]["recover"], "Our example's chance of getting 100 or more back"),
@@ -409,6 +455,7 @@ def topic_probabilities() -> list:
     o = odds_example()
     views = view_example()
     ls = longshot_example()
+    fav = ls["favourite"]
     return [
         html.H4("From goals to chances", className="tg-sub"),
         worked_example(),
@@ -417,13 +464,13 @@ def topic_probabilities() -> list:
             "Your probability can differ from the market's. The gap is your ",
             html.Strong("edge"),
             ": how much more likely you think something is than the "
-            f"market does. In the 1.90 market from topic 2, the market says "
-            f"{pct(o['market'], 0)}.",
+            "market does, in percentage points (pp) - 52% against 50% is +2 pp. In the "
+            f"1.90 market from topic 2, the market says {pct(o['market'], 0)}.",
         ),  # fmt: skip
         _p(
             html.Strong("Expected value (EV)"),
-            " is what the odds would pay back on "
-            "average, per credit, if your probability were right: probability × odds − 1.",
+            " is the average gain or loss you would expect per credit if your "
+            "probability estimate were correct: probability × odds − 1.",
         ),
         html.Table(
             [
@@ -431,7 +478,7 @@ def topic_probabilities() -> list:
                     html.Tr(
                         [
                             html.Th("Your view"),
-                            html.Th("Edge", className="num"),
+                            html.Th("Edge (pp)", className="num"),
                             html.Th("EV at 1.90", className="num"),
                         ]
                     )
@@ -457,15 +504,19 @@ def topic_probabilities() -> list:
             html.Strong("A positive edge does not automatically beat the margin."),
         ),
         key_idea(
-            "Your probability is a view, not proof. A positive edge or EV only "
-            "matters if your estimate is genuinely more accurate than the market - "
-            "and even then results vary from week to week."
+            "Your probability is an estimate, not proof. A positive estimated EV does "
+            "not establish a genuine advantage, and even a genuine advantage cannot "
+            "guarantee a positive result."
         ),
         more(
             _p(
-                f"Small errors matter most on long shots. Odds of {ls['odds']:.2f} look like "
-                f"{signed_pct(ls['ev_est'])} EV if the chance is {pct(ls['est'], 0)}, but if "
-                f"it is really {pct(ls['actual'], 0)} the EV is {signed_pct(ls['ev_actual'])}."
+                "The same probability error has a bigger effect on EV at higher odds. "
+                f"Odds of {ls['odds']:.2f} look like {signed_pct(ls['ev_est'])} if the "
+                f"chance is {pct(ls['est'], 0)}; if it is really {pct(ls['actual'], 0)}, "
+                f"the EV is {signed_pct(ls['ev_actual'])}. At odds of "
+                f"{fav['odds']:.2f}, the same 3-point error ({pct(fav['est'], 0)} really "
+                f"{pct(fav['actual'], 0)}) only moves the EV from "
+                f"{signed_pct(fav['ev_est'])} to {signed_pct(fav['ev_actual'])}."
             ),
             _p(
                 "Even a genuine advantage would still bring losing weeks and losing "
@@ -480,15 +531,17 @@ TOPICS = (
     ("tg-how-it-works", "How Diski 9 works",
      "Nine predictions, three groups and 100 free credits every week.", topic_how_it_works),
     ("tg-odds", "Understanding odds and probabilities",
-     "Odds and chances are two views of the same thing; bookmakers add a margin.",
+     "A price shows a break-even chance; remove the margin for the market's estimate.",
      topic_odds),
     ("tg-combining", "Combining predictions",
-     "Every extra pick makes it less likely that everything comes in.", topic_combining),
+     "With independent picks, each extra uncertain pick makes it less likely that "
+     "everything comes in.", topic_combining),
     ("tg-diversify", "Why diversify?",
-     "Splitting changes how often something comes back - not whether you profit.",
+     "In our example, splitting brought more frequent returns and smaller swings - "
+     "but no guaranteed profit.",
      topic_diversify),
     ("tg-recovery", "Understanding credit recovery",
-     "A payout, getting 100 back and finishing ahead are three different things.",
+     "Partial recovery, break-even and a positive return are different things.",
      topic_recovery),
     ("tg-estimated-goals", "Understanding Estimated Goals",
      "How many goals a team is expected to score - an estimate, not a forecast score.",

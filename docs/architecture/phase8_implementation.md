@@ -3213,3 +3213,51 @@ No Plotly, no new callbacks, data access, dependencies or migrations.
 - The worked numbers use a fixed illustrative example, not live fixtures.
 
 **Next:** stop for independent review, owner testing and formal acceptance. CP3B-2 and CP3B-3 remain unauthorised.
+
+### 15.52 CP3B-1 review refinements (owner and independent review, 29 Nov 2026; awaiting formal acceptance)
+
+**Review outcome.** The review of `36fa2a8` confirmed:
+- the approved architecture is followed;
+- production calculations are reused;
+- the scope is appropriate.
+
+The owner accepted keeping the Home cards informational (P8-R4AB-FINAL). Only educational wording changed. Layout, topics, navigation, anchors, branding and the Home entry point are unchanged.
+
+**Refinements (`src/diski9/app/challenge/training.py`):**
+1. **Topic 4 (Why diversify?):**
+   - New takeaway: "In our example, splitting brought more frequent returns and smaller swings - but no guaranteed profit."
+   - The bars now use percentages, from the production engine:
+
+     | | A: one nine-fold | B: Diski 9 split |
+     |---|---:|---:|
+     | Any payout | 0.15% | 43.6% |
+     | Full recovery | 0.15% | 15.7% |
+
+   - "About 1 week in 650" is kept as a supporting sentence.
+   - Independent outcomes and the hypothetical 5% per-pick disadvantage are stated.
+   - More detail now lists the nine example probabilities by group, and qualifies the fair-price and disadvantage conclusions by the example's assumptions.
+   - The nine-fold is described as what it *would* pay (40,968.72). B keeps a smaller 10-credit nine-fold (it would pay 4,096.87), so it reduces exposure to that rare outcome rather than eliminating it.
+2. **Topic 5 (Understanding credit recovery):**
+   - Partial recovery: 98.28 back, a loss of 1.72.
+   - Break-even: exactly 100 back. This is a conceptual illustration; a test confirms that 100 is not an attainable outcome of the example.
+   - Positive return: 207.85 back, a gain of 107.85.
+   - Full credit recovery means at least 100 back, so it includes break-even and a positive return.
+   - The gauge, the Portfolio Build link and the responsible-decision message are kept.
+3. **Topic 7 (EV):**
+   - EV is "the average gain or loss you would expect per credit if your probability estimate were correct" (same production formula and numbers).
+   - pp is explained as percentage points.
+   - New key idea: "Your probability is an estimate, not proof. A positive estimated EV does not establish a genuine advantage, and even a genuine advantage cannot guarantee a positive result."
+   - The long-shot detail now explains that the same probability error has a bigger EV effect at higher odds. At 7.00, 15% really 12% moves EV from +5.0% to −16.0%. At 1.24, 85% really 82% moves it from +5.0% to only +1.3%.
+4. **Topic 2:** distinguishes the break-even probability (1 ÷ odds), the margin-adjusted market estimate and the unknown true probability. New takeaway: "A price shows a break-even chance; remove the margin for the market's estimate."
+5. **Topic 3:** independence is stated before multiplying, with a note that real matches are not always independent. The takeaway and key idea say "with independent picks, each extra *uncertain* pick…".
+
+**Validation:**
+- `tests/test_phase8_cp3b1.py` has 9 tests (2 added: topic 4 percentages and the nine probabilities; topic 5 examples). The wording safeguards were updated, and the browser test also checks overflow with every More detail open.
+- Related suites (CP3B-1, CP3A-1, CP3A-2, R4-AB, challenge UI, A3 guidance, CP3B-0 research):
+  - 172 passed;
+  - the initial CP3B-1 run before the Home-card correction was 169 passed and 1 failed;
+  - after the correction: 170 passed;
+  - now: 172 with the 2 added tests.
+- Ruff check and format are clean. No full CI regression was run.
+
+**Next:** stop for independent review, owner testing and formal CP3B-1 acceptance. CP3B-2 and CP3B-3 remain unauthorised.

@@ -75,6 +75,34 @@ def test_portfolio_numbers_reconcile_with_the_accepted_research():
     assert [float(x) for x in ex["payouts"]] == r["B"]["payouts"][:3] == [98.28, 207.85, 481.33]
     assert float(ex["nine_a"]) == r["A"]["payouts"][3] == 40968.72
     assert round(1 / ex["p_nine"], -1) == 650
+    assert float(ex["nine_b"]) == r["B"]["payouts"][3] == 4096.87  # B's smaller nine-fold
+    assert Decimal("100") not in ex["grosses"]  # break-even is conceptual, not an outcome
+
+
+def test_topic4_bars_use_percentages_from_production():
+    ex = training.portfolio_example()
+    text = jtext(html_div(training.topic_diversify()))
+    for x, digits in ((ex["A"]["any"], 2), (ex["B"]["any"], 1), (ex["B"]["recover"], 1)):
+        assert training.pct(x, digits) in text
+    assert [training.pct(ex["A"]["any"], 2),
+                                          training.pct(ex["B"]["any"]),
+                                          training.pct(ex["B"]["recover"])] == ["0.15%", "43.6%", "15.7%"]  # fmt: skip
+    for q in training.EXAMPLE:  # the nine illustrative probabilities in More detail
+        assert training.pct(q, 0) in text
+    assert "about 1 week in 650" in text and "in 100" not in text
+
+
+def test_topic5_examples():
+    text = jtext(html_div(training.topic_recovery()))
+    assert "98.28 credits back - a loss of 1.72" in text
+    assert "exactly 100 back - neither a gain nor a loss" in text
+    assert "207.85 back - a gain of 107.85" in text
+
+
+def html_div(children):
+    from dash import html
+
+    return html.Div(children)
 
 
 def test_other_worked_numbers_use_production_definitions():
@@ -91,6 +119,10 @@ def test_other_worked_numbers_use_production_definitions():
     ls = training.longshot_example()
     assert ls["odds"] == pytest.approx(7.0)
     assert ls["ev_est"] == pytest.approx(0.05) and ls["ev_actual"] == pytest.approx(-0.16)
+    fav = ls["favourite"]  # the same 3-point error at short odds moves EV far less
+    assert fav["ev_est"] == pytest.approx(0.05) and fav["ev_actual"] == pytest.approx(
+        0.0129, abs=1e-4
+    )
 
 
 def test_approved_wording_safeguards():
@@ -98,13 +130,26 @@ def test_approved_wording_safeguards():
     for phrase in (
         "independence",  # multiplying chances assumes it
         "hypothetical 5% price disadvantage",  # not an observed margin
-        "break-even probability",
+        "Break-even probability",
         "market probability",
-        "Neither number is the true chance",
+        "Neither is the true chance",
+        "True probability",
+        "independent outcomes",  # topic 4's stated assumptions
+        "Real matches are not always independent",
+        "Partial recovery",
+        "Break-even",
+        "not an outcome of our example",  # the 100-credit break-even is conceptual
+        "at least 100 back, so it includes both break-even and a positive return",
+        "rather than giving it up entirely",  # B keeps a smaller nine-fold
+        "would pay",
+        "average gain or loss you would expect per credit",
+        "percentage points (pp)",
+        "bigger effect on EV at higher odds",
+        "A positive estimated EV does not establish a genuine advantage",
         "some payout is not the same as getting everything back",
         "does not make your predictions better, guarantee a profit or remove the uncertainty",
         "A positive edge does not automatically beat the margin",
-        "Your probability is a view, not proof",
+        "Your probability is an estimate, not proof",
         "without risking real money",
         "Virtual credits have no monetary value",
     ):
@@ -162,6 +207,10 @@ const { chromium } = require('playwright');
     await p.evaluate(() => document.querySelectorAll('details.tg-card').forEach(d => d.open = true));
     r.overflowAll = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     await shot('all_open', true);
+    await p.evaluate(() => document.querySelectorAll('details.tg-more').forEach(d => d.open = true));
+    r.overflowMore = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    if (SHOTS) await p.addStyleTag({ content: 'header, .site-nav { position: static !important; }' });  // review shots only
+    if (SHOTS) for (const id of ['tg-diversify', 'tg-recovery', 'tg-probabilities']) await p.locator('#' + id).screenshot({ path: `${SHOTS}/cp3b1_card_${id}_${w}.png` });
     // Home entry point: How to play -> /learn#tg-how-it-works (client-side navigation)
     await p.goto(BASE);
     await p.waitForSelector('.pb-compete');
@@ -210,4 +259,7 @@ def test_training_ground_in_a_browser_at_three_widths(data):  # noqa: F811
         assert r["afterChip"] == ["tg-diversify"] and r["hashAfterChip"] == "#tg-diversify", w
         assert r["direct"] == ["tg-probabilities"], (w, r["direct"])
         assert r["fromHome"] == {"path": "/learn", "open": ["tg-how-it-works"]}, (w, r)
-        assert r["overflow"] == r["overflowOpen"] == r["overflowAll"] == 0, (w, r)
+        assert r["overflow"] == r["overflowOpen"] == r["overflowAll"] == r["overflowMore"] == 0, (
+            w,
+            r,
+        )
