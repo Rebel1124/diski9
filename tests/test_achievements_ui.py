@@ -47,6 +47,8 @@ def signed_in(monkeypatch):
 def test_tabs_offer_achievements_as_a_third_segment():
     opts = hu.tabs().options
     assert [o["value"] for o in opts] == ["current", "history", "achievements"]
+    # "Rewards" in the interface only; the internal value is unchanged (record §15.67)
+    assert [o["label"] for o in opts] == ["Current", "History", "Rewards"]
 
 
 def test_beginner_with_no_badges_is_an_honest_empty_state():
@@ -81,11 +83,15 @@ def test_every_card_and_the_every_category_rule_and_wording():
     t = text(aui.view(result(1, 1, 1, 1, 1, 1)))
     for name, *_ in aui.BADGE_INFO.values():
         assert name in t
-    assert "Bucket achievements" in t and "Market achievements" in t
+    assert "Bucket rewards" in t and "Market rewards" in t
     assert "How levels work: " in t and "Every category must meet the target." in t
     assert "Semi-Pro: 1 of every badge type." in t  # thresholds read from the backend
     assert "Pro: 3 of every badge type." in t
     assert "do not measure skill" in t and "skill rating" not in t
+    # "Rewards" in the interface only (record §15.67): no user-facing "achievement"
+    for shown in (t, text(aui.unavailable_view()), text(aui.section(None, {}))):
+        assert "Achievement" not in shown and " achievement" not in shown
+    assert "Rewards are private" in t
     assert "may change after corrections" in t and "refunded entries do not qualify" in t
     for desc in (
         "All 4 Foundation picks correct.",
@@ -169,7 +175,7 @@ def test_integrity_error_shows_unavailable_never_beginner_or_zero(signed_in, mon
 
     monkeypatch.setattr(ac, "my_achievements", broken)
     t = text(aui.body(None, "beta"))
-    assert "Achievements unavailable" in t
+    assert "Rewards unavailable" in t
     for word in ("Beginner", "Semi-Pro", "earned", "secret detail", "R1"):
         assert word not in t
 
@@ -181,8 +187,8 @@ def test_guests_and_no_database_get_no_achievement_data(monkeypatch):
         persist, "backend_of", lambda s: SimpleNamespace(engine=None, show_development=False)
     )
     monkeypatch.setattr(persist, "participant", lambda s: None)
-    assert "Sign in to see your achievements" in text(aui.section(None, {}))
-    assert "Sign in to see your achievements" in text(aui.body(None, "beta"))
+    assert "Sign in to see your rewards" in text(aui.section(None, {}))
+    assert "Sign in to see your rewards" in text(aui.body(None, "beta"))
     monkeypatch.setattr(persist, "backend_of", lambda s: None)
     assert "need the competition database" in text(aui.section(None, {}))
     assert not called

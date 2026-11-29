@@ -35,7 +35,7 @@ def tabs(value: str = "current") -> dcc.RadioItems:
         options=[
             {"label": "Current", "value": "current"},
             {"label": "History", "value": "history"},
-            {"label": "Achievements", "value": "achievements"},
+            {"label": "Rewards", "value": "achievements"},
         ],  # fmt: skip
     )
 

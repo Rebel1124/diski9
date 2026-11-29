@@ -1244,6 +1244,9 @@ def _date(value: str | None) -> date | None:
     return date.fromisoformat(value[:10]) if value else None
 
 
+EMPTY_WEEK = "No upcoming fixtures are available for research this week. Please check back later."
+
+
 def results_payload(
     data,
     market,
@@ -1283,9 +1286,15 @@ def results_payload(
     if not leagues:
         empty = html.Div("Select at least one league to see fixtures.", className="empty")
     elif not results:
+        # a genuinely empty research week (no upcoming fixture at all, whatever the
+        # filters) is told apart from filters that removed every fixture (record §15.67)
+        week = data.filtered(market, None, _date(start), _date(end), "overall", direction, None)
+        if after is not None:
+            week = [r for r in week if datetime.fromisoformat(r["fixture"]["kickoff"]) > after]
         empty = html.Div(
-            "No fixtures match these filters. Try a wider date range or a lower Minimum "
-            "Market Probability.",
+            "No fixtures match these filters. Try a lower Minimum Market Probability."
+            if week
+            else EMPTY_WEEK,
             className="empty",
         )
     else:

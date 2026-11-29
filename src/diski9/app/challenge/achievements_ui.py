@@ -38,9 +38,9 @@ BADGE_INFO = {
     ac.Badge.DRAW_DYNAMO: ("Draw Dynamo", "equal", "draw", "2+ correct draw picks."),
 }  # fmt: skip
 GROUPS = (
-    ("Bucket achievements", "Perfect buckets: every selection in the bucket correct.",
+    ("Bucket rewards", "Perfect buckets: every selection in the bucket correct.",
      (ac.Badge.FOUNDATION_FUNDI, ac.Badge.BALANCED_BRAWLER, ac.Badge.CHALLENGER_CHAMP)),
-    ("Market achievements", "Correct selections in one market, across all nine predictions.",
+    ("Market rewards", "Correct selections in one market, across all nine predictions.",
      (ac.Badge.GOALS_GURU, ac.Badge.BTTS_BONANZA, ac.Badge.DRAW_DYNAMO)),
 )  # fmt: skip
 LEVEL_INFO = {ac.Level.BEGINNER: ("sprout", "beginner"), ac.Level.SEMI_PRO: ("award", "semi"),
@@ -48,7 +48,7 @@ LEVEL_INFO = {ac.Level.BEGINNER: ("sprout", "beginner"), ac.Level.SEMI_PRO: ("aw
 THRESHOLD = dict(ac.LEVEL_THRESHOLDS)  # from the backend: never restated here
 
 UNAVAILABLE = (
-    "Your achievements are temporarily unavailable. Your results are safe; please try again later."
+    "Your rewards are temporarily unavailable. Your results are safe; please try again later."
 )
 
 
@@ -72,9 +72,9 @@ def section(service, local) -> list:
     the body."""
     b = persist.backend_of(service)
     if b is None:
-        return _empty("Achievements need the competition database.")
+        return _empty("Rewards need the competition database.")
     if persist.participant(service) is None:
-        return _empty("Sign in to see your achievements.")
+        return _empty("Sign in to see your rewards.")
     from diski9.backend.services import leaderboards as lb
 
     try:
@@ -100,21 +100,21 @@ def body(service, stream: str) -> list:
     b = persist.backend_of(service)
     p = persist.participant(service)
     if b is None or p is None:
-        return _empty("Sign in to see your achievements.")
+        return _empty("Sign in to see your rewards.")
     try:
         a = ac.my_achievements(b.engine, p, stream=stream,
                                include_development=b.show_development)  # fmt: skip
     except Exception:  # noqa: BLE001 - integrity or any failure: never a misleading view
         return unavailable_view()
     if a is None:
-        return _empty("Sign in to see your achievements.")
+        return _empty("Sign in to see your rewards.")
     return view(a)
 
 
 def unavailable_view() -> list:
     return [
         html.Div(
-            [icons.icon("alert", "ic-lg"), html.Div([html.Strong("Achievements unavailable"),
+            [icons.icon("alert", "ic-lg"), html.Div([html.Strong("Rewards unavailable"),
                                                     html.P(UNAVAILABLE, className="small")])],
             className="ch-card ach-unavailable", role="status",
         )
@@ -130,7 +130,7 @@ def view(a: ac.Achievements) -> list:
 def note() -> str:
     return (
         "Badges come from published competitive results and may change after corrections. "
-        "Practice rounds, void rounds and refunded entries do not qualify. Achievements are "
+        "Practice rounds, void rounds and refunded entries do not qualify. Rewards are "
         "private, do not measure skill and do not affect credits, rankings or championship "
         "points."
     )

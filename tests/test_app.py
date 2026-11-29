@@ -394,8 +394,15 @@ def test_league_and_date_filters(data):
     p = payload(data, leagues=[])
     assert p[0] is None and "Select at least one league" in _text(p[4])
     assert page_ids(payload(data, start="2026-11-18", end="2026-11-18")) == [EPL_FIX]
-    empty = payload(data, start="2027-01-01", end="2027-01-31")
-    assert empty[0] is None and "No fixtures match" in _text(empty[4]) and empty[2] == ""
+    empty = payload(data, start="2027-01-01", end="2027-01-31")  # no fixture in the period
+    assert empty[0] is None and empty[2] == ""
+    assert _text(empty[4]) == ("No upcoming fixtures are available for research this week. "
+                               "Please check back later.")  # record §15.67  # fmt: skip
+    # filters removing every fixture keep their own message (no date-range advice: the
+    # research list has a fixed week since Phase 8 R4)
+    filtered = payload(data, leagues=[288], threshold=99)
+    assert filtered[0] is None and "No fixtures match these filters" in _text(filtered[4])
+    assert "date range" not in _text(filtered[4])
 
 
 def _meets_market(data, fid, market, minimum):

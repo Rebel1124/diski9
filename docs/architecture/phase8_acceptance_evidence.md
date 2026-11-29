@@ -1,0 +1,89 @@
+# Phase 8 acceptance evidence map (CP4A, 29 Nov 2026)
+
+Each Phase 8 acceptance criterion (record §9.5) mapped to the tests and evidence that
+cover it, with criteria that later owner decisions replaced shown with the decision that
+replaced them. Status as at commit after `88173f5` (CP4A). Test paths are under `tests/`.
+
+**Status key:**
+- **Covered:** existing tests and accepted evidence.
+- **Open:** a gate not yet passed.
+- **Gap:** an approved item without matching implementation or evidence, reported for an owner decision.
+- **Replaced:** a later owner decision changed the criterion; its current form is what is covered.
+
+## 1. Model (Goal Model 1.1)
+
+| Criterion | Evidence | Status |
+|---|---|---|
+| C1-2-20 exact (`k_s` 12, `k_t` 96, no `m0`) | `test_goal_model.py::test_parameters_frozen_and_versioned`, `::test_shrinkage_weights` | Covered |
+| Gates ≥ 2 / ≥ 20 and warning < 5 at their boundaries | `test_goal_model.py::test_competition_gate_boundary`, `::test_team_gate_boundary`, `::test_limited_data_warning_boundary` | Covered |
+| Zero previous-season influence | `test_goal_model.py::test_no_previous_season_input`, `::test_league_rates_current_season_only` | Covered |
+| Production reconciles with the research reference to 1e-12 | `test_goal_model.py::test_exact_agreement_with_accepted_research_reference`; `test_phase8_cp1_research.py` | Covered |
+| Displayed calculations reconcile with production | `test_phase8_cp3a3.py`, `test_phase8_cp3b1.py`, `test_phase8_cp3b2.py` (1e-12 reconciliations) | Covered |
+
+## 2. Market fit (State B)
+
+| Criterion | Evidence | Status |
+|---|---|---|
+| Only accepted statuses produce State B | `test_phase8_cp2b1.py::test_gating_of_every_prototype_outcome`, `::test_state_b_live_starting_point_and_no_edge` | Covered |
+| Non-converged, stale, insufficient and poor fits rejected with a reason | `test_phase8_cp2b1.py::test_live_input_rule`, `::test_failed_fit_shows_state_c`; `test_phase8_cp2b2.py::test_state_c_with_the_production_reasons` | Covered |
+| Fitted and actual probabilities labelled distinctly | `test_phase8_cp2b1.py::test_state_b_live_starting_point_and_no_edge` | Covered |
+| No fitting in list views | `test_phase8_cp2b1.py::test_no_fitting_from_listing_fixtures_or_building_pools` | Covered |
+| A match moves C → B as fresh prices arrive (CP4A) | `test_phase8_cp4a.py::test_domestic_match_moves_from_state_c_to_state_b`, `::test_european_match_moves_from_state_c_to_state_b` | Covered (synthetic) |
+
+## 3. European (CP2B.2)
+
+| Criterion | Evidence | Status |
+|---|---|---|
+| Identifiers 2 and 3, season 2026; separate registry, off until accepted | `test_phase8_cp2b2.py::test_european_registry_is_separate_and_off_until_accepted` | Covered |
+| Qualifying rounds absent everywhere; unknown stages refused | `test_phase8_cp2b2.py::test_main_stage_allowlist_is_exact`, `::test_cache_scope_follows_acceptance_and_stage`, `::test_cached_data_alone_never_makes_a_competition_visible`; `test_phase8_cp4a.py` (`INC_QUAL` never listed) | Covered |
+| No independent European model | `test_goal_model.py::test_uefa_never_modelled`; `test_phase8_cp2b2.py::test_state_b_from_fresh_european_prices` | Covered |
+| Zero European fixtures in any pool or publication (both points) | `test_phase8_cp2b2.py::test_european_fixtures_never_enter_a_challenge_pool`; `backend/test_backend_phase8_cp2b2.py` (publication, drafts, editions); `test_phase8_cp4a.py::test_european_match_moves_from_state_c_to_state_b` (still no pool entry once priced) | Covered |
+| Research-week boundary for European matches (CP4A) | `test_phase8_cp4a.py::test_research_week_across_the_sunday_to_monday_boundary[enabled-in-test]`, `::test_european_week_boundary_matches_the_calendar_rule` | Covered (synthetic) |
+| ~~Coverage verified by Step B within 25 requests~~ → per-competition live thresholds: 100% coverage, ≥ 80% reliable fresh Match Result, ≥ 50% State B, 0 excluded, 0 Weekly Challenge (P8-CP2B2-VAL, §15.62–§15.66) | Early validation 29 Nov (§15.66): coverage 18/18, excluded 0, Weekly Challenge 0, both; market 0/18 (no matchday-6 odds yet) | **Open:** CP2B.2 live gate (7 Dec, separate approval) |
+| Real-data State B, fit labels and Your View | Synthetic evidence §15.62; real data not yet possible | **Open** (with the live gate) |
+
+## 4. Weekly Challenge
+
+| Criterion | Evidence | Status |
+|---|---|---|
+| Model-absent fixtures qualify when all other rules pass | `test_phase8_cp2a.py::test_pool_admits_model_absent_fixtures_with_null_model`, `::test_builder_review_and_submission_with_missing_models` | Covered |
+| NULLs preserved, never market-filled | `test_phase8_cp2a.py::test_model_probability_never_substituted`, `::test_zero_some_all_missing` | Covered |
+| Market rules, A3 and 4-3-2 unchanged | A3 suites (`test_a3_*`, `tools/a3_v1_settlement_regression.py`); `backend/test_backend_phase8_r5.py`; R5 week | Covered |
+| `eligible_competitions` enforced | `test_phase8_cp2a.py::test_pool_construction_limited_to_eligible_competitions`, `::test_publication_refuses_competitions_outside_the_schedule`; `backend/test_backend_phase8_cp2a.py` | Covered |
+| Historical rounds and submissions byte-identical | `test_phase8_cp2a.py::test_historical_snapshot_fingerprints_unchanged`; `backend/test_backend_phase8_cp2a.py` | Covered |
+| Settlement, scoring, championships and achievements unchanged | Existing Phase 6/7 suites (full CI run 187, 2,820 passed); R5 simulated week (settlement, privacy, correction window, finalisation) | Covered; reconfirmed by the CP4 CI runs |
+| Late Sunday kick-off (22:05) in the window and pool; cutoff Monday 22:05; finalisation ≥ Tuesday 22:05 (CP4A) | `test_phase8_cp4a.py::test_sunday_2205_kickoff_cutoffs_and_finalisation`, `::test_sunday_2205_kickoff_is_in_the_pool`; the same match through the real services (publication, lock, pending leg, settlement, finalisation): `backend/test_backend_phase8_cp4a.py::test_late_sunday_match_settles_and_finalises_on_the_rolling_rules`; R5 week | Covered |
+
+## 5. Navigation and user experience
+
+| Criterion | Evidence | Status |
+|---|---|---|
+| Five tabs in the approved order | `test_phase8_cp3a1.py::test_five_tabs_in_the_approved_order` (current: Home, Match Lab, My Challenge, Training Ground, Leaderboard; P8-NAV, P8-ICONS) | Covered (replaced labels) |
+| ~~`/` is Portfolio Build~~ → `/` is Home with one list (P8-WEEK, R4) | `test_phase8_r4ab.py`; `backend/test_backend_phase8_r4ab*.py` | Replaced; covered |
+| ~~Challenge Mode toggle, both universes~~ → one list, no toggle (P8-NAV, R4) | `test_phase8_r4ab.py::test_home_always_shows_both_cards_and_no_toggle` | Replaced; covered |
+| Introduction and collapsed How to Play above the fixtures | `test_phase8_r4ab.py::test_one_how_to_play_beneath_the_cards_in_every_state` (current placement, P8-R4AB-FINAL) | Replaced; covered |
+| One Minimum Market Probability filter; no model threshold slider | `test_phase8_cp3a3.py::test_market_minimum_boundaries_and_missing_data`, `::test_builder_minimum_filters_outcomes_on_frozen_consensus_only` | Covered |
+| Market-only fixtures never receive model, edge or EV values | `test_phase8_cp2b1.py` (no edge), `test_phase8_r3_edges.py`, `test_phase8_cp2b2.py::test_research_rows_labels_and_weekly_count` | Covered |
+| Market-only and unpriced fixtures not hidden by default filters | `test_match_universe.py::test_all_upcoming_includes_fixtures_without_odds`; `test_phase8_cp4a.py` (unpriced matches listed) | Covered |
+| Guests and users outside a round can reach research | `test_phase8_cp3a1.py::test_router_shows_each_page`; guest browser journeys (CP2B.2, R4) | Covered |
+| Context preserved across the list ↔ Match Lab | `test_phase8_cp3a3.py::test_market_change_keeps_fixture_context_and_your_view`, `::test_match_lab_restores_the_last_valid_match` | Covered |
+| "Rewards" in the UI with internal names unchanged | Applied in CP4A (owner-approved, §15.67): `test_achievements_ui.py::test_tabs_offer_achievements_as_a_third_segment` (labels Current / History / Rewards; value `achievements` unchanged), `::test_every_card_and_the_every_category_rule_and_wording` (no user-facing "achievement") | Covered (was a gap until CP4A) |
+| Leaderboards is a standalone tab | `test_phase8_cp3a1.py::test_five_tabs_in_the_approved_order` | Covered |
+| Layouts at 390, 768 and 1280 px without horizontal scroll | Browser tests at 3 widths: `test_phase8_cp3a1.py`, `test_phase8_cp3a3.py`, `backend/test_backend_phase8_cp2b2_browser.py`, `backend/test_backend_phase8_r4*_browser.py`, `backend/test_backend_phase8_r5_lab_browser.py` | Covered |
+| Research week: fixed Monday–Monday SAST; started matches removed at kick-off; no early incoming week; reset at Monday 00:00; no minimum count; empty state (P8-WEEK, §15.63) | `test_phase8_r4ab.py`; `backend/test_backend_phase8_cp3a5_research.py`; `test_phase8_cp4a.py` (boundary, calendar rule, thin or empty week); empty-week message `test_app.py::test_league_and_date_filters` (§15.67) | Covered |
+| Signed-in journey (real Supabase Auth) | `backend/test_backend_phase8_cp3a5.py::test_cp3a_integrated_journeys` (skipped locally: needs a real Supabase Auth server; runs in CI) | **Open:** CP4 intermediate and final CI |
+
+## 6. Safety
+
+| Criterion | Evidence | Status |
+|---|---|---|
+| Full suite and CI green | Last full CI run 187 (2,820 passed) predates the icons, CP2B.2 and CP4A; local focused regression §15.67 | **Open:** intermediate CI after CP4A (separate approval) and final CI after CP4B |
+| No unauthorised provider, protected-database, infrastructure or deployment action | Records §15.62–§15.67: only the authorised 6 counted requests (§15.66); disposable stores only | Covered |
+| Hosted items mapped (§9.4) | §9.4; page timings now include the CP4A local observation (§15.67) | Covered (hosted checks remain F3 obligations) |
+
+## Findings and their resolution (owner, 29 Nov 2026; §15.67)
+
+1. **"Rewards" wording:** applied to user-facing strings only (the gap above is closed).
+2. **Research list empty state:** a genuinely empty week now says "No upcoming fixtures are available for research this week. Please check back later." Filtered-out results keep their own message, without the obsolete date-range advice.
+3. **R5 calendar-dependent test:** corrected (test only) with the existing CP3A-5 `research_kickoff` helper; verified inside the late-Sunday window.
+4. **Intermittent browser timeout** (`test_phase8_cp3a1.py::test_browser_navigation_at_three_widths`): one failure in the first full local root run, passed when rerun alone; no change; a specific observation for the intermediate full CI run.

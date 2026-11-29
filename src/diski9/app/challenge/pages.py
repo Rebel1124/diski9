@@ -743,7 +743,7 @@ def week_fixture_count(data, now, snap=None, universe=()) -> int:
 
 DEMO_NOTE = ("Practise first with the demonstration round: historical fixtures and prices, "
              "clearly labelled. It is practice only and never counts toward results, "
-             "championships or achievements.")  # fmt: skip
+             "championships or rewards.")  # fmt: skip
 
 
 def home_rules(service, snap, *, demo: bool = False):

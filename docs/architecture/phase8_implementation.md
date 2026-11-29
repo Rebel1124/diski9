@@ -3913,7 +3913,7 @@ With `tests/test_config_version_guard.py`: **39 passed, 0 failed, 0 skipped**. L
 - **Home with the existing pinned-clock mechanism** (`ScreenerData(clock=...)`, Tue 8 Dec 10:00 SAST, inside matchday 6's research week; *simulated, membership and labels only; the captured prices are not fresh at that time and none exist for matchday 6*):
   - Learn & Research "113 matches to analyse this week": 18 UCL + 18 UEL + 77 domestic rows;
   - the research table, "Showing 1–10 of 113 fixtures", with the UCL rows first by kick-off ("No model", "No odds").
-  - The first capture was empty because the table had not finished loading (about 7 seconds on this larger real store); after waiting for it, the rows rendered with no callback error. A harness timing issue, not a defect.
+  - The first capture was empty because the table had not finished loading (about 7 seconds on this larger real store); after waiting for it, the rows rendered with no callback error. A harness timing issue, not a defect (cause: the harness disabled the five-minute reuse; see §15.67).
 
 **Screenshots:** `docs/screenshots/phase8_cp2b2_live/` (8, each labelled "REAL PROVIDER DATA" or "SIMULATED CLOCK"):
 - Match Lab for both fixtures at 390 / 1280 px;
@@ -3930,3 +3930,169 @@ With `tests/test_config_version_guard.py`: **39 passed, 0 failed, 0 skipped**. L
 - the hosted European refresh, which requires an active API-Football subscription (current plan ends 14 Dec 2026) (§15.46 item 6);
 - the CP3A-5 signed-in journey in CP4's full CI;
 - Chromium only.
+
+### 15.67 CP4 revised sequencing approved; CP4A integration work (owner, 29 Nov 2026; CP2B.2 stays open)
+
+**Owner decisions (29 Nov 2026):**
+- **Early validation findings accepted.** Both European switches stay off; CP2B.2 stays open until the 7 Dec validation; all acceptance thresholds are retained.
+- **Revised CP4 sequencing approved**, so that work need not wait a week for matchday-6 odds:
+  - **CP4A** (now, before 7 Dec): independent integration work on synthetic data, tests, evidence and documentation only. STOP for review.
+  - **Intermediate full CI after CP4A**, separately authorised, not started automatically. Purpose: catch regressions from the icons, CP2B.2 and CP4A early, including the CP3A-5 signed-in journey (real Supabase Auth) and the earlier calendar-related CI findings.
+  - **CP4B** (from 7 Dec): the European live validation, subject to separate approval, with unchanged thresholds and a hard maximum of 12 counted requests; real-data State B evidence if prices exist; the owner's per-competition decision. Any enablement, production correction or associated test amendment needs separate approval.
+  - **CP4C:** the final integrated full CI after CP4B, then the closure report and Phase 8 acceptance.
+- **No separate `tools/e2e_p7` journey.** The R5 simulated week (`tests/backend/test_backend_phase8_r5_week.py`) is the integrated journey; extra scenarios only if the evidence map shows a genuine gap.
+- **Loading time is an observation, not a defect.** No performance infrastructure and no optimisation without approval; the hosted checks stay F3 obligations (§9.4).
+- Both `research_enabled` switches stay `False` throughout CP4A.
+
+**Estimates (accepted plan):**
+
+| Part | Hours |
+|---|---|
+| CP4A | 7–10 |
+| CP4B | 2–3, plus 2–4 if fixes are needed |
+| CP4C | 3–5 |
+| CP4 overall | 12–18 (up to 22 with fixes) |
+
+**CP4A scenarios** (`tests/test_phase8_cp4a.py`, 8 tests, plus 1 PostgreSQL test below; synthetic data; switches turned on inside the test process only; no production change):
+1. **Research week across Sunday → Monday** (`test_research_week_across_the_sunday_to_monday_boundary`, run with the switches off and enabled in the test).
+   - It checks three surfaces: the research list (every page, as the page requests it), Home's research rows and the weekly count.
+   - The data service is the production one, with its five-minute reuse; the snapshot is loaded on Sunday afternoon and kept.
+   - Verified:
+     - outgoing-week matches are visible before kick-off;
+     - each leaves **at its kick-off**, not at midnight, even from the snapshot loaded before it (a Sunday 19:00 European match and a 21:00 domestic one);
+     - incoming-week matches never appear in the outgoing week, including one at exactly Monday 00:00 (it kicks off then and is never upcoming);
+     - at **Monday 00:00 SAST** the list, rows, count and week label reset to the incoming week, with or without a reload;
+     - an excluded European stage never appears;
+     - with the switches off, no European match appears at any point.
+   - `test_european_week_boundary_matches_the_calendar_rule` checks the list against `in_research_week` at seven instants.
+2. **No minimum and the empty state** (`test_a_thin_or_empty_week_has_no_minimum_and_keeps_its_empty_state`):
+   - a single remaining unpriced match is listed alone ("1 match to analyse this week");
+   - with none left, Home reads "No upcoming matches this week yet" and the list shows its empty state;
+   - a later week with a match lists it.
+3. **State C → B** for a domestic match without a Goal Model and a European match:
+   - State C before prices: the production reason, no Your View, no saved-view context.
+   - Fresh prices then arrive (three independent groups, complete markets). Within the five-minute reuse the page still shows State C; once it lapses, State B appears: market-implied, good or approximate, no edge or EV, Your View available, a `LiveContext` stamp.
+   - State C never fits; the first State B view fits once.
+   - The European match still has no independent model and never enters a pool once priced.
+4. **Sunday 22:05 SAST kick-off** (Sunday 6 Dec 2026, ISO week 49):
+   - Inside the Friday–Monday window.
+   - Fixture cutoff 21:50, after the 14:00 close.
+   - Settlement cutoff through the publication rule (`rounds.settle_cutoff`): **Monday 22:05**.
+   - Earliest finalisation through `settlement.earliest_finalisation`: **Tuesday 22:05** when settled at or before the cutoff; later after a later correction.
+   - A priced 22:05 match is in the live pool; a Monday 00:00 match is not.
+   - No Monday 02:00 buffer exists.
+   - The PostgreSQL lifecycle for matches after the close (settlement, correction window, finalisation) remains the R5 simulated week.
+
+A mutation check (the kick-off rule disabled in a throwaway plugin) made all four week tests fail, as intended.
+
+**Coverage review (existing tests reused; added only where a gap existed):**
+
+| Area | Existing coverage | Added in CP4A |
+|---|---|---|
+| Research window, started matches removed | `test_phase8_r4ab.py` (unit), `backend/test_backend_phase8_cp3a5_research.py` (late Sunday and boundary) | The integrated boundary across all three surfaces, European included (gap: never checked end to end) |
+| International break (no minimum) | None explicit | One-match week |
+| Empty state | Only the non-empty Home line was tested | Home's empty line and the list's empty state |
+| Missing prices | `test_match_universe.py::test_all_upcoming_includes_fixtures_without_odds`; CP2B.2 State C | Unpriced matches in the boundary and thin-week tests |
+| Excluded stages | `test_phase8_cp2b2.py` (allowlist, cache, gate, validation safeguard) | Excluded stage at the week boundary |
+| State C → B | Static States B and C (CP2B.1, CP2B.2) | The transition for one match through the reused snapshot |
+| Late Sunday | R1 rules, R5 week; §15.65 findings | Literal 22:05 dates, publication rule, pool membership |
+
+**Research table loading time (observation; no change):**
+- Environment:
+  - this cloud container, 4 vCPU;
+  - SQLite, a fresh disposable copy of the development football store (8,888 fixtures, 5,586 odds quotes);
+  - the Werkzeug threaded server;
+  - headless Chromium at 1280 px, guest;
+  - 29 Nov 2026, about 19:20 UTC.
+- Server side (no browser), three cold loads each:
+  - snapshot cold load 0.23–0.36 s;
+  - research list from the loaded snapshot: median 1.5 ms (3 rows, real clock), 3.2 ms (77, pinned, switches off), 4.3 ms (113, pinned, both enabled in the process).
+- Browser, from navigation to the list's page label, four visits each:
+
+| Configuration | First visit | Later visits | Callbacks | Slowest callback |
+|---|---|---|---|---|
+| Production reuse (300 s), real clock, 3 matches | 0.87 s | 0.57–0.58 s | 19–21 | 209 ms first, ≤ 21 ms later |
+| Production reuse, pinned clock, 77 matches | 0.79 s | 0.59–0.61 s | 16–19 | 206 ms first, ≤ 19 ms later |
+| Production reuse, pinned clock, 113 matches | 0.86 s | 0.58–0.60 s | 17–19 | 184 ms first, ≤ 17 ms later |
+| **No reuse (0 s)**, pinned clock, 113 matches | 9.2 s | 7.6–9.4 s | 20–21 | 6.5–8.3 s |
+
+- **Explanation of the earlier ~7 s (§15.66):** the CP2B.2 real-data harness built the data service with `ttl_seconds=0`. Each of about 20 page callbacks then reloaded the whole snapshot concurrently on SQLite. The production factory uses 300 s (`build_app`), where a first visit takes under 1 s.
+- This is local evidence only. Hosted page timings (PostgreSQL, the KVM host, workers) remain F3 CP3/CP6 obligations (§9.4). No optimisation is proposed.
+
+**Evidence map:** [`phase8_acceptance_evidence.md`](phase8_acceptance_evidence.md). Every §9.5 criterion is mapped to its tests or evidence, with criteria replaced by later decisions marked.
+
+| Status | Items |
+|---|---|
+| Open | the CP2B.2 live gate and real-data State B; the CP3A-5 signed-in journey (CI only); full CI (the last full run, 187, predates the icons, CP2B.2 and CP4A) |
+| Gap | "Rewards" wording (below) |
+
+No additional end-to-end scenario is needed: the R5 week and CP4A cover the integrated paths.
+
+**Findings, and owner decisions on them (29 Nov 2026):**
+1. **"Rewards" wording: applied (approved).**
+   - The approved plan (§9.2 CP3A; §9.5 criterion 5) renames "Achievements" to "Rewards" in user-facing text only, and it had not been done.
+   - Now applied to user-facing strings only:
+     - the My Challenge segment label "Rewards";
+     - "Bucket rewards" and "Market rewards";
+     - "Rewards unavailable" and "Your rewards are temporarily unavailable…";
+     - "Sign in to see your rewards.";
+     - "Rewards need the competition database.";
+     - "Rewards are private…";
+     - the demonstration note "…championships or rewards."
+   - Unchanged: internal names, classes, functions, the segment value `achievements`, CSS classes, database tables, identifiers and achievement logic, and the backend's internal error text (never shown; the interface shows its own message).
+   - `tests/test_achievements_ui.py` expectations are updated, with a guard that the rendered views show no "achievement" wording and that the segment labels are Current / History / Rewards.
+2. **Research list empty state: corrected (approved).**
+   - The empty-state text referred to a date-range control that no longer exists.
+   - A genuinely empty research week (no upcoming fixture at all in the week, whatever the filters) now says "No upcoming fixtures are available for research this week. Please check back later." (`app.EMPTY_WEEK`).
+   - When filters remove every fixture, the separate filtered message remains, without the date-range advice: "No fixtures match these filters. Try a lower Minimum Market Probability."
+   - "Select at least one league to see fixtures." is unchanged.
+   - No change to eligibility, filtering or the calendar: the check reuses the list's own data with no league or minimum filter.
+   - Tests: `test_app.py::test_league_and_date_filters` (both messages) and the CP4A thin-week test.
+3. **R5 calendar-dependent test: corrected (approved, test only).**
+   - `tests/backend/test_backend_phase8_r5.py::test_universe_membership_is_frozen_and_eligibility_is_not` placed its research-only match at the second fixture's kick-off + 5 min (about now + 3 h 05 min). That is next week every Sunday from about 20:55 SAST, so the list correctly omitted it and the test failed.
+   - The kick-off now comes from the existing CP3A-5 `research_kickoff` helper, waiting for Monday in the week's last minutes, as in the R4-A/B correction (§15.63).
+   - No new helper, no assertion change, no skip, no production change.
+   - Verified inside the affected window: 5/5 passed at 21:45 SAST on Sunday 29 Nov. The helper's own fixed-time scenarios (late Sunday, the guard edge, the last minutes, the Monday boundary) are `tests/backend/test_backend_phase8_cp3a5_research.py`.
+4. **Intermittent browser timeout: no change (owner).**
+   - `tests/test_phase8_cp3a1.py::test_browser_navigation_at_three_widths` failed once in the first full local root run: a 30 s wait for the demonstration pick counter to read "1/9" timed out (the step the CI run 178 correction addressed).
+   - It passed when rerun alone (48 s); see also the regression rerun below.
+   - Kept as a specific observation for the intermediate full CI run. If it recurs, the cause is investigated and reported before any correction: no timeout increase, weakened assertion or repeated CI reruns.
+5. **Loading time: accepted as satisfactory (owner).** The earlier ~7 s came from disabling the existing data reuse in the harness. No optimisation or new infrastructure; hosted acceptance stays within F3.
+
+**Late Sunday through the real services** (added in response to the owner's verification question; `tests/backend/test_backend_phase8_cp4a.py`, 1 test, real PostgreSQL, compressed time as in the R5 week):
+- A rolling round is published with every match after the close and the last kicking off 8 h 05 min after it (the Sunday 14:00 → 22:05 gap).
+- Publication stores the settlement cutoff as latest kick-off + 24 h ("Monday 22:05").
+- An entry holding the late match is locked at the close.
+- With every other result recorded, settlement three hours after the late kick-off leaves the late legs **pending** (not void, not complete).
+- The late result, received two hours after kick-off ("Monday 00:05"), settles at the cutoff, and every verdict follows the score.
+- Finalisation is refused one second before the earliest finalisation (cutoff + correction window) and allowed at it.
+- The literal Sunday 6 Dec dates, the window and pool membership remain in `tests/test_phase8_cp4a.py`.
+
+**What the CP4A scenarios exercise:**
+- **State C → B** uses the production pathways after a price refresh:
+  - the odds writer (`odds.collect.reconcile_pages`, the apply step of the production odds refresh);
+  - the production data service (`ScreenerData`, with its real five-minute reuse, reloading from the stored odds);
+  - the production state resolution and rendering (`lab_context.resolve` → `lab.starting_point` / `market_fit` → `lab.render_detail`, `lab_context.service_context` for Your View).
+  - The provider fetch and the hosted scheduler are not exercised (no provider request; the scheduler is inactive until Phase 6 / 10).
+- **Late Sunday:** actual pool eligibility (`build_live_snapshot` on a priced 22:05 match, Monday 00:00 excluded) and actual settlement behaviour through the services (above), as well as the cutoff calculation.
+
+**Focused local regression** (disposable PostgreSQL on port 55432, 4 vCPU; no CI):
+
+| Run | Time (UTC, 29 Nov 2026) | Scope | Result |
+|---|---|---|---|
+| First | 19:19–19:42 | Phase 8 PostgreSQL tests | 151 passed, 1 failed (the R5 calendar-dependent test, finding 3), 1 skipped |
+| First | 19:19–19:42 | Full root suite | 1,842 passed, 1 failed (the CP3A-1 browser timeout, finding 4) |
+| Isolated rerun | 19:43 | `test_phase8_cp3a1.py::test_browser_navigation_at_three_widths` | passed (48 s) |
+| Isolated rerun | 19:43 | The R5 test, before correction | failed again (deterministic in the window) |
+| After the corrections | 19:45 | `test_backend_phase8_r5.py` (21:45 SAST) | 5 passed |
+| Rerun after the corrections | 19:50–19:59 (21:50–21:59 SAST, inside the late-Sunday window) | Phase 8 PostgreSQL tests plus `test_backend_achievements.py` | **162 passed, 0 failed, 1 skipped** |
+| Rerun after the corrections | 19:59–20:12 | Full root suite | **1,843 passed, 0 failed** (including the CP3A-1 browser test, the 8 CP4A tests, `test_app.py` and `test_achievements_ui.py`) |
+
+- The skipped test is the CP3A-5 signed-in journey (`tests/backend/test_backend_phase8_cp3a5.py::test_cp3a_integrated_journeys`). It needs a real Supabase Auth server and was not executed locally; it runs in CI.
+- The first full run was **not** entirely green: one calendar-dependent failure (corrected) and one intermittent browser timeout (not reproduced, unchanged, watched in the intermediate CI).
+- No full CI run has taken place.
+
+**Unchanged:**
+- both switches `False`;
+- no provider request, full CI, protected database, enablement, CP4B or CP4C execution, hosting change, merge, tag or release;
+- all acceptance obligations, operational dependencies (hosted European refresh and API-Football subscription to 14 Dec, hosted hourly results collection, IPv6 verification before invited Beta, Hostinger refund decision by 17 Dec), future enhancements and known limitations as recorded.

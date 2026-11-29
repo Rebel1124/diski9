@@ -8,12 +8,14 @@ Membership is frozen at publication; prices and eligibility are not."""
 from __future__ import annotations
 
 import dataclasses
+import time
 from datetime import timedelta
 from types import SimpleNamespace
 
 import pytest
 from rolling_helpers import bump, keys_excluding, now_of, publish_rolling
 from svc_helpers import principal
+from test_backend_phase8_cp3a5 import research_kickoff
 from test_backend_phase8_r4c import FixedBackend, _edition, _keys, _local, _service
 from test_backend_phase8_r4d import _analyser, _gauge, _tracker
 
@@ -173,12 +175,18 @@ def test_universe_membership_is_frozen_and_eligibility_is_not(engine, op, monkey
     late = full.fixtures[-1]
     assert late.fixture_id in {f.fixture_id for f in snap.fixtures}
     assert not any(o.fixture_id == late.fixture_id for o in snap.outcomes)
+    # the research-only match is inside the current research week at any start time
+    # (record §15.67): dropped.kickoff + 5 min is next week every Sunday from about 20:55
+    # SAST; the CP3A-5 helper, waiting for Monday in the week's last minutes
+    wait, outside_kickoff = research_kickoff(now_of(engine))
+    if wait:
+        time.sleep(wait)
     now = now_of(engine)
     dropped = snap.fixtures[1]
     outside_id = 990_000_000 + dropped.fixture_id % 1000
     data = ResearchData(clock=lambda: now, rows=[
         _research_row(dropped.fixture_id, dropped.kickoff, dropped.home, dropped.away),
-        _research_row(outside_id, dropped.kickoff + timedelta(minutes=5)),
+        _research_row(outside_id, outside_kickoff),
     ])  # fmt: skip
     service = ChallengeService(data, backend=FixedBackend(engine, view.id))
 
