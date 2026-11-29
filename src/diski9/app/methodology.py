@@ -7,7 +7,7 @@ the worked example is computed live by the current Goal Model.
 
 from __future__ import annotations
 
-from dash import html
+from dash import dcc, html
 
 from diski9.screener import goal_model as gm
 
@@ -269,6 +269,24 @@ def methodology_section() -> html.Details:
             html.Summary("How Diski 9 Calculates Probabilities"),
             html.Div(
                 [
+                    html.P(
+                        [
+                            "New to this? Start with the Training Ground: ",
+                            dcc.Link(
+                                "Understanding Estimated Goals",
+                                href="/learn#tg-estimated-goals",
+                                className="tg-learn-link",
+                            ),
+                            " and ",
+                            dcc.Link(
+                                "From goals to match probabilities",
+                                href="/learn#tg-probabilities",
+                                className="tg-learn-link",
+                            ),
+                            ".",
+                        ],
+                        className="small meth-intro",
+                    ),
                     html.Div(
                         [
                             _block(

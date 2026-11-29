@@ -1816,7 +1816,7 @@ details.term-info > .info-pop { white-space: normal; text-align: left; max-width
 .ch-recovery.is-pending .ch-rec-title, .ch-recovery.is-pending .ch-rec-value { color: var(--muted); }
 
 /* Training Ground (Phase 8 CP3B-1) */
-.tg-page { max-width: 860px; }
+.tg-page { max-width: 54rem; }  /* 864px; methodology stays uncapped (test_ui_polish) */
 .tg-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 18px; }
 .tg-chip { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border: 1px solid var(--border);
   border-radius: 999px; color: var(--text); text-decoration: none; font-size: 13px; background: var(--surface); }
@@ -1857,3 +1857,36 @@ details.more.tg-card > summary { display: flex; gap: 12px; align-items: flex-sta
 }
 .tg-groups { display: grid; gap: 6px; margin: 4px 0 10px; }
 .tg-group { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
+
+/* Match Lab scoreline grid (Phase 8 CP3B-2) */
+.sc-section { margin-top: 12px; }
+.sc-title { font-weight: 650; }
+.sc-wrap { margin: 6px 0; }
+table.grid.sc-grid { width: auto; max-width: 100%; border-collapse: separate; border-spacing: 2px; }
+table.grid.sc-grid th, table.grid.sc-grid td { padding: 5px 6px; font-size: 12.5px; text-align: center;
+  white-space: nowrap; border-bottom: 0; }
+table.grid.sc-grid thead th, table.grid.sc-grid tbody th { color: var(--muted); font-weight: 600; }
+table.grid.sc-grid .sc-axis { font-size: 11.5px; color: var(--muted); }
+.sc-corner { text-align: left !important; }
+.sc-cell { border-radius: 4px; font-variant-numeric: tabular-nums; }
+.sc-home { background: var(--b-found-dim); }
+.sc-draw { background: rgba(139, 152, 165, 0.16); }
+.sc-away { background: var(--b-bal-dim); }
+.sc-cell.sc-top { outline: 2px solid var(--brand); outline-offset: -2px; color: var(--brand); font-weight: 700; }
+.sc-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 4px 0 8px; color: var(--muted); }
+.sc-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.sc-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; }
+.sc-swatch.sc-top { background: transparent; outline: 2px solid var(--brand); outline-offset: -2px; }
+table.grid.sc-recon { width: auto; max-width: 100%; }
+table.grid.sc-recon td:first-child { white-space: nowrap; }
+.tg-learn-link { color: var(--accent); }
+.meth-intro { margin: 0 0 10px; }
+@media (max-width: 480px) {
+  table.grid.sc-grid { border-spacing: 1px; }
+  table.grid.sc-grid th, table.grid.sc-grid td { padding: 4px 2px; font-size: 12px; }
+  table.grid.sc-recon th, table.grid.sc-recon td { padding: 6px 5px; white-space: normal; }
+}
+/* CP3B-2: the Your View +/- boxes show a full signed value (e.g. +0.30) on phones */
+.mini-adjust { grid-template-columns: minmax(0, 1fr) 84px; }
+.mini-adjust .adj-input { padding-left: 6px; padding-right: 6px; }
+.mini-adjust .adj-input input, .mini-adjust .adj-input.dash-input-element { text-align: right; font-variant-numeric: tabular-nums; }

@@ -42,7 +42,7 @@ from diski9.odds.value import (
 )
 from diski9.screener import goal_model as gm
 
-from . import education
+from . import education, scoreline
 from .data import LEAGUE_SHORT, MARKET_KEYS, MARKET_OF, OddsView, ScreenerData, goals2, pct1
 from .views import (
     FORM_TOOLTIP,
@@ -710,7 +710,13 @@ def baseline_section(r: dict, market: str) -> html.Div:
             html.Span("A. Statistical baseline", className="lab-step"),
             role_tag("Market-implied estimate" if market_sp else "Model estimate", "model"),
             info(
-                MARKET_IMPLIED_HELP if market_sp else ESTIMATED_GOALS_HELP,
+                MARKET_IMPLIED_HELP
+                if market_sp
+                else [
+                    ESTIMATED_GOALS_HELP,
+                    " ",
+                    learn_link("Learn more", "tg-estimated-goals"),
+                ],
                 "About estimated goals",
             ),
         ],
@@ -868,6 +874,9 @@ def model_calculation(r: dict) -> html.Details:
             "adding up the right scorelines gives each market. All three markets come from the "
             "same two numbers, so they always agree.",
             className="explain",
+        ),
+        scoreline.section(
+            f["home"], f["away"], g["estimated_goals"]["home"], g["estimated_goals"]["away"]
         ),
         html.P(
             f"Goal Model {g['model']['goal_model_version']} · data up to "
@@ -1474,8 +1483,8 @@ EDGE_VS_EV = (
     "offers both rankings."
 )
 EV_SHORT = (
-    "Expected Value measures the average theoretical return of a bet based on your estimated "
-    "probability and the bookmaker's odds. A positive EV means your estimated probability is "
+    "Expected value (EV) is the average gain or loss you would expect per credit if your "
+    "probability estimate were correct. A positive EV means your estimated probability is "
     "higher than the break-even probability implied by the offered odds."
 )
 EV_CAUTION = (
@@ -1516,6 +1525,11 @@ def _range(ov_row) -> str | None:
     return f"{_price(ov_row.min_odds)}–{_price(ov_row.max_odds)}"
 
 
+def learn_link(text: str, anchor: str) -> dcc.Link:
+    """A link to a Training Ground topic (CP3B-2): general lessons live there."""
+    return dcc.Link(text, href=f"/learn#{anchor}", className="tg-learn-link")
+
+
 def value_glossary() -> html.Details:
     return html.Details(
         [
@@ -1532,6 +1546,14 @@ def value_glossary() -> html.Details:
                     ),
                     html.Li(EDGE_VS_EV),
                     html.Li(ODDS_SOURCE),
+                    html.Li(
+                        [
+                            "Learn more in the Training Ground: ",
+                            learn_link("odds and probabilities", "tg-odds"),
+                            " · ",
+                            learn_link("edge and EV", "tg-probabilities"),
+                        ]
+                    ),
                 ],
                 className="small value-help",
             ),

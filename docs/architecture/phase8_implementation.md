@@ -3273,3 +3273,55 @@ The owner accepted keeping the Home cards informational (P8-R4AB-FINAL). Only ed
 - **Kept as accepted:** the design, branding and educational content. That includes the seven topics in the approved order, the collapsed cards with takeaways, the anchors, the How to play entry point and Home cards that stay informational (P8-R4AB-FINAL).
 
 **Next:** read-only CP3B-2 (Match Lab education) planning is authorised; implementation is not. CP3B-3, CP2B.2, CP4, Phase 9 and all other restricted areas remain unauthorised. No full CI regression.
+
+### 15.54 CP3B-2 Match Lab education (implementation for review, 29 Nov 2026)
+
+**Approved decisions (owner):**
+1. **Methodology expander.** Keep the Portfolio Build "How Diski 9 Calculates Probabilities" expander (formulas, parameters, market-value information, changelog) and add a short introductory link to Training Ground topics 6 and 7.
+2. **Model matches only.** The scoreline grid appears only for matches with an independent Diski 9 model. The market-implied explanations and behaviour are unchanged.
+3. **Model baseline only.** The grid always shows the Diski 9 model baseline, labelled as such. There is no grid that updates with Your View and no new callbacks.
+4. **Fixed 0–5 grid.** All other scores are shown separately; nothing is truncated or renormalised.
+
+**Implementation:**
+
+| File | Change |
+|---|---|
+| `src/diski9/app/scoreline.py` (new) | Presentation only. Cells are P(home i) × P(away j) from `goal_model.poisson_pmf`. The other-scores share is 1 − the grid sum. Market rows show the grid part, the other-scores part (production total − grid part) and the production total (`goal_model.markets`). Includes the most likely displayed score and the HTML section. |
+| `src/diski9/app/lab.py` | Grid inserted inside "How it's calculated" (model only) as steps 5 and 6. "Learn more" link in the model's "About estimated goals" popover. Training Ground links in the model/market/edge/EV glossary. EV explainer opens with the approved sentence; the example, caution, glossary definitions and formulas are unchanged. |
+| `src/diski9/app/methodology.py` | Introductory links to topics 6 and 7; reference content unchanged. |
+| `src/diski9/app/assets/style.css` | Grid styles (subtle result shading, amber most-likely outline, legend, compact mobile cells). The Your View ± value boxes widened from 76 to 84 px with tighter padding, so signed values such as +0.30 are not clipped at 390 px. |
+| `tests/test_phase8_cp3b2.py` (new) | 24 tests. |
+
+There are no model, calculation, edge or EV definition changes, no new dependencies, data access or callbacks.
+
+**Mathematical validation** (independent of the production formulas):
+- **Cells:** match an independent Poisson implementation, to 1e-12.
+- **Totals:** grid + other scores = 1. The other-scores share equals the separately summed tail of an 80 × 80 joint grid.
+- **Classification:**
+  - each cell belongs to exactly one outcome per market;
+  - the grid part per outcome matches an independent classification;
+  - the other-scores part per outcome matches the independently summed tail for that outcome, and is never negative;
+  - other-scores parts add up to the overall other-scores share within each market;
+  - mutually exclusive outcomes add up to 1.
+- **Production agreement:** totals equal `goal_model.markets`, and the Match Lab's own displayed probabilities equal it.
+- **Fixture checks:** six goal pairs, including 0 goals and 4.5 against 4.5.
+- **Example:** at 1.93 against 0.96, the grid holds 98.54% and other scores 1.46%. Home win is 58.61% + 1.42% = 60.03%; draw 21.73% + 0.00%; away 18.19% + 0.05%; under 2.5 is entirely within the grid.
+
+**Browser checks (390 / 768 / 1280 px):**
+- the grid has 36 cells, one highlighted, and fits within the width at every size (cells 12 px or more);
+- after a Your View change (home goals 3.00), the Match Lab outputs change while the grid is identical and still labelled "Diski 9 model baseline";
+- "+0.30" fits every Your View ± box;
+- the Match Lab link opens Training Ground topic 7, and the methodology expander link opens topic 6;
+- no page-level horizontal scrolling and no page errors.
+
+**Related suites:** 22 files covering the Match Lab, Your View, CP3A, CP3B-1 and UI.
+- First run: 515 passed and 1 failed.
+- The failure was a CP3B-1 regression: `test_ui_polish` forbids any `max-width: 860px` rule, and the CP3B-1 `.tg-page` rule used one. It was not caught at CP3B-1 because that suite was not among the related suites then. Corrected here to `54rem` (864 px, no visual change); the suite then passes.
+- Ruff is clean. No full CI regression was run.
+
+**Limitations:**
+- The grid reflects the model baseline, not Your View, by design.
+- It is not shown for market-implied matches.
+- The 0–5 cell view relies on the separate other-scores line for higher-scoring matches.
+
+**Next:** stop for independent review, owner testing and formal acceptance. CP3B-3 remains unauthorised.
