@@ -8,6 +8,7 @@ from datetime import timedelta
 from decimal import Decimal
 
 from sqlalchemy import Connection
+from sqlalchemy.exc import IntegrityError
 
 from diski9.backend.db import db_now
 from diski9.backend.repositories import accounts, portfolios, rounds
@@ -18,13 +19,31 @@ def unique(prefix: str = "") -> str:
     return f"{prefix}{uuid.uuid4().hex[:10]}"
 
 
+ALIAS_ATTEMPTS = 5  # as the production account set-up (``auth.accounts``)
+
+
+def _alias() -> str:
+    return f"Anonymous {int(uuid.uuid4().int % 90_000_000) + 10_000_000}"
+
+
 def make_user(conn: Connection, username: str | None = None) -> uuid.UUID:
+    """A test participant. The random anonymous alias can, rarely, repeat one already
+    used in the (long-lived) test database; as in production account set-up, a bounded
+    number of fresh aliases is tried. Only that alias collision is retried: any other
+    integrity error (a repeated username, for example) fails as before."""
     uid = accounts.create_user(conn)
     accounts.link_identity(conn, uid, "supabase", unique("sub-"))
     name = username or unique("user")
-    alias = f"Anonymous {int(uuid.uuid4().int % 90_000_000) + 10_000_000}"
-    accounts.create_profile(conn, uid, name, alias)
-    return uid
+    for attempt in range(ALIAS_ATTEMPTS):
+        try:
+            with conn.begin_nested():
+                accounts.create_profile(conn, uid, name, _alias())
+            return uid
+        except IntegrityError as exc:
+            if "profiles_anonymous_alias_key" not in str(exc.orig) or \
+                    attempt == ALIAS_ATTEMPTS - 1:  # fmt: skip
+                raise
+    raise AssertionError("unreachable")
 
 
 BUCKETS = ["A", "A", "A", "A", "B", "B", "B", "C", "C"]

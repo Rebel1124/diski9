@@ -620,8 +620,11 @@ def test_cp3a_integrated_journeys(stack):
     wait_until(engine, rsvc.get_round(engine, short.id).deadline_at)
     rsvc.lock_round(engine, rsvc.SYSTEM, short.id)
     stack["backend"].round_id = short.id
-    lk = _run(AFTER, BASE=stack["base"], MODE="locked", FID=int(keys[0].split("|")[0]),
-              ROUND=short.id)  # fmt: skip
+    # the locked round's own match and round code (R5 correction: the R4-A/B update passed
+    # the main round's match and the internal round id)
+    ssnap = stack["ssnap"]
+    lk = _run(AFTER, BASE=stack["base"], MODE="locked", FID=int(ssnap.fixtures[0].fixture_id),
+              ROUND=ssnap.round_id)  # fmt: skip
     assert lk["errors"] == [], lk["errors"]
     assert lk["status"] == "Entries closed — results after settlement.", lk
     assert lk["researchShown"] and lk["builderHidden"], lk  # R4: research after the close

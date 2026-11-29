@@ -130,3 +130,19 @@ def test_friday_evening_fixtures_shorten_the_participation_window():
     kickoff = datetime(2026, 11, 27, 21, 0, tzinfo=SAST)
     deadline = kickoff - timedelta(minutes=15)
     assert deadline - publish == timedelta(hours=12, minutes=45)
+
+
+def test_home_day_ranges_come_from_the_approved_window_rule():
+    """CI run 182 correction (record §15.42): Home's two card day ranges are derived from
+    the rolling window rule, never typed in app code; under the approved schedule v4
+    rule they read exactly as approved, and phones put Apply & Compete first on the
+    competition days."""
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+
+    from diski9.app.challenge import home
+
+    assert (home.LEARN_WHEN, home.COMPETE_WHEN) == ("Monday–Thursday", "Friday–Sunday")
+    monday = datetime(2026, 11, 30, 9, tzinfo=ZoneInfo("Africa/Johannesburg"))
+    firsts = [home.compete_first(monday + timedelta(days=d)) for d in range(7)]
+    assert firsts == [False, False, False, False, True, True, True]

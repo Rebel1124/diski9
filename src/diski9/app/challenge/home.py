@@ -30,6 +30,7 @@ from zoneinfo import ZoneInfo
 
 from dash import dcc, html
 
+from diski9.backend.services.rolling import ROLLING_WINDOW_RULE, WEEKDAYS
 from diski9.challenge.roundsheet import RoundStatus
 
 from ..icons import icon
@@ -71,10 +72,21 @@ DESCRIPTION = ("Analyse upcoming football matches, compare probabilities and dev
                "predictions. Put your skills into practice by participating in the Weekly "
                "Challenge.")  # fmt: skip
 FOOTNOTE = "100 Credits. 9 Picks. 1 Challenge."
-LEARN_TITLE, LEARN_WHEN = "Learn & Research", "Monday–Thursday"
+# The cards' day ranges come from the approved rolling window rule (schedule v4), never
+# typed here: competition days run from the window's start day to the day before its
+# (exclusive) end; the research-only days run from Monday to the day before the start.
+_COMPETE_FIRST_DAY = WEEKDAYS.index(ROLLING_WINDOW_RULE["start"]["weekday"])
+_COMPETE_LAST_DAY = (WEEKDAYS.index(ROLLING_WINDOW_RULE["end"]["weekday"]) - 1) % 7
+
+
+def _days(first: int, last: int) -> str:
+    return f"{WEEKDAYS[first].capitalize()}–{WEEKDAYS[last].capitalize()}"
+
+
+LEARN_TITLE, LEARN_WHEN = "Learn & Research", _days(0, _COMPETE_FIRST_DAY - 1)
 LEARN_ALWAYS = "Research available throughout the week."
 LEARN_DESC = "Explore matches in the Match Lab and develop your skills in the Training Ground."
-COMPETE_TITLE, COMPETE_WHEN = "Apply & Compete", "Friday–Sunday"
+COMPETE_TITLE, COMPETE_WHEN = "Apply & Compete", _days(_COMPETE_FIRST_DAY, _COMPETE_LAST_DAY)
 ACTION_DEMO = "Try the demonstration round"
 # assessment results that verifiably explain why no prototype round can open
 _VERIFIED_REASONS = (RoundStatus.NO_ROUND, RoundStatus.MISSING_MARKETS, RoundStatus.STALE_ODDS,
@@ -468,8 +480,9 @@ def compete_card(status: ChallengeStatus, local, now):
 
 
 def compete_first(now: datetime) -> bool:
-    """Phones stack Apply & Compete first Friday–Sunday, Learn first otherwise."""
-    return now.astimezone(SAST).weekday() >= 4
+    """Phones stack Apply & Compete first on the competition days (from the window
+    rule), Learn first otherwise."""
+    return now.astimezone(SAST).weekday() >= _COMPETE_FIRST_DAY
 
 
 def portfolio_home(service, local, status: ChallengeStatus, research_count: int,
