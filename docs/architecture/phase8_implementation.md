@@ -3657,3 +3657,28 @@ The new drawings use the 24 px grid and 2 px round strokes of the existing set.
 - A full CI regression was not run (owner decision); it will be part of the CP4 regression.
 
 **Status:** implemented and verified; awaiting independent review and formal owner acceptance. CP2B.2, CP4, Phase 9 and further CI runs remain unauthorised.
+
+### 15.61 Page and navigation icons accepted and closed (owner, 29 Nov 2026)
+
+**Accepted (owner, after independent review of `2cff872`):**
+- the five icons;
+- amber page-heading icons;
+- the existing active and inactive navigation colours;
+- the revised 481–1023 px navigation breakpoint;
+- the heading-consistency test amendment;
+- 203 passing focused tests and 100 browser page-state checks;
+- the documented limitations (§15.60).
+
+**The icon refinement is formally closed.**
+
+**Longest-username check (owner request at acceptance):**
+- **Coverage before:** the §15.60 check signed in as a 9-character username, so it did not include the longest permitted one.
+- **The limit:** 3–24 characters from letters, digits, spaces, `.`, `_` and `-` (`app_0001` CHECK).
+- **Narrow check:** the running app, signed in as `WWWWWWWWWWWWWWWWWWWWWWWW` (24 of the widest character), at 480, 481, 1023, 1024 and 1280 px across all five pages, against the pre-icon commit `3c6d065`.
+- **Result:**
+  - navigation height identical to the baseline at every width (170 / 80 / 102 / 102 / 51 px);
+  - rows unchanged; no overflow, clipping or page errors;
+  - navigation icons hidden at 481 and 1023 px and shown at 480, 1024 and 1280 px.
+- **Pre-existing behaviour, not caused by the icons:** at 1023–1024 px a 24-character wide username already wraps the navigation to two rows without icons (102 px in the baseline too); the icons add nothing.
+
+**Next:** no further icon work. The icon changes will be covered by the CP4 integrated regression. CP2B.2, CP4, Phase 9 and all other restricted areas remain unauthorised.
