@@ -3526,3 +3526,13 @@ They also check that the Sunday boundary selects this week's or next week's clos
 **Remaining limitations:**
 - The browser tests' "time left" now depends on when CI starts: from 10 minutes to about 7 days for R4-C, and from 3 hours to about 7 days for R4-AB. The browser runs themselves are only verified on the real clock at the time they run; the deterministic calendar tests cover the set-up logic at every other time.
 - The test schedule keeps its close in UTC, which is exact for SAST (no daylight saving).
+
+**Full integrated CI result: run 187 passed.**
+- **The run:** run ID 46278231999, `workflow_dispatch` (always the full suite), commit `c208990` (the exact corrected commit), job `checks` 141394254299. CI configuration unchanged.
+- **When it ran:** Sunday 15:24–16:06 UTC (17:24–18:06 SAST), after the Sunday close. This is the period in which run 186 failed.
+- **Steps that passed:** lint, formatting, competition-schema migration from an empty database, the real Supabase Auth server, PostgreSQL 17 and the pinned Playwright / Chromium set-up.
+- **Test step:** 40 min 21 s. **2,820 collected: 2,820 passed, 0 failed, 0 skipped, 0 errors.**
+- **The count reconciles:** 2,820 = 2,816 + 4 new calendar tests.
+- **The tests that failed in run 186:** both passed. The R4-AB home-states test took 53.8 s and the R4-C journey 47.7 s. All 4 calendar tests passed.
+
+**Status:** the full CI gate for CP3B-3 is met. CP3B-3 and CP3B remain open pending formal owner acceptance.
