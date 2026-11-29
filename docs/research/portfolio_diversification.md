@@ -1,6 +1,8 @@
 # CP3B-0: Diversification research — splitting nine predictions versus one nine-fold
 
-**Phase 8 CP3B-0, research only (29 Nov 2026).** Approved by the owner (record §15.47 of
+**Phase 8 CP3B-0, research only (29 Nov 2026).** §14 is an owner-approved extension
+(edge and savings combinations, record §15.49); §§1–13 are unchanged in substance.
+Approved by the owner (record §15.47 of
 `docs/architecture/phase8_implementation.md`, register P8-CP3B and P8-CP3B0).
 Nothing here changes the competition, the A3 configuration or any production code.
 Diski 9 is a free competition with **virtual credits**. Nothing in this report is
@@ -10,9 +12,9 @@ staking advice. Credits earn no interest and have no monetary value.
 |---|---|
 | Research script (reproducible, NumPy only) | `tools/research/cp3b0/diversification.py` |
 | Structured results | `docs/research/cp3b0/results.json` |
-| Charts (static SVG) | `docs/research/cp3b0/chart1…chart4*.svg` |
+| Charts (static SVG) | `docs/research/cp3b0/chart1…chart4*.svg`; extension `chart5_edge_and_saving.svg` |
 | Historical feasibility memo | `docs/research/cp3b0/historical_feasibility.md` |
-| Validation tests | `tests/test_research_cp3b0.py` (40 tests, about 1 s) |
+| Validation tests | `tests/test_research_cp3b0.py` (50 tests, about 1.5 s) |
 
 Reproduce the results (about 45 seconds; fixed seed 20261129):
 
@@ -609,7 +611,7 @@ arose.
 | Monte Carlo against exact expectations: 277 z-diagnostics across 8 scenarios (year-end means, standard deviations, recovery and no-payout weeks, nine-fold counts, exact binomial checks of P(A or C above 5,000)) | none beyond 3 standard errors; largest \|z\| = 2.57 |
 | Year-end standard deviation against √50 × weekly SD | ratio within 2% everywhere |
 | Fixed seed reproduces identical results | yes |
-| Focused tests `tests/test_research_cp3b0.py` | **40 passed** (about 1 s); ruff check and format clean |
+| Focused tests `tests/test_research_cp3b0.py` | **50 passed** (about 1.5 s, including the §14 extension); ruff check and format clean |
 
 **On the z-diagnostics:**
 - With 277 checks, about 14 values beyond |z| = 2 would be expected by chance. Six
@@ -782,3 +784,263 @@ recovery or profit, and give no real-money staking guidance.
 **Owner content decision (29 Nov 2026, §15.48).** The savings findings are to be
 communicated plainly in Training Ground, as above. This is an educational design
 decision for CP3B-1, not authorisation to implement it.
+
+---
+
+## 14. Extension: edge and savings combinations (record §15.49)
+
+This extension was authorised after the CP3B-0 review. It reuses the same illustrative
+portfolio, exact enumeration, simulation and common random numbers. The earlier
+results are unchanged: the same random numbers reproduce every figure in §§1–13.
+
+**Two hypothetical additions:**
+- A **genuine pricing advantage**: an expected value of +5% per selection.
+- Two **mixed prediction-and-saving strategies**, G and H.
+
+**Neither is a recommendation.**
+- The +5% case is a controlled assumption. It is **not evidence that anyone can
+  consistently identify or achieve such an advantage** in real football markets.
+- G and H are educational illustrations, not competition configurations, betting
+  allocations or financial advice.
+
+### 14.1 Terms, checked against the production definitions
+
+| Term | Meaning | In production |
+|---|---|---|
+| **Estimated probability** | The chance you (or the Goal Model, or Your View) believe | Goal Model, Your View |
+| **Assumed true probability** | The chance the research uses to draw outcomes | (research only) |
+| **Margin-adjusted market probability** | (1 / odds) ÷ the sum over the complete market, removing the margin | `odds.implied.normalise`; glossary "Market Probability" |
+| **Break-even probability** | 1 / offered odds: the chance at which a selection exactly pays its way | (not a separate production figure) |
+| **Probability edge** | **Production:** your probability minus the *margin-adjusted market* probability, in percentage points. **Research, in addition:** the true probability minus the *break-even* probability. | `odds.value.edge_pp`; glossary "Edge" |
+| **Expected value (EV)** | probability × offered decimal odds − 1, using the original odds with the margin | `odds.value`; glossary "Expected Value (EV)" — same formula as here |
+
+Production definitions and calculations were **not** changed.
+
+**A five-point edge is not a 5% EV.** With the break-even probability b, EV = (p − b) ÷ b.
+
+In the +5% scenario, every pick has an EV of exactly +5%, but its probability edge over
+break-even differs:
+
+| Pick (true = estimated) | 85% | 80% | 75% | 65% | 55% | 50% | 45% | 25% | 15% |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Offered odds 1.05 / p | 1.235 | 1.313 | 1.400 | 1.615 | 1.909 | 2.100 | 2.333 | 4.200 | 7.000 |
+| Break-even probability | 80.95% | 76.19% | 71.43% | 61.90% | 52.38% | 47.62% | 42.86% | 23.81% | 14.29% |
+| Edge over break-even (pp) | 4.05 | 3.81 | 3.57 | 3.10 | 2.62 | 2.38 | 2.14 | 1.19 | **0.71** |
+| EV | +5% | +5% | +5% | +5% | +5% | +5% | +5% | +5% | +5% |
+
+The same EV needs a 4-point edge on the 85% pick but only 0.7 points on the 15% pick.
+Conversely, a 5-point edge on the 15% pick (true 19.3%) would be an EV of **+35%**, and
+on the 85% pick (true 86.0%) an EV of +6.2%.
+
+**Why the production edge and EV can disagree.** Production edge is measured against
+the margin-adjusted market probability, which sits below the break-even probability
+whenever the market has a margin.
+- Example: a two-way market at 1.90 / 1.90 has a market probability of 50% and a
+  break-even of 52.63%.
+- A 52% estimate shows a production edge of **+2.0 pp** but an EV of **−1.2%**.
+- An EV of exactly zero needs a production edge of +2.63 pp.
+- This is why the existing glossary says a positive estimated edge does not prove a
+  genuine advantage.
+
+**How the scenario is built.**
+- Reference odds are (1 + 0.05) / p, with the true probabilities unchanged. The
+  research parameter is d = −0.05, the mirror of the 5% disadvantage.
+- With p = q, each selection's EV is +5%; under fair odds, 0; under the disadvantage,
+  −5%.
+- The margin-adjusted market probability is not modelled. A single offered price does
+  not determine it, and the scenario fixes the offered odds directly.
+
+### 14.2 Compounding of positive (and negative) EV under independence
+
+The expected gross return per credit of a k-pick accumulator is (1 + EV)^k.
+
+| Picks k | EV −5% | Fair | EV +5% |
+|---|---:|---:|---:|
+| 2 (Challenger) | 0.903 | 1 | 1.103 |
+| 3 (Balanced) | 0.857 | 1 | 1.158 |
+| 4 (Foundation) | 0.815 | 1 | 1.216 |
+| 9 (nine-fold) | 0.630 | 1 | **1.551** |
+
+With a genuine advantage, the nine-fold has the highest expected return: +55.13 per
+100 a week, against B's +20.91. This is the mirror of the pricing effect.
+
+**This does not remove uncertainty.**
+- The nine-fold still pays in only 0.15% of weeks.
+- As shown below, its typical year still ends at 0.
+
+### 14.3 Exact weekly results at EV −5%, 0 and +5%
+
+| Strategy | Any payout | Full recovery: −5% / fair / +5% | Expected net: −5% / fair / +5% | Weekly SD at +5% | Median week |
+|---|---:|---|---|---:|---:|
+| A (100 nine-fold) | 0.15% | 0.15% / 0.15% / 0.15% | −36.98 / 0.00 / **+55.13** | 3,952 | −100 |
+| B (40/30/20/10) | 43.62% | 15.66% / 43.62% / 43.62% | −17.35 / 0.00 / **+20.91** | 459 | −100 |
+| C (10 nine-fold, 90 kept) | 0.15% | 0.15% / 0.15% / 0.15% | −3.70 / 0.00 / +5.51 | 395 | −10 |
+| B2 (4/3/2/1, 90 kept) | 43.62% | 15.66% / 43.62% / 43.62% | −1.73 / 0.00 / +2.09 | 46 | −10 |
+| G (20/15/10/5 + 50 saved) | 43.62% | 15.66% / 43.62% / 43.62% | −8.67 / 0.00 / +10.46 | 229 | −50 |
+| H (4/3/2/1 + 90 saved) | 43.62% | 15.66% / 43.62% / 43.62% | −1.73 / 0.00 / +2.09 | 46 | −10 |
+
+Prediction component only: savings interest is annual (§14.5).
+- At +5%, B's bucket payouts are 146.67 / 280.64 / 588.00, plus 10,084.25 for the
+  nine-fold, so every bucket win recovers the stake.
+- **The median week still loses the whole stake for every prediction strategy**: no
+  payout in 56% of weeks for B, and 99.85% for A.
+
+### 14.4 A year at EV −5%, 0 and +5% (100,000 simulated years; 5,000 start)
+
+| Strategy | EV per pick | Mean (exact) | Median | 5th / 95th pct | P(year ahead) | P(losing year) | P(beats E / F) |
+|---|---|---:|---:|---|---:|---:|---|
+| A | −5% | 3,151 | 0 | 0 / 40,969 | 7.5% | 92.5% | 7.5% / 7.5% |
+| A | 0 | 5,000 | 0 | 0 / 65,004 | 7.5% | 92.5% | 7.5% / 7.5% |
+| A | **+5%** | **7,757** | **0** | 0 / 100,843 | **7.5%** | **92.5%** | 7.5% / 7.5% |
+| B | −5% | 4,133 | 3,794 | 2,481 / 8,197 | 14.8% | 85.2% | 12.1% / 10.1% |
+| B | 0 | 5,000 | 4,499 | 2,950 / 11,315 | 32.5% | 67.6% | 25.8% / 20.6% |
+| B | **+5%** | **6,046** | **5,233** | 3,483 / 15,719 | **58.9%** | **41.1%** | 50.3% / 43.4% |
+| C | +5% | 5,276 | 4,500 | 4,500 / 14,584 | 7.5% | 92.5% | 7.5% / 7.5% |
+| B2 | +5% | 5,105 | 5,023 | 4,848 / 6,072 | 58.9% | 41.1% | 10.8% / 7.5% |
+| G | −5% | 4,682 | 4,513 | 3,856 / 6,714 | 18.7% | 81.3% | 12.1% / 9.0% |
+| G | 0 | 5,116 | 4,865 | 4,091 / 8,273 | 39.4% | 60.6% | 25.8% / 16.4% |
+| G | +5% | 5,639 | 5,232 | 4,357 / 10,475 | 66.1% | 33.9% | 50.3% / 36.0% |
+| H | −5% | 5,122 | 5,088 | 4,956 / 5,528 | **85.1%** | 15.0% | 12.1% / 6.4% |
+| H | 0 | 5,208 | 5,158 | 5,003 / 5,840 | 95.3% | 4.7% | 25.8% / 7.6% |
+| H | +5% | 5,313 | 5,232 | 5,057 / 6,280 | 98.8% | 1.2% | 50.3% / 9.0% |
+| D / E / F | — | 5,000 / 5,231 / 5,480 (fixed) | same | — | — / 100% / 100% | 0% | — |
+
+**Reading the table.** "Ahead" means ending above 5,000. Simulated means agree with the
+exact means within sampling error (§14.7). Weeks with any payout average 21.8 for B, B2,
+G and H at every level; full-recovery weeks average 7.8 at −5% and 21.8 at fair and +5%.
+
+**Positive EV and the probability of a losing year.**
+- **A positive expected value does not make losing years rare.** At +5% per pick:
+  - B still finishes the year behind in **41%** of years.
+  - The nine-fold A, which has the *highest* expected value, finishes behind in
+    **92.5%** of years. Its median year ends at 0.
+- **The ranking by expected value is the opposite of the ranking by the chance of
+  finishing ahead.** The expected value rises with accumulator length, while the
+  chance of any return falls.
+- **Lower exposure keeps the same chance of being ahead.** B2 has the same 58.9% as
+  B, but a far narrower range.
+
+### 14.5 Protecting part of the budget through saving (G and H)
+
+**How G and H work:**
+- Each week, 50 (G) or 90 (H) units go into the hypothetical 10% account at the end of
+  the week.
+- The rest is staked in the scaled Diski 9 structure: G 20/15/10/5, H 4/3/2/1.
+- Prediction returns are kept as cash, never reinvested and never added to later
+  stakes.
+- The savings component is calculated separately: account value = c × ((1 + g)^t − 1)
+  / g.
+
+| | G | H |
+|---|---:|---:|
+| Units exposed over the year | 2,500 | 500 |
+| Units saved (protected) | 2,500 | 4,500 |
+| Savings account at year end | **2,615.74** | **4,708.33** |
+| Interest earned | 115.74 | 208.33 |
+
+**Findings:**
+1. **H relative to B2.** H = B2 + 208.33 in every simulated year: the same predictions,
+   with the protected 90 earning interest instead of sitting idle. This identity is
+   checked year by year.
+2. **H's chance of finishing ahead.** H finishes above 5,000 in **85%** of years even
+   at −5%, because the interest (208) exceeds its expected prediction loss (87). Its
+   expected result is still below saving the full 100 (E):
+
+   | EV per pick | H expected | E |
+   |---|---:|---:|
+   | −5% | 5,122 | 5,231 |
+   | Fair | 5,208 | 5,231 |
+   | +5% | 5,313 | 5,231 |
+
+   H exceeds E only in the hypothetical +5% case.
+3. **G.** G sits between B and H. At −5% its median is 4,513 and it finishes ahead in
+   19% of years. At +5% its median is 5,232 and it finishes ahead in 66%.
+4. **Beating the full-saving benchmark.** The chance of beating E is **identical for
+   B, G and H** at each level: 12.1% / 25.8% / 50.3%. It is the same event scaled:
+   - H beats E when its prediction net exceeds the interest given up, 23.15;
+   - G needs 5 × 23.15;
+   - B needs 10 × 23.15.
+
+   Protecting part of the budget changes how much is at stake, not the chance of doing
+   better than saving everything.
+5. **Exposure, not structure, dominates the spread.** H's 5th–95th percentile range at
+   −5% is 4,956–5,528, against B's 2,481–8,197.
+
+### 14.6 Perceived edge against genuine edge
+
+Suppose the odds give what *looks like* a +5% edge on every pick, because they are
+priced at 1.05 / estimate, but the true probabilities differ from the estimates. The
+existing estimation-error cases, run with these odds, give:
+
+| True probabilities | Genuine EV per pick (85% … 15% pick) | B: expected net per week | B: year mean / median / P(ahead) | A: expected net per week |
+|---|---|---:|---|---:|
+| Equal to the estimates (genuine +5%) | +5% … +5% | +20.91 | 6,051 / 5,233 / 58.9% | +55.13 |
+| 3 points lower | +1.3% … **−16%** | **−6.63** | 4,675 / 4,218 / 25.2% | −22.98 |
+| 3 points higher | +8.7% … +26% | +56.92 | 7,856 / 6,474 / 87.3% | +190.53 |
+| Challenger picks 20% less likely | +5% … −16% (Challenger) | +7.39 | 5,381 / 4,874 / 45.1% | −0.71 |
+
+**A perceived edge is only as good as the probability estimate behind it.**
+- A 3-point overestimate turns a perceived +5% into a genuine loss, worst on the
+  longshots: a 15% pick that is really 12% has an EV of −16%.
+- The nine-fold magnifies the error most. This links directly to the Match Lab and
+  Your View: the quality of the estimate, not the confidence in it, decides whether an
+  edge is real.
+
+### 14.7 Validation of the extension
+
+| Check | Result |
+|---|---|
+| +5% scenario: every selection's EV = +5% exactly; EV = edge over break-even ÷ break-even | exact (tests) |
+| Enumerated unrounded expectations against (1.05)^k closed forms, all portfolios and strategies including G and H | within 5.7e-14 |
+| Production cross-checks at EV −5%, 0 and +5% (A, B, C, B2, G, H): eight-state engine, Analyser 512 states, payout rounding, Phase 6A.1 enumeration | all agree, as in §9 |
+| Savings accounts for 50 and 90 a week against a 50-digit week-by-week calculation | exact to display precision (difference 0.0) |
+| H − B2 = 208.33 interest in every simulated year, at every EV level | true |
+| Monte Carlo: 465 z-diagnostics, now including G and H means, recovery and no-payout weeks, at all levels | none beyond 3 standard errors; largest \|z\| = 2.57 |
+| Earlier results reproduced unchanged (common random numbers) | yes |
+| Focused tests | 50 passed; ruff clean |
+
+### 14.8 Limitations of the extension
+
+- **The advantage is assumed.** The +5% per selection is uniform, known in advance and
+  genuine. Real advantages, if any, are uncertain, unequal, small, and may shrink as
+  prices move. The study does not show that such an advantage can be found.
+- **The edge is measured against break-even.** The market's margin-adjusted
+  probability is not modelled in the scenario; §14.1 explains the production edge
+  separately.
+- **G and H are fixed weekly splits.** They have no rebalancing, and the savings rate
+  is a hypothetical constant 10% (no taxes, fees or inflation). Their small stakes may
+  be impractical under real minimum stakes.
+- **The outcome model is unchanged.** Outcomes are independent, and the estimation
+  errors are stylised.
+
+### 14.9 Educational implications (for CP3B-1 and CP3B-2; not implemented)
+
+1. **Structure matters.** Splitting changes how often you see returns and how wide the
+   swings are. It does not change prices (§§1–8).
+2. **Estimate quality matters.** EV is your probability × the odds − 1, so it depends
+   on how accurate your probability is. Use the Match Lab and Your View to form and
+   test estimates, and treat them as estimates.
+3. **A perceived edge is not a genuine edge.** A 3-point overconfidence turned a
+   perceived +5% into a loss (§14.6). The edge shown in the Match Lab compares with
+   the market's margin-adjusted probability; that edge can be positive while EV is
+   negative (§14.1).
+4. **Positive EV is not a guaranteed profit.** Even with a genuine +5% on every pick:
+   - the split portfolio lost in 41% of years;
+   - the nine-fold, with the highest expected value, lost in 92.5%.
+5. **Total exposure matters.** Smaller stakes kept the same chance of being ahead and
+   much smaller swings (B2, H).
+6. **Saving is a meaningful alternative.**
+   - Protecting 90% of each week's budget (H) finished ahead in 85% of years even with
+     a 5% pricing disadvantage, thanks to the hypothetical interest.
+   - Saving everything (E) still had the higher expected result unless the advantage
+     was genuine.
+   - Keeping or saving beat the median prediction year of every prediction-only
+     strategy (§13).
+
+**Suggested introduction.** Introduce **edge** first, as "how much more likely you
+think something is than the market does". Then introduce **expected value** as "what
+the odds pay on average if your probability is right". Say plainly that both are only
+as good as the probability behind them.
+
+Diski 9 remains a free virtual-credit competition, and nothing here encourages
+real-money participation.

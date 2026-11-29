@@ -92,11 +92,11 @@ def test_enumeration_matches_closed_form_and_rounding_stays_within_its_bound(nam
         assert abs(w[code]["expected_net"] - w[code]["expected_net_unrounded"]) <= bound + 1e-12
 
 
-@pytest.mark.parametrize("name,d", [("illustrative", 0.05), ("low_edge", 0.0),
+@pytest.mark.parametrize("name,d", [("illustrative", 0.05), ("illustrative", -0.05), ("low_edge", 0.0),
                                     ("high_edge", 0.05)])  # fmt: skip
 def test_research_agrees_with_production_code(name, d):
     out = dv.production_crosscheck(dv.PORTFOLIOS[name], d)
-    for code in ("A", "B", "C", "B2"):
+    for code in dv.SIMULATED:
         c = out[code]
         assert c["payout_rounding_matches_production"]
         assert c["distribution_max_abs_diff"] < 1e-12
@@ -171,3 +171,62 @@ def test_reduced_exposure_never_changes_which_side_of_5000_the_year_ends():
         assert np.array_equal(
             np.sign(sim["year_end"][(d, "B")] - start), np.sign(sim["year_end"][(d, "B2")] - start)
         )
+
+
+# ---------------------------------------------------------- extension (record §15.49)
+def test_positive_pricing_gives_plus_five_percent_ev_per_pick_and_compounds():
+    rows = dv.edge_table(ILL, -0.05)
+    assert all(r["ev"] == pytest.approx(0.05) for r in rows)
+    for r in rows:  # EV = edge over break-even / break-even; a 5% EV is not a 5 pp edge
+        assert r["ev"] == pytest.approx(r["edge_vs_break_even_pp"] / 100 / r["break_even"])
+    assert rows[-1]["edge_vs_break_even_pp"] == pytest.approx(0.7143, abs=1e-4)  # 15% pick
+    assert rows[0]["edge_vs_break_even_pp"] == pytest.approx(4.0476, abs=1e-4)  # 85% pick
+    # a 5 pp edge over the 15% pick's break-even is a 35% EV
+    be = rows[-1]["break_even"]
+    assert (be + 0.05) * rows[-1]["odds"] - 1 == pytest.approx(0.35)
+    c = dv.compounding()["0.05"]
+    assert c["9"] == pytest.approx(1.05**9) and c["4"] == pytest.approx(1.05**4)
+    w = dv.analyse_week(ILL, -0.05)
+    assert w["A"]["expected_net_unrounded"] == pytest.approx(100 * (1.05**9 - 1))
+    assert w["B"]["expected_net_unrounded"] == pytest.approx(
+        40 * 1.05**4 + 30 * 1.05**3 + 20 * 1.05**2 + 10 * 1.05**9 - 100
+    )
+
+
+def test_a_positive_production_edge_can_still_be_a_negative_ev():
+    ex = dv.margin_example()
+    row = next(r for r in ex["rows"] if r["probability"] == 0.52)
+    assert row["production_edge_pp"] == pytest.approx(2.0) and row["ev"] < 0
+    be = next(r for r in ex["rows"] if abs(r["probability"] - r["break_even"]) < 1e-12)
+    assert be["ev"] == pytest.approx(0, abs=1e-12) and be["production_edge_pp"] > 0
+
+
+def test_a_perceived_edge_is_not_a_genuine_edge():
+    lower = dv.edge_table(ILL, -0.05, dv.shift(ILL, -0.03))
+    assert lower[-1]["ev"] == pytest.approx(0.12 * 7.0 - 1)  # the 15% pick: -16%
+    assert lower[0]["ev"] > 0 > lower[-1]["ev"]  # longshots suffer most
+
+
+def test_mixed_strategies_scale_the_diski9_structure_and_save_the_rest():
+    g, h, b, b2 = (dv.STRATEGIES[c] for c in ("G", "H", "B", "B2"))
+    assert (g.exposure, g.saved, h.exposure, h.saved) == (50, 50, 10, 90)
+    assert g.stakes == tuple(x // 2 for x in b.stakes) and g.nine * 2 == b.nine
+    assert (h.stakes, h.nine) == (b2.stakes, b2.nine)
+    m = dv.mixed_savings()
+    assert round(m["G"]["account_year_end"], 2) == 2615.74
+    assert round(m["H"]["account_year_end"], 2) == 4708.33
+    assert m["G"]["check_abs_diff"] < 1e-9 and m["H"]["check_abs_diff"] < 1e-9
+    assert dv.interest_path_cents(90)[-1] == round((m["H"]["account_year_end"] - 4500) * 100)
+    for d in (-0.05, 0.0, 0.05):  # the same chances as B, at half / a tenth of the stake
+        w = dv.analyse_week(ILL, d)
+        for c in ("G", "H"):
+            assert w[c]["p_recover_exposed"] == pytest.approx(w["B"]["p_recover_exposed"])
+
+
+def test_mixed_strategies_in_the_simulation():
+    sc = dv.SCENARIOS[0]
+    sim = dv.simulate(sc, [], 2_000, chunk=1_000)
+    i90 = dv.interest_path_cents(90)[-1]
+    for d in sc.d_levels:  # H = B2 + the interest on 90 a week, year by year
+        assert np.array_equal(sim["year_end"][(d, "H")] - sim["year_end"][(d, "B2")],
+                              np.full(2_000, i90))  # fmt: skip

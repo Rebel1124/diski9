@@ -55,7 +55,10 @@ WEEKS = 50
 HISTORIES = 100_000
 START = 5_000  # credits (= 50 weeks x 100)
 WEEKLY = 100
-D_LEVELS = (0.0, 0.02, 0.05, 0.10)
+# d < 0 is a hypothetical pricing *advantage*: odds (1 - d) / q, so with p = q every
+# selection has expected value -d (d = -0.05: +5% per selection). Extension, §15.49.
+D_LEVELS = (-0.05, 0.0, 0.02, 0.05, 0.10)
+EV_LEVELS = (0.05, 0.0, -0.05)  # the educational comparison: EV -5%, 0, +5% per selection
 HEADLINE_D = 0.05
 RHOS = (0.05, 0.10, 0.20)
 SAVINGS_RATE = 0.10  # hypothetical effective annual rate
@@ -87,6 +90,7 @@ class Strategy:
     name: str
     stakes: tuple[int, int, int]  # Foundation, Balanced, Challenger accumulators
     nine: int  # the combined nine-fold
+    saved: int = 0  # units moved to the hypothetical 10% savings account each week
 
     @property
     def exposure(self) -> int:
@@ -94,6 +98,7 @@ class Strategy:
 
     @property
     def retained(self) -> int:
+        """Not exposed this week: cash kept plus units saved (face value within a week)."""
         return WEEKLY - self.exposure
 
 
@@ -103,8 +108,14 @@ STRATEGIES = {
     "C": Strategy("C", "Reduced nine-fold (10, 90 kept)", (0, 0, 0), 10),
     "B2": Strategy("B2", "Reduced Diski 9 (4/3/2/1, 90 kept)", (4, 3, 2), 1),
     "D": Strategy("D", "No predictions (100 kept)", (0, 0, 0), 0),
+    # extension (§15.49): part of each week's 100 is saved at the hypothetical 10% rate;
+    # prediction returns are kept as cash, never reinvested or added to later stakes
+    "G": Strategy("G", "Diski 9 at 50 (20/15/10/5) + 50 saved", (20, 15, 10), 5, 50),
+    "H": Strategy("H", "Diski 9 at 10 (4/3/2/1) + 90 saved", (4, 3, 2), 1, 90),
 }
 PREDICTING = ("A", "B", "C", "B2")
+MIXED = ("G", "H")
+SIMULATED = PREDICTING + MIXED
 
 STATES = np.array(list(itertools.product((False, True), repeat=9)), dtype=bool)  # (512, 9)
 _IDX = np.cumsum((0,) + SIZES)
@@ -290,7 +301,7 @@ def production_crosscheck(q, d: float) -> dict:
         groups.append([(q[i], odds[i]) for i in range(k, k + n)])
         k += n
     diffs = {}
-    for code in ("A", "B", "C", "B2"):
+    for code in SIMULATED:
         s = STRATEGIES[code]
         target = Decimal(s.exposure).quantize(CENT)
         ev = evaluate_groups(groups, s.stakes, s.nine, target, Precision.SETTLEMENT)
@@ -344,6 +355,48 @@ def production_crosscheck(q, d: float) -> dict:
 
 
 # ---------------------------------------------------------------------- savings
+def weekly_rate() -> float:
+    return (1 + SAVINGS_RATE) ** (1 / WEEKS_PER_YEAR) - 1
+
+
+def savings_value(contribution: float, t: int) -> float:
+    """Account value after t end-of-week contributions (closed form)."""
+    g = weekly_rate()
+    return contribution * ((1 + g) ** t - 1) / g
+
+
+def savings_value_check(contribution: int) -> float:
+    """Independent week-by-week check at 50-digit precision (value after 50 weeks)."""
+    from decimal import localcontext
+
+    with localcontext() as ctx:
+        ctx.prec = 50
+        gd = Decimal("1.1") ** (Decimal(1) / Decimal(WEEKS_PER_YEAR)) - 1
+        v = Decimal(0)
+        for _ in range(WEEKS):
+            v = v * (1 + gd) + contribution
+        return float(v)
+
+
+def interest_path_cents(contribution: int) -> np.ndarray:
+    """Interest earned so far at the end of each week (cents, rounded): the account value
+    minus the units transferred. Added to the balance of a mixed strategy."""
+    return np.array([round((savings_value(contribution, t) - contribution * t) * 100)
+                     for t in range(1, WEEKS + 1)], dtype=np.int64)  # fmt: skip
+
+
+def mixed_savings() -> dict:
+    out = {}
+    for c in MIXED:
+        s = STRATEGIES[c]
+        fv = savings_value(s.saved, WEEKS)
+        out[c] = {"saved_per_week": s.saved, "transferred": s.saved * WEEKS,
+                  "account_year_end": fv, "interest": fv - s.saved * WEEKS,
+                  "check_abs_diff": abs(savings_value_check(s.saved) - fv),
+                  "prediction_exposure": s.exposure * WEEKS}  # fmt: skip
+    return out
+
+
 def savings() -> dict:
     g = (1 + SAVINGS_RATE) ** (1 / WEEKS_PER_YEAR) - 1
     growth = (1 + g) ** WEEKS
@@ -375,6 +428,42 @@ def savings() -> dict:
     }
 
 
+# ------------------------------------------------------------------ edge and EV
+def edge_table(q, d: float, p=None) -> list[dict]:
+    """Per selection: estimated q, assumed true p, offered odds (1 - d) / q, the break-even
+    probability 1 / odds, the probability edge over break-even (pp) and the expected value
+    p x odds - 1 (the production EV formula, ``odds.value``). Note: production *edge* is
+    measured against the margin-adjusted market probability, not against break-even."""
+    p = q if p is None else p
+    rows = []
+    for qi, pi in zip(q, p, strict=True):
+        odds = float(reference_odds(qi, d))
+        be = 1 / odds
+        rows.append({"estimated": qi, "true": pi, "odds": odds, "break_even": be,
+                     "edge_vs_break_even_pp": 100 * (pi - be), "ev": pi * odds - 1})  # fmt: skip
+    return rows
+
+
+def margin_example() -> dict:
+    """Why a positive production edge is not a positive EV: a two-way market priced
+    1.90 / 1.90 has break-even 52.63% per side; the margin-adjusted market probability is
+    50% (overround 1.0526). Production edge = p - 50%; EV = p x 1.90 - 1."""
+    odds = 1.90
+    market = (1 / odds) / (2 / odds)
+    out = []
+    for p in (0.50, 0.52, 0.55, 0.5263157894736842):
+        out.append({"probability": p, "odds": odds, "break_even": 1 / odds,
+                    "market_probability": market, "production_edge_pp": 100 * (p - market),
+                    "ev": p * odds - 1})  # fmt: skip
+    return {"overround": 2 / odds, "rows": out}
+
+
+def compounding() -> dict:
+    """Expected gross return per credit of a k-pick accumulator, (1 + ev)^k, under
+    independence and per-selection EV ev."""
+    return {str(ev): {str(k): (1 + ev) ** k for k in (1, 2, 3, 4, 9)} for ev in (-0.05, 0.0, 0.05)}
+
+
 # ------------------------------------------------------------------- Monte Carlo
 @dataclass(frozen=True)
 class Scenario:
@@ -399,11 +488,11 @@ SCENARIOS = (
     Scenario("independent", "Independent outcomes (primary)", d_levels=D_LEVELS),
     *(Scenario(f"rho_{r:.2f}", f"Latent correlation {r:.2f}", rho=r) for r in RHOS),
     Scenario("true_minus_3pp", "True probabilities 3 points below the estimates",
-             p_true=shift(ILL, -0.03)),
+             p_true=shift(ILL, -0.03), d_levels=EV_LEVELS),
     Scenario("true_plus_3pp", "True probabilities 3 points above the estimates",
-             p_true=shift(ILL, 0.03)),
+             p_true=shift(ILL, 0.03), d_levels=EV_LEVELS),
     Scenario("challenger_overrated", "Challenger true probabilities 20% below the estimates",
-             p_true=longshot(ILL)),
+             p_true=longshot(ILL), d_levels=EV_LEVELS),
     Scenario("varying_portfolios", "A different sampled A3 portfolio each week", library=True),
 )  # fmt: skip
 
@@ -416,9 +505,10 @@ def simulate(sc: Scenario, library: list, histories: int, seed: int = SEED,
     p_true = [sc.p_true or q for q in portfolios]
     t = np.array([thresholds(p) for p in p_true])  # (n_portfolios, 9)
     pays = {d: {c: np.array([payouts_cents(STRATEGIES[c], accumulator_odds(q, d))
-                             for q in portfolios]) for c in PREDICTING}
+                             for q in portfolios]) for c in SIMULATED}
             for d in sc.d_levels}  # fmt: skip
-    keys = [(d, c) for d in sc.d_levels for c in PREDICTING]
+    keys = [(d, c) for d in sc.d_levels for c in SIMULATED]
+    interest = {c: interest_path_cents(STRATEGIES[c].saved) for c in MIXED}
     year_end = {k: [] for k in keys}
     drawdown = {k: [] for k in keys}
     recover_weeks = {k: [] for k in keys}
@@ -444,6 +534,8 @@ def simulate(sc: Scenario, library: list, histories: int, seed: int = SEED,
                      + pc[..., 3] * w9)  # fmt: skip
             net = gross - s.exposure * 100
             bal = START * 100 + np.cumsum(net, axis=1)
+            if s.saved:  # the protected savings component: transfers already left the
+                bal = bal + interest[c]  # 100 a week; only the interest is added here
             peak = np.maximum.accumulate(np.concatenate(
                 [np.full((n, 1), START * 100), bal], axis=1), axis=1)[:, 1:]  # fmt: skip
             year_end[(d, c)].append(bal[:, -1])
@@ -451,7 +543,7 @@ def simulate(sc: Scenario, library: list, histories: int, seed: int = SEED,
             recover_weeks[(d, c)].append((gross >= s.exposure * 100).sum(axis=1))
             zero_weeks[(d, c)].append((gross == 0).sum(axis=1))
             positive_weeks[(d, c)].append((gross > s.exposure * 100).sum(axis=1))
-            if keep_paths and d in (0.0, HEADLINE_D):
+            if keep_paths and d in (0.0, HEADLINE_D) and c in PREDICTING:
                 paths[(d, c)].append(bal)
     cat = {name: {k: np.concatenate(v[k]) for k in keys} for name, v in (
         ("year_end", year_end), ("drawdown", drawdown), ("recover", recover_weeks),
@@ -492,6 +584,8 @@ def annual_summary(sim: dict, d: float, code: str, sav: dict) -> dict:
         "drawdown_median": float(np.median(dd)),
         "drawdown_p95": float(np.percentile(dd, 95, method="lower")),
         "credits_exposed": STRATEGIES[code].exposure * WEEKS,
+        "units_saved": STRATEGIES[code].saved * WEEKS,
+        "savings_account_year_end": savings_value(STRATEGIES[code].saved, WEEKS),
         "expected_cumulative_net": m - START,
     }  # fmt: skip
     return out
@@ -524,10 +618,12 @@ def validate_sim(sim: dict, sc: Scenario, library: list, exact: dict) -> list[di
         checks.append({"check": name, "simulated": sim_v, "se": se, "exact": exact_v, "z": z})
 
     for d in sc.d_levels:
-        for c in PREDICTING:
+        for c in SIMULATED:
             w = exact[d][c]  # weekly metrics (averaged over the library if varying)
             ye = sim["year_end"][(d, c)] / 100.0
-            add(f"d={d} {c} mean year-end", *mean_se(ye), START + WEEKS * w["expected_net"])
+            interest = int(interest_path_cents(STRATEGIES[c].saved)[-1]) / 100
+            add(f"d={d} {c} mean year-end", *mean_se(ye),
+                START + WEEKS * w["expected_net"] + interest)  # fmt: skip
             if not sc.library:  # weeks i.i.d.: Var(year) = 50 Var(week)
                 checks.append(
                     {
@@ -569,13 +665,13 @@ def validate_sim(sim: dict, sc: Scenario, library: list, exact: dict) -> list[di
 def library_weekly(library, d: float, p_fn=None) -> dict:
     """Weekly metrics averaged over the library (each portfolio equally likely)."""
     acc = {c: {"expected_net": 0.0, "p_recover_exposed": 0.0, "p_no_payout": 0.0,
-               "p_nine_fold": 0.0} for c in PREDICTING}  # fmt: skip
+               "p_nine_fold": 0.0} for c in SIMULATED}  # fmt: skip
     for q in library:
         w = analyse_week(q, d)
-        for c in PREDICTING:
+        for c in SIMULATED:
             for k in acc[c]:
                 acc[c][k] += w[c][k] / len(library)
-    for c in PREDICTING:
+    for c in SIMULATED:
         acc[c]["payouts"] = [0, 0, 0, 0]
     return acc
 
@@ -883,6 +979,83 @@ def chart_savings(path: Path, summaries: dict, d: float, sav: dict):
     )
 
 
+def chart_ev(path: Path, by_d: dict, sav: dict):
+    """Chart 5 (extension): year-end percentiles of A, B, C, B2, G and H at an expected
+    value of -5%, 0 and +5% per selection, beside the fixed results D, E and F."""
+    rows = list(SIMULATED)
+    labels = {**{c: f"{c}: {STRATEGIES[c].name}" for c in SIMULATED}}
+    xmax, rh, left, right = 10000.0, 24, 250, 205
+    w = 1000
+    pw = w - left - right
+    panel_h = rh * len(rows) + 34
+    top0 = 74
+    h = top0 + 3 * panel_h + 70
+    fixed = (("D", float(START)), ("E", sav["weekly_savings_year_end"]),
+             ("F", sav["lump_sum_year_end"]))  # fmt: skip
+
+    def x(v):
+        return left + pw * min(max(v, 0), xmax) / xmax
+
+    body = []
+    for k, d in enumerate(EV_LEVELS):
+        top = top0 + k * panel_h
+        ev = -d
+        title = {
+            0.05: "Expected value +5% per pick (hypothetical genuine advantage)",
+            0.0: "Expected value 0 (fair odds)",
+            -0.05: "Expected value -5% per pick (pricing disadvantage)",
+        }[round(ev, 2)]
+        body.append(_text(16, top + 12, title, 12, TEXT, weight="600"))
+        y0, y1 = top + 20, top + 20 + rh * len(rows)
+        for t in range(0, int(xmax) + 1, 1000):
+            body.append(f"<line x1='{x(t):.1f}' x2='{x(t):.1f}' y1='{y0}' y2='{y1}' "
+                        f"stroke='{GRID}'/>")  # fmt: skip
+        for name, v in fixed:
+            body.append(f"<line x1='{x(v):.1f}' x2='{x(v):.1f}' y1='{y0}' y2='{y1}' "
+                        f"stroke='{REF}' stroke-dasharray='3 3'/>")  # fmt: skip
+            if k == 0:
+                body.append(_text(x(v), y0 - 2 - 9 * (name == "E"), name, 9, TEXT, "middle"))
+        summ = by_d[str(d)]
+        for i, c in enumerate(rows):
+            cy = y0 + rh * i + rh / 2
+            body.append(_text(left - 10, cy + 4, labels[c], 11, TEXT, "end"))
+            pc = summ[c]["percentiles"]
+            p5, p25, p50, p75, p95 = (pc[q] for q in ("5", "25", "50", "75", "95"))
+            col = SERIES[0] if c in PREDICTING else SERIES[2]
+            body.append(f"<line x1='{x(p5):.1f}' x2='{x(p95):.1f}' y1='{cy:.1f}' "
+                        f"y2='{cy:.1f}' stroke='{col}' stroke-width='2'/>")  # fmt: skip
+            body.append(
+                f"<rect x='{x(p25):.1f}' y='{cy - 6:.1f}' "
+                f"width='{max(x(p75) - x(p25), 2):.1f}' height='12' rx='3' "
+                f"fill='{col}' fill-opacity='0.35' stroke='{col}'/>"
+            )
+            body.append(f"<line x1='{x(p50):.1f}' x2='{x(p50):.1f}' y1='{cy - 8:.1f}' "
+                        f"y2='{cy + 8:.1f}' stroke='{TEXT}' stroke-width='2'/>")  # fmt: skip
+            ahead = summ[c]["p_above_start"][0]
+            right_txt = f"median {p50:,.0f} · ahead {100 * ahead:.0f}%"
+            if p95 > xmax:
+                right_txt = f"95th {p95:,.0f} → · " + right_txt.replace("median ", "med. ")
+            body.append(_text(x(xmax) + 6, cy + 4, right_txt, 9, TEXT))
+        for t in range(0, int(xmax) + 1, 2000):
+            body.append(_text(x(t), y1 + 12, f"{t:,}", 9, anchor="middle"))
+    body.append(_text(16, h - 34, "Whisker: 5th-95th percentile; box: 25th-75th; black tick: "
+                      "median; 'ahead' = share of years ending above 5,000. Blue: prediction "
+                      "only; green: prediction plus weekly saving.", 11))  # fmt: skip
+    body.append(_text(16, h - 18, "Dashed: D keep 5,000; E save 100 a week; F save 5,000 "
+                      "upfront (hypothetical 10% a year). The +5% case is a hypothetical "
+                      "advantage, not something shown to be achievable.", 11))  # fmt: skip
+    path.write_text(
+        _svg(
+            w,
+            h,
+            body,
+            "Chart 5. Edge, exposure and saving: where the year ends",
+            "50 weeks from 5,000; illustrative portfolio; independent outcomes; "
+            "100,000 simulated years",
+        )
+    )
+
+
 # ------------------------------------------------------------------------ main
 def _jsonable(o):
     if isinstance(o, dict):
@@ -902,8 +1075,9 @@ def run(histories: int = HISTORIES, out: Path = OUT, charts: bool = True) -> dic
     res: dict = {"meta": {
         "seed": SEED, "weeks": WEEKS, "histories": histories, "start": START,
         "weekly_allocation": WEEKLY, "d_levels": D_LEVELS, "headline_d": HEADLINE_D,
-        "rhos": RHOS, "strategies": {c: {"name": s.name, "stakes": s.stakes, "nine": s.nine,
-                                          "exposure": s.exposure} for c, s in
+        "rhos": RHOS, "ev_levels": EV_LEVELS,
+        "strategies": {c: {"name": s.name, "stakes": s.stakes, "nine": s.nine,
+                           "exposure": s.exposure, "saved": s.saved} for c, s in
                                       STRATEGIES.items()},
         "portfolios": PORTFOLIOS,
     }}  # fmt: skip
@@ -925,7 +1099,7 @@ def run(histories: int = HISTORIES, out: Path = OUT, charts: bool = True) -> dic
         str(r): {str(d): analyse_week(ill, d, rho=r) for d in (0.0, HEADLINE_D)} for r in RHOS
     }
     res["exact_estimation"] = {sc.key: {str(d): analyse_week(ill, d, p=sc.p_true)
-                                        for d in (0.0, HEADLINE_D)}
+                                        for d in EV_LEVELS}
                                for sc in SCENARIOS if sc.p_true}  # fmt: skip
     # 3. sample of valid A3 portfolios (independent), summarised as ranges
     library = sample_portfolios(SAMPLE_PORTFOLIOS)
@@ -963,11 +1137,20 @@ def run(histories: int = HISTORIES, out: Path = OUT, charts: bool = True) -> dic
                      "summary": summary}  # fmt: skip
     # 4. cross-checks against production
     res["production_crosscheck"] = {name: {str(d): production_crosscheck(q, d)
-                                           for d in (0.0, HEADLINE_D)}
+                                           for d in EV_LEVELS}
                                     for name, q in PORTFOLIOS.items()}  # fmt: skip
     # 5. savings
     sav = savings()
     res["savings"] = sav
+    res["mixed_savings"] = mixed_savings()
+    # 5b. edge and EV terminology (extension, §15.49)
+    res["edge_ev"] = {
+        "illustrative": {str(d): edge_table(ill, d) for d in EV_LEVELS},
+        "perceived_vs_genuine": {sc.key: edge_table(ill, -0.05, sc.p_true)
+                                 for sc in SCENARIOS if sc.p_true},
+        "margin_example": margin_example(),
+        "compounding": compounding(),
+    }  # fmt: skip
     # 6. annual Monte Carlo
     res["annual"], res["validation"] = {}, {}
     primary_paths = None
@@ -983,7 +1166,14 @@ def run(histories: int = HISTORIES, out: Path = OUT, charts: bool = True) -> dic
             "label": sc.label,
             "by_d": {
                 str(d): {
-                    **{c: annual_summary(sim, d, c, sav) for c in PREDICTING},
+                    **{c: annual_summary(sim, d, c, sav) for c in SIMULATED},
+                    # H = B2 + the interest on 90 a week, year by year (identity check)
+                    "H_minus_B2_constant": bool(
+                        np.all(
+                            sim["year_end"][(d, "H")] - sim["year_end"][(d, "B2")]
+                            == interest_path_cents(90)[-1]
+                        )
+                    ),
                     "A_vs_B": pairwise(sim, d, "A", "B"),
                     "C_vs_B2": pairwise(sim, d, "C", "B2"),
                     "B2_vs_B_sign_agreement": float(
@@ -1030,6 +1220,7 @@ def run(histories: int = HISTORIES, out: Path = OUT, charts: bool = True) -> dic
             hd,
             sav,
         )
+        chart_ev(out / "chart5_edge_and_saving.svg", res["annual"]["independent"]["by_d"], sav)
     slim = dict(res)
     (out / "results.json").write_text(json.dumps(_jsonable(slim), indent=1) + "\n")
     return res

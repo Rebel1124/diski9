@@ -3065,3 +3065,50 @@ The owner is comfortable with the approach, the findings, the savings methodolog
 **Validation:** the focused research tests pass (40) and ruff is clean. No full CI regression was run.
 
 **Next:** stop for formal CP3B-0 acceptance. CP3B-1, CP3B-2, CP3B-3 and all other restricted areas remain unauthorised.
+
+### 15.49 CP3B-0 extension: edge and savings combinations (owner, 29 Nov 2026; implementation for review)
+
+**Authorised.** A narrow research extension before CP3B-0 closes. It covers a hypothetical genuine pricing advantage (expected value +5% per selection) and two mixed prediction-and-saving strategies. Production logic, allocations, configuration, Match Lab and Training Ground are unchanged. There are no new dependencies or migrations, no protected data and no provider requests.
+
+**Estimate given:** about 3–4 h incremental. No change to the research architecture was needed:
+- one extra pricing level (d = −0.05, odds 1.05 / p);
+- two extra strategies with a `saved` component;
+- a savings-interest path;
+- one chart.
+
+**Scope implemented:**
+- **Pricing levels.** −5%, 0 and +5% EV per selection for the educational comparison. The earlier 2% and 10% levels are retained.
+- **G.** Diski 9 at 50 (20/15/10/5) plus 50 saved a week.
+- **H.** Diski 9 at 10 (4/3/2/1) plus 90 saved a week.
+- **Savings for G and H.** End-of-week contributions at the hypothetical 10% rate, calculated separately from predictions. Prediction returns are kept, never reinvested.
+- **Terms.** Estimated probability, assumed true probability, margin-adjusted market probability, break-even probability, probability edge and EV, checked against production (`odds.value`, the education glossary). Production EV matches the research formula. Production edge is measured against the margin-adjusted market probability, so the research's edge over break-even is reported separately. A worked example shows a positive production edge with negative EV.
+- **Perceived against genuine edge.** The existing estimation-error cases were re-run with the +5% odds.
+- **Chart 5** (`chart5_edge_and_saving.svg`).
+- **Report §14** of `docs/research/portfolio_diversification.md`.
+- **Ten new or extended tests**, giving 50 in all.
+
+**Headline findings** (illustrative portfolio, independent outcomes):
+- **Compounding.** A +5% EV compounds as (1.05)^k: the nine-fold returns 1.551 per credit, against 1.216 for the 4-fold.
+- **Positive EV and losing years.** At +5%:
+  - A has expected year-end 7,757 but median 0, and loses in 92.5% of years.
+  - B has expected year-end 6,046 and median 5,233, and still loses in **41.1%** of years.
+  - Positive EV does not guarantee realised profit. The ranking by EV is the opposite of the ranking by the chance of finishing ahead.
+- **H.** H = B2 + 208.33 interest in every simulated year. It finished ahead in 85% of years even at −5%, but its expected result is below saving everything (E, 5,231) except in the hypothetical +5% case.
+- **Beating full saving.** B, G and H have an identical chance of beating E at each level (12.1%, 25.8% and 50.3%). It is the same event scaled by exposure.
+- **Perceived edge.** If the true probabilities are 3 points below the estimates, a perceived +5% becomes a genuine EV of +1.3% to −16% per pick. B's expected net per week becomes −6.63 and it finishes ahead in 25% of years.
+
+**Validation:**
+- **Exact results.** Closed forms agree within 5.7e-14. The production cross-checks agree at −5%, 0 and +5% for all six strategies.
+- **Savings.** The account values match the 50-digit calculations.
+- **Identity.** H − B2 equals the interest in every year.
+- **Monte Carlo.** 465 diagnostics, none beyond 3 standard errors (largest |z| 2.57).
+- **Earlier results.** Reproduced unchanged.
+- **Tests and lint.** 50 focused tests pass; ruff is clean. No full CI regression was run.
+
+**Limitations:**
+- The advantage is hypothetical, uniform and known; nothing shows it is achievable.
+- The market probability is not modelled in the scenario.
+- G and H are fixed splits.
+- The savings rate is a hypothetical constant.
+
+**Next:** stop for independent review and formal CP3B-0 acceptance. CP3B-1 and all later checkpoints remain unauthorised.
