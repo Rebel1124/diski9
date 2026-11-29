@@ -3536,3 +3536,56 @@ They also check that the Sunday boundary selects this week's or next week's clos
 - **The tests that failed in run 186:** both passed. The R4-AB home-states test took 53.8 s and the R4-C journey 47.7 s. All 4 calendar tests passed.
 
 **Status:** the full CI gate for CP3B-3 is met. CP3B-3 and CP3B remain open pending formal owner acceptance.
+
+### 15.59 CP3B formally accepted and closed (owner, 29 Nov 2026)
+
+**Accepted (owner, after ChatGPT's independent review of the GitHub evidence):**
+- CP3B-0 quantitative research (closed earlier, §15.50)
+- CP3B-1 Training Ground (§15.53)
+- CP3B-2 Match Lab education (§15.56)
+- CP3B-3 integrated verification and acceptance (§15.57)
+- the calendar-dependent test correction `c208990` (§15.58)
+- the full CI evidence `0a191b7`: run 187 (ID 46278231999) with **2,820 passed, 0 failed, 0 skipped, 0 errors**, test step 40 min 21 s
+
+**CP3B-3 and CP3B are formally closed.**
+
+**Commits:**
+| Part | Commits |
+|---|---|
+| CP3B-0 | `cfaaaee`, `1d8e1dd`, `c2b5f30`; closure `8a8bf6d` |
+| CP3B-1 | `36fa2a8`, `7ea179f`; closure `f5e2058` |
+| CP3B-2 | `5f2279e`, `cc52565`; closure `c1b0372` |
+| CP3B-3 | `d91d9a0`, `949e8ec`, `c208990`, `0a191b7` |
+
+**Accepted limitations (carried forward, unchanged):**
+- **CP3B-0 research:**
+  - the probabilities are assumed;
+  - pricing is uniform and illustrative;
+  - the dependence model is stylised and uncalibrated;
+  - the annual balance is a research abstraction;
+  - there is no historical validation;
+  - the small B2/G/H stakes are theoretical.
+- **CP3B-1 Training Ground:**
+  - opening a card from a link relies on a small script;
+  - the examples are fixed and illustrative;
+  - cards opened earlier stay open within a session.
+- **CP3B-2 Match Lab:**
+  - the grid shows the model baseline only;
+  - there is no grid for market-implied matches;
+  - the other-scores line covers higher scores;
+  - rounded figures may not add up exactly.
+- **CP3B-3 verification:**
+  - chip focus is shown by colour and border rather than an outline;
+  - browsers were verified in Chromium only;
+  - the R4-C browser test can have as little as 10 minutes before the close (only when CI starts between Sunday 13:50 and about 13:53 SAST);
+  - the test schedule's close is stored in UTC (exact for SAST).
+
+**Retained, not reopened:**
+- the full research report, results, charts and feasibility memo in `docs/research/` (Level 3), as source material for possible future YouTube content (Level 2, not authorised; P8-CP3B-LEVELS);
+- the accepted educational decisions (seven topics, simplicity over comprehensiveness, savings comparison omitted);
+- the gold brand theme;
+- every future enhancement record.
+
+**Next:**
+- **Authorised:** read-only investigation and a proposal for football-themed page and navigation icons.
+- **Not authorised:** icon implementation, further CI runs, CP2B.2, CP4, Phase 9, protected databases, live provider requests, hosted deployment, production migrations, merge, tag and release.

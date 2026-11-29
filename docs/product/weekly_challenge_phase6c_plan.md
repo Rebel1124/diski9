@@ -530,3 +530,5 @@ private Beta) → extended private Beta → Phase 11 (public launch, YouTube).
 Commercialisation stays outside the committed roadmap. Record:
 [`../architecture/phase8_implementation.md`](../architecture/phase8_implementation.md) §15;
 CP3A plan: [`../architecture/phase8_cp3a_plan.md`](../architecture/phase8_cp3a_plan.md).
+
+*Phase 8 status (owner, 29 Nov 2026):* CP3A, the R1–R5 rolling-entry refinements and **CP3B (Training Ground and Match Lab education) are formally accepted and closed**. Full CI run 187: 2,820 passed, 0 failed, 0 skipped. Phase 8 record §15.59, register P8-CP3B-ACCEPT. A small page and navigation icon refinement is being planned, read-only. **Remaining Phase 8:** CP2B.2 (European Match Analysis, after its separately approved verification) and CP4, each subject to its own gate. **Master Roadmap unchanged:** Phase 8 → Phase 9 (Lucy) → resume Phase 6 operations → Phase 10 (MVP deployment, private Beta) → Phase 11 (public launch, YouTube).
