@@ -2589,3 +2589,102 @@ Authorised in §15.36. No migration, dependency, provider request, new callback 
   5. removing only demonstrably unreachable frozen-price paths (`results_payload`, the Screener challenge view), preserving historical behaviour; no broad refactoring;
   6. focused tests on the disposable database; full CI only after the focused results are reviewed.
 - **Not authorised:** full CI, protected databases, live provider requests, hosted deployment, merge, tag, release; CP3B, CP2B2, CP4 and later checkpoints.
+
+### 15.39 R5: integrated verification and consolidation (implementation, 29 Nov 2026; awaiting review)
+
+Authorised in §15.38. No migration, dependency, provider request or new callback. Design baseline (amber branding, teal tracker) unchanged. Not started: CP3B, CP2B2, CP4.
+
+#### 15.39.1 Genuine issues found and corrected
+
+1. **A published fixture could be listed twice** (defect, R4-C). When a later edition stopped pricing a published (universe) fixture, the list showed it as "Not currently eligible" **and** again as "Research only", because the research rows excluded only the latest edition's fixtures.
+   - *Correction:* `pages.research_only` also excludes the published universe (`list_context` passes it for rolling rounds).
+   - A universe fixture past its cutoff is now listed as **Closed** until kick-off, where it was previously relabelled "Research only"; it keeps its Match Lab link.
+   - *Evidence:* `test_universe_membership_is_frozen_and_eligibility_is_not` fails on the earlier code (2 cards instead of 1) and passes now.
+2. **The tracker could show an estimate for a draft that cannot be submitted** (requirement 4). A rolling draft whose nine picks form a valid 4/3/2 but include a pick past its cutoff, a pick with its price updating, or a temporarily unavailable pick showed a recovery figure.
+   - *Correction:* `pages.tracker_view` shows the neutral state with "Not submittable now: N of your predictions need attention…", using the same per-selection rules as the review (`rolling_ui.Rolling.problems`). It returns to the Analyser's figure once the picks are usable again.
+   - The Portfolio Analyser keeps its analysis of the same picks; the review still blocks submission.
+   - Historical rounds are unchanged.
+3. **Missing Screener payload at publication** (limitation carried from §15.23).
+   - *Correction (the existing P8-MEMBER rule, applied to the cache gap):* for rolling-entry rounds only (`include_unpriced=True`), `build_live_snapshot` keeps a scheduled fixture with no Screener payload as a universe member **without outcomes**. Team names come from the football store; it has no model and no estimated goals.
+   - It is never priced while its payload is missing. A later edition prices it normally once the cache holds its payload, with the model and estimated goals from that payload.
+   - It is still counted in `fixtures_without_screener_payload`, and the operator warning is unchanged.
+   - Historical rounds still leave it out (default False). The offer fingerprint is unaffected.
+   - Until it is cached, its Match Lab shows the existing "no analysis" state.
+   - **For owner confirmation:** this extends membership to fixtures that were previously excluded at publication. It is the same "freeze membership, not eligibility" principle, adds no new mechanism, and can be reverted by removing one branch.
+
+#### 15.39.2 Fixture universe and availability (verified)
+
+| Situation | Behaviour |
+|---|---|
+| No qualifying prices at publication | Member without offers, "Not currently eligible", never selectable; priced by a later edition, then selectable (R2 test; R5 list test). |
+| Unavailable, then recovers | Still a challenge match (shown once); a held pick stays in the draft under Needs attention and the tracker is neutral; selectable again on recovery. |
+| No Screener payload at publication, payload later | Member without offers; the later candidate prices it exactly as a build that always had the payload (`test_missing_payload_joins_rolling_universe_then_prices`). |
+| Outside the published universe, appears later | Never admitted by a later edition (`restrict_to_universe`, and the database guard from R2); listed once as Research only; a pick is refused. |
+
+#### 15.39.3 Consolidation: unreachable frozen-price paths removed
+
+Each removed path was shown to have no interface caller: `results_payload` is called only by the research list callback, which never passes `challenge`, and `data_context` is called only with `"all"`.
+
+- **Removed:**
+  - `results_payload(challenge=…)` and its frozen branch;
+  - the "Your pick" marker in `value_lines`;
+  - in `challenge/integration.py`: `challenge_cells`, `challenge_cell`, `frozen_universe`, `frozen_order`, `frozen_row`, `challenge_rank`, `frozen_market_value`, `frozen_probabilities`, `SNAPSHOT_MARKET`, `FROZEN_MISSING`, `FROZEN_NO_MODEL`;
+  - the frozen branch of `data_context`.
+- **Their dedicated tests removed:**
+  - `test_match_universe.py`: the challenge-view tests;
+  - `test_challenge_ui.py`: `test_screener_challenge_view_matches_builder_pool`;
+  - `test_phase8_cp3a3.py`: frozen ordering;
+  - `test_phase8_cp3a4.py`: the frozen research-list line;
+  - `test_phase8_cp2a.py`: the frozen market-value view;
+  - one trailing assertion in `test_phase8_cp2b1.py`.
+- **Kept (still reachable for historical rounds):**
+  - the builder's frozen note and wording;
+  - the Match Lab's frozen payloads and the frozen/latest toggle for historical rounds;
+  - settlement, corrections, leaderboards, achievements and every stored snapshot.
+
+#### 15.39.4 Integrated verification (new tests; disposable PostgreSQL 16)
+
+- **`tests/backend/test_backend_phase8_r5_week.py` (2): the simulated week, replacing CP3A-5 as the integrated verification.**
+  - **Calendar (ISO week 49 of 2026, representative fixtures from Friday 21:00 to Sunday 17:30):**
+    - research is available Monday–Thursday and covers every competitive fixture;
+    - Friday–Monday window and Sunday 14:00 close;
+    - 19 refresh sweeps, all before the close;
+    - 15-minute cutoffs, with matches after the close;
+    - settlement cutoff = latest kick-off + 24 h; finalisation no earlier than 24 h after that.
+  - **Lifecycle on the real services, in compressed time:**
+    - a Tuesday research Your View, carried unchanged into the round at Friday publication;
+    - one member unpriced at publication, and one match already inside its cutoff (Closed, refused);
+    - a Saturday edition prices the member and moves a price;
+    - construction includes the newly priced match; the tracker equals the Analyser (Market and Diski 9);
+    - review; a later edition moves a reviewed price, so confirmation is refused with the match named and nothing written; re-review, then final submission (withdrawal refused);
+    - a further edition leaves the submission unchanged;
+    - the close: a draft-only participant's save is refused, and the round locks with one entry;
+    - synthetic results with declared receipt times; settlement at the cutoff. Every verdict follows the declared score, and the gross equals an independent payout calculation from the submitted odds;
+    - provisional privacy (own row only; guests none); finalisation refused one second early and accepted at the earliest time; the final board is visible.
+- **`tests/backend/test_backend_phase8_r5.py` (4):**
+  - the tracker is never shown for a draft that cannot be submitted (price updating, unavailable, closed), and returns reconciled with the Analyser when the picks are usable again;
+  - historical rounds' tracker unchanged;
+  - universe and availability (§15.39.2);
+  - the portfolio across editions: price moves within a bucket; review refused after a change, then confirmed; copied values equal the edition at full precision; a later edition never changes the submission. The tracker is reconciled with the Analyser at every step.
+- **`tests/backend/test_backend_phase8_r5_lab_browser.py` (new, real browser): the integrated Match Lab journey (carried from R4-C).** A signed-in participant (fake auth provider), at 1280 px then 768 and 390 px:
+  - Tuesday research: an absolute estimate (model + 0.40);
+  - the same match from the competition list shows the **same absolute estimated goals**, "Prices updated", and no frozen/latest switch;
+  - a voluntary revision; back to the builder with all nine picks kept; the research view untouched;
+  - a new edition keeps the saved estimate and updates the price time;
+  - review (Your View basis on that position) and final submission; the submitted view records the revised estimate;
+  - a later revision is still allowed in the Match Lab, and the submitted views never change;
+  - tablets and phones show the same estimates in both contexts, with no overflow.
+- **`tests/backend/test_backend_phase8_r4d_browser.py` (refined):** at 390, 768 and 1280 px, the populated percentage and the widest formatted value (**100.0%**) fit inside the ring's hole. The earlier check measured the neutral "—".
+- **`tests/test_phase8_r2_membership.py` (+1):** the missing-payload member (above).
+- **Focused regression** (55 files: the R4-D list plus the R5 files and every edited test file), disposable PostgreSQL: **753 passed, 1 skipped** (real Supabase Auth, CP3A-5), 19 min. The count is lower than R4-D's 759 because the dedicated tests of the removed frozen paths were removed (§15.39.3). `ruff check` and `ruff format --check` are clean on the changed files. No full CI (not authorised).
+- `tests/backend/test_backend_phase8_cp3a5.py` is retained unchanged as the historical-round journey for CI, which has a real Supabase Auth server; it is still skipped here. A note in its docstring points to its replacement.
+
+#### 15.39.5 Limitations and items for review
+
+1. **Compressed time.** The simulated week runs in seconds on the real database clock. Settlement and finalisation use the development-only time override, and results use declared receipt times. The calendar is verified separately on the real week-49 rules.
+2. **Sign-in.** The browser journeys use the fake auth provider. Real Supabase Auth is exercised only by CP3A-5 and the auth suites in CI.
+3. **Missing-payload members** (§15.39.1 item 3) have no team model until the cache is refreshed; the existing operator warning and remedy apply. This awaits owner confirmation.
+4. **After final submission, Your View stays editable** in the competition context (the R3 behaviour: research continues). The submission and its recorded views are immutable.
+5. **For a draft that cannot be submitted**, the Analyser still shows its analysis of the picks while the tracker is neutral and the review blocks submission.
+6. **New editions** reach an open page on its next action or load (accepted in R4-C).
+7. **Not exercised in the simulated week:** achievements and rewards. They are unchanged and covered by their own suites.
