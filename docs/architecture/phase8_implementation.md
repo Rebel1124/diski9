@@ -2898,3 +2898,52 @@ The historical CP3A-5 journey is retained for CI unchanged, and all historical b
     - historical and rolling behaviour, settlement, corrections, leaderboards, achievements, rewards, migrations and security pass.
 - **The R1–R5 integrated regression gate** closes only after independent review and formal acceptance of that run.
 - **Not authorised:** CP3B and later; protected databases; live provider requests; hosted deployment; production migration; merge, tag, release.
+
+### 15.46 CI run 184 accepted; R1–R5 integrated regression gate and rolling competition redesign closed (owner, 29 Nov 2026)
+
+**CI run 184** (run ID `46244132708`, manual dispatch, full suite) tested commit `f7daf8de2d05dac5d175f1fdfdbd227adfcecbd9` on `feature/phase-6c6-operations`.
+- **Result:** the `checks` job succeeded with **2,733 passed, 0 failed, 0 skipped, 0 errors**. The test step took 39 min 48 s; the whole run about 41.5 min, within the 60-minute limit.
+- **Runner:** Intel Xeon 6975P-C, SciPy OpenBLAS SkylakeX.
+- **Warnings:** only GitHub's notice that actions are being moved from Node 20 to Node 24.
+
+**Verified in that run:**
+- **CP3A-5:** all six journeys passed with a real Supabase Auth server (119.8 s): guest; guest to account; signed in; other device; the locked round; and no challenge (research only).
+- **The ten calendar and data-consistency tests** passed: seven timing cases from midweek to the Monday boundary, and three store-consistency cases.
+- **The ten R5 tests** passed.
+- **The earlier accepted corrections** passed: the weekday test, the participant-results test, the three alias tests and the Home day-range test.
+- **The market-implied fit reconciliation** passed under both maths backends (SkylakeX-AVX512F and Haswell-AVX2).
+- **Historical and rolling-round regression** passed, including R1–R4. By test-file name: settlement 147, corrections 47, leaderboards 5, achievements and badges 71, championships 159, authentication 137, migrations 19, security 8, privacy 4.
+
+**Closed by the owner:** the R1–R5 integrated regression gate and the **rolling competition redesign** (Phase 8 R1–R5, with the R4-C, R5 and CI run 182/183 corrections), at `f7daf8d`.
+
+**Accepted limitations (carried):**
+- compressed-time lifecycle simulation;
+- test authentication in the browser journeys (real Supabase Auth in CP3A-5 and the auth suites);
+- Your View stays editable after submission (submissions immutable);
+- new editions reach an open page on its next action or load;
+- the Portfolio Analyser remains available while the tracker is neutral;
+- achievements and rewards covered by their own suites;
+- the research-to-publication days are not simulated;
+- CP3A-5's final step may wait up to about five minutes in the research week's last minutes.
+
+**What this closure is, and is not:**
+
+| Level | Status |
+|---|---|
+| **Engineering acceptance** (code, tests, local disposable PostgreSQL, CI with real Supabase Auth and browsers) | **Accepted** at `f7daf8d`. |
+| **Hosted operational acceptance** | **Not done.** Belongs to the paused Phase 6 and to Phase 10. |
+| **Production readiness** | **Not established.** Requires the operational dependencies below and the Phase 10 private Beta acceptance. |
+
+**Remaining operational dependencies (each needs its own authorisation):**
+1. **The schedule v4 activation migration.** The rolling rules are dormant reference values until a separately authorised activation (the A3 pattern). It must set the 24-hour settlement allowance and the 15-minute buffer, and it must activate before the first rolling draft is created.
+2. **Hosted deployment and operations** (Phase 6 resumption, Phase 10):
+   - the hosted database and the `diski9_app` runtime role;
+   - hosted Supabase Auth;
+   - the scheduler with the 19 competitive refresh sweeps and edition builds;
+   - backups and restore drills;
+   - monitoring and alerting.
+3. **Live provider verification** within the approved request budgets, including CP1-7 step B and CP2B.2 European coverage.
+4. **A Screener cache refresh in the hosted schedule**, so that matches are cached before Friday publication. Missing payloads are tolerated (P8-R5-PAYLOAD), but they leave a match without analysis until it is cached.
+5. **The GitHub Actions move from Node 20 to Node 24** (a housekeeping notice, not a test issue).
+
+**Next:** CP3B planning (read-only investigation) is authorised; CP3B implementation is not. CP2B.2, CP4, Phase 9, live provider requests, protected databases, hosted deployment, production migrations, merge, tag and release remain unauthorised.
