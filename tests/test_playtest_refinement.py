@@ -315,11 +315,26 @@ def test_navigation_and_page_headings_are_consistent(data):  # noqa: F811
         "My Challenge": jtext(pg.my_challenge(service, None, data.local)),
         "Leaderboard": jtext(pg.leaderboards()),
     }
+    # the title is the heading's text, after the page's decorative icon where it has one
+    kids = r'"children":\s*(?:"{t}"|\[\{{"props":\s*\{{[^{{}}]*\}}[^\[\]{{}}]*\}},\s*"{t}"\])'
     for title, text in heads.items():  # the same heading component everywhere
-        h1 = rf'"children":\s*"{title}"[^}}]*"className":\s*"ch-h1"'
-        alt = rf'"className":\s*"ch-h1"[^}}]*"children":\s*"{title}"'
+        h1 = kids.format(t=title) + r'[^}]*"className":\s*"ch-h1"'
+        alt = r'"className":\s*"ch-h1"[^}]*' + kids.format(t=title)
         assert re.search(h1, text) or re.search(alt, text), title
         assert "ch-title page-head" in text, title
+    # each page heading carries its own icon, hidden from screen readers (owner-approved)
+    heads["Training Ground"] = jtext(pg.learn_page())
+    icon_of = {"Match Lab": "tactics", "My Challenge": "goal-net", "Leaderboard": "trophy",
+               "Training Ground": "cone"}  # fmt: skip
+    for title, name in icon_of.items():
+        m = re.search(r'"children":\s*\[\{"props":\s*\{([^{}]*)\}[^\[\]{}]*\},\s*"'
+                      + title + r'"\][^}]*"className":\s*"ch-h1"', heads[title])  # fmt: skip
+        assert m, title
+        props = m.group(1)
+        assert re.search(rf'"className":\s*"ic ic-{name} page-ic"', props), (title, props)
+        assert re.search(r'"aria-hidden":\s*"true"', props), (title, props)
+    assert re.search(r'"children":\s*"Weekly Challenge"', heads["Weekly Challenge"])
+    assert "page-ic" not in heads["Weekly Challenge"]  # Home's builder: no heading icon
 
 
 def test_my_challenge_round_card_facts_follow_state(svc, snap):  # noqa: F811

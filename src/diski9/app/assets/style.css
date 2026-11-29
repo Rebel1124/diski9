@@ -1890,3 +1890,15 @@ table.grid.sc-recon td:first-child { white-space: nowrap; }
 .mini-adjust { grid-template-columns: minmax(0, 1fr) 84px; }
 .mini-adjust .adj-input { padding-left: 6px; padding-right: 6px; }
 .mini-adjust .adj-input input, .mini-adjust .adj-input.dash-input-element { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Page and navigation icons (owner-approved): decorative, in the link's own colour (muted,
+   amber when active) beside the label; amber beside each page title. Hidden in the
+   navigation between 481 and 1023 px, where the links are tightest, so its height is
+   unchanged; page-heading icons show at every width */
+.nav-link { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.nav-link .nav-ic { width: 16px; height: 16px; vertical-align: 0; }
+.page-head .ch-h1 { display: flex; align-items: center; gap: 10px; }
+.page-head .ch-h1 .page-ic { width: 26px; height: 26px; color: var(--brand); vertical-align: 0; }
+@media (min-width: 481px) and (max-width: 1023px) {
+  .nav-link .nav-ic { display: none; }
+}

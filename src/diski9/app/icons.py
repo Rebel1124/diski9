@@ -91,6 +91,14 @@ ICONS: dict[str, str] = {
     'l-1.226-2.12"/><path d="m14 16-3 3 3 3"/><path d="M8.293 13.596 7.196 9.5 3.1 10.598"/>'
     '<path d="m9.344 5.811 1.093-1.892A1.83 1.83 0 0 1 11.985 3a1.784 1.784 0 0 1 1.546.888'
     'l3.943 6.843"/><path d="m13.378 9.633 4.096 1.098 1.097-4.096"/>',
+    # page and navigation icons (Diski 9 drawings in the Lucide style; owner-approved)
+    "tactics": '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="m6.5 6.5 3 3"/>'
+    '<path d="m9.5 6.5-3 3"/><circle cx="16.5" cy="16.5" r="1.5"/>'
+    '<path d="M8 13c0 3 2.5 3.5 5.5 3.5"/><path d="m12 14.8 1.6 1.7-1.6 1.7"/>',
+    "goal-net": '<path d="M3 20V6h18v14"/><path d="M7 10h10"/><path d="m3 6 4 4"/>'
+    '<path d="m21 6-4 4"/><path d="M7 10v10"/><path d="M17 10v10"/><path d="M12 10v10"/>',
+    "cone": '<path d="M10.2 3h3.6l4.7 16H5.5Z"/><path d="M8.7 9h6.6"/><path d="M7.3 14h9.4"/>'
+    '<path d="M3 21h18"/>',
     # a football (Diski 9 drawing in the Lucide style: 24 px grid, 2 px round strokes)
     "football": '<circle cx="12" cy="12" r="10"/>'
     '<path d="m12 7.5 4.3 3.1-1.6 5h-5.4l-1.6-5Z"/>'

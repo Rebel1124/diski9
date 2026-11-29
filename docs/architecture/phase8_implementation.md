@@ -3589,3 +3589,71 @@ They also check that the Sunday boundary selects this week's or next week's clos
 **Next:**
 - **Authorised:** read-only investigation and a proposal for football-themed page and navigation icons.
 - **Not authorised:** icon implementation, further CI runs, CP2B.2, CP4, Phase 9, protected databases, live provider requests, hosted deployment, production migrations, merge, tag and release.
+
+### 15.60 Page and navigation icons (owner-approved after CP3B closure, 29 Nov 2026; awaiting review and formal acceptance)
+
+A small aesthetic refinement: one football-themed icon for each of the five main pages, beside the navigation label and the page title. It uses the existing icon system only (`icons.py` → generated `assets/icons.css`, Lucide-style outline masks in `currentColor`). No new dependencies, external assets, callbacks, logic, models, data or calculations.
+
+**Icons:**
+| Page | Icon | Source |
+|---|---|---|
+| Home | `shield` | Existing; the same shield as the Home hero |
+| Match Lab | `tactics` (board with X, O and an arrow) | New |
+| My Challenge | `goal-net` (goal frame and net) | New |
+| Training Ground | `cone` (training cone) | New |
+| Leaderboard | `trophy` | Existing |
+
+The new drawings use the 24 px grid and 2 px round strokes of the existing set.
+
+**Presentation (as approved):**
+- **Navigation:** 16 px icons with a 6 px gap before the label. They take the link's own colour: muted grey `rgb(139, 152, 165)` when inactive and amber `rgb(242, 184, 75)` when active.
+- **Page headings:** 26 px amber icons before the white title, through `components.page_header(page_icon=…)`.
+- **Home:** the navigation shield only. The hero shield and heading are unchanged, and the builder's "Weekly Challenge" heading has no icon.
+- **Accessibility:** icons are decorative (`aria-hidden="true"`); the text labels and titles are what screen readers read.
+- **Unchanged:** Training Ground topic colours, cards and content; navigation labels, destinations and active states.
+
+**Changes:**
+- `icons.py`: 3 new icons; `icons.css` regenerated.
+- `challenge/callbacks.py`: a `NAV_ICON` table keyed by destination. `NAV` itself is unchanged.
+- `components.py`: `page_header` takes an optional `page_icon`. Match Lab (`app.py`), My Challenge and Leaderboard (`pages.py`, `leaderboards_ui.py`) and Training Ground (`training.py`) pass theirs.
+- `style.css`: 12 lines (icon size, gap and colour; flex alignment; the responsive rule).
+
+**Deviation from the approved proposal (owner decision during implementation):** navigation icons are hidden from **481 to 1023 px**, not 481 to 900 px.
+- **Why:** in the running app, signed-out visitors' Sign in / Create account buttons are wider than the signed-in menu, which the static mock-up didn't capture. With icons shown from 901 px, signed-out navigation wrapped from 49 to 100 px between 901 and about 975 px.
+- **Decision:** the owner chose 1023 px, which keeps today's navigation height at every width with some margin for longer usernames.
+- **Unaffected:** page-heading icons show at every width.
+
+**Tests:**
+- **Approved amendment** to `test_playtest_refinement.py::test_navigation_and_page_headings_are_consistent`:
+  - the heading pattern now accepts the title after exactly one icon element, and the component, class and exact-title assertions are kept;
+  - the four headings are checked against their own icon (`tactics`, `goal-net`, `trophy`, `cone`) with `aria-hidden="true"`;
+  - the "Weekly Challenge" heading is asserted to have no icon.
+  - A mutation check confirmed the test fails if Match Lab is given the wrong icon.
+- **New `tests/test_page_icons.py` (3 tests):**
+  - the destination-to-icon map, and that `icons.css` matches the generated output;
+  - labels, destinations and the single active link are unchanged, and every navigation icon is decorative;
+  - the CSS sizes, colours and responsive rule.
+
+**Validation:**
+- **Focused tests:** the original 200 (including the amended one) plus the 3 new icon tests: **203 passed, 0 failed, 0 skipped**.
+- **Lint and formatting:** clean.
+- **Live browser check:** the real app on disposable PostgreSQL with the test sign-in provider. 5 pages × 10 widths (390, 480, 481, 768, 900, 901, 980, 1023, 1024, 1280), signed out and signed in: 100 page states. It ran against the new code and against the pre-change commit `3c6d065` as a baseline.
+  - **Navigation height:** identical to the baseline in all 100 states, e.g. signed out 168 / 78 / 100 / 49 px, signed in 170 / 80 / 51 px.
+  - **Labels, destinations, rows and active link:** unchanged.
+  - **Overflow, clipping and page errors:** none.
+  - **Visibility:** navigation icons show at ≤480 and ≥1024 px and are hidden at 481–1023 px. Heading icons show at every width.
+  - **Sizes and colours:** navigation icons 16 × 16 px, inactive grey and active amber, matching their link text. Heading icons 26 × 26 px in amber.
+  - **Vertical alignment:** icon centre within 0.6 px of the label centre in the navigation, and within 0.9 px of the title centre in headings.
+  - **Home:** no heading icon, and the hero shield is present.
+- **Screenshots:** `docs/screenshots/phase8_icons/`:
+  - `headings_1280.png`: all five pages, signed in;
+  - `nav_desktop_1280.png`: signed out and signed in;
+  - `nav_tablet_768.png`: no navigation icons, heading icon shown;
+  - `nav_mobile_390.png`: 2-column grid, signed out and signed in.
+
+**Limitations:**
+- The tablet range (481–1023 px) shows no navigation icons, by design.
+- Browsers were verified in Chromium only.
+- A full CI regression was not run (owner decision); it will be part of the CP4 regression.
+
+**Status:** implemented and verified; awaiting independent review and formal owner acceptance. CP2B.2, CP4, Phase 9 and further CI runs remain unauthorised.

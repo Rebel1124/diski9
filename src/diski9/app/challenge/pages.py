@@ -2667,7 +2667,7 @@ def my_challenge(service, state, local) -> html.Div:
     if persist.backend_of(service) is None:
         return html.Div(
             [
-                c.page_header("My Challenge"),
+                c.page_header("My Challenge", page_icon="goal-net"),
                 html.Div(id=c.T("me"), children=my_challenge_body(service, state, local)),
             ],
             className="ch-page",
@@ -2676,7 +2676,7 @@ def my_challenge(service, state, local) -> html.Div:
 
     return html.Div(
         [
-            c.page_header("My Challenge"),
+            c.page_header("My Challenge", page_icon="goal-net"),
             html.Div(history_ui.tabs("current"), className="ch-row-between me-tabs"),
             html.Div(id=c.T("me"), children=my_challenge_body(service, state, local)),
             html.Div(id=c.T("me-hist"), style={"display": "none"}),
@@ -2936,7 +2936,7 @@ def demo_leaderboards() -> html.Div:
     rounds = demo.demo_rounds()
     return html.Div(
         [
-            c.page_header("Leaderboard"),
+            c.page_header("Leaderboard", page_icon="trophy"),
             html.Div(
                 "Demonstration data: invented players and results, scored with the real "
                 "points rules. Leaderboards from real entries arrive with settlement in a "

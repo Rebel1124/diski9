@@ -114,12 +114,13 @@ def outcome_text(o) -> str:
     return OUTCOME_NAME.get(str(o.outcome), str(o.outcome))
 
 
-def page_header(title: str, meta=None) -> html.Div:
+def page_header(title: str, meta=None, page_icon: str | None = None) -> html.Div:
     """The one heading used by all main pages (Portfolio Build, Match Lab, My
-    Challenge, Training Ground, Leaderboard): same element, size, weight, colour and spacing."""
+    Challenge, Training Ground, Leaderboard): same element, size, weight, colour and spacing.
+    ``page_icon`` adds the page's decorative amber icon before the title (owner-approved)."""
     return html.Div(
         [
-            html.H1(title, className="ch-h1"),
+            html.H1([icon(page_icon, "page-ic"), title] if page_icon else title, className="ch-h1"),
             html.Span(meta, className="muted small page-meta") if meta else None,
         ],
         className="ch-title page-head",

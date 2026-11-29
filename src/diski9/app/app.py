@@ -527,7 +527,7 @@ def build_lab(data: ScreenerData) -> html.Div:
             ),  # fmt: skip
             # no page-level calculation time: a frozen analysis was not calculated
             # then; each context states its own times beside the analysis (CP3A-4)
-            page_header("Match Lab", f"Times in {data.tz_label}"),
+            page_header("Match Lab", f"Times in {data.tz_label}", page_icon="tactics"),
             # the market analysed (an analysis control, not a fixture selector): opening a
             # match from the research list carries that list's market across
             html.Div(

@@ -577,7 +577,7 @@ def topic_card(i: int, anchor: str, title: str, takeaway: str, body) -> html.Det
 def page() -> html.Div:
     return html.Div(
         [
-            c.page_header("Training Ground"),
+            c.page_header("Training Ground", page_icon="cone"),
             html.P(
                 "Short guides to how Diski 9 works and the ideas behind it. Each topic "
                 "builds on the one before; open any card to read more.",

@@ -102,10 +102,19 @@ ACTION_OF = {
 SELECTION_ACTIONS = frozenset({"pick", "remove", "clear", "replace"})
 
 
+# page icons (owner-approved): Home reuses the hero's shield; decorative, beside the label
+NAV_ICON = {PORTFOLIO: "shield", LAB: "tactics", "/challenge/me": "goal-net",
+            "/learn": "cone", "/leaderboards": "trophy"}  # fmt: skip
+
+
 def nav_links(path: str) -> list:
     path = norm_path(path)
     return [
-        dcc.Link(label, href=href, className="nav-link" + (" on" if path == href else ""))
+        dcc.Link(
+            [c.icon(NAV_ICON[href], "nav-ic"), label],
+            href=href,
+            className="nav-link" + (" on" if path == href else ""),
+        )  # fmt: skip
         for href, label in NAV
     ]
 
