@@ -96,3 +96,23 @@ document.addEventListener("keydown", function (e) {
   window.addEventListener("resize", reflow);
   window.addEventListener("scroll", reflow, true);
 })();
+
+/* Training Ground (CP3B-1): open the topic card a link points to (/learn#tg-...).
+   Works for direct loads, in-page chip links and dcc.Link navigation (no hashchange). */
+(function () {
+  let done = "";
+  function openTarget() {
+    const h = window.location.hash;
+    if (!h || h.indexOf("#tg-") !== 0) { done = ""; return; }
+    if (h === done) return;
+    const el = document.getElementById(h.slice(1));
+    if (!el || el.tagName !== "DETAILS") return;
+    el.open = true;
+    el.scrollIntoView({ block: "start" });
+    done = h;
+  }
+  window.addEventListener("hashchange", function () { done = ""; openTarget(); });
+  window.addEventListener("popstate", function () { done = ""; setTimeout(openTarget, 0); });
+  new MutationObserver(openTarget).observe(document.documentElement,
+                                           { childList: true, subtree: true });
+})();

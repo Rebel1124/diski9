@@ -3148,3 +3148,68 @@ The owner is comfortable with the approach, the findings, the savings methodolog
 - **Saving.** Keep the responsible-decision message concise. Include a savings comparison only if it is simple, with the hypothetical 10% rate stated, illustrative money distinguished from credits, and credits described as having no value and earning no interest. Otherwise keep it for YouTube.
 
 **CP3B-1:** read-only planning and investigation authorised; implementation not authorised. CP3B-2, CP3B-3, CP2B.2, CP4, Phase 9 and all other restricted areas remain unauthorised. No full CI regression.
+
+### 15.51 CP3B-1 Training Ground (implementation for review, 29 Nov 2026)
+
+**Approved decisions (owner):**
+- **Topic order:** How Diski 9 works; odds and probabilities; combining predictions; why diversify; credit recovery; Estimated Goals; goals to match probabilities.
+- **Edge and EV** come at the end of topic 7. Production definitions are unchanged, and the 1.90 example is used.
+- **No numerical savings comparison** in Training Ground; only the short responsible-decision message. Savings detail is kept for Level 2 / 3.
+- **The Portfolio Build methodology expander** is unchanged, for review in CP3B-2.
+- **Number and word limits** are guidelines only.
+
+**Implementation:**
+
+| File | Change |
+|---|---|
+| `src/diski9/app/challenge/training.py` (new) | Seven topic cards on one page. Worked numbers come from production code: `structured.evaluate_groups` (A against B, settlement rounding), `odds.implied.normalise` (market probability), `odds.value.edge_pp` / `expected_value`, and `methodology.worked_example` (the Goal Model). |
+| `src/diski9/app/challenge/pages.py` | `learn_page()` renders the Training Ground. The How to play expander gains "New to Diski 9? Start with the Training Ground" (`/learn#tg-how-it-works`). |
+| `src/diski9/app/assets/diski9.js` | About 20 lines that open the card a `#tg-…` link points to (direct loads, chip links, client-side navigation). |
+| `src/diski9/app/assets/style.css` | Training Ground styles: chips, cards, amber key-idea lines, CSS bars, responsive rules. Existing tokens and the bucket and recovery-gauge styles are reused. |
+| `tests/test_phase8_cp3b1.py` (new) | Seven focused tests, including a browser test at three widths. |
+
+No Plotly, no new callbacks, data access, dependencies or migrations.
+
+**Content safeguards:**
+- **Independence** is stated where chances are multiplied.
+- **The 5% price disadvantage** is described as hypothetical, per pick.
+- **Break-even and margin-adjusted market probability** are distinguished; neither is called the true chance.
+- **Payout, recovery and positive return** are separated.
+- **No claim** that diversification guarantees profit or creates EV.
+- **Topic 7** has the 15% against 12% example behind "More detail", and the main text says "a view, not proof".
+- **No research-only material:** no savings figures, no 5,000-credit research balance, and none of the C/B2/G/H portfolios, Monte Carlo or advanced statistics (enforced by a test).
+
+**Numbers reconciled:**
+
+| Figure | Training Ground (production engine) | Accepted research |
+|---|---|---|
+| B: any payout | 0.436193 | `p_any_payout` 0.436193 |
+| B: full recovery | 0.156609 | `p_recover_exposed` 0.156609 |
+| Payouts | 98.28 / 207.85 / 481.33 | identical |
+| A: nine-fold payout | 40,968.72 | identical |
+| A: nine-fold frequency | about 1 week in 650 | identical |
+| Market probability at 1.90 / 1.90 | 50% | — |
+| Break-even at 1.90 | 52.6% | — |
+| Your view 52% | edge +2.0 pp, EV −1.2% | — |
+| Your view 55% | edge +5.0 pp, EV +4.5% | — |
+| 15% pick at odds 7.00, really 12% | EV +5.0% at the estimate, −16.0% actual | — |
+
+**Home entry point:** the How to play expander only. The Learn & Research card stays informational without links, preserving the accepted P8-R4AB-FINAL decision; adding a link there broke its accepted test, so the link was not kept. The Training Ground tab remains in the navigation.
+
+**Validation:**
+- `tests/test_phase8_cp3b1.py` (7) passes.
+- With the related suites (`test_phase8_cp3a1`, `test_phase8_cp3a2`, `test_phase8_r4ab`, `test_challenge_ui`, `test_a3_guidance`, `test_research_cp3b0`), everything passes after the Home-card correction.
+- Browser at 390 / 768 / 1280 px:
+  - seven collapsed cards with visible takeaways;
+  - a chip link opens its card;
+  - a direct `/learn#tg-probabilities` load opens it;
+  - Home How to play lands on topic 1, opened;
+  - no horizontal overflow and no page errors.
+- Ruff check and format are clean. No full CI regression was run.
+
+**Limitations:**
+- The anchor-opening relies on the small client-side script; without JavaScript the anchors still scroll but the card stays closed.
+- A same-page change to a different anchor opens the new card without closing others, which is intended.
+- The worked numbers use a fixed illustrative example, not live fixtures.
+
+**Next:** stop for independent review, owner testing and formal acceptance. CP3B-2 and CP3B-3 remain unauthorised.

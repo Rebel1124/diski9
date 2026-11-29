@@ -247,6 +247,17 @@ def how_to_play(open_: bool, config: ChallengeConfig, extra=None) -> html.Detail
         [
             html.Summary("How to play"),
             extra,
+            html.P(
+                [
+                    "New to Diski 9? ",
+                    dcc.Link(
+                        "Start with the Training Ground",
+                        href="/learn#tg-how-it-works",
+                        className="ch-lab-link",
+                    ),
+                ],
+                className="muted small tg-entry",
+            ),
             html.Div(
                 [
                     html.Div(
@@ -2903,21 +2914,10 @@ def illustrative_blocks():
 
 # -------------------------------------------------------------- leaderboards
 def learn_page() -> html.Div:
-    """The Training Ground tab, route ``/learn`` (Phase 8 CP3A-1: route and tab only;
-    its learning content is CP3B)."""
-    return html.Div(
-        [
-            c.page_header("Training Ground"),
-            html.P(
-                "Guides to the Weekly Challenge, the Match Lab and the ideas behind them "
-                "will be added here. Until then, the information icons next to each term "
-                "on Home and in the Match Lab explain it where you meet it.",
-                className="muted",
-            ),
-            dcc.Link("Go to Home", href="/", className="ch-lab-link"),
-        ],
-        className="ch-page",
-    )
+    """The Training Ground, route ``/learn`` (Phase 8 CP3B-1: seven topic cards)."""
+    from . import training
+
+    return training.page()
 
 
 def leaderboards(service=None) -> html.Div:

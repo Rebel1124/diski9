@@ -1814,3 +1814,44 @@ details.term-info > .info-pop { white-space: normal; text-align: left; max-width
 .ch-rec-title { font-weight: 700; color: var(--accent); display: inline-flex; align-items: center; gap: 4px; }
 .ch-trk-summary.ch-recovery.is-pending { background: var(--surface-2); border-color: var(--border); }
 .ch-recovery.is-pending .ch-rec-title, .ch-recovery.is-pending .ch-rec-value { color: var(--muted); }
+
+/* Training Ground (Phase 8 CP3B-1) */
+.tg-page { max-width: 860px; }
+.tg-nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0 18px; }
+.tg-chip { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border: 1px solid var(--border);
+  border-radius: 999px; color: var(--text); text-decoration: none; font-size: 13px; background: var(--surface); }
+.tg-chip:hover, .tg-chip:focus { border-color: var(--brand); color: var(--brand); outline: none; }
+.tg-num { display: inline-grid; place-items: center; min-width: 24px; height: 24px; border-radius: 50%;
+  background: var(--brand-dim); color: var(--brand); font-weight: 700; font-size: 12.5px; flex: none; }
+.tg-cards { display: grid; gap: 10px; }
+details.more.tg-card { scroll-margin-top: 80px; }
+details.more.tg-card > summary { display: flex; gap: 12px; align-items: flex-start; padding-right: 40px; }
+.tg-head { display: grid; gap: 2px; }
+.tg-title { font-weight: 650; }
+.tg-take { font-weight: 400; color: var(--muted); font-size: 13.5px; }
+.tg-body { line-height: 1.55; font-size: 14.5px; }
+.tg-body p { margin: 0 0 10px; }
+.tg-body ul { margin: 0 0 10px; padding-left: 20px; }
+.tg-key { border-left: 3px solid var(--brand); background: var(--brand-dim); padding: 8px 12px; border-radius: 6px; }
+.tg-key strong { color: var(--brand); }
+.tg-sub { margin: 6px 0 8px; font-size: 14px; color: var(--brand); text-transform: uppercase; letter-spacing: .05em; }
+.tg-bars { display: grid; gap: 6px; margin: 4px 0 12px; }
+.tg-bars-title { margin: 8px 0 0 !important; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.tg-bar { display: grid; grid-template-columns: 130px 1fr 150px; gap: 10px; align-items: center; font-size: 13.5px; }
+.tg-bar-track { height: 10px; border-radius: 5px; background: var(--surface-2); overflow: hidden; }
+.tg-bar-fill { display: block; height: 100%; min-width: 3px; border-radius: 5px; background: var(--accent); }
+.tg-bar-fill.is-a { background: var(--b-nine); }
+.tg-bar-fill.is-b { background: var(--b-found); }
+.tg-bar-value { font-variant-numeric: tabular-nums; color: var(--muted); }
+.tg-gauge-row { display: flex; gap: 16px; align-items: center; margin: 4px 0 12px; }
+.tg-gauge { display: grid; justify-items: center; gap: 4px; max-width: 120px; text-align: center; }
+.tg-table { max-width: 360px; margin: 4px 0 10px; }
+.tg-note { color: var(--muted); font-size: 13.5px; }
+.tg-more { margin-top: 8px; }
+.tg-foot { margin-top: 18px; }
+.tg-entry { margin: 4px 0 8px; }
+@media (max-width: 600px) {
+  .tg-bar { grid-template-columns: 1fr; gap: 3px; }
+  .tg-gauge-row { flex-direction: column; align-items: flex-start; }
+  .tg-chip { font-size: 12.5px; }
+}
