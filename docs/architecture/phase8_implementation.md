@@ -3387,3 +3387,60 @@ The design, layout, colours, grid size and model-baseline approach are kept.
 **Outstanding for CP3B-3:** the broader 22-file related-suite regression, last run at `5f2279e` (515 passed, 1 failed; the failure since fixed and its suite rerun individually).
 
 **Next:** read-only CP3B-3 planning is authorised; execution is not. CP2B.2, CP4, Phase 9 and all other restricted areas remain unauthorised. No full CI regression.
+
+### 15.57 CP3B-3 integrated verification (29 Nov 2026; evidence for owner review; CP3B not yet closed)
+
+**Authorised (owner).** The six essential checks; the five optional checks skipped; one full integrated CI regression after the local checks. No features, calculation changes, dependencies, callbacks, migrations or infrastructure changes.
+
+**1–2. Local regression** (code at `c1b0372`; this record adds documentation only).
+- **Command:** `pytest tests --ignore=tests/backend` (the full top-level suite; it contains all 22 related-suite files, so one run covers both checks).
+- **Result:** 1,808 collected; **1,807 passed, 1 error, 0 failed, 0 skipped**, no warnings (13 min 26 s).
+- **The one error was caused by the run, not by the code.** The run used `-p no:logging` to reduce log output, which disables pytest's logging plugin and with it the `caplog` fixture that `test_f2_wsgi_health.py::test_readyz_corrupt_store_is_not_ready_without_details` needs. Rerunning that file under the normal configuration gave 20 of 20 passed. No code or test was changed.
+- **Related suites:** within the same run, the 22 related files (516 tests) all passed. This closes the regression outstanding since CP3B-2 (previously 515 passed and 1 failed).
+- **Research:** the 50 tests passed.
+- **Lint:** ruff check and format are clean across the whole repository.
+
+**3. Integrated browser walkthrough** (390 / 768 / 1280 px; a temporary script, not committed). The journey: Home → How to play → Training Ground topic 1 (opened) → chip → topic 7 (opened) → "Try your own view in the Match Lab" → Match Lab empty state → a match → "How it's calculated" → the grid titled "5. Scoreline chances - Diski 9 model baseline" (36 cells, fits the width) → the grid's link → topic 7 (opened) → browser back → the same match (`/lab?fixture=9001&ctx=research`) → Portfolio Build methodology link → topic 6 (opened) → back → Home.
+- No page-level horizontal overflow at any of the 8 measured steps, at every width.
+- No page errors.
+- **Observation:** cards opened earlier in a session stay open when the user returns to the Training Ground. This is intended and harmless.
+
+**4. Consistency audit (documentation only):**
+
+| Training Ground figure | Source | Check |
+|---|---|---|
+| Topic 4: 0.15% / 43.6% any payout; 0.15% / 15.7% full recovery; 98.28; 40,968.72; 4,096.87 | Production `structured.evaluate_groups`; research `results.json` (`exact.illustrative.0.05`) | `test_phase8_cp3b1` (to 1e-12) |
+| Topic 5: 98.28 (−1.72); 207.85 (+107.85); 16% gauge; 100 not an attainable outcome | Same | `test_phase8_cp3b1` |
+| Topic 2: 1.90 / 52.6% break-even / 105.3% / 50% market | `odds.implied.normalise` | `test_phase8_cp3b1` |
+| Topic 3: 75 / 56.2 / 42.2 / 31.6 / 7.5% | 0.75^k (independence) | `test_phase8_cp3b1` |
+| Topic 7: edge +2.0 / +5.0 pp; EV −1.2% / +4.5%; 15% → 12% EV +5.0% → −16.0%; 85% → 82% EV +5.0% → +1.3% | `odds.value.edge_pp` / `expected_value` | `test_phase8_cp3b1` |
+| Topic 7 worked example 60.0 / 21.7 / 18.2%, etc. | `methodology.worked_example` → `goal_model.markets` | live |
+| Match Lab grid and reconciliation | `goal_model.poisson_pmf` / `markets` | `test_phase8_cp3b2` (independent reference, to 1e-12) |
+
+The research `results.json` and script are unchanged since `c2b5f30` (SHA-256 of `results.json`: `084f4df2…0694a64`). No simulation was rerun.
+
+**5. Basic accessibility** (all three widths):
+
+| Check | Result |
+|---|---|
+| Training Ground cards | Native `<details>`: Enter opens, Space closes |
+| Match Lab expander ("All markets") | Opens with Enter |
+| Tab order | Chips 1–7, then card headings 1–7 |
+| Topic nav | `aria-label` "Training Ground topics"; chips have names like "1 How Diski 9 works" |
+| Visible focus | Card headings show the browser focus outline. Chips show focus with an amber border and text colour (`.tg-chip:focus`), no outline: visible, and noted as a **minor** observation. |
+| Gauge | `role=img` with the label "16% chance of getting 100 or more back" |
+| Bars | Each bar has its value as adjacent text, e.g. "43.6%" |
+| Grid headings | 6 column and 6 row headings with `scope` |
+| Smallest text | Training Ground 12.5 px; grid 12 px at 390 px, 12.5 px otherwise |
+
+**No material accessibility issue was found.**
+
+**6. Consolidated documented limitations (carried):**
+- **CP3B-0:** assumed probabilities; uniform illustrative pricing; stylised uncalibrated dependence; annual balance as a research abstraction; no historical validation (feasibility memo); B2/G/H small stakes are theoretical.
+- **CP3B-1:** opening a card from a link relies on a small script (without JavaScript the anchor still scrolls); fixed illustrative examples rather than live fixtures; earlier-opened cards stay open within a session.
+- **CP3B-2:** the grid shows the model baseline only (not Your View); no grid for market-implied matches; the other-scores line covers higher scores; rounded displays may not add up exactly.
+- **CP3B-3:** chip focus is shown by colour and border rather than an outline (minor); browsers verified in Chromium only.
+- **Earlier phases:** R1–R5 limitations unchanged (§15.46).
+- **Level 2 / 3 material:** the full research is retained in `docs/research/` for possible future YouTube content (§15.50).
+
+**Full integrated CI:** run on the commit carrying this record (code identical to `c1b0372`). Expected **2,816** = 2,733 (run 184) + 50 + 9 + 24. The result is recorded in a follow-up documentation-only commit.
