@@ -3846,3 +3846,87 @@ With `tests/test_config_version_guard.py`: **39 passed, 0 failed, 0 skipped**. L
 - No 22:05 extension is needed (no 20:00 limit exists).
 - A Monday 02:00 buffer is not needed (the cutoff is already 24 hours after the latest kick-off) and must not become a deadline.
 - For CP4 (not authorised), consider one deterministic check with an explicit Sunday 22:05 SAST kick-off: inside the window, in the pool, settlement cutoff Monday 22:05. This extends `tests/test_phase8_r1_rolling.py` or the R5 simulated week.
+
+### 15.66 CP2B.2 early live provider validation (owner-authorised, 29 Nov 2026; CP2B.2 stays open)
+
+**Recorded first:**
+- **Owner acceptance (29 Nov 2026):** the three validation-module refinements and their verification (§15.64), and the late-Sunday findings (§15.65), with no production change to the research window, eligibility window, deadline, fixture cutoffs, settlement cutoffs, result collection, finalisation, correction windows, leaderboards or championship progression.
+- **No Monday 02:00 buffer.** The Sunday 22:05 deterministic check stays a CP4 candidate.
+
+**Pre-request checks (all passed):**
+- The recorded store holds exactly 18 distinct matchday-6 identities per competition: Champions League kick-offs 8–9 Dec, Europa League 10 Dec.
+- Disposable, isolated store: a copy of the git-ignored development football store in the session scratchpad, with the European competition and season rows copied from the recorded store and verified ("UEFA Champions League", "UEFA Europa League", season 2026).
+- No PostgreSQL or protected database involved.
+- Both committed `research_enabled` switches `False`.
+- Counted client `ApiFootballClient(request_budget=12)`; the two quota-free `/status` checks used a separate client.
+- Quota: Pro plan, active until 14 Dec 2026, 7,500 a day, 4 used before the run.
+
+**Requests (29 Nov 2026, 18:51:17–18:51:20 UTC):**
+- `/status` before.
+- `/fixtures` league 2 (234 results) and league 3 (224).
+- `/odds` league 2 pages 1–2 (10 + 8 items) and league 3 pages 1–2 (10 + 8).
+- `/status` after.
+- **Counted: 6** (hard maximum 12; no retries, failures or extra pages); quota-free: 2. No `/leagues` or other requests.
+- The provider's own counter read 4 before and after; it lags the requests by minutes, and the client's own count (6) is authoritative.
+- Raw responses and the disposable store stay outside the repository (session scratchpad) and are not committed.
+
+**Provenance:**
+- Fixtures and odds were written with the production ingestion functions (`apply_season_fixtures`, `reconcile_pages`) into the disposable store.
+- The research cache was refreshed there.
+- `research/european_validation.evaluate` ran at 18:52 UTC with both competitions enabled **only inside that process** for the excluded-stage check.
+
+**Results, matchday 6 (production definitions, thresholds unchanged):**
+
+| Measure | Champions League | Europa League |
+|---|---|---|
+| Expected identities (recorded) | 18 | 18 |
+| Expected identities found (needs 100%) | 18/18 (100%) | 18/18 (100%) |
+| Missing / unexpected / changed kick-off | none / none / none | none / none / none |
+| Reliable fresh Match Result, ≥ 3 groups (needs 80%) | **0/18 (0%)** | **0/18 (0%)** |
+| Display-level fresh Match Result, ≥ 1 group (information) | 0/18 (0%) | 0/18 (0%) |
+| State B, good / approximate (needs 50%) | **0/18 (0%)**: 0 / 0 | **0/18 (0%)**: 0 / 0 |
+| State C reasons | no_odds 18 | no_odds 18 |
+| Fresh markets per fixture (of 3) | 0 for all 18 | 0 for all 18 |
+| Independent groups, bookmakers, observation age | none (no prices) | none (no prices) |
+| Excluded stages visible (competition enabled in-process) | 0 of 90 examined | 0 of 80 examined |
+| In a Weekly Challenge pool | 0 | 0 |
+| **Meets all thresholds** | **no** | **no** |
+
+**Why the market measures are zero:**
+- **Matchday-6 odds are not yet published.** The provider's `/odds` for both competitions returned only the last pre-match odds of the **already played matchday 5** (Champions League 24–25 Nov, 18 fixtures; Europa League 26 Nov, 18 fixtures; provider update times 24–26 Nov, up to about two hours before kick-off).
+- `reconcile_pages` correctly skipped them as kicked off. None of the 36 matchday-6 identities had odds, about 9 days (Champions League) and 11 days (Europa League) before kick-off.
+- This is the "not yet available this far ahead" case, **not** a provider coverage failure.
+
+**Supporting evidence of provider coverage (offline, captured matchday-5 data; informative only, not acceptance evidence):**
+- On that last pre-match snapshot, every one of the 18 fixtures in each competition had at least 3 independent bookmaker groups for Match Result, BTTS and Over/Under 2.5.
+- Match Result median: 10 groups. BTTS and Over/Under 2.5 median: 7. Eligible bookmakers: 8–10 per fixture.
+- This answers the earlier coverage-flag concern (§15.62): European odds are covered on the current plan.
+
+**Real-data application check (disposable app, guest; both competitions enabled in that process only):**
+- **Match Lab at the real time** (real captured data, existing freshness rules), Feyenoord v Viking (UCL, fixture 1635744) and 1899 Hoffenheim v Anderlecht (UEL, fixture 1636214) at 390 and 1280 px:
+  - labelled UCL / UEL;
+  - "Diski 9 model probabilities are not available for European competitions.";
+  - State C "Market-implied estimate unavailable: No bookmaker prices are available for this match.";
+  - no Your View, no edge or EV, research-only wording;
+  - no horizontal overflow, no page errors.
+- **Not demonstrable with this data:** State B, good or approximate fit labels, and Your View from a reliable starting point; no matchday-6 prices exist yet. The synthetic evidence of §15.62 stands for those.
+- **Home with the existing pinned-clock mechanism** (`ScreenerData(clock=...)`, Tue 8 Dec 10:00 SAST, inside matchday 6's research week; *simulated, membership and labels only; the captured prices are not fresh at that time and none exist for matchday 6*):
+  - Learn & Research "113 matches to analyse this week": 18 UCL + 18 UEL + 77 domestic rows;
+  - the research table, "Showing 1–10 of 113 fixtures", with the UCL rows first by kick-off ("No model", "No odds").
+  - The first capture was empty because the table had not finished loading (about 7 seconds on this larger real store); after waiting for it, the rows rendered with no callback error. A harness timing issue, not a defect.
+
+**Screenshots:** `docs/screenshots/phase8_cp2b2_live/` (8, each labelled "REAL PROVIDER DATA" or "SIMULATED CLOCK"):
+- Match Lab for both fixtures at 390 / 1280 px;
+- Home and the research list with the pinned clock at 390 / 1280 px.
+
+**Outcome:**
+- **Neither competition meets the market thresholds yet.** Coverage, excluded-stage and Weekly Challenge checks pass for both.
+- The shortfall is the observed absence of matchday-6 odds about 9–11 days before kick-off, not a demonstrated provider limitation. Matchday 5 shows full depth for both competitions.
+- No defect found.
+- **Recommendation:** keep both switches off. Run the 7 Dec fallback (Monday, 1–3 days before kick-off), subject to separate approval and its own request budget (about 6 counted, hard maximum 12, from a fresh copy of the disposable store), then report each competition separately.
+- The validation is not repeated automatically.
+
+**Unchanged dependencies:**
+- the hosted European refresh, which requires an active API-Football subscription (current plan ends 14 Dec 2026) (§15.46 item 6);
+- the CP3A-5 signed-in journey in CP4's full CI;
+- Chromium only.
