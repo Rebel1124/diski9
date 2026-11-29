@@ -126,7 +126,8 @@ def section(home: str, away: str, lambda_home: float, lambda_away: float) -> htm
             html.P(
                 f"The most likely single score is {ti}-{tj} ({_pct(cells[ti][tj])}), but that is "
                 "not a prediction of the result: most of the chance is spread over other "
-                "scores. Percentages are rounded, so 0.0% means less than 0.05%, not impossible.",
+                "scores. A displayed 0.0% may represent a very small probability rather than an "
+                "impossible outcome.",
                 className="muted small",
             ),
             html.P("6. Adding up the scores gives each market:", className="explain"),
@@ -149,6 +150,10 @@ def section(home: str, away: str, lambda_home: float, lambda_away: float) -> htm
                 ),
                 className="scroll-x",
             ),  # fmt: skip
+            html.P(
+                "Displayed percentages may not add up exactly due to rounding.",
+                className="muted small",
+            ),
             html.P(
                 [
                     "Learn more: ",

@@ -3325,3 +3325,40 @@ There are no model, calculation, edge or EV definition changes, no new dependenc
 - The 0–5 cell view relies on the separate other-scores line for higher-scoring matches.
 
 **Next:** stop for independent review, owner testing and formal acceptance. CP3B-3 remains unauthorised.
+
+### 15.55 CP3B-2 review refinements (owner and independent review, 29 Nov 2026; awaiting formal acceptance)
+
+**Review outcome.** The review of `5f2279e` confirmed:
+- the approved architecture is followed;
+- production calculations are reused;
+- the scope is appropriate.
+
+The design, layout, colours, grid size and model-baseline approach are kept.
+
+**Refinements:**
+1. **CSS regression assertion made specific** (`tests/test_ui_polish.py`).
+   - **Original intent confirmed** from the history: commit `6a4acf8` removed `max-width: 860px` from `.methodology-body` ("Methodology section uses the card width"). The test's blanket `"max-width: 860px" not in css` was a proxy for "the methodology expander is not capped".
+   - **New assertion:** every CSS rule whose selector names `methodology` (`.methodology`, `.methodology-body` and their descendants) must contain no `max-width`. The existing `.methodology-body { padding: 4px 18px 14px; }` check is kept.
+   - **Protection is stronger, not weaker:** any methodology cap now fails, not only 860px. A scratch check showed it fails both for a re-added 860px cap and for a capped methodology rule inside a media query.
+   - **Unaffected:** the paragraph line length (`.meth-block p { max-width: 78ch }`) and other pages' widths. The Training Ground keeps `54rem`.
+2. **Your View probability reporting error corrected.** The CP3B-2 completion message said 88.6%. The production values for the illustrated fixture with home goals 3.00 against 0.51 (`goal_model.markets`) are:
+
+   | Outcome | Probability |
+   |---|---:|
+   | Home win | 86.59% |
+   | Draw | 9.64% |
+   | Away win | 3.77% |
+
+   This matches the screenshot (86.6 / 9.6 / 3.8). The model baseline at 1.97 against 0.51 is 72.27 / 19.15 / 8.58. The error was in the chat report only; this record never contained it, and no calculation changed.
+3. **Independent market classification.** `tests/test_phase8_cp3b2.py` defines its own reference conditions (for example `h − a > 0`, `min(h, a) ≥ 1`, `h + a > 2.5`), separate from `scoreline.OUTCOMES`. These are used for the grid-part and tail-part checks and the one-outcome-per-market check. A further test asserts that the implementation classifies every cell exactly as the reference does. Production reconciliation, probability-mass checks and tolerances are unchanged.
+4. **Rounding copy** (`src/diski9/app/scoreline.py`):
+   - "Displayed percentages may not add up exactly due to rounding." now appears beneath the market table. For example, Over 2.5 shows 43.4% + 1.5% = 45.0% from unrounded values; nothing is adjusted.
+   - The zero sentence now reads "A displayed 0.0% may represent a very small probability rather than an impossible outcome."
+
+**Validation:**
+- `tests/test_phase8_cp3b2.py`: 24 passed (updated wording and independent reference).
+- `tests/test_ui_polish.py`, together with `tests/test_phase8_cp3b1.py`: 46 passed across the three files.
+- Browser checks at three widths are included in the CP3B-2 file. Ruff is clean.
+- The full 516-test related suite was not rerun, as agreed; broader regression belongs to CP3B-3, subject to authorisation.
+
+**Next:** stop for independent review, owner testing and formal CP3B-2 acceptance. CP3B-3 remains unauthorised.

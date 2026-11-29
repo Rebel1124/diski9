@@ -24,6 +24,18 @@ from .test_challenge_ui import jtext
 PAIRS = [(1.93, 0.96), (0.2, 3.8), (4.5, 4.5), (1.0, 1.0), (0.0, 2.3), (2.71, 0.33)]
 BIG = 80  # brute-force grid, far beyond any visible probability
 
+# Reference market conditions, written here independently of scoreline.OUTCOMES
+# (home goals h, away goals a)
+REFERENCE = {
+    "home": lambda h, a: h - a > 0,
+    "draw": lambda h, a: h - a == 0,
+    "away": lambda h, a: a - h > 0,
+    "btts_yes": lambda h, a: min(h, a) >= 1,
+    "btts_no": lambda h, a: min(h, a) == 0,
+    "over": lambda h, a: h + a > 2.5,
+    "under": lambda h, a: h + a < 2.5,
+}
+
 
 def _pmf(lam, k):  # an independent Poisson implementation
     return math.exp(-lam) * lam**k / math.factorial(k) if lam > 0 else float(k == 0)
@@ -57,7 +69,8 @@ def test_market_classification_and_reconciliation_are_independently_correct(lh, 
     a = scoreline.analyse(lh, la)
     joint = _brute(lh, la)
     production = gm.markets(lh, la)
-    for key, rule in scoreline.OUTCOMES.items():
+    assert set(REFERENCE) == set(scoreline.OUTCOMES) == set(production)
+    for key, rule in REFERENCE.items():
         shown = sum(p for (i, j), p in joint.items() if i <= 5 and j <= 5 and rule(i, j))
         other = sum(p for (i, j), p in joint.items() if (i > 5 or j > 5) and rule(i, j))
         row = a["rows"][key]
@@ -77,7 +90,9 @@ def test_every_cell_belongs_to_exactly_one_outcome_per_market():
     for i in range(6):
         for j in range(6):
             for group in (("home", "draw", "away"), ("btts_yes", "btts_no"), ("over", "under")):
-                assert sum(scoreline.OUTCOMES[k](i, j) for k in group) == 1, (i, j, group)
+                assert sum(REFERENCE[k](i, j) for k in group) == 1, (i, j, group)
+            for k in REFERENCE:  # the implementation classifies every cell the same way
+                assert bool(scoreline.OUTCOMES[k](i, j)) == REFERENCE[k](i, j), (i, j, k)
 
 
 def test_most_likely_displayed_score():
@@ -101,7 +116,8 @@ def test_grid_section_copy_and_labels():
         "Most likely score",
         "Other scores (6 or more goals for either team)",
         "not a prediction of the result",
-        "0.0% means less than 0.05%, not impossible",
+        "A displayed 0.0% may represent a very small probability rather than an impossible outcome",
+        "Displayed percentages may not add up exactly due to rounding",
         "Scores shown",
         "Model total",
         "Both teams to score",

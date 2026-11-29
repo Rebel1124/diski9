@@ -5,6 +5,7 @@ methodology layout. Presentation only - the model is unchanged."""
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 import threading
@@ -173,7 +174,15 @@ def test_methodology_wording_and_layout():
         assert section in t, section
     css = (ASSETS / "style.css").read_text()
     assert ".methodology-body { padding: 4px 18px 14px; }" in css  # no 860px cap
-    assert "max-width: 860px" not in css
+    # the methodology expander uses the full card width: no .methodology / .methodology-body
+    # rule may set a max-width (the original 860px cap was removed in 6a4acf8). Paragraph
+    # line lengths inside it (.meth-block) and other pages' widths (e.g. the Training
+    # Ground's 54rem) are not affected.
+    rules = re.findall(r"([^{}]+)\{([^{}]*)\}", css)
+    meth = [(sel.strip(), body) for sel, body in rules if "methodology" in sel]
+    assert meth and all("max-width" not in body for _, body in meth), [
+        sel for sel, body in meth if "max-width" in body
+    ]
     assert ".meth-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr))" in css
     doc = (Path(__file__).parents[1] / "docs/methodology.md").read_text()
     assert "The league-average prior (30)** was not tuned in the same way" in doc
