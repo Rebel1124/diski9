@@ -7,7 +7,8 @@ historical-round journey as the integrated end-to-end verification.
    close, per-fixture cutoffs, matches after the close, the settlement cutoff and the
    earliest finalisation.
 2. The same lifecycle on real PostgreSQL through the real services, in compressed
-   time: Tuesday research (a saved Your View), Friday publication (one member
+   time: research saved before the round exists (a Your View; its row precedes the
+   round's publication), Friday publication (one member
    unpriced, one match already inside its cutoff), weekend editions (the member
    priced, a price moving), construction with the tracker reconciled with the
    Analyser, review, a refused confirmation after a change, final submission, a later
@@ -116,23 +117,39 @@ def test_simulated_week_from_research_to_finalisation(engine, op, monkeypatch):
     monkeypatch.setattr(persist, "_owner", lambda: "owner-r5-week")
     full = {}
 
-    def friday(s):  # the published data: one universe member not yet priced
+    def friday(s):
+        """Called by ``publish_rolling`` with the prepared data **before** the round is
+        created: Tuesday research happens here, then Friday's published data has one
+        universe member not yet priced."""
         full["snap"] = s
+        with transaction(engine) as conn:  # no round yet: research only
+            assert conn.execute(sa.text("SELECT count(*) FROM app.rounds WHERE code = :c"),
+                                {"c": s.round_id}).scalar_one() == 0  # fmt: skip
+        f = next(f for f in s.fixtures[1:] if f.estimated_goals is not None)
+        h, a = (round(x, 2) for x in f.estimated_goals)
+        # the live Match Lab's baseline is the Goal Model estimate the research page showed
+        live = yv.LiveContext(f.fixture_id, f"1.1|{f.fixture_id}|{h:.2f}|{a:.2f}")
+        state = yv.zero_state()
+        state["manual"]["home"] = 0.40
+        full["researched"] = f
+        full["research"] = yv.save_your_view(engine, p, live, state, expected_version=0)
         late = s.fixtures[-1].fixture_id
         return dataclasses.replace(s, outcomes=tuple(o for o in s.outcomes
                                                      if o.fixture_id != late))  # fmt: skip
 
-    # -------- Tuesday: research in the live Match Lab (a saved absolute Your View)
-    # (the live baseline is the Goal Model's estimate the research page showed)
+    # -------- Tuesday research (inside ``friday``, before publication), then Friday
     view, snap, close = publish_rolling(engine, op, seed=5202, close_in=timedelta(seconds=25),
                                         first_kickoff_in=timedelta(minutes=10),
                                         transform=friday)  # fmt: skip
-    researched = next(f for f in snap.fixtures[1:] if f.estimated_goals is not None)
-    h, a = (round(x, 2) for x in researched.estimated_goals)
-    live = yv.LiveContext(researched.fixture_id, f"1.1|{researched.fixture_id}|{h:.2f}|{a:.2f}")
-    state = yv.zero_state()
-    state["manual"]["home"] = 0.40
-    research = yv.save_your_view(engine, p, live, state, expected_version=0)
+    researched, research = full["researched"], full["research"]
+    with transaction(engine) as conn:
+        saved_at = conn.execute(sa.text(
+            "SELECT updated_at FROM app.your_view_adjustments WHERE user_id = :u AND "
+            "fixture_id = :f AND snapshot_id IS NULL"),
+            {"u": p.user_id, "f": researched.fixture_id}).scalar_one()  # fmt: skip
+        published_at = conn.execute(sa.text("SELECT published_at FROM app.rounds WHERE id = :r"),
+                                    {"r": view.id}).scalar_one()  # fmt: skip
+    assert saved_at < published_at  # research genuinely preceded publication
     # -------- Friday publication: the research view carries into the round, unchanged
     carried = yv.get_your_view(engine, p, yv.RoundContext(view.id, researched.fixture_id))
     assert carried.origin == "research" and carried.saved_goals == research.saved_goals

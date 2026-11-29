@@ -1,10 +1,13 @@
 """Phase 8 R5: the integrated Match Lab journey in a real browser on real PostgreSQL
-(record §15.39), carried forward from R4-C. A signed-in participant (fake auth
-provider; no provider request) in a rolling-entry round whose matches are analysed
-from a controlled football store:
+(record §15.39, refined §15.40), carried forward from R4-C. A signed-in participant
+(the test authentication provider; no provider request) and a rolling-entry round on
+the approved window (this or next weekend, Friday 00:00 - Monday 00:00 SAST, close
+Sunday 14:00) whose synthetic matches are analysed from a controlled football store
+with the round's own names and kick-offs. Chronological on the real clock:
 
-1. Tuesday research in the live Match Lab: a saved absolute Your View;
-2. the same match from the competition list: the research estimate is carried
+1. research in the live Match Lab **before the round exists**: a saved absolute
+   Your View (the database row precedes the round's publication);
+2. Friday publication; the same match from the competition list: the research estimate is carried
    unchanged (absolute goals), the latest published prices, no frozen/latest switch;
 3. a voluntary revision in the competition context; back to the builder with the draft
    preserved; the research view untouched;
@@ -29,10 +32,11 @@ from zoneinfo import ZoneInfo
 import pytest
 import sqlalchemy as sa
 from auth_helpers import FakeProvider, make_settings
-from rolling_helpers import bump, keys_excluding, now_of, publish_rolling, reprice
+from rolling_helpers import bump, keys_excluding, now_of, reprice
 from svc_helpers import principal
 from test_backend_phase8_cp3a5 import Data, SwitchableBackend, _football
 from test_backend_phase8_r4ab_browser import _browser_ready
+from test_backend_phase8_r4c_brand_browser import publish_representative, representative_snapshot
 from test_backend_phase8_r4c_browser import _user_id
 
 from diski9.backend.db import transaction
@@ -87,6 +91,9 @@ const fromList = async (p) => { await builder(p);
 // competition link (as the list and My Challenge build it)
 const roundLab = async (p) => { await p.goto(BASE + `lab?fixture=${FID}&ctx=challenge&round=${ROUND}`);
   await until(p, 'prices updated'); await idle(p, 800); };
+// the fixture line under the teams: "<league> · <kick-off> SAST"
+const kickoff = async (p) => { const t = await p.locator('#lab-root').innerText();
+  const m = t.match(/· ([A-Z][a-z]{2} \d{2} [A-Z][a-z]{2}, \d{2}:\d{2}) SAST/); return m ? m[1] : null; };
 const picks = (p) => p.evaluate(() => document.querySelectorAll('.ch-tracker .ch-x').length);
 (async () => {
   const b = await chromium.launch(); const out = { errors: [], steps: {} };
@@ -104,18 +111,25 @@ const picks = (p) => p.evaluate(() => document.querySelectorAll('.ch-tracker .ch
                                    storageState: state });
   const p = await ctx.newPage(); p.on('pageerror', e => out.errors.push(w + ': ' + e.message));
   const s = {};
-  // 1. Tuesday research: the live Match Lab, a saved absolute estimate
+  // 1. research before publication: the live Match Lab, a saved absolute estimate
   await research(p);
   s.researchBase = await abs(p);
   await setCtxHome(p, '0.40');
   s.researchAbs = await abs(p);
-  s.researchText = await p.locator('#lab-root').innerText();
+  s.researchKick = await kickoff(p);
+  s.researchNames = (await p.locator('#lab-root').innerText()).includes(NAMES);
+  s.builderBefore = await (async () => { await p.goto(BASE); await idle(p, 1500);
+    return p.locator('#ch-root .ch-builder').count(); })();
+  await research(p);
   await shot(p, 'research', w);
-  // 2. the same match from the competition list
+  await wait('published');
+  // 2. Friday publication: the same match from the competition list
   await builder(p); await idle(p, 1200);
   s.picksBefore = await picks(p);
   await fromList(p);
   s.roundAbs = await abs(p);
+  s.roundKick = await kickoff(p);
+  s.roundNames = (await p.locator('#lab-root').innerText()).includes(NAMES);
   s.context = await p.locator('.lab-context').first().innerText();
   s.latestSwitch = await p.locator('#lab-latest-wrap').isVisible().catch(() => false);
   s.overflowRound = await overflow(p);
@@ -188,28 +202,44 @@ def stack(engine, tmp_path, monkeypatch):
     from tests.test_app import _free_port
 
     op = principal(engine, role="operator")
-    loc = now_of(engine).astimezone(SAST)
-    close = (loc + timedelta(days=(6 - loc.weekday()) % 7)).replace(hour=14, minute=0, second=0,
-                                                                   microsecond=0)  # fmt: skip
-    if close - loc < timedelta(hours=3):
-        close += timedelta(days=7)
-    view, snap, _ = publish_rolling(engine, op, seed=5301, close_in=close - now_of(engine),
-                                    first_kickoff_in=timedelta(hours=2))  # fmt: skip
-    backend = SwitchableBackend(engine, view.id)
+    prepared = representative_snapshot(engine, seed=5301)  # not yet published
+    snap = prepared[5]
+    backend = SwitchableBackend(engine, None)  # no published round until Friday
     backend.ttl = 0.5
     monkeypatch.setattr(appmod, "competition_backend", lambda auth: backend)
     base = datetime.now(UTC).replace(microsecond=0)
-    data = Data(ScreenerData(_football(tmp_path, base), ttl_seconds=0), snap)
+    data = RoundData(ScreenerData(_football(tmp_path, base), ttl_seconds=0), snap)
     provider = FakeProvider()
     app = create_app(data, auth=AuthRuntime.create(engine, make_settings(), provider))
     port = _free_port()
     server = make_server("127.0.0.1", port, app.server, threaded=True)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        yield {"base": f"http://127.0.0.1:{port}/", "engine": engine, "view": view,
-               "snap": snap, "provider": provider, "flags": tmp_path}  # fmt: skip
+        yield {"base": f"http://127.0.0.1:{port}/", "engine": engine, "op": op,
+               "prepared": prepared, "snap": snap, "backend": backend, "provider": provider,
+               "flags": tmp_path}  # fmt: skip
     finally:
         server.shutdown()
+
+
+class RoundData(Data):
+    """The controlled analysis (``Data``), with each round match's own kick-off as well
+    as its names, so the Match Lab shows the round's synthetic fixture consistently."""
+
+    def detail(self, fixture_id, basis="overall"):
+        r, ov, st = super().detail(fixture_id, basis)
+        hit = self._map.get(int(fixture_id)) if fixture_id else None
+        if r is not None and hit is not None:
+            fx = hit[1]
+            r["fixture"].update(kickoff=fx.kickoff.isoformat(), home=fx.home, away=fx.away)
+        return r, ov, st
+
+
+def _research_rows(engine, uid, fid):
+    with transaction(engine) as conn:
+        return conn.execute(sa.text(
+            "SELECT context_kind, snapshot_id, updated_at FROM app.your_view_adjustments "
+            "WHERE user_id = :u AND fixture_id = :f ORDER BY id"), {"u": uid, "f": fid}).all()  # fmt: skip
 
 
 def _views(engine, view, uid):
@@ -222,7 +252,14 @@ def _views(engine, view, uid):
 
 
 def test_match_lab_journey_research_to_submission(stack):
-    engine, view, snap = stack["engine"], stack["view"], stack["snap"]
+    engine, snap = stack["engine"], stack["snap"]
+    _, _, start, end, close, _ = stack["prepared"]
+    # the approved window: Friday 00:00 - Monday 00:00 SAST, close Sunday 14:00 SAST
+    ls, le, lc = (x.astimezone(SAST) for x in (start, end, close))
+    assert (ls.strftime("%a %H:%M"), le.strftime("%a %H:%M"), lc.strftime("%a %H:%M")) == (
+        "Fri 00:00", "Mon 00:00", "Sun 14:00")  # fmt: skip
+    assert le - ls == timedelta(days=3)
+    assert all(start <= f.kickoff < end for f in snap.fixtures), "fixture outside the window"
     fx = snap.fixtures[0]  # analysed from the controlled store's modelled fixture
     keys = keys_excluding(snap)
     if not any(k["fixture_id"] == fx.fixture_id for k in keys):
@@ -239,7 +276,8 @@ def test_match_lab_journey_research_to_submission(stack):
             f"const SHOTS = {json.dumps(os.environ.get('DISKI9_SHOTS', ''))}; "
             f"const EMAIL = {json.dumps(email)}; const PASSWORD = {json.dumps(PASSWORD)}; "
             f"const USERNAME = {json.dumps(username)}; const FID = {fx.fixture_id}; "
-            f"const ROUND = {json.dumps(snap.round_id)};\n")  # fmt: skip
+            f"const ROUND = {json.dumps(snap.round_id)}; "
+            f"const NAMES = {json.dumps(f'{fx.home} v {fx.away}')};\n")  # fmt: skip
     proc = subprocess.Popen(["node", "-e", head + SCRIPT], stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True, cwd=ROOT)  # fmt: skip
 
@@ -257,8 +295,22 @@ def test_match_lab_journey_research_to_submission(stack):
 
     until("signed_in")
     p = principal(engine, user_id=_user_id(engine, username))
-    drafts.save_draft(engine, p, view.id, keys, expected_version=0)
     go("signed_in")
+    until("published")
+    # research happened before the round existed: one live row, no snapshot
+    research_rows = _research_rows(engine, p.user_id, fx.fixture_id)
+    assert len(research_rows) == 1 and research_rows[0].snapshot_id is None, research_rows
+    with transaction(engine) as conn:
+        assert conn.execute(sa.text("SELECT count(*) FROM app.rounds WHERE code = :c"),
+                            {"c": snap.round_id}).scalar_one() == 0  # fmt: skip
+    view = publish_representative(engine, stack["op"], stack["prepared"])  # Friday
+    stack["backend"].round_id = view.id
+    with transaction(engine) as conn:
+        published_at = conn.execute(sa.text("SELECT published_at FROM app.rounds WHERE id = :r"),
+                                    {"r": view.id}).scalar_one()  # fmt: skip
+    assert research_rows[0].updated_at < published_at
+    drafts.save_draft(engine, p, view.id, keys, expected_version=0)
+    go("published")
     until("edition2")
     o = next(o for o in snap.outcomes if o.fixture_id == fx.fixture_id)
     cfg = snap.config
@@ -277,6 +329,13 @@ def test_match_lab_journey_research_to_submission(stack):
     out = json.loads(stdout.strip().splitlines()[-1])
     assert out["errors"] == [], out["errors"]
     s, e = out["steps"]["first"], out["steps"]["edition"]
+    # before publication there was no competition to build; the Match Lab showed the
+    # round's synthetic fixture with its own kick-off, inside the window, in both contexts
+    assert s["builderBefore"] == 0, s
+    want = fx.kickoff.astimezone(SAST).strftime("%a %d %b, %H:%M")
+    assert s["researchNames"] and s["roundNames"], s  # the round's own match names
+    assert s["researchKick"] == want and s["roundKick"] == want, (want, s["researchKick"],
+                                                                  s["roundKick"])  # fmt: skip
     # research: an absolute estimate (model baseline + 0.40)
     assert s["researchAbs"] == pytest.approx(s["researchBase"] + 0.40, abs=0.005), s
     # the competition context carries the same absolute estimated goals

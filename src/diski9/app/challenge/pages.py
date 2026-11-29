@@ -993,7 +993,9 @@ def tracker_view(service, snap, sels, is_locked: bool, prefs=None, personal=None
     # past its cutoff, unavailable or with its price updating; listed under Needs
     # attention); the Analyser keeps its analysis of the same picks
     blocked = _unsubmittable(service, snap, sels)
-    if blocked:
+    if blocked is None:  # R5 refinement: availability could not be checked
+        ev, pending = None, AVAILABILITY_UNKNOWN
+    elif blocked:
         ev, pending = None, (f"Not submittable now: {blocked} of your predictions "
                              f"need{'s' if blocked == 1 else ''} attention. Replace "
                              f"{'it' if blocked == 1 else 'them'}, or wait for a fresh "
@@ -1023,12 +1025,41 @@ def tracker_view(service, snap, sels, is_locked: bool, prefs=None, personal=None
     return html.Div([attention, body]) if attention is not None else body
 
 
-def _unsubmittable(service, snap, sels) -> int:
-    """How many draft selections of a rolling round cannot be submitted now (0 for
-    historical rounds and the demonstration round)."""
-    from . import rolling_ui
+AVAILABILITY_UNKNOWN = (
+    "Availability could not be checked just now, so no estimate is "
+    "shown. It appears again once the latest prices can be read."
+)
 
-    rv = rolling_ui.context(service, snap) if sels else None
+
+def _rolling_view(service, snap):
+    """(rolling view or None, failed): ``failed`` when the round's rolling availability
+    could not be read (a failed backend read), so nothing actionable is shown from it.
+    The services still enforce every rule at review and confirmation."""
+    from . import persist, rolling_ui
+
+    try:
+        rv = rolling_ui.context(service, snap)
+    except Exception:  # noqa: BLE001 - display only; never an estimate on a failed read
+        return None, True
+    b = persist.backend_of(service)
+    if b is not None and getattr(b, "error", False) and snap is not None and not snap.is_demo:
+        # the latest read failed: a rolling round's availability may be out of date, and
+        # a round whose record was never read cannot be told apart from a rolling one
+        known = b.view_for(snap.round_id) if hasattr(b, "view_for") else None
+        if rv is not None or known is None:
+            return None, True
+    return rv, False
+
+
+def _unsubmittable(service, snap, sels) -> int | None:
+    """How many draft selections of a rolling round cannot be submitted now (0 for
+    historical rounds and the demonstration round); None when availability could not
+    be read."""
+    if not sels:
+        return 0
+    rv, failed = _rolling_view(service, snap)
+    if failed:
+        return None
     return len(rv.problems(sels)) if rv is not None else 0
 
 
@@ -1038,7 +1069,7 @@ def attention_box(service, snap, sels, meta=None, is_locked: bool = False) -> ht
     each kept, explained and removable by the participant (never removed silently)."""
     from . import rolling_ui
 
-    rv = rolling_ui.context(service, snap)
+    rv, _ = _rolling_view(service, snap)
     if rv is None or not sels:
         return None
     problems = rv.problems(sels)

@@ -78,12 +78,14 @@ const { chromium } = require('playwright');
 """
 
 
-def representative_round(engine, op):
-    """A rolling round on the approved schedule v4 window, as the scheduler would create
-    it: this weekend's Friday 00:00 - Monday 00:00 SAST window and Sunday 14:00 close when
-    at least three hours remain, otherwise next weekend's; 20 synthetic fixtures spread
-    from an hour from now to before the window end (internally consistent: every
-    competitive fixture lies in the window and in that weekend's research week)."""
+def representative_snapshot(engine, seed=4801):
+    """The synthetic data of a rolling round on the approved schedule v4 window, as the
+    scheduler would create it, **before** publication: this weekend's Friday 00:00 -
+    Monday 00:00 SAST window and Sunday 14:00 close when at least three hours remain,
+    otherwise next weekend's; 20 synthetic fixtures spread from an hour from now (or
+    the window start) to before the window end (internally consistent: every
+    competitive fixture lies in the window and in that weekend's research week).
+    Returns ``(schedule code, round code, window start, window end, close, snapshot)``."""
     import sqlalchemy as sa
     from pg_helpers import unique
 
@@ -108,13 +110,26 @@ def representative_round(engine, op):
         cfg = conn.execute(sa.select(round_schedules.c.config_version)
                            .where(round_schedules.c.code == code)).scalar_one()  # fmt: skip
     rcode = unique("dev-r4cb")
-    snap = dev_snapshot(rcode, now, first, seed=4801, spacing=spacing, config=get_config(cfg))
+    snap = dev_snapshot(rcode, now, first, seed=seed, spacing=spacing, config=get_config(cfg))
     assert all(start <= f.kickoff < end for f in snap.fixtures)
+    return code, rcode, start, end, close, snap
+
+
+def publish_representative(engine, op, prepared):
+    """Publish a round prepared by :func:`representative_snapshot` (Friday publication)."""
+    from diski9.backend.services import rounds as svc
+
+    code, rcode, start, end, close, snap = prepared
     v = svc.create_round(engine, op, code=rcode, window_start=start, window_end=end,
                          schedule_code=code, development=True)  # fmt: skip
     view = svc.publish_round(engine, op, v.id, snap, source="development")
     assert view.deadline_at == close and view.window_end_at == end
     return view
+
+
+def representative_round(engine, op):
+    """A representative rolling round (:func:`representative_snapshot`), published."""
+    return publish_representative(engine, op, representative_snapshot(engine))
 
 
 def test_amber_branding_and_unchanged_functional_colours(stack):  # noqa: F811

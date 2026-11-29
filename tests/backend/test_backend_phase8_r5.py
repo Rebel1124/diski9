@@ -50,11 +50,39 @@ def _neutral(service, snap, keys, source="market") -> str:
     return text
 
 
+def _including(snap, keys, fid) -> list[dict]:
+    """``keys`` (a valid portfolio) with one pick on fixture ``fid``: if none is there,
+    a pick of the same bucket is exchanged for one of ``fid``'s outcomes (still valid)."""
+    if any(k["fixture_id"] == fid for k in keys):
+        return keys
+    cfg = snap.config
+    for o in (o for o in snap.outcomes if o.fixture_id == fid):
+        for i, k in enumerate(keys):
+            ko = snap.outcome((k["fixture_id"], k["market"], k["outcome"]))
+            if cfg.classify(ko.market_probability) != cfg.classify(o.market_probability):
+                continue
+            trial = [*keys[:i], {"fixture_id": o.fixture_id, "market": str(o.market),
+                                 "outcome": str(o.outcome)}, *keys[i + 1:]]  # fmt: skip
+            used = [snap.outcome((t["fixture_id"], t["market"], t["outcome"])) for t in trial]
+            if len({u.fixture_id for u in used}) == 9 and validate(snap, used):
+                return trial
+    raise AssertionError("no valid portfolio with that fixture")
+
+
+def validate(snap, outcomes) -> bool:
+    from diski9.challenge.structured import portfolio_progress
+
+    return portfolio_progress(outcomes, snap.snapshot_at, snap.config,
+                              pool=snap.outcomes).is_complete  # fmt: skip
+
+
 # ------------------------------------------------------------------ tracker validity
 def test_tracker_never_estimates_a_draft_that_cannot_be_submitted(engine, op):
     view, snap, _ = publish_rolling(engine, op, seed=5101,
                                     first_kickoff_in=timedelta(minutes=40))  # fmt: skip
-    keys = _keys(keys_excluding(snap))
+    first = snap.fixtures[0]  # open now (cutoff in 25 minutes); always one of the picks
+    keys = _keys(_including(snap, keys_excluding(snap), first.fixture_id))
+    assert any(st.parse_key(k)[0] == first.fixture_id for k in keys)
     service = _service(engine, view.id)
     _reconciled(service, snap, keys)
     for source in ("market", "personal"):
@@ -74,7 +102,7 @@ def test_tracker_never_estimates_a_draft_that_cannot_be_submitted(engine, op):
     fresh = rolling_ui.context(service).snap
     _reconciled(service, fresh, keys)
     # (2) temporarily unavailable: one pick's match is not offered
-    held = st.parse_key(keys[4])
+    held = st.parse_key(next(k for k in keys if st.parse_key(k)[0] != first.fixture_id))
     _edition(engine, view, snap, drop={held[0]})
     service.backend.refresh()
     gone = rolling_ui.context(service).snap
@@ -86,15 +114,13 @@ def test_tracker_never_estimates_a_draft_that_cannot_be_submitted(engine, op):
     service.backend.refresh()
     back = rolling_ui.context(service).snap
     _reconciled(service, back, keys)
-    # (3) past its cutoff: the first match closes (15 minutes before kick-off)
-    first = snap.fixtures[0]
-    picked_first = any(st.parse_key(k)[0] == first.fixture_id for k in keys)
+    # (3) a held pick passes its cutoff: the first match closes 15 minutes before kick-off
     later = _service(engine, view.id, now=first.kickoff - timedelta(minutes=10))
     rv = rolling_ui.context(later)
-    assert rv.closed(first.fixture_id)
-    if picked_first:
-        text = _neutral(later, rv.snap, keys)
-        assert "Closed" in text
+    assert rv.closed(first.fixture_id) and service.portfolio(rv.snap, keys) is not None
+    text = _neutral(later, rv.snap, keys)  # a valid 4/3/2, yet no estimate
+    assert "Not submittable now: 1 of your predictions needs attention" in text
+    assert "Closed" in text
     # an incomplete draft keeps the original neutral message
     assert c.RECOVERY_PENDING in _neutral(service, back, keys[:8])
 
@@ -259,3 +285,43 @@ def test_portfolio_across_editions_review_confirmation_and_immutability(engine, 
     assert e4.fingerprint != e3.fingerprint
     assert pa.evaluate_with(service.portfolio(e3, ks), pa.market_probability).p_recover == \
         submitted_p  # fmt: skip
+
+
+def test_no_estimate_when_rolling_availability_cannot_be_read(engine, op, monkeypatch):
+    """A failed read of the round (the backend records it as an error) or an
+    exception while reading the rolling view: the tracker shows no recovery estimate
+    and no error; the review and confirmation services keep enforcing every rule."""
+    view, snap, _ = publish_rolling(engine, op, seed=5105)
+    keys = _keys(keys_excluding(snap))
+    service = _service(engine, view.id)
+    _reconciled(service, snap, keys)  # readable: the Analyser's figure
+    b = service.backend
+    # (1) the latest read failed and the round's record is unknown to this backend
+    monkeypatch.setattr(b, "published", lambda: None)
+    b.error = True
+    b._views.clear()
+    text = _neutral(service, snap, keys)
+    assert pages.AVAILABILITY_UNKNOWN in text
+    # (2) the record is known, but the latest read failed: availability may be stale
+    b._views[view.code] = view
+    assert pages.AVAILABILITY_UNKNOWN in _neutral(service, snap, keys)
+    # (3) reading the rolling view raises
+    b.error = False
+
+    def broken(*a, **k):
+        raise RuntimeError("database unavailable")
+
+    monkeypatch.setattr(rolling_ui, "context", broken)
+    assert pages.AVAILABILITY_UNKNOWN in _neutral(service, snap, keys)
+    # a historical round with a known record keeps its estimate when a read fails
+    monkeypatch.undo()
+    from svc_helpers import publish_dev
+
+    hv, hsnap = publish_dev(engine, op, deadline_in=timedelta(hours=3), seed=5106)
+    hs = _service(engine, hv.id)
+    hs.backend.published()  # its record is known
+    hk = _keys(keys_excluding(hsnap))
+    monkeypatch.setattr(hs.backend, "published", lambda: None)
+    hs.backend.error = True
+    value, _ = _gauge(_tracker(hs, hsnap, hk, "market"))
+    assert value != "—"
