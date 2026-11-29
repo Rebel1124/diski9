@@ -2357,7 +2357,7 @@ Presentation only; no change to states, schedules, business logic, historical ro
   - all submission, freshness, eligibility, provenance and historical integrity safeguards preserved.
 - **Authorised:** focused testing on disposable databases. **Not authorised:** full CI, live provider requests, protected-database access, hosted deployment, merge or release. Stop after R4-C; R4-D and R5 need further approval.
 
-### 15.34 R4-C: one edition, kept drafts, cutoffs, review and confirmation for rolling rounds (implementation, 28 Nov 2026; awaiting review)
+### 15.34 R4-C: one edition, kept drafts, cutoffs, review and confirmation for rolling rounds (implementation, 28 Nov 2026; refined §15.35)
 
 Authorised in §15.33. **No migration**, no new table, column, dependency or provider request. Homepage presentation unchanged. Every change applies to rolling-entry (`rolling/v1`) rounds only; historical (`settle/v1`) rounds keep their frozen snapshot, common deadline, wording, identity rules and draft behaviour. R4-D and R5 are not started.
 
@@ -2412,4 +2412,104 @@ Authorised in §15.33. **No migration**, no new table, column, dependency or pro
 4. **Guests** see the rolling review without the Basis column (no server review) and cannot submit (unchanged).
 5. **Match Lab in the browser journey:** the synthetic fixtures have no football-store analysis, so the rolling Match Lab is verified without a browser (resolution and wording tests).
 6. **Unchanged and carried:** R4-D tracker; R5 (missing Screener payload, initial universe limitation, CP3A-5 rewrite, unreachable frozen `results_payload` and Screener challenge-universe paths); the Weekly Challenge view of the Screener remains historical-only and unreachable from the interface.
+
+### 15.35 R4-C refinement and verification (owner and independent review, 29 Nov 2026; awaiting acceptance)
+
+Narrow checkpoint before formal R4-C acceptance. No migration, dependency, provider request or new infrastructure. Historical rounds unchanged. R4-D and R5 not started.
+
+**Accepted limitations (owner):** action-based price refreshes on open pages, refusal of a newly unavailable selection between click and save, guest submission restrictions. **Carried into R5:** the Match Lab browser journey (integrated verification).
+
+#### 15.35.1 Mobile fixture card (item 1)
+
+- **Cause:** the card's meta row (league, kickoff, and R4-C's "Selections close …") did not wrap, so at 390 px the three items squeezed the league and date into narrow columns.
+- **Correction (CSS only):** the meta row wraps; each item stays on one line; at ≤ 600 px the cutoff takes its own line beneath league and kickoff. The Match Lab link keeps its place. Desktop and tablet unchanged.
+- **Verified in the browser** at 390, 768 and 1280 px: each item on one line, league and kickoff on the same row, cutoff on its own line only at 390 px.
+
+#### 15.35.2 Research and competitive counts (item 2)
+
+- **Meanings:**
+  - Learn & Research "N matches to analyse this week": distinct upcoming fixtures in this research week (Monday 00:00 to Monday 00:00 SAST, started fixtures excluded), from the research data **and** the published challenge's own fixtures.
+  - Apply & Compete "N matches available": fixtures with at least one usable offer in the latest edition (eligible, fresh, before their 15-minute cutoff).
+- **Relationship:** the competitive window (Friday 00:00 to Monday 00:00) ends with the research week, so every competitive fixture is researchable. With consistent data the research count is always at least the competitive count.
+- **The 13 versus 19 in the R4-C screenshots was synthetic:** the development helper spread 20 fixtures two hours apart from the test's clock (early Sunday), so several kicked off after Monday 00:00. Those were competitive but outside this research week.
+- **One genuine gap, corrected:** a published fixture that a later edition no longer prices is still listed ("Not currently eligible") and opens in the Match Lab, but was not counted for research unless the research data also held it. `pages.week_fixture_count` now includes the round's published universe (edition 1).
+- **Verified** on a representative weekend (20 fixtures Friday 13:00 to Sunday 12:30 SAST, two research-only weekend fixtures, one past and one next-week fixture):
+  - research count 22 on Friday; competitive fixtures a subset of it;
+  - on Saturday both drop consistently: started fixtures leave research, and fixtures past their cutoff leave competition first;
+  - a dropped published fixture is still counted.
+- **Browser evidence** on the approved window: 21 for research (20 competitive plus one research-only) and 20 for competition.
+
+#### 15.35.3 Fixed weekly windows (item 3)
+
+- **The Saturday 28 November to Tuesday 1 December window in the R4-C screenshots came only from the development test helper,** which creates its round with a window around its synthetic kickoffs.
+- **Real scheduled rounds** take their window from the schedule's `window_rule` (`rounds.weekly_window`) and their close from `publish_rule.entry_close` (R1).
+- **Verified:**
+  - schedule v4 resolves ISO week 49 of 2026 to Friday 4 December 00:00 to Monday 7 December 00:00 SAST, closing Sunday 6 December 14:00 SAST;
+  - the research week of that Friday is Monday 30 November 00:00 to Monday 7 December 00:00. The endpoint is excluded (Sunday 23:59:59 is in; Monday 00:00 starts the next week), and the competitive window ends at the same instant;
+  - the fixture cutoff is kickoff minus 15 minutes exactly (open at 14:44:59 for a 15:00 kickoff, closed at 14:45:00);
+  - end to end on the services, a rolling round on next weekend's real window is published with the Sunday 14:00 close; a fixture at the exclusive window end is refused at publication; Home shows "Fri – Sun"; the rolling view uses the 15-minute cutoff.
+- **Representative screenshots** use this weekend's real window: Friday 27 to Sunday 29 November, "Closes today at 14:00 SAST".
+
+#### 15.35.4 Edition consistency (item 4)
+
+- **Genuine issue, corrected.** `rolling_ui.context(service, snap)` returned None when the caller's edition was not the backend's current one, or when the round's extras could not be read. Callers then took historical paths. The most serious was draft migration: a rolling draft migrated against an edition while a newer one had just been published would have **removed** changed picks. The confirmation was never affected; the services enforce everything.
+- **Correction (smallest):**
+  - the context now uses the caller's edition as given;
+  - it identifies the round by its code from the backend's own records (`Backend.view_for`, remembered on every successful read), so a newer edition, a cache expiry or a failed read in between cannot make a rolling round look historical;
+  - if the extras cannot be read, it falls back to the edition itself as the universe and the rolling 15-minute constant (display only).
+  - It returns None only for non-rolling rounds.
+- **Verified:**
+  - an older edition stays rolling;
+  - migration while the backend holds a newer edition keeps every pick, with kept notes;
+  - an extras failure and a failed published read both stay rolling;
+  - historical rounds never take the rolling path, even from the remembered record.
+- **The test fails on the earlier code.**
+
+#### 15.35.5 Incremental draft repair (item 5)
+
+- **Genuine trap, corrected.** A saved selection that returns in another bucket (the latest market price decides) left nine picks with one bucket over-full.
+  - Every later save was refused as a whole, including removing an unrelated pick, so only removals from the over-full bucket worked, and each refusal showed "not saved".
+  - `drafts.validate_selections` (rolling drafts, `keep`) now also keeps an already saved selection whose latest bucket no longer fits (bucket full, completion impossible), rather than refusing the save. It is unchanged and never reclassified by us; confirmation still refuses an invalid portfolio.
+- **Verified end to end:**
+  - a Foundation pick becomes unavailable, then returns in Balanced; it stays in the draft and the tracker shows "B 4/3";
+  - step 1 removes an unrelated Challenger pick (saved);
+  - step 2 removes another Balanced pick (saved);
+  - step 3 adds a Foundation and a Challenger pick (saved), so the portfolio is complete, the review is ready and the confirmation is accepted.
+- **The test fails on the earlier code** ("Some selections are not valid for this round" at step 1).
+
+#### 15.35.6 Owner-approved amber branding (item 6)
+
+Exactly four changes, reusing the existing amber (`--warn`, #F2B84B) through a brand alias (`--brand`, `--brand-dim`):
+
+1. **Hero icon:** the outlined shield from the existing icon set (`ic-shield`) replaces the football, in amber, same size and position.
+2. **Tagline:** "Put your skills to the test!" in amber.
+3. **Navbar brand:** "Diski 9" in amber.
+4. **Active navigation item:** amber text on a translucent amber background, on every page, including the phone grid, whose active border is amber too.
+
+**Unchanged and verified in the browser:** the white heading, the blue Learn & Research card, the teal Apply & Compete card, the stepper, primary buttons, countdown (already amber, P8-R4AB-FINAL) and inactive tabs (one colour, never amber). The teal accent token is not replaced.
+
+#### 15.35.7 Tests
+
+- **New** `tests/backend/test_backend_phase8_r4c_refine.py` (6):
+  - windows, deadline and cutoff;
+  - a rolling round on the approved window end to end;
+  - counts on consistent data;
+  - edition consistency;
+  - historical rounds never taking the rolling path;
+  - incremental draft repair.
+- **New** `tests/backend/test_backend_phase8_r4c_brand_browser.py`:
+  - a representative rolling round on the approved window;
+  - Home at 390, 768 and 1280 px;
+  - the active tab on all five pages;
+  - functional colours.
+- **Updated** `test_backend_phase8_r4c_browser.py`: mobile card meta assertions and fixture card screenshots.
+- **Updated** `test_backend_phase8_r4c.py`: its pinned backend records each round as the real one does.
+- Focused regression: see 15.35.8.
+
+#### 15.35.8 Results and remaining limitations
+
+- Focused regression (49 files: the R4-C list plus the refinement, branding and CP3A-2 files), disposable PostgreSQL: **732 passed, 1 skipped** (real Supabase Auth), 17 min. `ruff check` and `ruff format --check` clean on the changed files. No full CI (not authorised).
+- **Remaining:**
+  - the rolling-cutoff fallback (15 minutes) applies only to display when a round's extras cannot be read;
+  - all R4-C limitations accepted above; the Match Lab browser journey moves to R5.
 
