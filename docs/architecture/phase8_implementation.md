@@ -3465,3 +3465,64 @@ The research `results.json` and script are unchanged since `c2b5f30` (SHA-256 of
 **Alternative (not recommended on its own):** re-run CI outside the late-Sunday window. That would very likely pass but leaves the dependency in place.
 
 **Status:** CP3B-3 local checks complete; the full CI gate is not met. CP3B-3 and CP3B remain open pending the owner's decision.
+
+### 15.58 CP3B-3 calendar correction: synthetic rolling-round set-up (owner-authorised, 29 Nov 2026; test-only; CP3B not yet closed)
+
+**Authorisation:** a narrow, test-only correction to the two CI run 186 failures, focused validation and one further full CI run (owner, 29 Nov 2026). No production, CI-configuration, window or deadline change.
+
+**Confirmed root cause** (checked against the code, not only the CI symptom):
+- **The production rule:** `rounds._evaluate_publication` resolves the rolling close as `rolling.entry_close(publish_rule, window_start)`, the first weekly close at or after the round's window start. It then refuses the round if that close is outside the window or already past.
+- **The test set-up:** `rolling_helpers.publish_rolling` built the round window from the development snapshot: from 1 day before the first kickoff to 1 day after the last (about now − 21 h to now + 67 h). The R4-AB and R4-C browser tests asked for an absolute close of "the next Sunday 14:00 SAST at least 3 hours away", which can be up to 7 days ahead. Nothing kept the window consistent with that close.
+- **The §15.57 preliminary explanation was right, but incomplete.** Simulating the old set-up every 5 minutes across a week with the production `entry_close` shows the tests could only publish from Thursday evening (R4-AB about 19:00, R4-C about 21:50 SAST) to Sunday 14:00 SAST:
+
+| Start time (SAST) | Old set-up result |
+|---|---|
+| Sunday 14:00 to Monday morning | Refused: today's close has already passed (the CI run 186 failure) |
+| Monday morning to Thursday evening | Refused: the next Sunday close is outside the 67-hour window |
+| Thursday evening to Sunday 11:00 | Published with the intended close |
+| Sunday 11:00 to 14:00 | Published, but silently with today's close instead of the intended one |
+
+- **Why it was not seen earlier:** every full CI run since these tests were written (28–29 Nov) started on a Saturday or a Sunday morning SAST.
+
+**Other consumers inspected:** every other user of `publish_rolling` (R2, R2 migration, R3, R4-AB, R4-C, R4-D, R5 and R5 week) passes a relative `close_in` of 4 seconds to 2 days. The schedule's weekday and time are copied from that close, and the close always lies inside the synthetic window, so those tests are calendar-independent. The R4-C brand browser test (`representative_snapshot`, the CP3A-5 / CI run 183 correction) already derives its window and close from the production rule. `test_backend_phase8_r1.py` has its own separate helper with relative closes of up to 2 days.
+
+**The correction (test-only, `tests/backend/`):**
+1. **`rolling_helpers.weekend_close(now, gap)`:** the production close, found with production `weekly_window` and `entry_close` exactly as CP3A-5's `representative_snapshot` does it. That is this weekend's Sunday 14:00 SAST if at least `gap` remains, otherwise next weekend's.
+2. **`rolling_helpers.round_window(window, close)`:** the synthetic window kept consistent with the close under the production rule. It starts just after the previous weekly close (1 µs later, because `entry_close` moves on only when the close is before the start) and ends no earlier than the close. It is a no-op whenever the close already lies in the synthetic window, which is every relative `close_in`.
+3. **`publish_rolling`:**
+   - accepts an absolute `close_at` and uses `round_window`;
+   - asserts that the published `deadline_at` equals the intended close, so a silent mismatch like the old Sunday 11:00–14:00 case now fails loudly.
+4. **`close_rule`:** factored out of `rolling_schedule`. It now converts the close to UTC before copying its weekday and time; the old code labelled any zone as UTC. This flaw was found and fixed during this correction and is covered by the new test.
+5. **R4-AB browser test:** `close = weekend_close(now, 3 h)`, passed as `close_at`. The "more than two hours left" open state and its status assertion are unchanged.
+6. **R4-C browser test:** `close = weekend_close(now, 10 min)`, where 10 minutes is the first kickoff, which must stay inside its 15-minute cutoff.
+   - Under the production rule, a window holding that fixture cannot start after an earlier Sunday close. So the close is the first Sunday 14:00 after the kickoff.
+   - This means the minimum time left falls from 3 hours to 10 minutes. That only matters between Sunday 11:00 and 13:50, where the old set-up was already effectively using today's close.
+   - The journey takes about 71 s locally. The unused `SAST` constant was removed.
+
+**Unchanged:** production code, the Sunday 14:00 SAST close, the Friday 00:00 to Monday 00:00 SAST production window, CI configuration, and every browser journey and assertion. No skips, retries, waits or clock framework.
+
+**New regression tests:** `tests/backend/test_backend_phase8_cp3b3_calendar.py`, 4 tests, about 13 s, no database. They run every 10 minutes across three weeks (21 Dec 2026 to 11 Jan 2027, including the month end, the year end and ISO week 53), plus 16 named instants: a weekday; Thursday evening; Friday 00:00 and 08:00; Saturday; Sunday morning; just under 3 hours left; 10 minutes left; 13:59:59, 14:00:00 and 14:00:01; 16:05 (the run 186 time); 23:59:59; Monday 00:00 and 00:00:01; and Sunday afternoon at a month end. For each one they check:
+- the close is a Sunday 14:00 SAST at least `gap` away;
+- the test schedule's rule and the production rule both resolve exactly that close from the window start;
+- the close is within the window;
+- every fixture is inside the window and has not yet kicked off.
+
+They also check that the Sunday boundary selects this week's or next week's close as expected, and that relative closes leave the synthetic window unchanged. The test fails if either the 1 µs edge or the UTC conversion is reverted.
+
+**Focused validation:**
+- **Both browser tests on the real clock:** passed at Sunday 17:08 SAST, after the close, in the same window in which CI run 186 failed (R4-AB 78 s, R4-C 71 s).
+- **All helper consumers plus the new tests:** see below.
+- **Lint and formatting:** clean.
+- **Every `rolling_helpers` consumer plus the new tests, on disposable PostgreSQL:** R2, R2 migration, R3, R4-AB, R4-AB browser, R4-C, R4-C browser, R4-C brand browser, R4-D, R5, R5 week, R5 Match Lab browser and the CP3B-3 calendar file. **92 passed, 0 failed, 0 skipped** (6 min 10 s), Sunday about 17:10–17:16 SAST. This is 88 existing tests plus the 4 new ones.
+
+**R4-C 10-minute allowance (owner clarification):**
+- **Journey time:** it took 45.7 s in CI run 184 and about 71 s locally. Its own existing 300 s timeout (`proc.communicate(timeout=300)`) would fail the test long before a 10-minute close could be crossed. Even the worst case therefore has a margin of about 13 times the CI journey time.
+- **When the close can be crossed:** 10 minutes left is reached only if the test starts between Sunday 13:50 and about 13:53 SAST. Outside that, at least about 7 minutes more remain, and usually hours or days.
+- **Publication timing:** publication happens immediately after the close is chosen, within milliseconds. The first kickoff at 10 minutes is unchanged from the original design.
+- **Boundary coverage:** every calendar-test instant checks that the time left is at least 10 minutes. The named instants 13:50:00 (today's close) and 13:59:59 (next week's close) cover the switch.
+
+**Expected full CI count:** 2,820 = 2,816 (run 186) + 4 new calendar tests. Target: 0 failed, 0 skipped, 0 errors.
+
+**Remaining limitations:**
+- The browser tests' "time left" now depends on when CI starts: from 10 minutes to about 7 days for R4-C, and from 3 hours to about 7 days for R4-AB. The browser runs themselves are only verified on the real clock at the time they run; the deterministic calendar tests cover the set-up logic at every other time.
+- The test schedule keeps its close in UTC, which is exact for SAST (no daylight saving).

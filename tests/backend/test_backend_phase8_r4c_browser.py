@@ -26,11 +26,10 @@ import threading
 import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 import pytest
 from auth_helpers import FakeProvider, make_settings
-from rolling_helpers import bump, keys_excluding, now_of, publish_rolling, reprice
+from rolling_helpers import bump, keys_excluding, now_of, publish_rolling, reprice, weekend_close
 from svc_helpers import principal
 from test_backend_phase8_cp3a5 import SwitchableBackend, _football
 from test_backend_phase8_r4ab_browser import _browser_ready
@@ -39,7 +38,6 @@ from diski9.backend.services import drafts, editions, entries
 from diski9.backend.services import rounds as rsvc
 
 ROOT = Path(__file__).resolve().parents[2]
-SAST = ZoneInfo("Africa/Johannesburg")
 PASSWORD = "correct horse battery 42"
 
 pytestmark = pytest.mark.skipif(not _browser_ready(), reason="node with playwright needed")
@@ -188,14 +186,13 @@ def _user_id(engine, username):
 
 def test_rolling_participant_journey_at_three_widths(stack):
     engine, op, backend = stack["engine"], stack["op"], stack["backend"]
-    loc = now_of(engine).astimezone(SAST)
-    close = (loc + timedelta(days=(6 - loc.weekday()) % 7)).replace(hour=14, minute=0, second=0,
-                                                                   microsecond=0)  # fmt: skip
-    if close - loc < timedelta(hours=3):
-        close += timedelta(days=7)
-    # the first match kicks off in 10 minutes: past its 15-minute cutoff from the start
-    view, snap, _ = publish_rolling(engine, op, seed=4601, close_in=close - now_of(engine),
-                                    first_kickoff_in=timedelta(minutes=10))  # fmt: skip
+    # the first match kicks off in 10 minutes: past its 15-minute cutoff from the start.
+    # Its round closes at the first Sunday 14:00 SAST after that kickoff (the production
+    # rule: a window holding the fixture cannot start after an earlier Sunday close)
+    kickoff_in = timedelta(minutes=10)
+    close = weekend_close(now_of(engine), kickoff_in)
+    view, snap, _ = publish_rolling(engine, op, seed=4601, close_at=close,
+                                    first_kickoff_in=kickoff_in)  # fmt: skip
     backend.round_id = view.id
     first = min(snap.fixtures, key=lambda f: f.kickoff).fixture_id
     keys = keys_excluding(snap, exclude={first})

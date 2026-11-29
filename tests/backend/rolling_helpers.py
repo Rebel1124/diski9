@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import dataclasses
 import uuid
-from datetime import timedelta
+from datetime import UTC, timedelta
 from decimal import Decimal
 
 import sqlalchemy as sa
@@ -31,6 +31,38 @@ def now_of(engine):
         return db_now(conn)
 
 
+def close_rule(close_at) -> dict:
+    """The test schedule's ``publish_rule``: the production rolling rule with its weekly
+    ``entry_close`` set to ``close_at``'s weekday and time in UTC (any zone accepted)."""
+    close_at = close_at.astimezone(UTC)
+    rule = dict(rolling.ROLLING_PUBLISH_RULE)
+    rule["entry_close"] = {"weekday": rolling.WEEKDAYS[close_at.weekday()],
+                           "time": close_at.strftime("%H:%M:%S"), "tz": "UTC"}  # fmt: skip
+    return rule
+
+
+def weekend_close(now, gap):
+    """The production close (schedule v4: Sunday 14:00 SAST) of the next rolling weekend
+    with at least ``gap`` remaining: this weekend's, otherwise the next weekend's."""
+    for weeks in (0, 1, 2):
+        iso = (now + timedelta(days=7 * weeks)).isocalendar()
+        start, _ = svc.weekly_window(rolling.ROLLING_WINDOW_RULE, iso.year, iso.week)
+        close = rolling.entry_close(rolling.ROLLING_PUBLISH_RULE, start)
+        if close - now >= gap:
+            return close
+    raise AssertionError("no rolling close found")  # unreachable: weeks cover 14 days
+
+
+def round_window(window, close):
+    """The synthetic round window kept consistent with the weekly close under the
+    production rule (``rolling.entry_close``: the first close at or after the window
+    start): it starts after the previous weekly close and ends no earlier than the close.
+    Unchanged whenever the close already lies within the synthetic window (every
+    relative ``close_in`` of up to two days)."""
+    start, end = window
+    return max(start, close - timedelta(days=7) + timedelta(microseconds=1)), max(end, close)
+
+
 def rolling_schedule(engine, *, close_at, buffer: int = 15) -> str:
     with transaction(engine) as conn:
         base = conn.execute(
@@ -39,9 +71,7 @@ def rolling_schedule(engine, *, close_at, buffer: int = 15) -> str:
         ).one()  # fmt: skip
         row = {k: v for k, v in base._mapping.items() if k not in ("id", "active_to")}
         code = unique("rolling")
-        rule = dict(rolling.ROLLING_PUBLISH_RULE)
-        rule["entry_close"] = {"weekday": rolling.WEEKDAYS[close_at.weekday()],
-                               "time": close_at.strftime("%H:%M:%S"), "tz": "UTC"}  # fmt: skip
+        rule = close_rule(close_at)
         row.update(code=code, version=1, rules_version=rolling.ROLLING_RULES_VERSION,
                    window_rule=rolling.ROLLING_WINDOW_RULE, publish_rule=rule,
                    deadline_buffer_minutes=buffer,
@@ -50,11 +80,14 @@ def rolling_schedule(engine, *, close_at, buffer: int = 15) -> str:
     return code
 
 
-def publish_rolling(engine, op, *, close_in=timedelta(days=1),
+def publish_rolling(engine, op, *, close_in=timedelta(days=1), close_at=None,
                     first_kickoff_in=timedelta(hours=1), seed=2026, fixtures=20,
                     transform=None):  # fmt: skip
+    """Publish a development rolling round closing ``close_in`` from now, or at the
+    absolute ``close_at`` (e.g. :func:`weekend_close`); the round window follows the
+    close (:func:`round_window`), so publication never depends on the calendar."""
     now = now_of(engine)
-    close = (now + close_in).replace(microsecond=0)
+    close = (close_at or now + close_in).replace(microsecond=0)
     code = rolling_schedule(engine, close_at=close)
     rcode = unique("dev-r2")
     with transaction(engine) as conn:
@@ -65,9 +98,12 @@ def publish_rolling(engine, op, *, close_in=timedelta(days=1),
                         fixtures=fixtures)  # fmt: skip
     if transform is not None:  # e.g. a universe fixture with no eligible offer yet
         snap = transform(snap)
-    v = svc.create_round(engine, op, code=rcode, window_start=snap.window[0],
-                         window_end=snap.window[1], schedule_code=code, development=True)  # fmt: skip
-    return svc.publish_round(engine, op, v.id, snap, source="development"), snap, close
+    start, end = round_window(snap.window, close)
+    v = svc.create_round(engine, op, code=rcode, window_start=start, window_end=end,
+                         schedule_code=code, development=True)  # fmt: skip
+    view = svc.publish_round(engine, op, v.id, snap, source="development")
+    assert view.deadline_at == close, (view.deadline_at, close)  # the intended close
+    return view, snap, close
 
 
 def reprice(snap, at, *, changes=None, observed=None, provider=None, drop=(), only=None):

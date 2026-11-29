@@ -29,7 +29,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from auth_helpers import FakeProvider, make_settings
-from rolling_helpers import now_of, publish_rolling, reprice
+from rolling_helpers import now_of, publish_rolling, reprice, weekend_close
 from svc_helpers import principal
 from test_backend_phase8_cp3a5 import SwitchableBackend, _football
 
@@ -209,8 +209,8 @@ def test_home_states_in_the_browser_at_three_widths(stack, monkeypatch):
             assert cd["oneLine"], (state, w, cd)
 
     def next_sast(weekday, hh, mm, gap=timedelta(0)):
-        """The next ``weekday hh:mm`` SAST at least ``gap`` from now (representative
-        rolling-weekend times: Friday 08:00 publication, Sunday 14:00 close)."""
+        """The next ``weekday hh:mm`` SAST at least ``gap`` from now (the representative
+        Friday 08:00 publication target)."""
         loc = now_of(engine).astimezone(SAST)
         at = (loc + timedelta(days=(weekday - loc.weekday()) % 7)).replace(
             hour=hh, minute=mm, second=0, microsecond=0)  # fmt: skip
@@ -238,8 +238,8 @@ def test_home_states_in_the_browser_at_three_widths(stack, monkeypatch):
         return dataclasses.replace(snap, outcomes=tuple(o for o in snap.outcomes
                                                         if o.fixture_id != gone))  # fmt: skip
 
-    close = next_sast(6, 14, 0, timedelta(hours=3))
-    view, snap, _ = publish_rolling(engine, op, seed=4501, close_in=close - now_of(engine),
+    close = weekend_close(now_of(engine), timedelta(hours=3))  # the production rule
+    view, snap, _ = publish_rolling(engine, op, seed=4501, close_at=close,
                                     first_kickoff_in=timedelta(hours=3), transform=unpriced)  # fmt: skip
     backend.round_id = view.id
     for w, r in check("open").items():
