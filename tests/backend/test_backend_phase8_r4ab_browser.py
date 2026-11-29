@@ -23,6 +23,7 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -31,7 +32,12 @@ import pytest
 from auth_helpers import FakeProvider, make_settings
 from rolling_helpers import now_of, publish_rolling, reprice, weekend_close
 from svc_helpers import principal
-from test_backend_phase8_cp3a5 import SwitchableBackend, _football
+from test_backend_phase8_cp3a5 import (
+    SwitchableBackend,
+    _football,
+    add_research_fixture,
+    research_kickoff,
+)
 
 from diski9.backend.services import editions
 from diski9.backend.services import rounds as rsvc
@@ -165,7 +171,16 @@ def stack(engine, tmp_path, monkeypatch):
     backend = SwitchableBackend(engine, None)
     monkeypatch.setattr(appmod, "competition_backend", lambda auth: backend)
     base = datetime.now(UTC).replace(microsecond=0) - timedelta(hours=20)
-    data = ScreenerData(_football(tmp_path, base), ttl_seconds=0)
+    store = _football(tmp_path, base)
+    # one research-only match inside the current research week at any start time (record
+    # §15.63): the store's own matches kick off from base + 1 day = now + 4 h, which is
+    # next week every Sunday from 20:00 SAST; the CP3A-5 helpers, waiting for Monday in
+    # the week's last minutes
+    wait, kickoff = research_kickoff(datetime.now(UTC))
+    if wait:
+        time.sleep(wait)
+    add_research_fixture(store, datetime.now(UTC).replace(microsecond=0), kickoff)
+    data = ScreenerData(store, ttl_seconds=0)
     app = create_app(data, auth=AuthRuntime.create(engine, make_settings(), FakeProvider()))
     port = _free_port()
     server = make_server("127.0.0.1", port, app.server, threaded=True)

@@ -19,6 +19,7 @@ import json
 import os
 import subprocess
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -89,7 +90,7 @@ def stack(engine, tmp_path, monkeypatch):
 
     wait, kickoff = research_kickoff(datetime.now(UTC))
     if wait:
-        pytest.skip("too close to the end of the research week")
+        time.sleep(wait)  # the week's last minutes: use the new week (as CP3A-5)
     base = datetime.now(UTC).replace(microsecond=0)
     store = _football(tmp_path, base)
     _european(store, base, kickoff)

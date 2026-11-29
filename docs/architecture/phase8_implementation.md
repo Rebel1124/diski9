@@ -3746,3 +3746,38 @@ The new drawings use the 24 px grid and 2 px round strokes of the existing set.
 - Hosted European refresh deferred (dependency 6).
 
 **Status:** implemented and verified for independent review. **CP2B.2 stays open** pending the separately authorised live provider validation and formal owner acceptance. CP4, Phase 9 and all other restricted areas remain unauthorised.
+
+### 15.63 CP2B.2 follow-up: R4-A/B calendar correction, browser-test wait, research-window confirmation (owner-authorised, 29 Nov 2026; CP2B.2 stays open)
+
+**R4-A/B browser failure: root cause (confirmed, test-only):**
+- `test_backend_phase8_r4ab_browser::test_home_states_in_the_browser_at_three_widths` builds its analysis store with `base = now − 20 h`, so its only research-only match (EPL_FIX, `base + 1 day`) kicks off at **now + 4 h**.
+- The research list shows only matches before next Monday 00:00 SAST (P8-WEEK, `home.in_research_week`). From Sunday 20:00 SAST, now + 4 h is next week, so the "open" state had no research-only row and the count lacked "research only".
+- The test therefore failed **every Sunday from 20:00:00 to 23:59:59 SAST, and only then** (checked with the production function at boundary instants), identically on `8e6e0bc` and `5deb28f`. CI run 187 ran Sunday 17:24–18:06 SAST, before the window. The production behaviour is correct.
+
+**Correction (owner-approved, test-only):** the test's set-up adds one research match with the existing CP3A-5 helpers: `research_kickoff(now)` (halfway to the week's end, at least 2.5 minutes ahead; in the week's last 5 minutes it waits for Monday 00:00) and `add_research_fixture`. No new calendar helper, clock framework or production change. All assertions and journeys are unchanged. No exact count is asserted, and the added match (id 9300) is outside the round universe and distinct from EPL_FIX, so there is no duplicate row.
+
+**CP2B.2 browser test (owner-approved):** the last-five-minutes skip committed in `5deb28f` is replaced by the same CP3A-5 wait-for-Monday handling. No skip remains.
+
+**Focused verification (29 Nov 2026, disposable databases):**
+- R4-A/B browser test **inside the failure window**: Sunday 20:31, 20:32 and 20:33 SAST, **3 of 3 passed** (it failed at 20:05–20:12 SAST before the correction).
+- CP2B.2 browser tests (3), the CP3A-5 research-week tests (10, deterministic boundary scenarios including Sunday late, the last minutes and the Monday boundary) and the research-week calendar tests (3): **16 passed, 1 skipped**. Skipped: `test_backend_phase8_cp3a5::test_cp3a_integrated_journeys`, which needs a real Supabase Auth server.
+- Lint and formatting clean. Both European `research_enabled` switches remain `False`.
+
+**CP3A-5 reporting clarification:** the CP3A-5 signed-in journey (its file's only test) is **skipped locally** for want of a real Supabase Auth server and runs in CI, which starts one. It was not executed locally in §15.62 or here and stays part of the CP4 full CI regression. The CP3A-5 research-week tests run and pass locally.
+
+**Fixed weekly research window (owner-confirmed, 29 Nov 2026):**
+- Monday 00:00 to Monday 00:00 SAST; a fixed calendar week, not rolling. Started matches leave the list, the week shrinks, Sunday shows only what remains, Monday starts the next week, and next week's matches never appear early. Implemented in `app/challenge/home.py` (`research_week`, `in_research_week`), `app/challenge/pages.py` (`research_only`, `week_fixture_count`) and `app/app.py` (`research_dates`). Tested in `tests/test_phase8_r4ab.py` and `tests/test_match_universe.py`.
+- **No minimum fixture count for research (owner-accepted):** in an international break, whatever few eligible matches exist stay available for research. The Weekly Challenge publication safeguards (pool size, bucket feasibility, freshness) are separate. No international-break detection and no research count threshold. The empty state stays "No upcoming matches this week yet".
+- European matches follow the same window, subject to their switch and the main-stage list. They appear without weekly action once accepted, ingested and cached; ingestion awaits the hosted European refresh (dependency 6).
+- Matches stay visible without prices (empty values with explanations). States A, B and C follow the approved rules. Displayed odds are computed when the page loads from the stored odds; refreshing the stored data is the hosted scheduler's job (inactive until Phase 6 / 10) or a manual development refresh.
+
+**Proposed CP4 integrated scenarios (recorded; CP4 not authorised):** reusing the R5 simulated-week test (`tests/backend/test_backend_phase8_r5_week.py`) where practical:
+1. one match moving from State C to State B as sufficient fresh prices arrive;
+2. a European match crossing the Sunday → Monday research-week boundary with its switch enabled.
+
+**Provider validation: review points, explained before any change (none made):**
+1. **Coverage by identity:** `evaluate` currently counts stored matchday-6 fixtures against the constant 18, so an unexpected extra fixture could offset a missing one. The recorded store holds exactly 18 distinct matchday-6 identities per competition (Champions League 8–9 Dec, Europa League 10 Dec, all not started). Proposed: coverage = expected identities found ÷ 18, with missing and unexpected identities (and changed kick-offs) listed separately; an unexpected fixture never counts.
+2. **Excluded-stage check:** `research_visible` is `False` for every European stage while a switch is off, so with both off the check passes trivially. Proposed: the validation enables the competition only inside the throwaway process before the stage check, and `evaluate` refuses to report the stage check unless that competition is enabled.
+3. **`challenge_eligible`:** `DisplayedMarket.challenge_eligible` = a **fresh** display consensus (quotes in effect, observed by us within 24 h, provider update within 24 h, eligible non-exchange bookmakers, complete markets) **and** at least **3 independent bookmaker groups** (`ConsensusRules.min_bookmakers`; no competition override). It is the production consensus-reliability rule, and the same one the market-implied fit requires. It imposes no Weekly Challenge-specific requirement: no bucket, probability range, competition eligibility, publication or edition freshness rule. The name is historical. Proposed: keep it as the "usable, fresh Match Result" measure (consistent with State B) and also report the display-level count (fresh with at least 1 group) for information only.
+
+**Status:** CP2B.2 stays open pending the separately authorised live validation and formal owner acceptance. CP4 and Phase 9 remain unauthorised.
