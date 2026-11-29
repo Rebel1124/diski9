@@ -2357,7 +2357,7 @@ Presentation only; no change to states, schedules, business logic, historical ro
   - all submission, freshness, eligibility, provenance and historical integrity safeguards preserved.
 - **Authorised:** focused testing on disposable databases. **Not authorised:** full CI, live provider requests, protected-database access, hosted deployment, merge or release. Stop after R4-C; R4-D and R5 need further approval.
 
-### 15.34 R4-C: one edition, kept drafts, cutoffs, review and confirmation for rolling rounds (implementation, 28 Nov 2026; refined §15.35)
+### 15.34 R4-C: one edition, kept drafts, cutoffs, review and confirmation for rolling rounds (implementation, 28 Nov 2026; refined §15.35; accepted §15.36)
 
 Authorised in §15.33. **No migration**, no new table, column, dependency or provider request. Homepage presentation unchanged. Every change applies to rolling-entry (`rolling/v1`) rounds only; historical (`settle/v1`) rounds keep their frozen snapshot, common deadline, wording, identity rules and draft behaviour. R4-D and R5 are not started.
 
@@ -2413,7 +2413,7 @@ Authorised in §15.33. **No migration**, no new table, column, dependency or pro
 5. **Match Lab in the browser journey:** the synthetic fixtures have no football-store analysis, so the rolling Match Lab is verified without a browser (resolution and wording tests).
 6. **Unchanged and carried:** R4-D tracker; R5 (missing Screener payload, initial universe limitation, CP3A-5 rewrite, unreachable frozen `results_payload` and Screener challenge-universe paths); the Weekly Challenge view of the Screener remains historical-only and unreachable from the interface.
 
-### 15.35 R4-C refinement and verification (owner and independent review, 29 Nov 2026; awaiting acceptance)
+### 15.35 R4-C refinement and verification (owner and independent review, 29 Nov 2026; accepted §15.36)
 
 Narrow checkpoint before formal R4-C acceptance. No migration, dependency, provider request or new infrastructure. Historical rounds unchanged. R4-D and R5 not started.
 
@@ -2512,4 +2512,28 @@ Exactly four changes, reusing the existing amber (`--warn`, #F2B84B) through a b
 - **Remaining:**
   - the rolling-cutoff fallback (15 minutes) applies only to display when a round's extras cannot be read;
   - all R4-C limitations accepted above; the Match Lab browser journey moves to R5.
+
+### 15.36 R4-C accepted and closed; R4-D authorised (owner, 29 Nov 2026)
+
+- **Accepted and closed** at `60aa87f` + `9fdf647` (implementation) and `840da38` + `9dc5287` (refinement), after independent review. Included:
+  - the mobile fixture card;
+  - the research and competitive counts;
+  - the weekly window verification;
+  - the edition consistency correction;
+  - incremental draft repair;
+  - the amber branding.
+- **Limitations accepted:** those of §15.34.7 and §15.35.8.
+- **Design baseline:** the amber branding (#F2B84B) is the product design baseline. The shield, tagline, navbar brand and active navigation styling are preserved, alongside the unchanged teal and blue functional accents.
+- **R4-D authorised:** the Credit Recovery Probability tracker. It sits in the portfolio sidebar and is compact, circular and recycling-inspired. It shows P(recovering at least 100 virtual credits) from the existing Portfolio Analyser calculation.
+- **Probability basis (supersedes R4 decision 3, §15.29):** Market by default, and it **responds to the existing Market / Diski 9 / Your View selector**, rather than always showing Market.
+- **Further requirements:**
+  - it updates with predictions, basis and edition;
+  - it shows a neutral incomplete state until the portfolio is complete and valid;
+  - unavailable estimates and invalid portfolios are handled as the Analyser does;
+  - no new risk classes, thresholds or colour scheme;
+  - responsive at 390, 768 and 1280 px;
+  - exact reconciliation with the Analyser;
+  - no new engine, dependency, migration, provider request or unnecessary callback.
+- **Carried forward to R5 (not started):** all outstanding R5 verification items, including the integrated Match Lab browser journey.
+- **Not authorised:** full CI, protected databases, hosted deployment, merge, tag, release.
 
