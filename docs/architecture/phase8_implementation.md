@@ -2789,3 +2789,31 @@ The historical CP3A-5 journey is retained for CI unchanged, and all historical b
 - **One full CI regression authorised** on the current `feature/phase-6c6-operations` head, using the existing configuration: the 60-minute timeout and the report header and durations diagnostics. The suite is not reduced, assertions are not weakened, and no new skips are added. Results are reported for review before anything further.
 - **Next checkpoint after the regression is accepted:** CP3B (Training Ground).
 - **Not authorised:** CP3B and later development; live provider requests; protected databases; hosted deployment; production migration; merge, tag, release.
+
+### 15.42 Integrated CI run 182: three failures and approved corrections (29 Nov 2026; awaiting review)
+
+**CI run 182** (run ID 46227554226, manual dispatch, so the full suite ran) tested `b585344`, the branch head: R5 code `d8de9c2` plus the closure record.
+- **Result:** the `checks` job failed with **3 failed, 2,716 passed, 0 skipped, 0 errors**. The test step took 39 min 31 s; the whole run about 41 min.
+- **Passed:** lint, formatting, the migration check, the real Supabase Auth server and browser set-up.
+- **Runner:** Intel Xeon 6975P-C, SciPy OpenBLAS SkylakeX. The market-implied fit reconciliation passed under both kernel families.
+- **R5:** all 10 tests passed, including both browser journeys and the simulated week.
+- **None of the three failures is an R5 regression.** The last full run (#181) predates R4, so this was the first full run of the R4 code.
+
+| Failure | Cause | Origin | Approved correction |
+|---|---|---|---|
+| `test_backend_schedule_display.py::test_no_page_hard_codes_a_publication_weekday` | Home's card labels "Monday–Thursday" / "Friday–Sunday" and a comment named weekdays in app code (`challenge/home.py`). | R4-A/B | The labels are derived from the approved rolling window rule (`rolling.ROLLING_WINDOW_RULE` with the existing `WEEKDAYS`): the competition days run from the window's start day to the day before its exclusive end, and the research-only days from Monday to the day before the start. The comment is reworded, and `compete_first` uses the same start day. The wording is unchanged under the current schedule. The test is untouched, with no exceptions. |
+| `test_backend_phase8_cp3a5.py::test_cp3a_integrated_journeys` | Step 5 passed the internal round UUID to the browser script (not JSON-serialisable; the link takes the round code). Steps 1–4 (guest, guest to account with real Supabase Auth, signed-in, other device, withdrawal) passed. | R4-A/B update | The locked round's **code** (`ssnap.round_id`). An inspection of the last two steps found one similarly obvious issue in the same call: it opened the Match Lab for a match of the *main* round, not the locked short round, so the page would show the "challenge no longer available" message. It now uses the locked round's own first match. The final step (no round, research only) passes the main round's code and match deliberately, to check the safe message for an old challenge link; it is unchanged. No assertion was changed. |
+| `test_backend_participant_results.py::test_result_cards_keep_a_refund_distinct_from_a_recovery` | The test-user factory (`pg_helpers.make_user`) picks a random 8-digit anonymous alias. With the users the full suite now creates (including the 10,000-user performance datasets) in one long-lived database, a repeat became plausible, and the unique constraint refused it. | 6C.1 (intermittent) | As in production account set-up, a bounded number (5) of fresh aliases is tried, each inside a savepoint. Only `profiles_anonymous_alias_key` violations are retried; any other integrity error fails at once, and the fifth collision is raised. Production alias generation, database constraints and dataset sizes are unchanged. |
+
+**New tests:**
+- `tests/backend/test_backend_pg_helpers_alias.py` (3, deterministic):
+  - two forced collisions are followed by a fresh alias, and the user is created;
+  - an always-taken alias fails with that constraint after exactly 5 attempts;
+  - a repeated username is not retried (one attempt; its own constraint).
+- `test_backend_schedule_display.py::test_home_day_ranges_come_from_the_approved_window_rule`: the derived labels read "Monday–Thursday" / "Friday–Sunday", and phones put Apply & Compete first on Friday to Sunday only.
+
+**Focused verification (disposable PostgreSQL 16):** 59 files: the 55-file R5 list plus `test_backend_schedule_display.py`, `test_backend_pg_helpers_alias.py`, `test_backend_participant_results.py` and the branding browser test. **779 passed, 1 skipped** (CP3A-5: real Supabase Auth), 20 min 41 s. `ruff check` and `ruff format --check` are clean on every changed file. No full CI run (not authorised).
+
+**Remaining limitations:**
+- CP3A-5's steps 5 and 6 still need a real Supabase Auth server, so they stay unverified until the next full CI run.
+- The R1–R5 integrated closure remains conditional on that run.
