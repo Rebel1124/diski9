@@ -2790,7 +2790,7 @@ The historical CP3A-5 journey is retained for CI unchanged, and all historical b
 - **Next checkpoint after the regression is accepted:** CP3B (Training Ground).
 - **Not authorised:** CP3B and later development; live provider requests; protected databases; hosted deployment; production migration; merge, tag, release.
 
-### 15.42 Integrated CI run 182: three failures and approved corrections (29 Nov 2026; awaiting review)
+### 15.42 Integrated CI run 182: three failures and approved corrections (29 Nov 2026; accepted §15.43)
 
 **CI run 182** (run ID 46227554226, manual dispatch, so the full suite ran) tested `b585344`, the branch head: R5 code `d8de9c2` plus the closure record.
 - **Result:** the `checks` job failed with **3 failed, 2,716 passed, 0 skipped, 0 errors**. The test step took 39 min 31 s; the whole run about 41 min.
@@ -2817,3 +2817,13 @@ The historical CP3A-5 journey is retained for CI unchanged, and all historical b
 **Remaining limitations:**
 - CP3A-5's steps 5 and 6 still need a real Supabase Auth server, so they stay unverified until the next full CI run.
 - The R1–R5 integrated closure remains conditional on that run.
+
+### 15.43 CI run 182 corrections accepted; one full CI regression authorised (owner, 29 Nov 2026)
+
+- **Accepted:** the three CI run 182 corrections at `f44da58` (code and tests) and `8f3aef7` (record), including the extra CP3A-5 correction (the locked round's own match), after independent review of the implementation, focused regression and documentation.
+- **R1–R5 integrated closure** remains conditional on a successful full CI regression.
+- **One full CI regression authorised** on the current branch head, including this record, with the existing configuration: 60-minute timeout and the report header and durations diagnostics.
+  - Expected **2,723 tests** (2,719 + the 4 new ones).
+  - No reduction, weakened assertion or new skip.
+  - The report must confirm: the three earlier failures pass; the four new tests pass; the complete CP3A-5 journey (including its final two steps) passes with real Supabase Auth; all ten R5 tests pass; the market-implied reconciliation passes; and historical and rolling coverage is present.
+- **Not authorised:** CP3B and later; protected databases; live provider requests; hosted deployment; production migration; merge, tag, release. CP3B follows integrated acceptance.
