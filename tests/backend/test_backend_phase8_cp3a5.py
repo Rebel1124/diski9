@@ -41,6 +41,7 @@ import os
 import shutil
 import subprocess
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -131,6 +132,40 @@ def _football(tmp_path, base: datetime):
     return eng
 
 
+# ------------------------------------------------------- the final research journey
+RESEARCH_FIX = 9300  # one more upcoming match, prepared just before the final journey
+WEEK_GUARD = timedelta(minutes=5)  # the shortest research time left that is used
+
+
+def research_kickoff(now: datetime) -> tuple[float, datetime]:
+    """(seconds to wait first, kick-off) for a synthetic research match that is upcoming
+    and inside the research week (R4: from now to Monday 00:00 SAST) for the whole of
+    the final journey, whatever the day and time. Halfway to the week's end leaves at
+    least 2.5 minutes; in the week's last minutes the test first waits for Monday 00:00
+    and uses the new week. Kick-off timing only: odds and analysis times are separate."""
+    from diski9.app.challenge.home import research_week
+
+    _, end = research_week(now)
+    if end - now >= WEEK_GUARD:
+        return 0.0, now + (end - now) / 2
+    wait = (end - now).total_seconds() + 5
+    return wait, now + timedelta(seconds=wait) + timedelta(hours=12)
+
+
+def add_research_fixture(store, now: datetime, kickoff: datetime) -> None:
+    """The match (teams with history, so an independent model) in the football store,
+    with its Screener analysis calculated now; existing fixtures, odds and analyses are
+    left as they are."""
+    from diski9.ingestion.fixtures import store_fixtures
+    from diski9.screener import cache
+    from tests.factories import fixture_item
+
+    with store.begin() as conn:
+        store_fixtures(conn, [fixture_item(RESEARCH_FIX, 1, 2, league=39, season=2026,
+                                           kickoff=kickoff, status="NS")], lambda: now)  # fmt: skip
+        cache.refresh(conn, [RESEARCH_FIX], now, now)
+
+
 class Data:
     """The application's analysis data, with each development-round match analysed as
     one of the controlled fixtures (latest data); names follow the snapshot."""
@@ -209,7 +244,8 @@ def stack(engine, tmp_path, monkeypatch):
     view, snap = publish_dev(engine, op, deadline_in=timedelta(hours=3), seed=8851)
     short, ssnap = publish_dev(engine, op, deadline_in=timedelta(seconds=40), seed=8852)
     base = datetime.now(UTC).replace(microsecond=0)
-    data = Data(ScreenerData(_football(tmp_path, base), ttl_seconds=0), snap)
+    store = _football(tmp_path, base)
+    data = Data(ScreenerData(store, ttl_seconds=0), snap)
     data.add(ssnap)
     backend = SwitchableBackend(engine, view.id)
     monkeypatch.setattr(appmod, "competition_backend", lambda auth: backend)
@@ -234,6 +270,7 @@ def stack(engine, tmp_path, monkeypatch):
             "short": short,
             "ssnap": ssnap,
             "users": users,
+            "store": store,
         }
     finally:
         server.shutdown()
@@ -631,6 +668,13 @@ def test_cp3a_integrated_journeys(stack):
     assert lk["labPicks"] == 0 and "closed" in lk["panel"].lower() and lk["toggle"], lk
     assert lk["latestPanel"] == "", lk
     stack["backend"].round_id = None
+    # R5 (CI run 183): the research list holds this research week's upcoming matches
+    # only; the controlled store's matches are a day or more ahead, so on a Sunday the
+    # list was (correctly) empty. One more match is prepared now, inside the week.
+    wait, kickoff = research_kickoff(datetime.now(UTC))
+    if wait:
+        time.sleep(wait)  # the week's last minutes: use the new week
+    add_research_fixture(stack["store"], datetime.now(UTC).replace(microsecond=0), kickoff)
     un = _run(AFTER, BASE=stack["base"], MODE="unavailable", FID=int(keys[0].split("|")[0]),
               ROUND=snap.round_id)  # fmt: skip
     assert un["errors"] == [], un["errors"]
