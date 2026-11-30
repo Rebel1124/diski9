@@ -4143,15 +4143,21 @@ The other test files changed since run 187 (`test_app.py`, `test_achievements_ui
 | Test | Symptom | Cause |
 |---|---|---|
 | `test_backend_phase8_cp3a2.py::test_card_status_from_a_real_round` | Home state `none` instead of `open` | A (reproduced locally) |
-| `test_backend_phase8_r4ab.py::test_rolling_round_open_then_stale_then_recovered` | `none` instead of `open` | A (reproduced locally) |
-| `test_backend_phase8_r4ab.py::test_rolling_round_with_too_few_eligible_selections` | `none` instead of `insufficient` | A |
+| `test_backend_phase8_r4ab.py::test_rolling_round_open_then_stale_then_recovered` | `none` instead of `open` | A (attributed: same mechanism; not run before the correction) |
+| `test_backend_phase8_r4ab.py::test_rolling_round_with_too_few_eligible_selections` | `none` instead of `insufficient` | A (attributed: same mechanism; not run before the correction) |
 | `test_backend_phase8_r4ab.py::test_historical_round_never_uses_edition_availability` | `none` instead of `open` | A (reproduced locally) |
 | `test_backend_phase8_r4c.py::test_home_and_builder_read_one_edition` | `none` instead of `open` | A (reproduced locally) |
-| `test_backend_phase8_r4ab_browser.py::test_home_states_in_the_browser_at_three_widths` | "Upcoming" instead of "Open" | A |
+| `test_backend_phase8_r4ab_browser.py::test_home_states_in_the_browser_at_three_widths` | "Upcoming" instead of "Open" | A (attributed: same mechanism; not run before the correction) |
 | `test_backend_phase8_r4c_browser.py::test_rolling_participant_journey_at_three_widths` | builder never visible | A (reproduced locally) |
 | `test_backend_phase8_cp3a5.py::test_cp3a_integrated_journeys` (signed-in journey) | timed out scrolling to `#ch-root .ch-page` (the builder, shown only with an open round) | A, **inferred** (needs real Supabase Auth; not runnable locally) |
 | `test_backend_phase8_cp2b2_browser.py::test_european_research_rows_and_match_lab[guest]` | no UCL row on the research list's first page | B (reproduced locally) |
 | `…[signed_in]` | same | B (reproduced locally) |
+
+**Evidence classification (clarified at owner acceptance, §15.70):** of the 10 failures:
+- **6 were reproduced directly** before the correction: 4 for cause A (CP3A-2 card status, R4-A/B historical round, R4-C Home and builder, R4-C browser journey) and both cause-B European browser tests.
+- **3 are attributed to cause A** by the same mechanism (the two other R4-A/B service tests and the R4-A/B browser test). They were not run before the correction.
+- **1 is inferred** (the CP3A-5 signed-in journey; it needs real Supabase Auth).
+- All 9 runnable tests pass after the correction (local, Monday).
 
 **Root causes (test set-up only; production behaviour correct):**
 - **A: Monday research-week rollover.**
@@ -4215,3 +4221,21 @@ The other test files changed since run 187 (`test_app.py`, `test_achievements_ui
 - **Outstanding until CI:** the CP3A-5 signed-in journey (cause A inferred) and the Supabase-dependent tests.
 
 **Expected next full CI count: 2,864** (2,861 + 3 calendar checks; collected locally). The intermediate CI gate stays open until a full run passes; that run needs separate authorisation.
+
+### 15.70 CI run 188 corrections formally accepted; intermediate CI rerun authorised (owner, 30 Nov 2026)
+
+**Accepted (owner, after independent review of `b1093bae7eaf53e82a9b40469e99435167295eb5`):**
+- the two test-only corrections (`svc_helpers.this_week` in `publish_dev` / `publish_rolling`; `european_kickoffs` in the CP2B.2 browser test);
+- the additional Europa League week-end boundary correction;
+- the targeted calendar reliability audit (3 deterministic sweep checks; no further issue);
+- the local verification (§15.69).
+
+**Clarification recorded:** of run 188's 10 failures, 6 were reproduced directly, 3 are attributed to cause A by the same mechanism, and 1 (CP3A-5 signed-in journey) is inferred (§15.69).
+
+**Authorised:** one new intermediate full CI run, with the existing unchanged workflow (PostgreSQL, real Supabase Auth, browser tests), on the commit carrying this record. That commit is documentation only; the code under test is identical to `b1093ba`.
+- **Expected count: 2,864.**
+- **Specific observations:** the 10 tests that failed in run 188, the CP3A-5 signed-in journey, the 7 calendar checks, the 9 CP4A tests, the CP3A-1 browser test, the European safeguards and browser journeys, and the settlement, correction, leaderboard, championship, authentication and security regressions.
+- **Skips:** the existing AVX-512 hardware skip is acceptable if the AVX2 variant passes; no other skip is accepted.
+- **If the run fails:** the cause is investigated and reported before any change or further run.
+
+**Unchanged:** both switches `False`; no CP4B, CP4C, Phase 9 branch or design, provider request, protected database, hosting change, merge, tag or release.
