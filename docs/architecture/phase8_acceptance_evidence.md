@@ -2,7 +2,7 @@
 
 Each Phase 8 acceptance criterion (record §9.5) mapped to the tests and evidence that
 cover it, with criteria that later owner decisions replaced shown with the decision that
-replaced them. Status as at commit after `88173f5` (CP4A). Test paths are under `tests/`.
+replaced them. Status as at commit after `88173f5` (CP4A), updated for the intermediate CI acceptance of 30 Nov 2026 (run 190, §15.73). Test paths are under `tests/`.
 
 **Status key:**
 - **Covered:** existing tests and accepted evidence.
@@ -71,13 +71,13 @@ replaced them. Status as at commit after `88173f5` (CP4A). Test paths are under 
 | Leaderboards is a standalone tab | `test_phase8_cp3a1.py::test_five_tabs_in_the_approved_order` | Covered |
 | Layouts at 390, 768 and 1280 px without horizontal scroll | Browser tests at 3 widths: `test_phase8_cp3a1.py`, `test_phase8_cp3a3.py`, `backend/test_backend_phase8_cp2b2_browser.py`, `backend/test_backend_phase8_r4*_browser.py`, `backend/test_backend_phase8_r5_lab_browser.py` | Covered |
 | Research week: fixed Monday–Monday SAST; started matches removed at kick-off; no early incoming week; reset at Monday 00:00; no minimum count; empty state (P8-WEEK, §15.63) | `test_phase8_r4ab.py`; `backend/test_backend_phase8_cp3a5_research.py`; `test_phase8_cp4a.py` (boundary, calendar rule, thin or empty week); empty-week message `test_app.py::test_league_and_date_filters` (§15.67) | Covered |
-| Signed-in journey (real Supabase Auth) | `backend/test_backend_phase8_cp3a5.py::test_cp3a_integrated_journeys`: failed in CI run 189 on test navigation weaknesses; corrected (test only) and passed 3/3 locally with the real Supabase Auth v2.198.0 build on Monday's 4-page list (§15.71) | **Open:** CP4 intermediate and final CI |
+| Signed-in journey (real Supabase Auth) | `backend/test_backend_phase8_cp3a5.py::test_cp3a_integrated_journeys`: failed in CI run 189 on test navigation weaknesses; corrected (test only) and passed 3/3 locally with the real Supabase Auth v2.198.0 build on Monday's 4-page list (§15.71); passed in CI run 190 with the real Supabase Auth image (§15.73) | Covered (intermediate CI accepted); final CI (CP4C) still to confirm |
 
 ## 6. Safety
 
 | Criterion | Evidence | Status |
 |---|---|---|
-| Full suite and CI green | Last full CI run 187 (2,820 passed) predates the icons, CP2B.2 and CP4A; local focused regression §15.67 | **Open:** intermediate CI after CP4A (separate approval) and final CI after CP4B |
+| Full suite and CI green | **Intermediate CI accepted:** run 190 (ID 46351129511, commit `9862884`): 2,864 collected and passed, 0 failed, 0 skipped, 0 errors (§15.73). Failed historical evidence preserved: run 188 (2,850 passed, 10 failed, 1 hardware skip; §15.69) and run 189 (2,863 passed, 1 failed; §15.71), both corrected test-only | Intermediate CI gate **closed and accepted** (30 Nov 2026). **Open:** final CI and Phase 8 closure (CP4C, after CP4B) |
 | No unauthorised provider, protected-database, infrastructure or deployment action | Records §15.62–§15.67: only the authorised 6 counted requests (§15.66); disposable stores only | Covered |
 | Hosted items mapped (§9.4) | §9.4; page timings now include the CP4A local observation (§15.67) | Covered (hosted checks remain F3 obligations) |
 

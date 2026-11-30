@@ -4318,3 +4318,44 @@ The owner is satisfied that the changes address the test weaknesses without chan
 - Both switches stay `False`.
 - No CP4B, CP4C, Phase 9 branch, design or implementation, provider request, protected database, hosting change, merge, tag or release.
 - The intermediate CI gate stays open until the results are independently reviewed and formally accepted.
+
+### 15.73 Intermediate CI run 190 passed; intermediate CI gate closed and accepted (owner, 30 Nov 2026)
+
+**Run 190** (run ID `46351129511`, the rerun authorised in §15.72):
+- **Tested commit:** `9862884f53bdd4ab5cbe91fef006ddb7565fecf4`. It is documentation only; the code under test is identical to `6d0559e`.
+- **Workflow:** unchanged `ci.yml`, started manually.
+- **Timing:** 04:06–04:49 UTC. The test step took 41 min 38 s; pytest reported 2,495.70 s.
+
+**Results: 2,864 collected, 2,864 passed, 0 failed, 0 skipped, 0 errors.**
+- The AVX-512 hardware skip did not occur: both the AVX-512 and AVX2 variants ran and passed.
+- **Passed:**
+  - lint, formatting and the migration checks;
+  - the real Supabase Auth integration (official image) and the Playwright/Chromium browser tests;
+  - the complete CP3A-5 signed-in journey;
+  - all 10 tests that failed in run 188;
+  - the 7 calendar checks and the 9 CP4A tests;
+  - CP3A-1 browser navigation;
+  - the European safeguards and browser journeys (29 CP2B.2 tests);
+  - settlement, corrections, leaderboards, championships, R5, and the authentication and security regressions.
+- **Warnings (non-blocking):**
+  - a GitHub Actions notice that its Node.js 20 actions ran on Node.js 24;
+  - Node `punycode` and `url.parse()` deprecation messages.
+- The PostgreSQL `ERROR:` lines in the log come from tests that deliberately trigger refusals and constraint violations; every test outcome is PASSED.
+
+**Historical evidence preserved:**
+- Run 188: 2,850 passed, 10 failed, 1 hardware skip (§15.69).
+- Run 189: 2,863 passed, 1 failed, 0 skipped (§15.71).
+
+Both failed because of calendar-dependent test set-up or test navigation weaknesses, corrected test-only, with no production change.
+
+**Accepted (owner, after independent verification of the workflow, the full job log, the tested commit and the documentation-only changes since `6d0559e`):** CI run 190. **The Phase 8 intermediate CI gate is CLOSED and ACCEPTED as of 30 November 2026.**
+
+**Still open:**
+- the CP2B.2 European live gate (CP4B, 7 Dec 2026, separate approval);
+- CP4C, the final integrated CI and formal Phase 8 closure.
+
+**Unchanged:**
+- Both switches stay `False`.
+- No additional CI, CP4B, CP4C, Phase 9 branch or design, provider request, protected database work, hosting change, merge, tag or release.
+- The Master Roadmap and the consolidated handover are to be updated separately.
+- Phase 9 (Lucy) is targeted for Thursday 3 December 2026, subject to explicit approval.
