@@ -38,6 +38,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -305,6 +306,39 @@ const overflow = (p) => p.evaluate(() => document.documentElement.scrollWidth - 
 const txt = async (p, css) => ((await p.locator(css).first().innerText().catch(() => '')) || '').replace(/\s+/g, ' ').trim();
 const shot = async (p, name, w) => { if (SHOTS) { await p.waitForTimeout(250); await p.screenshot({ path: `${SHOTS}/cp3a5_${name}_${w}.png`, fullPage: false }); } };
 const until = (p, s) => p.waitForFunction((t) => ((document.querySelector('#lab-root') || {}).innerText || '').toLowerCase().includes(t), s.toLowerCase(), { timeout: 25000 });
+// Back to Home: the Match Lab hidden and the challenge list (with its pager) shown and
+// settled; never the Match Lab's own back link, which shares the ch-lab-link class
+// (record §15.71)
+const homeReady = async (p) => {
+  await p.waitForFunction(() => {
+    const vis = (e) => !!e && e.offsetParent !== null;
+    return !vis(document.querySelector('#lab-root')) && vis(document.querySelector('#ch-root'))
+      && [...document.querySelectorAll('#ch-root .pager')].some(vis);
+  }, null, { timeout: 20000 });
+  await idle(p, 300);
+};
+const pageLabel = async (p) => txt(p, '#ch-root .pager:visible .muted');
+// one pager step, waiting until the list shows the new page (its label changes)
+const flip = async (p, d) => {
+  const before = await pageLabel(p);
+  await p.locator(sel({ d, t: 'fxpg' })).click();
+  await p.waitForFunction((b) => [...document.querySelectorAll('#ch-root .pager')]
+    .some(e => e.offsetParent !== null && e.querySelector('.muted').innerText.trim() !== b), before, { timeout: 20000 });
+  await idle(p, 300);
+};
+// the challenge list's pages in order: back to page 1, then forward to the last page;
+// every page once, ending with a clear error when the target is on none of them
+const findOnPages = async (p, target, what) => {
+  while (await p.locator(sel({ d: 'prev', t: 'fxpg' })).isEnabled()) await flip(p, 'prev');
+  const searched = [];
+  for (;;) {
+    searched.push(await pageLabel(p));
+    if (await target().count()) return target();
+    if (!(await p.locator(sel({ d: 'next', t: 'fxpg' })).isEnabled())) break;
+    await flip(p, 'next');
+  }
+  throw new Error(`${what} is on none of the pages searched: ${searched.join('; ')}`);
+};
 const labHome = async (p) => (await p.locator('#ctx-home-input').inputValue().catch(() => '')) || '';
 async function signIn(p, u, onboard) {
   await p.goto(BASE + 'auth/sign-in');
@@ -318,22 +352,16 @@ async function signIn(p, u, onboard) {
 }
 async function openPB(p) { await p.goto(BASE); await p.waitForSelector('.pb-compete', { state: 'visible', timeout: 25000 }); await idle(p, 600); }
 const pickIn = async (p, k) => {
-  // the builder shows ten matches per page: find the outcome on either page
-  for (let i = 0; i < 3 && !(await p.locator(sel({ k, t: 'pick' })).count()); i++) {
-    const next = p.locator(sel({ d: 'next', t: 'fxpg' }));
-    const prev = p.locator(sel({ d: 'prev', t: 'fxpg' }));
-    if (await next.isEnabled()) await next.click(); else await prev.click();
-    await idle(p, 500);
+  // the builder shows ten matches per page: find the outcome on whichever page it is
+  if (!(await p.locator(sel({ k, t: 'pick' })).count())) {
+    await findOnPages(p, () => p.locator(sel({ k, t: 'pick' })), `outcome ${k}`);
   }
   await p.locator(sel({ k, t: 'pick' })).click(); await idle(p, 500);
 };
 const openLabFor = async (p, fid) => {
-  for (let i = 0; i < 3 && !(await p.locator(`.ch-lab-link:visible[href*="fixture=${fid}&"]`).count()); i++) {
-    const next = p.locator(sel({ d: 'next', t: 'fxpg' }));
-    if (await next.isEnabled()) await next.click(); else await p.locator(sel({ d: 'prev', t: 'fxpg' })).click();
-    await idle(p, 500);
-  }
-  await p.locator(`.ch-lab-link:visible[href*="fixture=${fid}&"]`).first().click();
+  const link = () => p.locator(`.ch-lab-link:visible[href*="fixture=${fid}&"]`);
+  if (!(await link().count())) await findOnPages(p, link, `the Match Lab link of fixture ${fid}`);
+  await link().first().click();
   await p.waitForURL(/ctx=challenge/); await until(p, 'frozen:');
 };
 const ctxHome = async (p) => {
@@ -402,7 +430,7 @@ GUEST = r"""
     r.latestNote = (await txt(p, '#lab-root')).toLowerCase().includes('research only');
     r.overflowLatest = await overflow(p); await shot(p, 'lab_latest', w);
     await latest(p).click(); await until(p, 'frozen:');
-    await p.locator('#lab-back').click(); await p.waitForSelector('.ch-lab-link:visible', { state: 'visible' });
+    await p.locator('#lab-back').click(); await homeReady(p);
     // R4: while the challenge is open the one list is the challenge list; the research
     // list is hidden (no toggle). A research match opens with the latest data.
     r.researchHidden = await p.locator('#screener-root').isHidden();
@@ -477,12 +505,12 @@ ACCOUNT = r"""
   out.marketKept = await p.evaluate(() => document.querySelector('#lab-market input:checked').value);
   await shot(p, 'lab_frozen_signed_in', w);
   // a selection made from the frozen Match Lab
-  await p.locator('#lab-back').click(); await p.waitForSelector('.ch-lab-link:visible', { state: 'visible' });
+  await p.locator('#lab-back').click(); await homeReady(p);
   await openLabFor(p, fid(KEYS[2]));
   await p.locator(sel({ k: KEYS[2], t: 'labpick' })).click(); await idle(p, 1000);
   out.stripAfterLabPick = await txt(p, '#ch-strip');
   // back to Portfolio Build on page 2: the page is kept across the Match Lab
-  await p.locator('#lab-back').click(); await p.waitForSelector('.ch-lab-link:visible', { state: 'visible' });
+  await p.locator('#lab-back').click(); await homeReady(p);
   if (!(await txt(p, '.pager:visible .muted')).startsWith('Page 2')) {
     await p.locator(sel({ d: 'next', t: 'fxpg' })).click();
     await p.waitForFunction(() => [...document.querySelectorAll('.pager')].some(e => e.offsetParent !== null && e.innerText.includes('Page 2')), null, { timeout: 15000 });
@@ -490,7 +518,7 @@ ACCOUNT = r"""
   await idle(p, 400);
   out.pageBefore = await txt(p, '.pager:visible .muted');
   await p.locator('.ch-lab-link:visible').first().click(); await p.waitForURL(/ctx=challenge/); await until(p, 'frozen:');
-  await p.locator('#lab-back').click(); await p.waitForSelector('.ch-lab-link:visible', { state: 'visible' });
+  await p.locator('#lab-back').click(); await homeReady(p);
   out.pageAfter = await txt(p, '.pager:visible .muted');
   out.totalBack = await total(p);
   // complete the portfolio, review it and submit
@@ -634,7 +662,11 @@ def test_cp3a_integrated_journeys(stack):
     assert a["stillLatest"] and a["latestPanel"] == "", a  # latest data: no selection controls
     assert a["frozenBack"] == "+0.30" and a["marketKept"] == "BTTS", a
     assert "3/9" in a["stripAfterLabPick"], a
-    assert a["pageBefore"] == a["pageAfter"] == "Page 2 of 2" and a["totalBack"] == "3/9", a
+    # Home keeps its page across a Match Lab visit; the page total depends on the week's
+    # research rows (record §15.71), so it is checked as valid and at least two, not fixed
+    m = re.fullmatch(r"Page 2 of (\d+)", a["pageBefore"])
+    assert m and int(m.group(1)) >= 2 and a["pageAfter"] == a["pageBefore"], a
+    assert a["totalBack"] == "3/9", a
     assert a["full"] == "9/9", a
     assert "Review" in a["review"] or "review" in a["review"], a["review"][:300]
     assert "Show my nine predictions" in a["me"], a["me"][:400]

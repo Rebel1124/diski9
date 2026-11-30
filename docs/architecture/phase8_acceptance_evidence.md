@@ -71,7 +71,7 @@ replaced them. Status as at commit after `88173f5` (CP4A). Test paths are under 
 | Leaderboards is a standalone tab | `test_phase8_cp3a1.py::test_five_tabs_in_the_approved_order` | Covered |
 | Layouts at 390, 768 and 1280 px without horizontal scroll | Browser tests at 3 widths: `test_phase8_cp3a1.py`, `test_phase8_cp3a3.py`, `backend/test_backend_phase8_cp2b2_browser.py`, `backend/test_backend_phase8_r4*_browser.py`, `backend/test_backend_phase8_r5_lab_browser.py` | Covered |
 | Research week: fixed Monday–Monday SAST; started matches removed at kick-off; no early incoming week; reset at Monday 00:00; no minimum count; empty state (P8-WEEK, §15.63) | `test_phase8_r4ab.py`; `backend/test_backend_phase8_cp3a5_research.py`; `test_phase8_cp4a.py` (boundary, calendar rule, thin or empty week); empty-week message `test_app.py::test_league_and_date_filters` (§15.67) | Covered |
-| Signed-in journey (real Supabase Auth) | `backend/test_backend_phase8_cp3a5.py::test_cp3a_integrated_journeys` (skipped locally: needs a real Supabase Auth server; runs in CI) | **Open:** CP4 intermediate and final CI |
+| Signed-in journey (real Supabase Auth) | `backend/test_backend_phase8_cp3a5.py::test_cp3a_integrated_journeys`: failed in CI run 189 on test navigation weaknesses; corrected (test only) and passed 3/3 locally with the real Supabase Auth v2.198.0 build on Monday's 4-page list (§15.71) | **Open:** CP4 intermediate and final CI |
 
 ## 6. Safety
 

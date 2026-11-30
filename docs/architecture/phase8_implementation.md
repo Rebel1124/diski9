@@ -4239,3 +4239,60 @@ The other test files changed since run 187 (`test_app.py`, `test_achievements_ui
 - **If the run fails:** the cause is investigated and reported before any change or further run.
 
 **Unchanged:** both switches `False`; no CP4B, CP4C, Phase 9 branch or design, provider request, protected database, hosting change, merge, tag or release.
+
+### 15.71 CI run 189: one CP3A-5 failure (test navigation weaknesses); approved test-only corrections (owner, 30 Nov 2026)
+
+**Run 189** (the rerun authorised in §15.70, workflow unchanged, 30 Nov 2026 01:35–02:18 UTC, Monday 03:35–04:18 SAST): **2,863 passed, 1 failed, 0 skipped** in 2,493.6 s (41 min 34 s). The AVX-512 hardware skip did not occur on this runner.
+- Run 188's nine reproduced or attributed calendar failures all passed (the §15.69 corrections worked).
+- **The single failure:** `test_backend_phase8_cp3a5.py::test_cp3a_integrated_journeys` (signed-in journey, real Supabase Auth). `locator.click: Timeout 30000ms exceeded` waiting for `.ch-lab-link:visible[href*="fixture=9008851002&"]` in the test helper `openLabFor`.
+- **Run 188's failure point now passes.** Run 188's CP3A-5 failure (scrolling to the builder, `#ch-root .ch-page`; cause A, inferred) did not recur: run 189's journey got past the builder and the Match Lab adoption steps before failing later. Every local run below also passes that point.
+
+**Investigation (owner-authorised local reproduction, record of 30 Nov 2026).**
+- **Local real Supabase Auth:** the official source tag `v2.198.0`, commit `387e91f37e00b64b9060352988066bbb685f6e45` ("release 2.198.0"). That is the release CI runs from its `supabase/gotrue:v2.198.0` image. The binary was built locally (Go 1.27.4) and is not CI's image binary; it embeds the same module version (`github.com/supabase/auth v0.0.0-20261116151446-387e91f37e00`). It runs through the existing `tools/local_auth/local_auth.py`.
+- **Safeguards:** the disposable PostgreSQL cluster (port 55432) and a separate disposable database, `diski9_auth_local`; localhost only; throwaway keys and credentials; a local mail sink; no external request, download or installation; no protected database. The processes were stopped after each session.
+- **Natural reproduction:** the unchanged test failed **3/3** at the same step on Monday morning. Nothing was constructed. On Monday the Home list holds **34 matches over 4 pages** (20 challenge fixtures plus 14 research rows). On Sunday, before the research week turns over, it holds 2 pages, which is why the journey passed on earlier runs.
+- **Minimal instrumentation** (temporary, not committed) showed the helper's page search after the Match Lab visit: page 1 → next → 2 of 4 → 3 → 4, then the click timed out with the fixture on page 1.
+
+**Three test weaknesses (no product defect).**
+1. **Back to Home wait matched the wrong element.** All four waits after `#lab-back` used `.ch-lab-link:visible`. The Match Lab's own back link carries that class too (`ch-lab-link lab-back`), so a wait could finish while the Match Lab was still shown, and the page search then began before Home rendered.
+2. **Page search could not reach page 1.** `openLabFor` tried up to three page flips (next, then previous). With three or more pages, and the list already past page 1, it never returned to page 1.
+3. **`pickIn` had the same defect** (found during the local investigation, not in CI). After the journey's deliberate move to page 2 (the persistence check), `pickIn(KEYS[3])` needs page 1 and could not reach it.
+
+A fourth, related assumption surfaced during verification: the persistence assertion hard-coded the total, `"Page 2 of 2"`. Monday's list reads `"Page 2 of 4"`, the same calendar cause.
+
+**Confirmed product behaviour (unchanged):**
+- The Home page number (`ch-fxpage`) persists across Home ↔ Match Lab by design.
+- The Match Lab market selection never writes Home filters.
+
+**Approved corrections (owner, 30 Nov 2026; `tests/backend/test_backend_phase8_cp3a5.py` only):**
+- `homeReady`, used for all four Back to Home waits. It waits until the Match Lab is hidden and the challenge list with its pager is visible, then for callbacks to settle (`idle`).
+- One shared page search, `findOnPages` (with `flip` and `pageLabel`), used by `openLabFor` and `pickIn`:
+  - it goes back to page 1, then forward through every page once;
+  - after each click it waits for the pager label to change and the list to settle;
+  - when the target is on no page it stops with an explicit error naming the target and every page searched.
+- The persistence assertion now requires `Page 2 of N` with N ≥ 2 before the Match Lab visit, the identical label after it, and a selection count of exactly `3/9`. Only the fixed total of 2 was removed.
+- No timeout, retry count, other assertion or product code changed. The R5 browser test is unchanged.
+
+**Verification.**
+
+| Check | When (UTC; SAST = +2) | Result |
+|---|---|---|
+| Deterministic, the module's real `COMMON` JavaScript in Chromium against a pager with a delayed re-render: 2–5 pages, every start page and every target page, both the Match Lab link path and the pick path | 30 Nov | **54/54 found**. Missing target: an explicit error, e.g. "fixture 999999 is on none of the pages searched: Page 1 of 4; …; Page 4 of 4", in ≤ 3.7 s. `homeReady` waits for Home. |
+| Investigation only, a **temporary copy** (deleted, never committed) with only the persistence total loosened | 03:37 | Whole test passed, 186.4 s. Evidence that nothing else failed; **not** the final verification. |
+| **Committed test**, real local Auth, three consecutive runs (Monday, the 4-page week) | 03:47–03:57 | **3/3 passed**: 185.4 s, 190.9 s and 191.2 s (call phase). `openLabFor` for `9008851002`, `pickIn` for `KEYS[3..8]`, the persistence assertion, review, submission, other device, withdrawal, locked round and research. |
+| Complete CP3A-5 file (1 test) | 03:57–04:01 | 1 passed, 201.2 s |
+| CP3A-5 research tests and calendar tests | 04:01 | 17 passed, 19.8 s |
+
+**Before the persistence fix:** one run of the corrected helpers with the original `"Page 2 of 2"` assertion (03:37 UTC) passed both earlier failing steps, then failed only on that assertion (`"Page 2 of 4"`). That failure was reported, and the fix applied, before the final runs.
+
+**Limitations:**
+- The 2- and 3-page cases were exercised only deterministically, against the real helper code; the live runs had 4 pages.
+- The page labels are not printed when the test passes. The 4-page state of the final runs follows from the same Monday data as the 03:37 run, which showed "Page 2 of 4".
+- The local Auth binary is built from source rather than taken from CI's image.
+
+**CI count:** no test added or removed. **Expected next full CI count: 2,864** (run 189's 2,863 + 1), plus the AVX-512 hardware skip on runners without that instruction set.
+
+**Unchanged:**
+- Both switches stay `False`, with no production change.
+- No CI run, CP4B, CP4C, Phase 9 branch or design, provider request, protected database, hosting change, merge, tag or release.
+- STOP for independent review; the next intermediate full CI run needs separate authorisation.
