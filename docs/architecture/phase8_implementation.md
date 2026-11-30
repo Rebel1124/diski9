@@ -4296,3 +4296,25 @@ A fourth, related assumption surfaced during verification: the persistence asser
 - Both switches stay `False`, with no production change.
 - No CI run, CP4B, CP4C, Phase 9 branch or design, provider request, protected database, hosting change, merge, tag or release.
 - STOP for independent review; the next intermediate full CI run needs separate authorisation.
+
+### 15.72 CI run 189 corrections formally accepted; intermediate CI rerun authorised (owner, 30 Nov 2026)
+
+**Accepted (owner, after independent review of `6d0559e26f978ad58b0587a36513db9dbd0940f6`):**
+- the four corrected Back to Home waits (`homeReady`);
+- the shared deterministic page search (`findOnPages`), with page-change synchronisation and missing-target termination;
+- the revised page-persistence assertion (page 2 of N ≥ 2, identical label after the Match Lab visit);
+- the preserved selection-count (`3/9`) and other journey assertions;
+- the local real Supabase Auth verification and the documentation and evidence updates (§15.71).
+
+The owner is satisfied that the changes address the test weaknesses without changing production behaviour or weakening the acceptance criteria.
+
+**Authorised:** one new intermediate full CI run, with the existing unchanged workflow, on the commit carrying this record. That commit is documentation only; the code under test is identical to `6d0559e`.
+- **Expected collection: 2,864 tests.**
+- **Acceptable outcomes:** 2,864 passed, 0 failed, 0 skipped; or 2,863 passed, 0 failed, 1 skipped, only if that skip is the existing AVX-512 hardware skip and its AVX2 variant passes. The hardware skip is counted within the 2,864, not in addition to it.
+- No other skip, failure or error is acceptable.
+- **If the run fails:** the cause is investigated and reported before any change or further run.
+
+**Unchanged:**
+- Both switches stay `False`.
+- No CP4B, CP4C, Phase 9 branch, design or implementation, provider request, protected database, hosting change, merge, tag or release.
+- The intermediate CI gate stays open until the results are independently reviewed and formally accepted.
