@@ -53,7 +53,26 @@ def _book(lh, la, margin):
             "5": [("Over 2.5", o(p["over"])), ("Under 2.5", o(p["under"]))]}  # fmt: skip
 
 
-def _european(store, now: datetime, kickoff: datetime) -> None:
+FIRST_PAGE_CAP = timedelta(hours=12)  # before the shared store's first match (now + 1 day)
+
+
+def european_kickoffs(now: datetime) -> tuple[float, datetime, datetime]:
+    """(seconds to wait first, Champions League kick-off, Europa League kick-off) for the
+    synthetic European matches (record §15.69). The CP3A-5 helper keeps them upcoming
+    and inside the research week; capped at 12 hours ahead they sort before the store's
+    own matches (from now + 1 day), so they are on the research list's first page on any
+    day (on a Monday the helper alone chose Thursday, behind 16 domestic matches). The
+    Europa League match follows by up to 30 minutes, never past the week's end."""
+    from diski9.app.challenge.home import research_week
+
+    wait, kickoff = research_kickoff(now)
+    start = now + timedelta(seconds=wait)
+    kickoff = min(kickoff, start + FIRST_PAGE_CAP)
+    end = research_week(start)[1]
+    return wait, kickoff, kickoff + min(timedelta(minutes=30), (end - kickoff) / 2)
+
+
+def _european(store, now: datetime, kickoff: datetime, uel_kickoff: datetime) -> None:
     from diski9.ingestion.fixtures import store_fixtures
     from diski9.odds.collect import OddsPage, reconcile_pages
     from diski9.screener import cache
@@ -69,10 +88,10 @@ def _european(store, now: datetime, kickoff: datetime) -> None:
                          round_name="League Stage - 6"),
             fixture_item(UCL_C, 2, 11, league=2, kickoff=kickoff, status="NS",
                          round_name="League Stage - 6"),
-            fixture_item(UEL_B, 10, 2, league=3, kickoff=kickoff + timedelta(minutes=30),
+            fixture_item(UEL_B, 10, 2, league=3, kickoff=uel_kickoff,
                          status="NS", round_name="League Stage - 6"),
         ], lambda: now)  # fmt: skip
-        for lg, fid, k in ((2, UCL_B, kickoff), (3, UEL_B, kickoff + timedelta(minutes=30))):
+        for lg, fid, k in ((2, UCL_B, kickoff), (3, UEL_B, uel_kickoff)):
             page = OddsPage(seen, [odds_item(fid, good, league=lg, kickoff=k,
                                              update=seen.isoformat())], 1, 2)  # fmt: skip
             reconcile_pages(conn, lg, 2026, [page], clock=lambda: seen)
@@ -88,12 +107,12 @@ def stack(engine, tmp_path, monkeypatch):
     from diski9.backend.auth.web import AuthRuntime
     from tests.test_app import _free_port
 
-    wait, kickoff = research_kickoff(datetime.now(UTC))
+    wait, kickoff, uel_kickoff = european_kickoffs(datetime.now(UTC))
     if wait:
         time.sleep(wait)  # the week's last minutes: use the new week (as CP3A-5)
     base = datetime.now(UTC).replace(microsecond=0)
     store = _football(tmp_path, base)
-    _european(store, base, kickoff)
+    _european(store, base, kickoff, uel_kickoff)
     backend = SwitchableBackend(engine, None)  # no published round: the research list
     monkeypatch.setattr(appmod, "competition_backend", lambda auth: backend)
     provider = FakeProvider()

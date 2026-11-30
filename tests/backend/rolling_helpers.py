@@ -11,6 +11,7 @@ from decimal import Decimal
 
 import sqlalchemy as sa
 from pg_helpers import unique
+from svc_helpers import this_week
 
 from diski9.backend.db import db_now, transaction
 from diski9.backend.db.schema import round_schedules
@@ -98,7 +99,7 @@ def publish_rolling(engine, op, *, close_in=timedelta(days=1), close_at=None,
                         fixtures=fixtures)  # fmt: skip
     if transform is not None:  # e.g. a universe fixture with no eligible offer yet
         snap = transform(snap)
-    start, end = round_window(snap.window, close)
+    start, end = this_week(round_window(snap.window, close), now)
     v = svc.create_round(engine, op, code=rcode, window_start=start, window_end=end,
                          schedule_code=code, development=True)  # fmt: skip
     view = svc.publish_round(engine, op, v.id, snap, source="development")

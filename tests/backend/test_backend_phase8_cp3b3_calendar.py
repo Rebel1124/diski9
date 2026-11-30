@@ -15,7 +15,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from rolling_helpers import close_rule, round_window, weekend_close
+from svc_helpers import this_week
+from test_backend_phase8_cp2b2_browser import FIRST_PAGE_CAP, european_kickoffs
 
+from diski9.app.challenge.home import in_research_week, research_week
 from diski9.backend.devdata import dev_snapshot
 from diski9.backend.services import rolling
 
@@ -93,3 +96,85 @@ def test_relative_closes_keep_the_synthetic_window():
                 close = (now + close_in).replace(microsecond=0)
                 assert round_window(snap.window, close) == snap.window, (now, close_in)
                 assert rolling.entry_close(close_rule(close), snap.window[0]) == close
+
+
+# ------------------------------------------------------------------ CI run 188 (§15.69)
+# CI run 188 ran on a Monday (00:41-01:25 SAST): synthetic rounds started their window a
+# day before the first kick-off, in the previous research week, so Home (correctly) had
+# no current round; and the European browser matches sorted onto the list's second page.
+DEV_FIRST = [
+    timedelta(seconds=40),
+    timedelta(minutes=10),
+    timedelta(hours=2),
+    timedelta(hours=3),
+]  # publish_dev deadline_in (+ 15 min to the first kick-off)
+ROLLING_FIRST = [
+    timedelta(minutes=10),
+    timedelta(minutes=40),
+    timedelta(hours=1),
+    timedelta(hours=3),
+]  # publish_rolling first_kickoff_in
+RELATIVE_CLOSES = [timedelta(seconds=4), timedelta(minutes=95), timedelta(days=1),
+                   timedelta(days=2)]  # fmt: skip
+JOURNEY = timedelta(minutes=2)
+
+
+def _in_this_week(now, start, end, snap):
+    week_start = research_week(now)[0]
+    assert start >= week_start, (now, start)  # Home's "this week's round" rule holds
+    assert now < end and start <= min(f.kickoff for f in snap.fixtures), (now, start, end)
+    assert all(start <= f.kickoff < end and f.kickoff > now for f in snap.fixtures), now
+
+
+def test_synthetic_windows_start_in_the_current_research_week():
+    """``publish_dev`` and ``publish_rolling`` windows (via ``this_week``), at every hour
+    of three weeks and the named instants, with every offset and close their consumers
+    use: inside the current research week, every fixture inside the window, and (rolling)
+    the production close rule resolving the intended close inside the window."""
+    for now in instants()[::6] + [t.astimezone(UTC) for t in NAMED]:
+        for first in DEV_FIRST:
+            snap = dev_snapshot("dev-cal", now, now + first + timedelta(minutes=15))
+            _in_this_week(now, *this_week(snap.window, now), snap)
+        for first in ROLLING_FIRST:  # relative closes: every rolling consumer but two
+            snap = dev_snapshot("dev-cal", now, now + first)
+            for close in [(now + c).replace(microsecond=0) for c in RELATIVE_CLOSES]:
+                _rolling_ok(now, snap, close)
+        for first, gap in SETUPS.values():  # the two browser tests' weekend closes
+            snap = dev_snapshot("dev-cal", now, now + first)
+            _rolling_ok(now, snap, weekend_close(now, gap))
+
+
+def _rolling_ok(now, snap, close):
+    start, end = this_week(round_window(snap.window, close), now)
+    _in_this_week(now, start, end, snap)
+    assert rolling.entry_close(close_rule(close), start) == close, (now, close)
+    assert start < close <= end, (now, start, close, end)
+
+
+def test_the_monday_window_was_last_week_before_the_correction():
+    """The failure itself, deterministically: at Monday 00:41 SAST (CI run 188) the
+    synthetic window began on Sunday; corrected, it begins at Monday 00:00 SAST."""
+    now = datetime(2027, 1, 4, 0, 41, tzinfo=SAST).astimezone(UTC)
+    snap = dev_snapshot("dev-cal", now, now + timedelta(hours=2, minutes=15))
+    monday = research_week(now)[0]
+    assert snap.window[0] < monday  # previous research week: not this week's round
+    assert this_week(snap.window, now)[0] == monday
+    later = datetime(2027, 1, 6, 12, 0, tzinfo=SAST).astimezone(UTC)  # Wednesday
+    mid = dev_snapshot("dev-cal", later, later + timedelta(hours=2, minutes=15))
+    assert this_week(mid.window, later) == mid.window  # unchanged after Monday
+
+
+def test_european_browser_matches_are_in_the_week_and_on_the_first_page():
+    """``european_kickoffs`` at every ten minutes of three weeks and the named instants:
+    both matches upcoming for the whole journey, inside the research week, and before
+    the shared store's first match (now + 1 day), hence on the list's first page."""
+    for now in instants() + [t.astimezone(UTC) for t in NAMED]:
+        wait, ucl, uel = european_kickoffs(now)
+        start = now + timedelta(seconds=wait)
+        assert wait <= 5 * 60 + 5, now
+        assert research_week(start + JOURNEY) == research_week(start), now
+        for k in (ucl, uel):
+            assert in_research_week(k, start + JOURNEY), (now, k)
+            assert k - (start + JOURNEY) >= timedelta(seconds=30), (now, k)
+            assert k <= start + FIRST_PAGE_CAP + timedelta(minutes=30) < start + timedelta(days=1)
+        assert ucl <= uel, now

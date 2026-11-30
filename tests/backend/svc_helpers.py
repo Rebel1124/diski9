@@ -8,6 +8,7 @@ from datetime import timedelta
 from pg_helpers import make_user, unique
 from sqlalchemy import insert
 
+from diski9.app.challenge.home import research_week
 from diski9.backend.auth.permissions import Principal
 from diski9.backend.db import db_now, transaction
 from diski9.backend.db.schema import user_roles
@@ -32,6 +33,16 @@ def principal(engine, *, role: str | None = None, user_id=None) -> Principal:
     )
 
 
+def this_week(window, now):
+    """A synthetic round window that starts no earlier than the research week ``now``
+    belongs to (Monday 00:00 SAST; record §15.69). ``dev_snapshot`` starts its window a
+    day before the first kick-off, which on a Monday is the previous research week, so
+    Home (correctly) treated the round as last weekend's. Real rounds start on the
+    Friday of their own week. Every fixture kicks off after ``now``, so it stays inside."""
+    start, end = window
+    return max(start, research_week(now)[0]), end
+
+
 def publish_dev(engine, op: Principal, *, deadline_in=timedelta(hours=2), seed=2026, **kw):
     """Create and publish a development round through the services. Schedule-aware:
     unless a ``config`` is given, the snapshot uses the configuration of the weekend
@@ -41,12 +52,13 @@ def publish_dev(engine, op: Principal, *, deadline_in=timedelta(hours=2), seed=2
         kw.setdefault("config", svc.schedule_config(conn))
     code = unique("dev-t")
     snap = dev_snapshot(code, now, now + deadline_in + timedelta(minutes=15), seed=seed, **kw)
+    start, end = this_week(snap.window, now)
     v = svc.create_round(
         engine,
         op,
         code=code,
-        window_start=snap.window[0],
-        window_end=snap.window[1],
+        window_start=start,
+        window_end=end,
         development=True,
     )
     return svc.publish_round(engine, op, v.id, snap, source="development"), snap

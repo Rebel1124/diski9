@@ -4126,3 +4126,92 @@ No additional end-to-end scenario is needed: the R5 week and CP4A cover the inte
 The other test files changed since run 187 (`test_app.py`, `test_achievements_ui.py`, `test_playtest_refinement.py`, `test_backend_phase8_r5.py`, `test_backend_phase8_r4ab_browser.py`) keep their test counts.
 
 **Unchanged:** no provider request, CP4B, CP4C, Phase 9, protected database, hosting change, merge, tag or release.
+
+### 15.69 Intermediate CI run 188 failed (calendar-dependent test set-up); approved test-only corrections (owner, 30 Nov 2026)
+
+**CI run 188 (retained as failed evidence):**
+- Run ID `46319005218`, `workflow_dispatch`, unchanged workflow.
+- Tested commit `c8fa31791664832541a79d6917d3bbaf904b44f8` (documentation only on top of the accepted CP4A code `11f3369`).
+- Test step 22:40:47–23:25:27 UTC on 29 Nov, i.e. **00:40–01:25 SAST on Monday 30 Nov**; pytest reported 2,677.82 s (44 min 38 s).
+- Expected and collected: **2,861**.
+- Result: **2,850 passed, 10 failed, 1 skipped.**
+- Other steps passed: lint, formatting, migration from an empty database, the real Supabase Auth server and the Playwright / Chromium set-up.
+- No pytest warnings section. GitHub reported its Node.js 20 deprecation notice for the checkout, setup-node and setup-uv actions; the browser scripts printed Node deprecation notices.
+- **The skip** (`tests/test_cp2b1_fit_v11.py::test_cp1_reconciliation_under_both_kernel_families[SkylakeX-AVX512F]`) is the existing hardware condition since R3: the runner's CPU had no AVX-512F. The `[Haswell-AVX2]` variant passed. Run 187's runner had AVX-512, hence 0 skips there.
+- **The 10 failures:**
+
+| Test | Symptom | Cause |
+|---|---|---|
+| `test_backend_phase8_cp3a2.py::test_card_status_from_a_real_round` | Home state `none` instead of `open` | A (reproduced locally) |
+| `test_backend_phase8_r4ab.py::test_rolling_round_open_then_stale_then_recovered` | `none` instead of `open` | A (reproduced locally) |
+| `test_backend_phase8_r4ab.py::test_rolling_round_with_too_few_eligible_selections` | `none` instead of `insufficient` | A |
+| `test_backend_phase8_r4ab.py::test_historical_round_never_uses_edition_availability` | `none` instead of `open` | A (reproduced locally) |
+| `test_backend_phase8_r4c.py::test_home_and_builder_read_one_edition` | `none` instead of `open` | A (reproduced locally) |
+| `test_backend_phase8_r4ab_browser.py::test_home_states_in_the_browser_at_three_widths` | "Upcoming" instead of "Open" | A |
+| `test_backend_phase8_r4c_browser.py::test_rolling_participant_journey_at_three_widths` | builder never visible | A (reproduced locally) |
+| `test_backend_phase8_cp3a5.py::test_cp3a_integrated_journeys` (signed-in journey) | timed out scrolling to `#ch-root .ch-page` (the builder, shown only with an open round) | A, **inferred** (needs real Supabase Auth; not runnable locally) |
+| `test_backend_phase8_cp2b2_browser.py::test_european_research_rows_and_match_lab[guest]` | no UCL row on the research list's first page | B (reproduced locally) |
+| `…[signed_in]` | same | B (reproduced locally) |
+
+**Root causes (test set-up only; production behaviour correct):**
+- **A: Monday research-week rollover.**
+  - Home treats a round as this week's only if its window starts at or after Monday 00:00 SAST of the current research week (P8-WEEK; `home.challenge_status`).
+  - The shared helpers (`svc_helpers.publish_dev`, `rolling_helpers.publish_rolling`) used `dev_snapshot`'s window, which starts **a day before the first kick-off**. On a Monday that is the previous research week, so Home correctly found no current round.
+  - Failure window: Monday 00:00 SAST until about 21:00–23:00 SAST, depending on each test's offset. Runs 184 and 187 ran on Sunday, so this was the first full Monday run since P8-WEEK.
+- **B: European browser timing and pagination.**
+  - The CP2B.2 browser test placed its European matches with `research_kickoff`: halfway to the week's end, a few hours away on a Sunday but Thursday on a Monday.
+  - The shared store's 16 domestic matches (from now + 1 day) then filled the first page (earliest first, 10 per page), and the test reads page 1 only.
+
+**Approved corrections (owner, 30 Nov 2026; test only):**
+- **A:** `svc_helpers.this_week(window, now)` starts a synthetic window no earlier than `home.research_week(now)[0]`, reusing the production calendar function. It is used by `publish_dev` and, after `round_window`, by `publish_rolling`.
+  - Every fixture still kicks off after "now" and inside the window, and the rolling close resolved by the production rule is unchanged.
+  - The earlier Sunday-close corrections (`round_window`, `weekend_close`, §15.58) are untouched; `round_window` itself is unchanged, so its "no-op for relative closes" check still holds.
+- **B:** `european_kickoffs(now)` in the CP2B.2 browser test:
+  - keeps `research_kickoff` (including its wait in the week's last minutes);
+  - caps the Champions League kick-off at 12 hours ahead, so it sorts before the store's first match and is on page 1 through normal production sorting;
+  - places the Europa League match up to 30 minutes later but never past the week's end. The previous fixed +30 min could cross Monday 00:00 between about Sunday 23:00 and 23:55 SAST. This is the same approved requirement (European matches inside the current week).
+- No production code, pagination, sorting, eligibility, visibility or assertion change; no skips. Both switches stay `False`.
+
+**Consumers checked:**
+- `publish_dev` is used by 26 test modules and `publish_rolling` / `round_window` by 15; all run in the local backend suite below.
+- No test intentionally depends on a previous-week synthetic window. Tests that need specific windows build them explicitly:
+  - `weekly_window` in R4-C refinements and branding;
+  - fixed dates in the R5 week and calendar tests;
+  - `settle_helpers` (now − 1 day) for settlement only, never Home state.
+- Publication constraints hold: every fixture inside `[start, end)` and after now; the rolling close inside `(start, end]` and resolved by the production rule. Locking, settlement and finalisation in the R5 week and CP4A PostgreSQL tests pass.
+
+**Calendar reliability audit (targeted; existing utilities reused):**
+- **New deterministic checks in `tests/backend/test_backend_phase8_cp3b3_calendar.py`** (no database; the existing sweep of every 10 minutes across three weeks spanning a month, a year and an ISO week-53 boundary, plus the named instants including Sunday 13:59:59 / 14:00 / 23:59:59 and Monday 00:00 / 00:00:01):
+  1. `test_synthetic_windows_start_in_the_current_research_week`: hourly, every offset and close the consumers use (`publish_dev` 40 s to 3 h; `publish_rolling` 10 min to 3 h with relative closes from 4 s to 2 days; the two browser tests' weekend closes). The window starts in the current research week and no later than the first kick-off, every fixture is inside, and the rolling close is the intended one inside the window.
+  2. `test_the_monday_window_was_last_week_before_the_correction`: at Monday 00:41 SAST (run 188) the uncorrected window began on Sunday; corrected, at Monday 00:00; unchanged on a Wednesday.
+  3. `test_european_browser_matches_are_in_the_week_and_on_the_first_page`: every 10 minutes. Both matches are upcoming 30 s beyond a 2-minute journey, inside the research week, and before the store's first match.
+- A mutation check (correction removed) made checks 1 and 2 fail.
+- **Areas reviewed, no further issue found:**
+
+| Area | Finding |
+|---|---|
+| Weekday assumptions | Home-state browser tests pin the schedule target (R4-A/B); R4-C refinements and branding use the production `weekly_window` |
+| Sunday close | `weekend_close` / `round_window` sweep (§15.58) still passes |
+| Late-Sunday research timing | `research_kickoff` and its sweep (`test_backend_phase8_cp3a5_research.py`, §15.44); European timing now swept too |
+| Monday rollover | corrected (A); swept |
+| Synthetic window starts | corrected (A); swept |
+| Ordering and pagination | the R4-A/B browser test passed locally on Monday with its research match on Thursday; the R5 test raises the page size to 100; root tests use fixed clocks; CP2B.2 corrected (B) |
+| Journey time | `research_kickoff` keeps ≥ 30 s after a 2-minute journey; the European kick-offs likewise; the R4-C browser test's 10-minute close gap covers its ~45 s journey |
+
+  No further correction is proposed.
+
+**Local verification** (disposable PostgreSQL on port 55432; Monday 30 Nov, inside failure window A; no CI):
+
+| Run | Time (UTC) | Result |
+|---|---|---|
+| Before correction: CP3A-2, R4-A/B (historical), R4-C (2 tests), CP2B.2 browser | 23:26–23:31 | failed as in CI (A and B reproduced) |
+| After correction: the 10 CI-failing tests plus the CP2B.2 switched-off test | 23:33–23:37 (01:33–01:37 SAST, Monday) | **10 passed, 1 skipped** (the CP3A-5 signed-in journey: needs real Supabase Auth) |
+| `test_backend_phase8_cp3b3_calendar.py` (4 existing + 3 new checks) | — | **7 passed**; with the correction removed, the 2 window checks fail |
+| Full backend suite (every consumer of the modified helpers) | 23:39–00:11 (01:39–02:11 SAST) | **963 passed, 0 failed, 58 skipped** |
+| Phase 8 root tests (`test_phase8_*.py`, including the 8 CP4A root items) plus `test_app.py`, `test_achievements_ui.py`, `test_goal_model.py`, `test_match_universe.py` | 00:11–00:16 | **400 passed, 0 failed** |
+
+- All 58 backend skips need a real Supabase Auth server or schema (S-07 remediation 26, operator CLI 18, Supabase local 10, Stage E admin 2, Supabase database 1, the CP3A-5 journey 1); CI runs them.
+- The CP4A PostgreSQL test passed in the backend suite; all 9 CP4A tests pass.
+- **Outstanding until CI:** the CP3A-5 signed-in journey (cause A inferred) and the Supabase-dependent tests.
+
+**Expected next full CI count: 2,864** (2,861 + 3 calendar checks; collected locally). The intermediate CI gate stays open until a full run passes; that run needs separate authorisation.
