@@ -82,7 +82,7 @@ replaced them. Status as at commit after `88173f5` (CP4A), updated for the inter
 | Points from published standings; corrections up and down (including completed championships); review keeps the last published title; lifecycle; midway joiner; practice excluded; isolation and privacy | `backend/test_backend_cp5_milestones.py` (12) | Covered (local) |
 | Simulated attainment (not observed) | `docs/research/championship_milestones.md`; `test_research_cp5_0.py` (13) | Covered |
 | Calendar-independent championship-name tests | §15.76; `backend/test_champ_name_helpers.py` (5) | Covered (local) |
-| CP5 engineering acceptance | Local verification complete (§15.77) | **Open:** intermediate full CI (expected 2,956) and owner acceptance |
+| CP5 engineering acceptance | Local verification complete (§15.77). CI 191 (`46614301340`): formatting failure, no tests ran (§15.79). CI 192 (`46619506497`): 2,955 of 2,956 passed, including all 87 CP5 tests; 1 calendar-dependent CP3A-5 assertion corrected test-only (§15.80) | **Open:** replacement full CI (expected 2,966) and owner acceptance |
 
 ## 6. Safety
 

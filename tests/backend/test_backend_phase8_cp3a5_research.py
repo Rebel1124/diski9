@@ -16,6 +16,7 @@ from test_backend_phase8_cp3a5 import (
     RESEARCH_FIX,
     _football,
     add_research_fixture,
+    no_round_home,
     research_kickoff,
 )
 
@@ -91,3 +92,41 @@ def test_store_listing_odds_and_analysis_stay_consistent(name, tmp_path):
     assert detail is not None and detail["fixture"]["id"] == RESEARCH_FIX
     assert data.snapshot().cache_calculated_at >= at.replace(microsecond=0)  # calculated now
     assert epl_market() == before  # existing odds untouched (observation time unchanged)
+
+
+# ---- §15.80: the Home card with no published round, either side of every phase boundary
+WINDOW = {
+    "start": {"tz": "UTC", "time": "00:00", "weekday": "friday"},
+    "end": {"tz": "UTC", "time": "00:00", "weekday": "tuesday", "exclusive": True},
+}
+PUBLISH = {"tz": "Africa/Johannesburg", "time": "08:00", "weekday": "friday"}  # the active rules
+U = ZoneInfo("UTC")
+PREP = ("Upcoming", "Next challenge scheduled to open Friday at 08:00 SAST.")
+SCHED = ("Upcoming", "This weekend's challenge is scheduled to open at 08:00 SAST.")
+AWAIT = ("Upcoming", "This weekend's challenge has not been published yet. Please check back "
+                     "shortly.")  # fmt: skip
+NONE = ("No challenge", "No challenge this weekend.")
+
+
+@pytest.mark.parametrize(("at", "want"), [
+    (datetime(2026, 12, 1, 10, 0, tzinfo=U), PREP),  # Tuesday (CI run 192)
+    (datetime(2026, 12, 3, 21, 59, 59, tzinfo=U), PREP),  # Thursday 23:59:59 SAST
+    (datetime(2026, 12, 3, 22, 0, tzinfo=U), SCHED),  # Friday 00:00 SAST: publication day
+    (datetime(2026, 12, 4, 5, 59, 59, tzinfo=U), SCHED),  # Friday 07:59:59 SAST
+    (datetime(2026, 12, 4, 6, 0, tzinfo=U), AWAIT),  # Friday 08:00 SAST: the target
+    (datetime(2026, 12, 4, 21, 59, 59, tzinfo=U), AWAIT),  # Friday 23:59:59 SAST
+    (datetime(2026, 12, 4, 22, 0, tzinfo=U), NONE),  # Saturday 00:00 SAST
+    (datetime(2026, 11, 30, 4, 6, tzinfo=U), NONE),  # Monday morning (CI run 190)
+    (datetime(2026, 12, 7, 23, 59, 59, tzinfo=U), NONE),  # the last moment of the week
+    (datetime(2026, 12, 8, 0, 0, tzinfo=U), PREP),  # Tuesday 00:00 UTC: the new week
+])  # fmt: skip
+def test_no_round_home_follows_the_week_phase(at, want):
+    from diski9.backend.jobs.prepare import week_at
+
+    state, message, nxt = no_round_home(at, WINDOW, PUBLISH)
+    assert (state, message) == want
+    assert nxt > at
+    # cross-check only: the independent week agrees with the production schedule rule
+    target = week_at(at, WINDOW, PUBLISH, timedelta(0)).target
+    assert target.astimezone(ZoneInfo("Africa/Johannesburg")).strftime("%A %H:%M") == "Friday 08:00"
+    assert at < target or (at - target) < timedelta(days=4)  # the same competition week

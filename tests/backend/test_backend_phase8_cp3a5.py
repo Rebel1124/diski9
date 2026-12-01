@@ -43,8 +43,9 @@ import shutil
 import subprocess
 import threading
 import time
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from svc_helpers import principal, publish_dev, valid_keys, wait_until
@@ -151,6 +152,83 @@ def research_kickoff(now: datetime) -> tuple[float, datetime]:
         return 0.0, now + (end - now) / 2
     wait = (end - now).total_seconds() + 5
     return wait, now + timedelta(seconds=wait) + timedelta(hours=12)
+
+
+# ---- the Home card with no published round (record §15.80): the expected state follows
+# the competition week's phase under the active weekend schedule, derived here
+# independently (own weekday list and time zones; never the production state function)
+PHASE_GUARD = timedelta(minutes=5)  # an observation this close to a boundary waits it out
+_WEEKDAY = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+_SAST = ZoneInfo("Africa/Johannesburg")
+
+
+def _rule_at(day: date, spec: dict) -> datetime:
+    hh, mm = (int(x) for x in spec["time"].split(":"))
+    return datetime(day.year, day.month, day.day, hh, mm, tzinfo=ZoneInfo(spec.get("tz", "UTC")))
+
+
+def _week_day(monday: date, weekday: str) -> date:
+    return monday + timedelta(days=_WEEKDAY.index(weekday))
+
+
+def _window_end(window_rule: dict, monday: date) -> datetime:
+    """End of the fixture window of the ISO week starting ``monday`` (exclusive)."""
+    start = _week_day(monday, window_rule["start"]["weekday"])
+    delta = (_WEEKDAY.index(window_rule["end"]["weekday"]) - start.weekday()) % 7 or 7
+    return _rule_at(start + timedelta(days=delta), window_rule["end"])
+
+
+def no_round_home(now: datetime, window_rule: dict, publish_rule: dict):
+    """(state label, status message, next phase boundary) of the Home card when no round
+    is published. The competition week is the ISO week W with end(W-1) <= now < end(W)
+    (ADP-01); its publication target comes from ``publish_rule``. Before the publication
+    day: Upcoming (preparation); on that day: Upcoming (scheduled, then awaiting once the
+    target passes, since publication is manual); after it until the week ends: No
+    challenge."""
+    d = now.astimezone(UTC).date()
+    monday = d - timedelta(days=d.weekday())
+    if now >= _window_end(window_rule, monday):
+        monday += timedelta(days=7)
+    elif now < _window_end(window_rule, monday - timedelta(days=7)):
+        monday -= timedelta(days=7)
+    target = _rule_at(_week_day(monday, publish_rule["weekday"]), publish_rule)
+    day = target.astimezone(_SAST).date()
+    day_start = datetime(day.year, day.month, day.day, tzinfo=_SAST)
+    day_end = day_start + timedelta(days=1)
+    week_end = _window_end(window_rule, monday)
+    hhmm, name = target.astimezone(_SAST).strftime("%H:%M"), _WEEKDAY[day.weekday()].title()
+    if now < day_start:
+        out = ("Upcoming", f"Next challenge scheduled to open {name} at {hhmm} SAST.")
+    elif now < target:
+        out = ("Upcoming", f"This weekend's challenge is scheduled to open at {hhmm} SAST.")
+    elif now < day_end:
+        out = ("Upcoming", "This weekend's challenge has not been published yet. Please "
+                           "check back shortly.")  # fmt: skip
+    else:
+        out = ("No challenge", "No challenge this weekend.")
+    nxt = min(b for b in (day_start, target, day_end, week_end) if b > now)
+    return (*out, nxt)
+
+
+def observe_no_round_home(engine):
+    """One observation (database time, as the Home card uses) for the coming render,
+    outside the last ``PHASE_GUARD`` before any phase boundary; returns the expected
+    (state, message) and the schedule rules read once."""
+    import sqlalchemy as sa
+
+    from diski9.backend.db import db_now, transaction
+
+    sql = ("SELECT window_rule, publish_rule FROM app.round_schedules WHERE code = 'weekend' "
+           "AND active_from <= :t AND (active_to IS NULL OR :t < active_to)")  # fmt: skip
+    for _ in range(2):
+        with transaction(engine) as conn:
+            now = db_now(conn)
+            win, pub = conn.execute(sa.text(sql), {"t": now}).one()
+        state, message, nxt = no_round_home(now, win, pub)
+        if nxt - now >= PHASE_GUARD:
+            return state, message
+        time.sleep((nxt - now).total_seconds() + 5)  # the boundary first, then observe
+    raise AssertionError("no stable Home phase observed")
 
 
 def add_research_fixture(store, now: datetime, kickoff: datetime) -> None:
@@ -707,9 +785,13 @@ def test_cp3a_integrated_journeys(stack):
     if wait:
         time.sleep(wait)  # the week's last minutes: use the new week
     add_research_fixture(stack["store"], datetime.now(UTC).replace(microsecond=0), kickoff)
+    # the expected card follows the week's phase (preparation, publication day or after
+    # it), observed once just before the render (record §15.80)
+    want_state, want_message = observe_no_round_home(stack["engine"])
     un = _run(AFTER, BASE=stack["base"], MODE="unavailable", FID=int(keys[0].split("|")[0]),
               ROUND=snap.round_id)  # fmt: skip
     assert un["errors"] == [], un["errors"]
-    assert un["researchShown"] and un["builderHidden"] and un["state"] == "No challenge", un
+    assert un["researchShown"] and un["builderHidden"], un
+    assert (un["state"], un["status"]) == (want_state, want_message), un
     assert un["rows"] > 0 and un["researchLab"], un
     assert "Weekly Challenge" in un["oldChallengeLink"], un  # safe message, never latest data

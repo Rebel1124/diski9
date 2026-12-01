@@ -4645,3 +4645,44 @@ The AVX-512 hardware skip remains possible on runners without that instruction s
 **Replacement full CI:** on the correction commit; expected collection 2,956. CI 191 is not rerun.
 
 **Process lesson:** before any CI run, execute the workflow's own repository-wide commands (`ruff check .` and `ruff format --check .`). These cover Python code blocks in Markdown as well as Python files.
+
+### 15.80 CI run 192: one calendar-dependent CP3A-5 assertion; test-only correction (owner-authorised, 1 Dec 2026)
+
+**CI 192** (ID `46619506497`, commit `65caf20bf9853fa52064a7114ee111a7692f835e`, 09:44–10:27 UTC; test suite 2,488 s): **2,956 collected, 2,955 passed, 1 failed, 0 skipped, 0 errors.**
+- Lint, formatting, migrations, real Supabase Auth, Playwright/Chromium and age set-up all succeeded.
+- **All 87 CP5 tests passed** (13 research, 44 calculation, 18 UI, 12 integration), as did the §15.76 calendar correction and every championship suite.
+- CI 191 (§15.79) and CI 192 are kept as historical evidence.
+
+**The failure:** `test_backend_phase8_cp3a5.py::test_cp3a_integrated_journeys`, final "no published round" step:
+`assert un["researchShown"] and un["builderHidden"] and un["state"] == "No challenge"`. Actual: state "Upcoming", status "Next challenge scheduled to open Friday at 08:00 SAST."
+
+**Root cause (test-only).** With no published round, the Home card follows the competition week's phase (P8-WEEK) under the active weekend schedule: window Friday 00:00 to Tuesday 00:00 UTC, publication Friday 08:00 SAST.
+- From the week's start (Tuesday 00:00 UTC) until the publication day: **Upcoming** (preparation).
+- On the publication day: **Upcoming** (scheduled; after 08:00 "has not been published yet", as publication is manual).
+- From Saturday 00:00 SAST until the week ends: **No challenge**.
+
+The assertion, added on 28 Nov, had only run in CI on Saturdays, Sundays and early Mondays (CI 188–190). CI 192 ran on a Tuesday. No product defect.
+
+**Correction (tests only; Option A):**
+- **`test_backend_phase8_cp3a5.py`:**
+  - `no_round_home(now, window_rule, publish_rule)` derives the expected state, the exact message and the next phase boundary independently (own weekday list and time zones; never the production Home-state function).
+  - `observe_no_round_home(engine)` reads the active weekend schedule's rules once and takes one database-time observation, the clock the Home card uses. If that observation is within 5 minutes of a phase boundary (publication-day start, the target, publication-day end, week end), it first waits past it, as the existing `research_kickoff` guard does. The page therefore always renders in the observed phase.
+  - The step now asserts state **and** message against that expectation. All other assertions are unchanged: research shown, builder hidden, no browser errors, research rows and Match Lab, and the historical challenge link's safe message.
+- **`test_backend_phase8_cp3a5_research.py`:** 10 deterministic boundary cases, each cross-checked against the production week target (`prepare.week_at`):
+  - Tuesday (CI 192);
+  - Thursday 23:59:59 and Friday 00:00 SAST (preparation → scheduled);
+  - Friday 07:59:59 and 08:00 SAST (scheduled → awaiting);
+  - Friday 23:59:59 and Saturday 00:00 SAST (→ No challenge);
+  - Monday morning (CI 190);
+  - the week's last instant and Tuesday 00:00 UTC (the rollover → preparation).
+- The production state matrix either side of Friday 08:00 is already covered by `test_phase8_r4ab.py`.
+- No production change, retry, skip or weakened assertion.
+
+**Note on the rollover:** the competition week rolls over at **Tuesday 00:00 UTC** (Tuesday 02:00 SAST), not Monday. On Friday after 08:00 the card stays "Upcoming" (awaiting publication); "No challenge" begins at Saturday 00:00 SAST.
+
+**Local verification (Tuesday 10:41 UTC, real local Supabase Auth v2.198.0, disposable databases):**
+- The CP3A-5 journey **passed on the Upcoming path** (164.8 s).
+- Together with the CP3A-5 research tests, the calendar checks and `test_phase8_r4ab`: **64 passed.**
+- The Auth processes were stopped afterwards.
+
+**Expected full-CI collection: 2,966** (2,956 + 10 boundary cases).
