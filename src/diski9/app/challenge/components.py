@@ -1284,3 +1284,80 @@ def podium(rows, value_label: str | None = None) -> html.Div | None:
         className="ch-podium" + (" compact" if value_label else ""),
         **{"aria-label": "Top three positions"},
     )
+
+
+# ------------------------------------------------------- championship milestones (CP5)
+def milestone_strip(points: int, start_date, *, completed: bool = False,
+                    review: bool = False) -> html.Div:  # fmt: skip
+    """The compact Championship Milestones strip for one championship (Phase 8 CP5):
+    the highest milestone reached, the next one and a 0-to-top track. ``points`` are the
+    authoritative published championship points (never altered; the track is only
+    visually capped). Reached markers are filled and carry a check mark, so they never
+    depend on colour alone. Personal and informational: it awards nothing."""
+    from diski9.challenge import milestones
+
+    p = milestones.progress(points, start_date)
+    top = p.definition.top
+    if p.reached is not None:
+        now = html.Div([icon("award", "ic-lg"), html.Span(p.reached.name),
+                        html.Span(f"Milestone {p.reached.numeral}", className="ms-num")],
+                       className="ms-now")  # fmt: skip
+    else:  # the starting title (Armchair Analyst): muted, not a milestone
+        now = html.Div([icon("award", "ic-lg"), html.Span(p.title)], className="ms-now none")
+    if completed:
+        nxt_text = ("Final milestone for this championship" if p.reached is not None
+                    else "No milestone in this championship")  # fmt: skip
+        nxt = html.Span(nxt_text, className="ms-next")
+    elif p.all_reached:
+        n = len(p.definition.milestones)
+        count = {2: "two", 3: "three", 4: "four"}.get(n, str(n))
+        nxt = html.Span(f"All {count} milestones reached", className="ms-next")
+    else:
+        nxt = html.Span(["Next: ", html.Strong(p.next.name),
+                         f" at {p.next.points:,} · {p.remaining:,} points to go"],
+                        className="ms-next")  # fmt: skip
+    ticks, labels = [], []
+    for m in p.definition.milestones:
+        on = p.is_reached(m)
+        left = f"{m.points / top * 100:.2f}%"
+        ticks.append(html.Span(icon("check", "ms-check") if on else None,
+                               className="ms-tick on" if on else "ms-tick",
+                               style={"left": left}))  # fmt: skip
+        labels.append(
+            html.Span(
+                [m.numeral, html.Br(), f"{m.points:,}"],
+                className="on" if on else None,
+                style={"left": left},
+            )
+        )
+    said = f"{p.title}, no milestone reached yet" if p.reached is None else f"{p.title} reached"
+    if p.next is not None and not completed:
+        said += f"; next {p.next.name} at {p.next.points:,}"
+    track = html.Div(
+        [html.Span(className="ms-fill", style={"width": f"{p.track_points / top * 100:.2f}%"}),
+         *ticks],
+        className="ms-track", role="img",
+        **{"aria-label": f"{p.track_points:,} of {top:,} milestone points; {said}"},
+    )  # fmt: skip
+    return html.Div(
+        [
+            html.Div([now, nxt], className="ms-head"),
+            track,
+            html.Div(labels, className="ms-labels", **{"aria-hidden": "true"}),
+            html.Div("Based on the last published standings.", className="ms-note")
+            if review else None,
+        ],
+        className="ms",
+        **{"aria-label": "Championship milestones"},
+    )  # fmt: skip
+
+
+def milestone_chip(points: int, start_date) -> html.Span:
+    """The milestone reached in one championship, for History (CP5): the applicable
+    definition is the championship's own, selected by its start date."""
+    from diski9.challenge import milestones
+
+    p = milestones.progress(points, start_date)
+    if p.reached is None:  # the starting title, muted
+        return html.Span(p.title, className="ms-chip none")
+    return html.Span([icon("award", "ic-sm"), " ", p.title], className="ms-chip")

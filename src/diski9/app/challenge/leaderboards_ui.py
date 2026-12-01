@@ -154,6 +154,11 @@ def rules() -> html.Details:
                         "still level share the position.",
                         className="small",
                     ),
+                    html.P(
+                        "Championship milestones are personal achievements shown in My "
+                        "Challenge. They do not award additional points or affect rankings.",
+                        className="small",
+                    ),
                 ]
             ),
         ],

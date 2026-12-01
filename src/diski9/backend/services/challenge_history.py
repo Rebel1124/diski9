@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -259,6 +259,8 @@ class ChampionshipStanding:
     shared: bool
     points: int | None
     rounds_played: int | None
+    # the immutable championship start date: selects its milestone definition (CP5)
+    start_date: date | None = None
 
 
 @dataclass(frozen=True)
@@ -427,7 +429,7 @@ def _standings(conn, me, stream, championship) -> tuple[ChampionshipStanding, ..
     champ_sql = " AND c.display_name = :champ" if championship is not None else ""
     rows = conn.execute(
         text(
-            "SELECT c.display_name, c.status, cs.rank, cs.points, cs.rounds_played, "
+            "SELECT c.display_name, c.status, c.start_date, cs.rank, cs.points, cs.rounds_played, "
             "(SELECT count(*) FROM app.championship_standings y WHERE y.version_id = v.id "
             "AND y.rank = cs.rank) AS same_rank "
             "FROM app.championships c "
@@ -444,7 +446,7 @@ def _standings(conn, me, stream, championship) -> tuple[ChampionshipStanding, ..
     return tuple(
         ChampionshipStanding(r.display_name, r.status, r.rank,
                              bool(r.rank is not None and r.same_rank > 1), r.points,
-                             r.rounds_played)
+                             r.rounds_played, r.start_date)
         for r in rows
     )  # fmt: skip
 

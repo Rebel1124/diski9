@@ -4,7 +4,9 @@ A participant's milestone is derived from their authoritative published champion
 points; nothing is stored. Milestones award nothing: no points, credits, prizes or
 competitive advantage, and they are not a measure of profitability or skill. Thresholds
 are inclusive and apply to the cumulative points of one championship, so progress starts
-again with every new championship.
+again with every new championship. Below the first threshold the participant carries the
+definition's *starting title* (Armchair Analyst): a default display title, not a milestone
+or achievement.
 
 **Versioning.** A definition (numerals, thresholds and names together) applies to the
 championships whose immutable ``app.championships.start_date`` is on or after its
@@ -36,6 +38,7 @@ class Definition:
     version: str
     effective_from: date  # applies to championships starting on or after this date
     milestones: tuple[Milestone, ...]  # ascending thresholds
+    starting_title: str  # shown below the first threshold; a title, not a milestone
 
     @property
     def top(self) -> int:
@@ -50,7 +53,7 @@ DEFINITIONS: tuple[Definition, ...] = (
         Milestone("I", 150, "Terrace Thinker"),
         Milestone("II", 300, "Stadium Strategist"),
         Milestone("III", 500, "Touchline Tactician"),
-    )),
+    ), "Armchair Analyst"),
 )  # fmt: skip
 
 
@@ -61,6 +64,11 @@ class Progress:
     reached: Milestone | None  # the highest milestone reached
     next: Milestone | None  # the next milestone, or None when all are reached
     remaining: int | None  # points still needed for ``next``
+
+    @property
+    def title(self) -> str:
+        """The display title: the highest milestone reached, or the starting title."""
+        return self.reached.name if self.reached is not None else self.definition.starting_title
 
     @property
     def all_reached(self) -> bool:
@@ -85,6 +93,8 @@ def _check(definitions: Sequence[Definition]) -> None:
         pts = [m.points for m in d.milestones]
         if not pts or pts != sorted(pts) or len(set(pts)) != len(pts) or pts[0] <= 0:
             raise ValueError(f"{d.version}: thresholds must be positive and strictly increasing")
+        if not d.starting_title.strip():
+            raise ValueError(f"{d.version}: a starting title is required")
 
 
 _check(DEFINITIONS)

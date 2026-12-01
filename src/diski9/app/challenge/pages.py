@@ -2811,6 +2811,16 @@ def current_championship_card(service, rv) -> html.Div | None:
             lbu.you_box(
                 "Your championship" + (" (last published)" if cb.under_review else ""), main, line
             ),  # fmt: skip
+            # Championship Milestones (CP5): from the published standing; none before the
+            # first championship exists
+            c.milestone_strip(
+                cb.me.points if cb.me is not None else 0,
+                cb.start_date,
+                completed=cb.status == "completed",
+                review=cb.under_review,
+            )
+            if cb.name and cb.start_date is not None
+            else None,
             html.P(
                 [
                     "Full standings on ",

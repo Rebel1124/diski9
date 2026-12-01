@@ -305,6 +305,8 @@ Conservative reference (the CP3B-0 representative portfolio every week, 5% disad
 | II | 300 | Stadium Strategist |
 | III | 500 | Touchline Tactician |
 
+Below 150 points participants carry the default display title **Armchair Analyst**: a starting title, not a milestone or achievement.
+
 **Owner rationale:** more attainable, particularly for occasional participants and those joining midway through a championship. The names are unchanged from §5.1, and the reasons for three football-themed milestones still apply. All three thresholds were CP5.0 candidates, so no new simulation was needed. Figures are simulated, not observed.
 
 Independent outcomes; full / mixed participation:

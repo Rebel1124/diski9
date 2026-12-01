@@ -24,6 +24,7 @@ def test_the_approved_definition():
         ("III", 500, "Touchline Tactician"),
     ]
     assert d.top == 500
+    assert d.starting_title == "Armchair Analyst"
 
 
 @pytest.mark.parametrize(
@@ -66,6 +67,18 @@ def test_the_track_is_proportional_and_capped_at_the_top_threshold(points, track
     assert ms.progress(points, START).track_points == track
 
 
+@pytest.mark.parametrize("points, title", [
+    (0, "Armchair Analyst"), (149, "Armchair Analyst"), (150, "Terrace Thinker"),
+    (299, "Terrace Thinker"), (300, "Stadium Strategist"), (499, "Stadium Strategist"),
+    (500, "Touchline Tactician"), (1500, "Touchline Tactician"),
+])  # fmt: skip
+def test_the_display_title_starts_as_armchair_analyst(points, title):
+    """Armchair Analyst is a default title below 150, not a milestone: nothing is reached."""
+    p = ms.progress(points, START)
+    assert p.title == title
+    assert (p.reached is None) is (title == "Armchair Analyst")
+
+
 def test_markers_report_reached_milestones():
     p = ms.progress(300, START)
     assert [p.is_reached(m) for m in p.definition.milestones] == [True, True, False]
@@ -77,7 +90,8 @@ def test_version_one_covers_every_start_date():
 
 
 V2 = ms.Definition("test-v2", date(2027, 6, 1), (
-    ms.Milestone("I", 250, "A"), ms.Milestone("II", 500, "B"), ms.Milestone("III", 750, "C")))  # fmt: skip
+    ms.Milestone("I", 250, "A"), ms.Milestone("II", 500, "B"), ms.Milestone("III", 750, "C")),
+    "Z")  # fmt: skip
 
 
 def test_a_later_version_applies_prospectively_only():
@@ -96,6 +110,8 @@ def test_historical_recognition_is_preserved_after_a_new_version():
     assert ms.progress(300, old, defs).reached.name == "Stadium Strategist"  # corrected down
     assert ms.progress(290, old, defs).reached.name == "Terrace Thinker"  # below 300 now
     assert ms.progress(320, new, defs).reached.name == "A"  # v2: 250 / 500 / 750
+    assert ms.progress(100, old, defs).title == "Armchair Analyst"  # v1 starting title
+    assert ms.progress(100, new, defs).title == "Z"  # v2's own starting title
 
 
 @pytest.mark.parametrize(
@@ -106,10 +122,11 @@ def test_historical_recognition_is_preserved_after_a_new_version():
         (ms.DEFINITIONS[0], ms.DEFINITIONS[0]),  # duplicate date
         (
             ms.Definition(
-                "bad", date.min, (ms.Milestone("I", 400, "x"), ms.Milestone("II", 200, "y"))
+                "bad", date.min, (ms.Milestone("I", 400, "x"), ms.Milestone("II", 200, "y")), "t"
             ),
         ),
-        (ms.Definition("bad", date.min, ()),),
+        (ms.Definition("bad", date.min, (), "t"),),
+        (ms.Definition("bad", date.min, (ms.Milestone("I", 150, "x"),), " "),),  # no title
     ],
 )
 def test_invalid_definitions_are_refused(defs):

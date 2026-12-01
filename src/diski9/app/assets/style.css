@@ -1909,3 +1909,26 @@ table.grid.sc-recon td:first-child { white-space: nowrap; }
 @media (max-width: 480px) {
   table.fitted-cmp tbody th { white-space: normal; }
 }
+
+/* Championship Milestones (Phase 8 CP5): a compact strip in the My Challenge championship
+   card, brand amber only; reached markers are filled and checked (never colour alone) */
+.ms { border-top: 1px solid var(--border); margin: 10px 0 8px; padding-top: 10px; }
+.ms-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.ms-now { display: flex; align-items: center; gap: 8px; font-weight: 650; }
+.ms-now .ic { color: var(--brand); }
+.ms-now.none .ic { color: var(--muted); }
+.ms-num { color: var(--brand); font-size: 12px; font-weight: 700; }
+.ms-next { font-size: 13px; color: var(--muted); }
+.ms-next strong { color: var(--text); font-weight: 650; }
+.ms-track { position: relative; height: 8px; margin: 14px 8px 4px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px; }
+.ms-fill { position: absolute; inset: 0 auto 0 0; background: var(--brand); border-radius: 3px; }
+.ms-tick { position: absolute; top: 50%; display: flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; background: var(--surface); border: 2px solid var(--muted); }
+.ms-tick.on { background: var(--brand); border-color: var(--brand); color: var(--bg); }
+.ms-check { width: 10px; height: 10px; }
+.ms-labels { position: relative; height: 30px; margin: 4px 8px 0; font-size: 11.5px; }
+.ms-labels span { position: absolute; transform: translateX(-50%); text-align: center; white-space: nowrap; color: var(--muted); line-height: 1.25; }
+.ms-labels span:last-child { transform: translateX(-100%); text-align: right; }
+.ms-labels span.on { color: var(--brand); font-weight: 650; }
+.ms-note { font-size: 12px; color: var(--muted); margin-top: 6px; }
+.ms-chip { display: inline-flex; align-items: center; gap: 2px; color: var(--brand); font-weight: 600; white-space: nowrap; }
+.ms-chip.none { color: var(--muted); font-weight: 400; }

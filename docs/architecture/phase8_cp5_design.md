@@ -21,6 +21,15 @@
 
 **Rationale:** three milestones, football-themed names, a progression from accessible to challenging to exceptional, and a cleaner three-marker track on mobile.
 
+**Starting title:** below 150 points the participant carries the default title **Armchair Analyst** (owner, 1 Dec 2026). It is shown muted, is not a milestone or achievement, and is versioned with the definition.
+
+| Points | Display title |
+|---|---|
+| 0–149 | Armchair Analyst (starting title, muted) |
+| 150–299 | Terrace Thinker (Milestone I, gold) |
+| 300–499 | Stadium Strategist (Milestone II, gold) |
+| 500+ | Touchline Tactician (Milestone III, gold) |
+
 **Attainment:** simulated rates are in the research report (§5.2).
 
 Milestones are personal, per championship and private. They award nothing.
@@ -73,12 +82,12 @@ A compact component sits below the existing "Your championship" box inside the s
 | State | What it shows |
 |---|---|
 | Upcoming (no championship yet) | No milestone component and no empty track; the existing "first championship begins…" message. |
-| Active, zero points or no ranked round | Muted icon, "No milestone yet", next "Terrace Thinker at 150 · 150 points to go", empty track. |
+| Active, zero points or no ranked round | Muted icon and title "Armchair Analyst" (no numeral), next "Terrace Thinker at 150 · 150 points to go", empty track. |
 | Below 150 (e.g. 90) | As above, with a partial fill and "60 points to go". |
 | Exactly on a threshold (300) | "Stadium Strategist · Milestone II"; next "Touchline Tactician at 500 · 200 points to go". |
 | Between milestones (225) | "Terrace Thinker · Milestone I"; next "Stadium Strategist at 300 · 75 points to go". |
 | 500 or more | "Touchline Tactician · Milestone III", "All three milestones reached", full track. |
-| Completed championship | Highest milestone and "Final milestone for this championship", with no "next" line. With none reached: "No milestone in this championship". |
+| Completed championship | Highest milestone and "Final milestone for this championship", with no "next" line. With none reached: "Armchair Analyst" and "No milestone in this championship". |
 | Under review | The existing "(last published)" title, plus a muted note "Based on the last published standings." |
 | Corrected | Recalculated from the corrected standings, with no separate badge. The existing correction disclosures on the Leaderboard already explain the change. |
 
@@ -86,7 +95,7 @@ A compact component sits below the existing "Your championship" box inside the s
 
 ### 3.2 My Challenge → History
 
-Each existing per-championship standings line gains the milestone reached, with the amber icon and name, or a muted "No milestone". For example:
+Each existing per-championship standings line gains its display title: the milestone reached, with the amber icon, or the muted starting title "Armchair Analyst". For example:
 
 ```
 Championship Oct-26 #4 · 520 pts · Completed · [award] Touchline Tactician

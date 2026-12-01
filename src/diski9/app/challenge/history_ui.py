@@ -145,6 +145,8 @@ def summary(s) -> html.Div:
         if st.rank is not None:
             text = [html.Strong(st.name), f" #{st.rank}" + (" (shared)" if st.shared else "")
                     + f" · {st.points:,} pts · {status}"]  # fmt: skip
+            if st.start_date is not None:  # Championship Milestones (CP5), its own definition
+                text += [" · ", c.milestone_chip(st.points, st.start_date)]
         else:
             text = [html.Strong(st.name), f" · no ranked round yet · {status}"]
         standing_lines.append(html.Li(text))

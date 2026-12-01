@@ -4428,3 +4428,55 @@ Higher milestones become harder as the field grows; prospective recalibration af
 - Both European `research_enabled` switches stay `False`.
 - No eligibility, scoring or lifecycle rule changes.
 - No push or full CI until the owner reviews CP5.2 and CP5.3.
+
+### 15.75 CP5.2 and CP5.3 implemented: milestone calculation and My Challenge UI (1 Dec 2026)
+
+**Final definition (owner, superseding 200 / 400 / 600):**
+- I 150 Terrace Thinker; II 300 Stadium Strategist; III 500 Touchline Tactician (inclusive).
+- Starting title **Armchair Analyst** for 0–149 points: a default display title, not a milestone or achievement, shown muted.
+
+**CP5.2: calculation (`src/diski9/challenge/milestones.py`).**
+- Pure and deterministic: no database, cache or dependency.
+- `Definition` holds the version, `effective_from`, the milestones (numerals, thresholds, names) and the starting title.
+- `DEFINITIONS` contains v1 from `date.min`. `definition_for(start_date)` picks the latest definition effective on or before the championship's immutable `start_date`. Empty, unordered or duplicate-date definitions are refused, as are non-increasing thresholds and a blank title.
+- `progress(points, start_date)` returns the highest milestone reached, the next one, the points remaining, the display title, and track points visually capped at the top threshold (the points themselves are never altered).
+- **Tests:** `tests/test_milestones.py`, 44 cases:
+  - 0, ±1 around 150, 300 and 500, points between thresholds, 1,500 (the maximum);
+  - the cap, display titles, markers;
+  - v1 coverage, prospective v2 selection on and after its date;
+  - historical preservation after a correction, refusal of invalid definitions, input validation, determinism.
+
+**CP5.3: UI.**
+- **History data:** `challenge_history.ChampionshipStanding` gains `start_date`, with `c.start_date` added to the existing `_standings` query. No other query change.
+- **Components** (`components.milestone_strip`, `components.milestone_chip`):
+  - The strip shows the title (gold award and numeral when a milestone is reached; muted for Armchair Analyst), then "Next: … at N · M points to go", or "All three milestones reached", or, for a completed championship, "Final milestone for this championship" / "No milestone in this championship".
+  - A 0–500 track with markers at 30%, 60% and 100%. Reached markers are filled and checked. A text label is provided for screen readers.
+  - Under review, "Based on the last published standings."
+- **Current card** (`pages.current_championship_card`): the strip appears below the existing "Your championship" box, from the published standing. Points are not repeated. There is no component before a championship exists.
+- **History** (`history_ui.summary`): each ranked championship line gains its own display title. Lines without a ranked round, or without a start date, are unchanged.
+- **How points work** (`leaderboards_ui.rules`): "Championship milestones are personal achievements shown in My Challenge. They do not award additional points or affect rankings."
+- **CSS:** about 20 `.ms-*` rules using existing tokens only.
+- **Unchanged:** the existing award and check icons; no new colours, animations, navigation, callbacks, tables, migrations or jobs.
+- **Tests:** `tests/test_cp5_milestones_ui.py`, 18 tests. They cover every state (upcoming, zero, below, exact thresholds, between, all reached and capped, completed, under review), proportional markers, the non-colour indicator, the card without duplicated points, History titles, and the rules sentence.
+- **Screenshots** (`docs/architecture/cp5_design/`): real components rendered from read-service objects with the app's assets.
+
+  | Width | States | Horizontal overflow |
+  |---|---|---|
+  | 1280 px | all 8 states plus History | none |
+  | 768 px | 3 states plus History | none |
+  | 390 px | 4 states plus History | none |
+
+**Focused verification (local):**
+- `test_milestones`, `test_cp5_milestones_ui`, `test_stage_e_ui` and `test_achievements_ui`: 101 passed.
+- `test_research_cp5_0`: 13 passed.
+- Lint and formatting clean.
+
+**Finding: pre-existing calendar-dependent tests (not caused by CP5; not changed).** Several PostgreSQL suites hard-code championship names such as "Championship Nov-26". Names derive from the real SAST publication date (CH-03), so since 1 Dec 2026 new championships are named "Dec-26".
+- **Run locally on 1 Dec, 37 failures:**
+  - `test_backend_stage_e_history` (5): the same 5 fail on the committed baseline without the CP5.3 changes;
+  - `test_backend_championship_backfill` (2), `_capacity` (6), `_corrections` (9), `_edges` (1), `_repair` (3);
+  - `test_backend_championships` (6), `test_backend_dev_championship` (5).
+- Each fails on an assertion such as `'Championship Dec-26' == 'Championship Nov-26 (2)'`.
+- CI 190 passed on 30 Nov, before the month changed. **The next full CI would fail on these** unless the tests derive the expected name from the publication date. This is a test-only correction requiring separate owner authorisation; nothing has been changed.
+
+**Expected next full-CI collection:** 2,864 + 13 (CP5.0 research) + 44 (CP5.2) + 18 (CP5.3) = **2,939**.
