@@ -4626,3 +4626,22 @@ The AVX-512 hardware skip remains possible on runners without that instruction s
 - Branch `feature/phase-6c6-operations`; existing workflow unchanged.
 - **Expected collection: 2,956.** The commit carrying this record is documentation only; executable code is identical to `aefa434`.
 - CP5 stays open until the CI results are reviewed and accepted. No CP4B, CP4C or Phase 9; both switches stay `False`.
+
+### 15.79 CI run 191 failed at formatting (documentation code block); correction; replacement CI (1 Dec 2026)
+
+**CI 191** (ID `46614301340`, commit `a41386bf60cdf03b798f49d14fcce3ea4f22be7a`, 09:13–09:14 UTC): **failure at the Formatting step.**
+- Lint (`ruff check .`) passed. `ruff format --check .` reported 1 file would be reformatted, 561 already formatted.
+- Migrations, Supabase Auth, browser set-up and the test suite were skipped, so **no tests ran in CI 191**.
+
+**Root cause:** ruff 0.17.5 also formats Python code blocks inside Markdown files.
+- The illustrative sketch in `docs/architecture/phase8_cp5_design.md` (§2, added in `ff1c54c`, edited in `877bcfb`) used a compressed one-line style that ruff would rewrite.
+- Local checks had been run on changed files only, never repository-wide as CI runs them.
+
+**Correction (owner-authorised; documentation only):** ruff's formatting applied to that code block alone.
+- Content and architecture are unchanged: the same classes, fields, definition and functions.
+- No executable file changed, so the code under test is identical to `aefa434`. No formatting exclusion was introduced.
+- Repository-wide `ruff check .`: All checks passed. `ruff format --check .`: 562 files already formatted.
+
+**Replacement full CI:** on the correction commit; expected collection 2,956. CI 191 is not rerun.
+
+**Process lesson:** before any CI run, execute the workflow's own repository-wide commands (`ruff check .` and `ruff format --check .`). These cover Python code blocks in Markdown as well as Python files.

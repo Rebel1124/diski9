@@ -40,14 +40,31 @@ Milestones are personal, per championship and private. They award nothing.
 
 ```python
 @dataclass(frozen=True)
-class Milestone: numeral: str; points: int; name: str
+class Milestone:
+    numeral: str
+    points: int
+    name: str
+
 
 @dataclass(frozen=True)
-class Definition: version: str; effective_from: date; milestones: tuple[Milestone, ...]
+class Definition:
+    version: str
+    effective_from: date
+    milestones: tuple[Milestone, ...]
 
-DEFINITIONS = (Definition("milestones-v1", date.min, (
-    Milestone("I", 150, "Terrace Thinker"), Milestone("II", 300, "Stadium Strategist"),
-    Milestone("III", 500, "Touchline Tactician"))),)
+
+DEFINITIONS = (
+    Definition(
+        "milestones-v1",
+        date.min,
+        (
+            Milestone("I", 150, "Terrace Thinker"),
+            Milestone("II", 300, "Stadium Strategist"),
+            Milestone("III", 500, "Touchline Tactician"),
+        ),
+    ),
+)
+
 
 def definition_for(start_date: date) -> Definition: ...  # latest effective_from <= start_date
 def progress(points: int, start_date: date) -> Progress: ...  # reached, next, remaining
