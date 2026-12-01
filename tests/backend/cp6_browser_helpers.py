@@ -41,7 +41,18 @@ X = HOME4 + tuple((i, "OU25", "OVER_2_5") for i in (4, 5, 6)) + ((7, "1X2", "DRA
 Y = HOME4 + tuple((i, "BTTS", "BTTS_YES") for i in (4, 5, 6)) + ((7, "1X2", "AWAY"),
                                                                 (8, "1X2", "AWAY"))  # fmt: skip
 STREAM = "development"
-WINNERS = ("all", "pb", "badges", "level", "ms", "journey", "fallback", "switch")
+WINNERS = (
+    "all",
+    "pb",
+    "badges",
+    "level",
+    "ms",
+    "journey",
+    "fallback",
+    "switch",
+    "pbuild",
+    "pbuild2",
+)
 #: what each scenario leaves pending (everything else acknowledged through the service)
 KEEP = {"pb": {"rounds", "badges"}, "badges": {"badges"}, "level": {"level"},
         "ms": {"milestones"}}  # fmt: skip
@@ -122,4 +133,5 @@ def seed(pg_url: str, db: str, port: int, tmp: Path, *, set_backend=None) -> dic
     app = create_app(ScreenerData(store, ttl_seconds=0), auth=runtime)
     cookies = {n: session_cookie(runtime, provider, *uids[n]) for n in uids}
     return {"engine": eng, "app": app, "cookies": cookies, "cookie_name": settings.session_cookie_name,
-            "uids": {n: str(v[0]) for n, v in uids.items()}, "secret": secret}  # fmt: skip
+            "uids": {n: str(v[0]) for n, v in uids.items()}, "secret": secret,
+            "backend": backend, "op": op}  # fmt: skip

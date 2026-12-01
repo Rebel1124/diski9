@@ -14,6 +14,7 @@ import os
 import shutil
 import subprocess
 import threading
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -166,15 +167,77 @@ async function shot(p, name, crop) {
 """
 
 
-def test_celebration_journeys_in_a_real_browser(stack):
-    shots = os.environ.get("DISKI9_SHOTS", "")
+PRELUDE = SCRIPT[: SCRIPT.index("(async () => {")]
+
+#: Portfolio Build open (CP6.3): the second phase, after an open development round is
+#: published, so Home's list mode is ``builder`` (Portfolio Build, review, confirmation)
+PHASE2 = r"""
+(async () => {
+  const b = await chromium.launch();
+  const sel = (o) => `[id='${JSON.stringify(o)}']`;
+  const pageLabel = async (p) => ((await p.locator('#ch-root .pager:visible .muted').first().innerText().catch(() => '')) || '').trim();
+  const flip = async (p, d) => { const before = await pageLabel(p);
+    await p.locator(sel({ d, t: 'fxpg' })).click();
+    await p.waitForFunction((bf) => [...document.querySelectorAll('#ch-root .pager')]
+      .some(e => e.offsetParent !== null && e.querySelector('.muted').innerText.trim() !== bf), before, { timeout: 20000 });
+    await settle(p, 300); };
+  const pick = async (p, k) => {
+    const t = () => p.locator(sel({ k, t: 'pick' }));
+    if (!(await t().count())) {
+      while (await p.locator(sel({ d: 'prev', t: 'fxpg' })).isEnabled().catch(() => false)) await flip(p, 'prev');
+      while (!(await t().count()) && await p.locator(sel({ d: 'next', t: 'fxpg' })).isEnabled()) await flip(p, 'next');
+    }
+    await t().click(); await settle(p, 500);
+  };
+  // a pending celebration is never shown while Portfolio Build is open: building,
+  // review and confirmation; it is not acknowledged, and appears on a fallback page
+  { const [ctx, p] = await open(b, 'pbuild', 1280, 860); await p.goto(BASE + '/');
+    await p.waitForSelector('.pb-compete', { state: 'visible', timeout: 30000 }); await settle(p, 2500);
+    ok('pb home builder no card', !(await shown(p)));
+    for (const k of KEYS) { await pick(p, k); if (await shown(p)) ok('pb card during build', true); }
+    ok('pb building no card', !(await shown(p)));
+    await p.locator(sel({ i: 'tracker', t: 'nav', to: 'review' })).click(); await settle(p);
+    ok('pb review text', (await p.locator('#ch-root').innerText()).slice(0, 400));
+    ok('pb review no card', !(await shown(p)));
+    await p.locator(sel({ i: 0, t: 'submit' })).click(); await p.waitForSelector('.ch-modal', { timeout: 20000 });
+    ok('pb confirmation modal', (await p.locator('.ch-modal').innerText()).replace(/\s+/g, ' ').slice(0, 300));
+    ok('pb confirmation no card', !(await shown(p)));
+    await p.locator(sel({ i: 0, t: 'modalclose' })).click(); await settle(p);
+    ok('pb after confirmation no card', !(await shown(p)));
+    await p.locator('#site-nav-links a', { hasText: 'Leaderboard' }).click(); await waitCard(p);
+    ok('pb fallback shows the pending card', await shown(p));
+    await p.locator('#cel-dismiss').click(); await settle(p);
+    await p.reload(); await settle(p, 2500);
+    ok('pb no repeat after acknowledgement', !(await shown(p))); await ctx.close(); }
+  // a card already shown on an eligible page is hidden on entering Portfolio Build and
+  // shown again (still unacknowledged) on returning to an eligible page
+  { const [ctx, p] = await open(b, 'pbuild2', 1280, 860); await p.goto(BASE + '/leaderboards'); await waitCard(p);
+    await p.locator('#site-nav-links a', { hasText: 'Home' }).click();
+    await p.waitForSelector('.pb-compete', { state: 'visible', timeout: 30000 }); await settle(p);
+    ok('pb2 hidden on Portfolio Build', !(await shown(p)));
+    await p.locator('#site-nav-links a', { hasText: 'My Challenge' }).click(); await settle(p);
+    ok('pb2 shown again on My Challenge', await shown(p));
+    await p.reload(); await settle(p, 2500);
+    ok('pb2 still pending after reload', await shown(p)); await ctx.close(); }
+  await b.close();
+  console.log(JSON.stringify(out));
+})().catch(e => { console.error(e); process.exit(1); });
+"""
+
+
+def _run(stack, body: str, **extra) -> dict:
     consts = {"BASE": stack["base"], "COOKIES": stack["cookies"], "NAME": stack["cookie_name"],
-              "SHOTS": shots}  # fmt: skip
+              "SHOTS": os.environ.get("DISKI9_SHOTS", ""), **extra}  # fmt: skip
     head = "".join(f"const {k} = {json.dumps(v)};\n" for k, v in consts.items())
-    res = subprocess.run(["node", "-e", head + SCRIPT], capture_output=True, text=True,
+    res = subprocess.run(["node", "-e", head + PRELUDE + body], capture_output=True, text=True,
                          timeout=900, cwd=ROOT)  # fmt: skip
     assert res.returncode == 0, res.stderr[-4000:]
-    out = json.loads(res.stdout.strip().splitlines()[-1])
+    return json.loads(res.stdout.strip().splitlines()[-1])
+
+
+def test_celebration_journeys_in_a_real_browser(stack):
+    shots = os.environ.get("DISKI9_SHOTS", "")
+    out = _run(stack, SCRIPT[len(PRELUDE) :])
     c = out["checks"]
     if shots:
         Path(shots, "cp6_results.json").write_text(json.dumps(out, indent=2))
@@ -220,3 +283,31 @@ def test_celebration_journeys_in_a_real_browser(stack):
               "switch still pending for its owner"):  # fmt: skip
         assert c[k], k
     assert c["journey live region"].startswith("Congratulations!")
+
+
+def test_celebration_never_interrupts_an_open_portfolio_build(stack):
+    """CP6.3: an open development round makes Home Portfolio Build. A participant with
+    a pending celebration builds, reviews and confirms an entry without the card; it is
+    not acknowledged meanwhile and appears on the fallback page; a card already open is
+    hidden on Portfolio Build and shown again on an eligible page."""
+    from svc_helpers import publish_dev, valid_keys
+
+    _view, snap = publish_dev(stack["engine"], stack["op"], deadline_in=timedelta(hours=3),
+                              seed=6301)  # fmt: skip
+    stack["backend"].refresh()
+    keys = [f"{k['fixture_id']}|{k['market']}|{k['outcome']}" for k in valid_keys(snap, 9)]
+    out = _run(stack, PHASE2, KEYS=keys)
+    c = out["checks"]
+    if os.environ.get("DISKI9_SHOTS"):
+        Path(os.environ["DISKI9_SHOTS"], "cp6_portfolio_build.json").write_text(
+            json.dumps(out, indent=2)
+        )
+    assert out["errors"] == []
+    assert "pb card during build" not in c
+    for k in ("pb home builder no card", "pb building no card", "pb review no card",
+              "pb confirmation no card", "pb after confirmation no card",
+              "pb fallback shows the pending card", "pb no repeat after acknowledgement",
+              "pb2 hidden on Portfolio Build", "pb2 shown again on My Challenge",
+              "pb2 still pending after reload"):  # fmt: skip
+        assert c[k], k
+    assert c["pb confirmation modal"]
