@@ -4603,3 +4603,26 @@ The AVX-512 hardware skip remains possible on runners without that instruction s
 - **Official isolation:** an official championship row is inserted with the existing pattern from `test_backend_weekly_results` (a draft round in a practice role), because the official series is processed only once started (D-38). No participant's development titles reach official or beta views, and the official championship never appears in development views.
 - **Results:** `test_backend_cp5_milestones` 12 passed; `test_milestones`, `test_cp5_milestones_ui` and `test_stage_e_ui` 84 passed; `test_backend_stage_e_history` and `test_backend_weekly_results` 31 passed.
 - **Expected full-CI collection unchanged: 2,956.**
+
+### 15.78 Leaderboard final decision and CP5.4 refinements accepted; consolidated full CI authorised (owner, 1 Dec 2026)
+
+**Leaderboard (owner decision, after independent review).** The existing Leaderboard is accepted without modification.
+- **Inspection evidence** (screenshots of the real app on a disposable database seeded by the development-championship runner, guest view, 1280 and 390 px):
+  - two views only, Weekly and Championship;
+  - a stream selector (Beta; Development only when development rounds are enabled; Official only once the official series starts);
+  - a Weekly selector listing individual rounds;
+  - a Championship selector listing individual championships (current and previous).
+- No overall, cumulative, all-time or cross-championship competitive ranking is reachable, and the services provide none (weekly board per round, championship board per championship).
+- **Final MVP decision:**
+  - Retained: the Weekly Leaderboard; the current and historical Championship Leaderboards; personal lifetime statistics and the "All championships" filter in My Challenge → History (the viewer's own figures, never ranked against others or summed across championships); historical standings; Championship Milestones; Rewards and Achievements.
+  - No overall competitive leaderboard will be introduced: each championship is a fresh competitive opportunity, like a new football season.
+- **Nothing was removed:** an overall competitive leaderboard never existed. No production or UI change (register P8-CP5-LB-FINAL).
+
+**CP5.4 refinements accepted** after independent review of `aefa434`:
+- the genuine midway joiner;
+- development, beta and official isolation, with the official check at read-service level as a documented limitation.
+
+**Consolidated intermediate full CI authorised.**
+- Branch `feature/phase-6c6-operations`; existing workflow unchanged.
+- **Expected collection: 2,956.** The commit carrying this record is documentation only; executable code is identical to `aefa434`.
+- CP5 stays open until the CI results are reviewed and accepted. No CP4B, CP4C or Phase 9; both switches stay `False`.
