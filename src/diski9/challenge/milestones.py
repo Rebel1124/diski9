@@ -43,12 +43,13 @@ class Definition:
         return self.milestones[-1].points
 
 
-#: owner decision, 1 Dec 2026 (P8-CP5-MS); append new versions, never edit old ones
+#: owner decision, 1 Dec 2026 (P8-CP5-MS, final: 150 / 300 / 500); append new versions,
+#: never edit old ones
 DEFINITIONS: tuple[Definition, ...] = (
     Definition("milestones-v1", date.min, (
-        Milestone("I", 200, "Terrace Thinker"),
-        Milestone("II", 400, "Stadium Strategist"),
-        Milestone("III", 600, "Touchline Tactician"),
+        Milestone("I", 150, "Terrace Thinker"),
+        Milestone("II", 300, "Stadium Strategist"),
+        Milestone("III", 500, "Touchline Tactician"),
     )),
 )  # fmt: skip
 

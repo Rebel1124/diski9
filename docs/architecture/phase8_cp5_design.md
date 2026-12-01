@@ -10,15 +10,18 @@
 
 | Milestone | Points (inclusive) | Name |
 |---|---|---|
-| I | 200 | Terrace Thinker |
-| II | 400 | Stadium Strategist |
-| III | 600 | Touchline Tactician |
+| I | 150 | Terrace Thinker |
+| II | 300 | Stadium Strategist |
+| III | 500 | Touchline Tactician |
 
-This replaces the earlier four-milestone set (150 / 300 / 500 / 750: Selection Sorcerer, Matchday Magician, Wonder Wizard, Master Mystic).
+**Decision history (same day):**
+1. The research recommended four milestones (150 / 300 / 500 / 750: Selection Sorcerer, Matchday Magician, Wonder Wizard, Master Mystic).
+2. The owner adopted three football-themed milestones at 200 / 400 / 600.
+3. The owner then lowered them to 150 / 300 / 500, with the same names, to make them more attainable for occasional participants and those joining midway.
 
-**Rationale:** three equally spaced, easy-to-remember thresholds; football-themed names; a progression from accessible to challenging to exceptional; and a cleaner three-marker track on mobile.
+**Rationale:** three milestones, football-themed names, a progression from accessible to challenging to exceptional, and a cleaner three-marker track on mobile.
 
-**Attainment:** simulated rates are in the research report (§5.1).
+**Attainment:** simulated rates are in the research report (§5.2).
 
 Milestones are personal, per championship and private. They award nothing.
 
@@ -34,8 +37,8 @@ class Milestone: numeral: str; points: int; name: str
 class Definition: version: str; effective_from: date; milestones: tuple[Milestone, ...]
 
 DEFINITIONS = (Definition("milestones-v1", date.min, (
-    Milestone("I", 200, "Terrace Thinker"), Milestone("II", 400, "Stadium Strategist"),
-    Milestone("III", 600, "Touchline Tactician"))),)
+    Milestone("I", 150, "Terrace Thinker"), Milestone("II", 300, "Stadium Strategist"),
+    Milestone("III", 500, "Touchline Tactician"))),)
 
 def definition_for(start_date: date) -> Definition: ...  # latest effective_from <= start_date
 def progress(points: int, start_date: date) -> Progress: ...  # reached, next, remaining
@@ -59,10 +62,10 @@ A compact component sits below the existing "Your championship" box inside the s
 - **Header row:**
   - Left: an amber award icon (the existing `award` icon) with the highest milestone reached and its numeral.
   - Right: the next milestone and the points still needed.
-- **Track:** a thin bar from 0 to 600, filled in brand amber in proportion to the points and visually capped at 600. Actual points are never altered. Three markers at 200, 400 and 600 are labelled "I 200", "II 400" and "III 600".
+- **Track:** a thin bar from 0 to 500, filled in brand amber in proportion to the points and visually capped at 500. Actual points are never altered. Three markers at 150, 300 and 500, positioned proportionally, are labelled "I 150", "II 300" and "III 500".
 - **Accessibility:** achieved milestones don't rely on colour alone.
   - Reached markers are filled and carry a check mark; unreached markers are hollow outlines.
-  - The track has a text label, for example "360 of 600 milestone points; Terrace Thinker reached; next Stadium Strategist at 400".
+  - The track has a text label, for example "225 of 500 milestone points; Terrace Thinker reached; next Stadium Strategist at 300".
 - **Points are not repeated:** the existing box already shows "#4 · 360 pts · …".
 - **Colours:** only the existing brand amber, surface, border and muted tokens. No new colours, no animation.
 - **Size:** about 12 lines of markup and about 25 CSS rules. No new icons, page, tab or navigation.
@@ -70,11 +73,11 @@ A compact component sits below the existing "Your championship" box inside the s
 | State | What it shows |
 |---|---|
 | Upcoming (no championship yet) | No milestone component and no empty track; the existing "first championship begins…" message. |
-| Active, zero points or no ranked round | Muted icon, "No milestone yet", next "Terrace Thinker at 200 · 200 points to go", empty track. |
-| Below 200 (e.g. 90) | As above, with a partial fill and "110 points to go". |
-| Exactly on a threshold (400) | "Stadium Strategist · Milestone II"; next "Touchline Tactician at 600 · 200 points to go". |
-| Between milestones (250) | "Terrace Thinker · Milestone I"; next "Stadium Strategist at 400 · 150 points to go". |
-| 600 or more | "Touchline Tactician · Milestone III", "All three milestones reached", full track. |
+| Active, zero points or no ranked round | Muted icon, "No milestone yet", next "Terrace Thinker at 150 · 150 points to go", empty track. |
+| Below 150 (e.g. 90) | As above, with a partial fill and "60 points to go". |
+| Exactly on a threshold (300) | "Stadium Strategist · Milestone II"; next "Touchline Tactician at 500 · 200 points to go". |
+| Between milestones (225) | "Terrace Thinker · Milestone I"; next "Stadium Strategist at 300 · 75 points to go". |
+| 500 or more | "Touchline Tactician · Milestone III", "All three milestones reached", full track. |
 | Completed championship | Highest milestone and "Final milestone for this championship", with no "next" line. With none reached: "No milestone in this championship". |
 | Under review | The existing "(last published)" title, plus a muted note "Based on the last published standings." |
 | Corrected | Recalculated from the corrected standings, with no separate badge. The existing correction disclosures on the Leaderboard already explain the change. |
@@ -86,7 +89,7 @@ A compact component sits below the existing "Your championship" box inside the s
 Each existing per-championship standings line gains the milestone reached, with the amber icon and name, or a muted "No milestone". For example:
 
 ```
-Championship Oct-26 #4 · 520 pts · Completed · [award] Stadium Strategist
+Championship Oct-26 #4 · 520 pts · Completed · [award] Touchline Tactician
 ```
 
 The milestone uses that championship's own definition. It needs no new section, table column or chart.
@@ -131,7 +134,7 @@ No milestones on the Leaderboard, Home, Rewards or weekly results, and no notifi
 ## 6. Testing approach
 
 - **Unit tests (CP5.2):**
-  - boundaries 0, 199, 200, 201, 399, 400, 401, 599, 600, 601 and 1,500 (the maximum);
+  - boundaries 0, 149, 150, 151, 299, 300, 301, 499, 500, 501 and 1,500 (the maximum);
   - names and numerals;
   - next and remaining points, and the all-reached state;
   - version selection before, on and after an effective date, using a test-only second definition;

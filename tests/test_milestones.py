@@ -19,28 +19,29 @@ def test_the_approved_definition():
     d = ms.definition_for(START)
     assert d.version == "milestones-v1"
     assert [(m.numeral, m.points, m.name) for m in d.milestones] == [
-        ("I", 200, "Terrace Thinker"),
-        ("II", 400, "Stadium Strategist"),
-        ("III", 600, "Touchline Tactician"),
+        ("I", 150, "Terrace Thinker"),
+        ("II", 300, "Stadium Strategist"),
+        ("III", 500, "Touchline Tactician"),
     ]
-    assert d.top == 600
+    assert d.top == 500
 
 
 @pytest.mark.parametrize(
     "points, reached, nxt, remaining",
     [
-        (0, None, "I", 200),
-        (1, None, "I", 199),
-        (199, None, "I", 1),
-        (200, "I", "II", 200),  # inclusive
-        (201, "I", "II", 199),
-        (310, "I", "II", 90),  # between thresholds
-        (399, "I", "II", 1),
-        (400, "II", "III", 200),
-        (401, "II", "III", 199),
-        (599, "II", "III", 1),
-        (600, "III", None, None),
-        (601, "III", None, None),
+        (0, None, "I", 150),
+        (1, None, "I", 149),
+        (149, None, "I", 1),
+        (150, "I", "II", 150),  # inclusive
+        (151, "I", "II", 149),
+        (225, "I", "II", 75),  # between thresholds
+        (299, "I", "II", 1),
+        (300, "II", "III", 200),
+        (301, "II", "III", 199),
+        (410, "II", "III", 90),
+        (499, "II", "III", 1),
+        (500, "III", None, None),
+        (501, "III", None, None),
         (1500, "III", None, None),  # the maximum championship points
     ],
 )
@@ -57,16 +58,16 @@ def test_the_maximum_championship_points_reach_every_milestone():
     top = POINTS_150_75_V2.max_championship_points
     assert top == 1500
     p = ms.progress(top, START)
-    assert p.all_reached and p.track_points == 600 and p.points == 1500
+    assert p.all_reached and p.track_points == 500 and p.points == 1500
 
 
-@pytest.mark.parametrize("points, track", [(0, 0), (250, 250), (600, 600), (900, 600)])
+@pytest.mark.parametrize("points, track", [(0, 0), (225, 225), (500, 500), (900, 500)])
 def test_the_track_is_proportional_and_capped_at_the_top_threshold(points, track):
     assert ms.progress(points, START).track_points == track
 
 
 def test_markers_report_reached_milestones():
-    p = ms.progress(400, START)
+    p = ms.progress(300, START)
     assert [p.is_reached(m) for m in p.definition.milestones] == [True, True, False]
 
 
@@ -91,10 +92,10 @@ def test_historical_recognition_is_preserved_after_a_new_version():
     correction once v2 exists; a later championship uses v2."""
     defs = (*ms.DEFINITIONS, V2)
     old, new = date(2026, 12, 6), date(2027, 7, 1)
-    assert ms.progress(450, old, defs).reached.name == "Stadium Strategist"
-    assert ms.progress(430, old, defs).reached.name == "Stadium Strategist"  # corrected down
-    assert ms.progress(390, old, defs).reached.name == "Terrace Thinker"  # below 400 now
-    assert ms.progress(450, new, defs).reached.name == "A"
+    assert ms.progress(320, old, defs).reached.name == "Stadium Strategist"
+    assert ms.progress(300, old, defs).reached.name == "Stadium Strategist"  # corrected down
+    assert ms.progress(290, old, defs).reached.name == "Terrace Thinker"  # below 300 now
+    assert ms.progress(320, new, defs).reached.name == "A"  # v2: 250 / 500 / 750
 
 
 @pytest.mark.parametrize(

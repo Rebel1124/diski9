@@ -4385,24 +4385,24 @@ CP4B (7 Dec) and CP4C are unchanged.
   - the pricing terminology;
   - the treatment of incomplete championships and of competitive versus attempted rounds;
   - the five-participant finding, recorded as a Phase 6 F5 operational consideration in `future_enhancements.md` (a provisional preference for 10–15 invited participants; not an acceptance requirement; no rule change).
-- **Research history:** the research recommended four milestones (150 / 300 / 500 / 750), which were briefly approved with other names. The owner then adopted three milestones.
+- **Research history:** the research recommended four milestones (150 / 300 / 500 / 750), briefly approved with other names. The owner then adopted three football-themed milestones at 200 / 400 / 600, and finally lowered them to 150 / 300 / 500 with the same names, to make them more attainable for occasional participants and those joining midway.
 
 **Final milestones (owner):**
 
 | Milestone | Points (inclusive) | Name |
 |---|---|---|
-| I | 200 | Terrace Thinker |
-| II | 400 | Stadium Strategist |
-| III | 600 | Touchline Tactician |
+| I | 150 | Terrace Thinker |
+| II | 300 | Stadium Strategist |
+| III | 500 | Touchline Tactician |
 
-**Rationale:** easier to understand, equally spaced, football-themed, a progression from accessible to challenging to exceptional, and a cleaner track on mobile.
+**Rationale:** three milestones, easier to understand, football-themed, a progression from accessible to challenging to exceptional, and a cleaner track on mobile. The final, lower thresholds make them more attainable for occasional and midway participants.
 
 **Simulated reach, 5% disadvantage, full / mixed participation:**
 
-| Field | ≥ 200 | ≥ 400 | ≥ 600 |
+| Field | ≥ 150 | ≥ 300 | ≥ 500 |
 |---|---|---|---|
-| 10 | 81.0% / 60.7% | 47.7% / 31.8% | 14.3% / 7.4% |
-| 100 | 63.3% / 43.2% | 14.9% / 9.0% | 1.2% / 0.9% |
+| 10 | 86.6% / 72.0% | 60.2% / 41.0% | 30.9% / 17.3% |
+| 100 | 82.1% / 60.3% | 38.1% / 22.4% | 4.9% / 2.9% |
 
 Higher milestones become harder as the field grows; prospective recalibration after Beta is anticipated.
 
@@ -4411,7 +4411,7 @@ Higher milestones become harder as the field grows; prospective recalibration af
 - **Version selection:** by the immutable `app.championships.start_date`. Future versions apply prospectively; corrections recalculate with the championship's own definition.
 - **No new storage:** no database fields, migrations, tables, jobs, dependencies or separate engine.
 - **UI:**
-  - a compact strip in My Challenge → Current's championship card, using the existing award icon, numerals I–III, brand amber and a 0–600 track (visually capped; points never altered);
+  - a compact strip in My Challenge → Current's championship card, using the existing award icon, numerals I–III, brand amber and a 0–500 track (markers at 150, 300 and 500; visually capped; points never altered);
   - markers distinguished by fill and check mark, not colour alone;
   - no component before a championship starts;
   - the final milestone for a completed championship;

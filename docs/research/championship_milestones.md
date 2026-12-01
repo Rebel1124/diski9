@@ -223,7 +223,7 @@ Even in this pessimistic case, 150 is reached by about a third to two-thirds of 
 
 ## 5. Recommendation
 
-> **History of the decision.** The research recommendation below (four milestones: 150 / 300 / 500 / 750) was first approved with the names Selection Sorcerer, Matchday Magician, Wonder Wizard and Master Mystic. The same day it was **superseded by the final owner decision in §5.1** (three milestones, football-themed names). The original recommendation is kept for the record.
+> **History of the decision.** The research recommendation below (four milestones: 150 / 300 / 500 / 750) was first approved with the names Selection Sorcerer, Matchday Magician, Wonder Wizard and Master Mystic. The same day it was superseded twice: first by three milestones at 200 / 400 / 600 (§5.1), then by the **final owner decision in §5.2** (150 / 300 / 500, same names). All earlier versions are kept for the record.
 
 
 **Four milestones: 150 / 300 / 500 / 750 points.** Reach under full / mixed participation, 5% margin, for fields of 10 → 100:
@@ -243,7 +243,7 @@ Even in this pessimistic case, 150 is reached by about a third to two-thirds of 
 - **1,000 and 1,250:** about 2% or less at best (5 entrants with the hypothetical edge), and essentially unreachable in realistic fields.
 - **75 and 100:** a single recovery, reached by about 86–96%. Too easy to mean anything, and at 10 or fewer entrants 100 is identical to 75 because every recovery scores at least 90.
 
-### 5.1 Final owner decision (1 Dec 2026): three milestones
+### 5.1 Interim owner decision (1 Dec 2026): 200 / 400 / 600 (superseded by §5.2)
 
 | Milestone | Points (inclusive) | Name |
 |---|---|---|
@@ -296,6 +296,51 @@ Conservative reference (the CP3B-0 representative portfolio every week, 5% disad
 - **600 is exceptional.** About 7–14% in small fields and about 1% at 100.
 - **Field size:** the higher milestones become markedly harder as the field grows. The owner acknowledges this, and prospective recalibration after Beta is anticipated through the versioned definition (§6).
 - **Unchanged:** competition eligibility, scoring and championship lifecycle rules.
+
+### 5.2 Final owner decision (1 Dec 2026): 150 / 300 / 500
+
+| Milestone | Points (inclusive) | Name |
+|---|---|---|
+| I | 150 | Terrace Thinker |
+| II | 300 | Stadium Strategist |
+| III | 500 | Touchline Tactician |
+
+**Owner rationale:** more attainable, particularly for occasional participants and those joining midway through a championship. The names are unchanged from §5.1, and the reasons for three football-themed milestones still apply. All three thresholds were CP5.0 candidates, so no new simulation was needed. Figures are simulated, not observed.
+
+Independent outcomes; full / mixed participation:
+
+| Field | Pricing | ≥ 150 | ≥ 300 | ≥ 500 |
+|---|---|---|---|---|
+| 10 | 5% disadvantage | 86.6% / 72.0% | 60.2% / 41.0% | 30.9% / 17.3% |
+| 10 | fair | 89.5% / 74.6% | 66.8% / 45.5% | 37.8% / 21.6% |
+| 25 | 5% disadvantage | 83.7% / 64.8% | 57.1% / 35.7% | 19.6% / 12.0% |
+| 25 | fair | 87.1% / 68.5% | 63.4% / 40.5% | 24.3% / 15.4% |
+| 50 | 5% disadvantage | 82.6% / 62.0% | 46.9% / 31.1% | 10.3% / 7.0% |
+| 100 | 5% disadvantage | 82.1% / 60.3% | 38.1% / 22.4% | 4.9% / 2.9% |
+| 100 | fair | 85.8% / 64.5% | 44.6% / 25.7% | 7.0% / 4.0% |
+
+By participation (mixed population, 5% disadvantage), reaching 150 / 300 / 500:
+
+| Field | About 10 rounds | About 7 rounds | About 4 rounds |
+|---|---|---|---|
+| 10 | 88.7 / 63.2 / 32.4% | 74.2 / 38.1 / 12.4% | 47.6 / 14.2 / 2.2% |
+| 25 | 85.0 / 58.5 / 24.3% | 67.2 / 34.6 / 9.0% | 39.7 / 11.1 / 1.3% |
+| 100 | 82.8 / 41.5 / 6.9% | 63.6 / 20.4 / 1.7% | 33.9 / 4.7 / 0.1% |
+
+Conservative reference (the CP3B-0 representative portfolio every week, 5% disadvantage), full / mixed:
+
+| Field | ≥ 150 | ≥ 300 | ≥ 500 |
+|---|---|---|---|
+| 10 | 69.0% / 57.4% | 31.6% / 21.6% | 5.9% / 2.8% |
+| 25 | 60.0% / 47.5% | 23.9% / 14.9% | 5.4% / 2.3% |
+| 100 | 51.9% / 35.7% | 17.9% / 10.9% | 1.5% / 1.2% |
+
+**Reading:**
+- **150 is accessible.** It is nearly independent of field size (about 82–87% with full participation) and realistic for 4-round participants (34–48%).
+- **300 is challenging.** About 57–60% in small fields and 38% at 100 with full participation.
+- **500 is exceptional,** especially in larger fields: about 20–31% at 10–25 entrants and 5% at 100.
+- **Compared with 200 / 400 / 600,** every step is more attainable, notably for occasional and midway participants: at 25 entrants, 4-round participants reach 40% / 11% / 1.3% instead of 32% / 4% / 0.2%.
+- **Field size:** the higher milestones still become harder as the field grows; prospective recalibration after Beta is anticipated (§6).
 
 **Acceptance:** CP5.0 accepted by the owner, 1 Dec 2026, including the clarifications in §2.1, §2.2, §3.1 and §4.6a and the F5 note.
 
