@@ -134,17 +134,26 @@ def _level(level: ac.Level, *, heading: bool) -> list:
                                       className="cel-row")], className="cel-sec")]  # fmt: skip
 
 
+def shown_milestone(cel: ce.Celebration) -> ce.NewMilestone | None:
+    """The one milestone the card displays (owner, CP6.2 refinement): the highest newly
+    reached milestone; on equal levels, the most recent championship. ``cel.milestones``
+    lists only new milestones, in authoritative championship order (``ordinal``, oldest
+    first, from the service), so the last of the highest level is the most recent. A
+    presentation choice only: the token still acknowledges every milestone presented."""
+    if not cel.milestones:
+        return None
+    return max(enumerate(cel.milestones), key=lambda im: (im[1].reached, im[0]))[1]
+
+
 def _milestones(cel: ce.Celebration, *, heading: bool) -> list:
     head = [html.Div("Milestone reached", className="cel-sh")] if heading else []
-    rows = [
-        html.Div([icons.icon("award", "cel-ms-ic"),
-                  html.Span([html.Strong(m.milestone.name), f" · Milestone {m.milestone.numeral}",
-                             html.Span(f"{m.championship} · {m.points} pts",
-                                       className="cel-ms-sub")])],
-                 className="cel-row cel-ms")
-        for m in cel.milestones
-    ]  # fmt: skip
-    return [html.Div([*head, *rows], className="cel-sec")]
+    m = shown_milestone(cel)
+    row = html.Div([icons.icon("award", "cel-ms-ic"),
+                    html.Span([html.Strong(m.milestone.name), f" · Milestone {m.milestone.numeral}",
+                               html.Span(f"{m.championship} · {m.points} pts",
+                                         className="cel-ms-sub")])],
+                   className="cel-row cel-ms")  # fmt: skip
+    return [html.Div([*head, row], className="cel-sec")]
 
 
 def announcement(cel: ce.Celebration) -> str:
@@ -158,7 +167,7 @@ def announcement(cel: ce.Celebration) -> str:
     if cel.level is not None:
         parts.append(f"promotion to {cel.level.value}")
     if cel.milestones:
-        parts.append(", ".join(m.milestone.name for m in cel.milestones))
+        parts.append(shown_milestone(cel).milestone.name)
     return "Congratulations! " + "; ".join(parts) + "."
 
 

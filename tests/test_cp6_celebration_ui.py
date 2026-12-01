@@ -107,10 +107,40 @@ def test_one_consolidated_card_for_every_type():
         "Level promotion",
         "Milestone reached",
         "Stadium Strategist",
-        "Terrace Thinker",
-        "Championship Jan-27",
     ):
         assert s in t, s
+    # one milestone only (the highest new one); the token still holds both (refinement)
+    assert "Terrace Thinker" not in t and "Championship Jan-27" not in t
+    assert t.count("cel-row cel-ms") == 1
+
+
+# ------------------------------------------------------------------ one milestone (refinement)
+def test_a_single_pending_milestone():
+    c = cel(mstones=[nm(150, 1)])
+    assert cu.shown_milestone(c).milestone.name == "Terrace Thinker"
+    assert "Terrace Thinker" in text(cu.card(c))
+
+
+def test_the_highest_new_milestone_is_shown_whatever_the_order():
+    """Two championships (authoritative ordinal order, oldest first): Milestone II in
+    the older one beats Milestone I in the newer one."""
+    c = cel(mstones=[nm(300, 2), nm(150, 1, CH2, "Championship Jan-27")])
+    t = text(cu.card(c))
+    assert "Stadium Strategist" in t and "Championship Dec-26 · 300 pts" in t
+    assert "Terrace Thinker" not in t and "Jan-27" not in t
+    c2 = cel(mstones=[nm(150, 1), nm(520, 3, CH2, "Championship Jan-27")])
+    assert cu.shown_milestone(c2).championship == "Championship Jan-27"  # III, newer
+
+
+def test_equal_levels_show_the_most_recent_championship():
+    c = cel(mstones=[nm(310, 2), nm(305, 2, CH2, "Championship Jan-27")])
+    t = text(cu.card(c))
+    assert "Championship Jan-27 · 305 pts" in t and "Championship Dec-26" not in t
+
+
+def test_the_announcement_names_the_displayed_milestone_only():
+    c = cel(mstones=[nm(300, 2), nm(150, 1, CH2, "Championship Jan-27")])
+    assert cu.announcement(c) == "Congratulations! Stadium Strategist."
 
 
 def test_several_unseen_rounds_are_summarised():

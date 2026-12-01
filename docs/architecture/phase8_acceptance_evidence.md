@@ -97,7 +97,9 @@ replaced them. Status as at commit after `88173f5` (CP4A), updated for the inter
 | CP6.1 acceptance | Owner, 1 Dec 2026, after independent review of `67c8818` (§15.85) | **Accepted** |
 | Celebration card: every type and combination, chips once without quantities, shared rank, unseen rounds, accessibility, placement rules, once per page session, honest failure | `test_cp6_celebration_ui.py` (27) | Covered (CP6.2, local) |
 | Real browser journey at 390 / 768 / 1280 px: Home and fallback, excluded Match Lab, refresh, Dismiss, View in My Challenge, Escape, reload and other device, account change, guests, reduced motion, no overflow | `backend/test_backend_cp6_celebration_browser.py` (§15.86) | Covered (CP6.2, local) |
-| Owner visual review | Screenshots in `docs/architecture/cp6_design/` (§15.86) | **Open** (owner) |
+| Owner visual review | Screenshots in `docs/architecture/cp6_design/` (§15.86); design approved by the owner, single-milestone refinement (§15.87) | Approved; final CP6.2 acceptance **open** |
+| One milestone displayed (highest new, most recent on ties); every milestone in the token acknowledged; no later celebration of a suppressed milestone | `test_cp6_celebration_ui.py` (31); browser journey (§15.87) | Covered (CP6.2, local) |
+| Suppression during an open Portfolio Build workflow in a real browser | CP6.3 | Open |
 | CP6 engineering acceptance | Integrated full CI at CP6.3 | Open |
 
 ## 6. Safety

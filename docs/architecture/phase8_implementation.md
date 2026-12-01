@@ -4900,3 +4900,16 @@ Following independent GitHub review of `67c88189d8214ab948627fac1648b39488e27085
 **Regression.** The full non-backend test suite plus the CP6, achievements, CP5 milestones, F2 integration and authentication web suites: **1,981 passed** (0 failed, 0 skipped). Repository-wide `ruff check .` and `ruff format --check .` pass.
 
 **Limitations.** Portfolio Build suppression (Home's builder mode) is verified by the placement rule and its unit tests, not in the browser journey (the journey has no open challenge). A failed acknowledgement is verified at the integration level (unit), not in the browser.
+
+### 15.87 CP6.2 visual approval and single-milestone refinement (owner, 1 Dec 2026; awaiting final CP6.2 acceptance)
+
+**Owner visual approval.** The owner approved the CP6.2 design: the large gold star and glow, the prominent "Congratulations!", the compact supporting information, the badge chips without quantities, desktop and mobile positioning, the buttons and dismissal controls, and the consolidated presentation. All six implementation decisions disclosed in §15.86 are accepted.
+
+**Refinement: one milestone displayed.** When several milestones are pending, the card shows one: the **highest newly reached milestone**; on equal levels, the **most recent championship**. The service already lists only new milestones, in authoritative championship order (`ORDER BY c.ordinal`, oldest first), and each entry is the highest milestone newly reached in that championship, so a previously acknowledged milestone is never displayed. `celebration_ui.shown_milestone` picks the last entry of the highest level. Applied to the milestone-only and consolidated cards; the announcement names only the displayed milestone.
+- **Presentation only:** no query, service, threshold, standings, reward or persistence change. The signed token still contains every pending milestone, so one acknowledgement records all of them and the suppressed ones are never celebrated later (verified in the browser: one milestone row shown, Dismiss, reload, no card; the stored acknowledgement holds both championships' milestones).
+- **Nothing else changed.** All-four card height is now 560 px at 1280 and 768, 518 px at 390.
+- **Tests:** `test_cp6_celebration_ui.py` 31 (4 new: a single milestone, different levels across championships, equal levels choose the most recent, the announcement; the consolidated test asserts one milestone row); the browser journey adds the milestone-only acknowledgement check. CP6 focused run: **87 passed** (31 UI, 1 browser journey, 19 PostgreSQL, 36 unit).
+- **Updated screenshots:** `cp6_card_milestone_1280.png`, `cp6_card_all_four_1280.png`, `cp6_home_desktop_all_four_1280.png`, `cp6_all_four_768.png`, `cp6_all_four_390.png`.
+
+**CP6.3 preparation (owner):** include a real signed-in browser check of celebration suppression during an open Portfolio Build workflow (review and confirmation where practical).
+

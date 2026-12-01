@@ -17,6 +17,7 @@ import threading
 from pathlib import Path
 
 import pytest
+import sqlalchemy as sa
 from cp6_browser_helpers import seed
 from werkzeug.serving import make_server
 
@@ -139,6 +140,12 @@ async function shot(p, name, crop) {
     ok('fallback view navigates', p.url().endsWith('/challenge/me') && !(await shown(p)));
     await p.reload(); await settle(p, 2500);
     ok('fallback no repeat', !(await shown(p))); await ctx.close(); }
+  // one milestone displayed; Dismiss acknowledges every milestone in the token (refinement)
+  { const [ctx, p] = await open(b, 'ms', 1280, 860); await home(p); await waitCard(p);
+    ok('ms rows', await p.locator('.cel-ms').count());
+    await p.locator('#cel-dismiss').click(); await settle(p);
+    await p.reload(); await settle(p, 2500);
+    ok('ms no later celebration of the suppressed milestone', !(await shown(p))); await ctx.close(); }
   // Escape dismisses (and acknowledges) without moving focus elsewhere first
   { const [ctx, p] = await open(b, 'pb', 768, 1024); await home(p); await waitCard(p);
     ok('focus not stolen', await p.evaluate(() => !document.activeElement || !document.activeElement.closest('.cel-card')));
@@ -187,15 +194,22 @@ def test_celebration_journeys_in_a_real_browser(stack):
             "NEW BADGES EARNED",
             "Promoted to Semi-Pro",
             "Stadium Strategist",
-            "Terrace Thinker",
         ):
             assert s.lower() in t.lower(), (w, s)
-        assert "×" not in t
+        assert "×" not in t and "Terrace Thinker" not in t  # one milestone shown
     assert "Championship Points Earned" in c["pb 390 text"] and "Promoted" not in c["pb 390 text"]
     badge = c["badges 1280 text"]
     assert "New Badges Earned" in badge and "Credits returned" not in badge
     assert "Level Promotion" in c["level 1280 text"] and "Semi-Pro" in c["level 1280 text"]
-    assert "Championship Milestone Reached" in c["ms 1280 text"]
+    ms_text = c["ms 1280 text"]
+    assert "Championship Milestone Reached" in ms_text and "Stadium Strategist" in ms_text
+    assert "Terrace Thinker" not in ms_text and c["ms rows"] == 1
+    assert c["ms no later celebration of the suppressed milestone"]
+    with stack["engine"].connect() as conn:  # both milestones were acknowledged
+        acked = conn.execute(sa.text(
+            "SELECT milestones FROM app.celebration_acks WHERE user_id = :u AND stream = "
+            "'development'"), {"u": stack["uids"]["ms"]}).scalar_one()  # fmt: skip
+    assert sorted(acked.values()) == [1, 2]
     assert c["reduced motion confetti"] == "none" and c["reduced motion star"] == "none"
     assert c["nav click while open"]
     for k in ("journey shown again after refresh", "journey gone after dismiss",
