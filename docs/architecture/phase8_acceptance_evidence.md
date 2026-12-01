@@ -79,16 +79,16 @@ replaced them. Status as at commit after `88173f5` (CP4A), updated for the inter
 |---|---|---|
 | Thresholds 150 / 300 / 500 inclusive, Armchair Analyst below 150, versioned by `start_date` | `test_milestones.py` (44) | Covered |
 | Current card and History presentation, every state, accessible markers | `test_cp5_milestones_ui.py` (18); browser checks and screenshots at 390 / 768 / 1280 px (§15.75, §15.77) | Covered |
-| Points from published standings; corrections up and down (including completed championships); review keeps the last published title; lifecycle; midway joiner; practice excluded; isolation and privacy | `backend/test_backend_cp5_milestones.py` (12) | Covered (local) |
+| Points from published standings; corrections up and down (including completed championships); review keeps the last published title; lifecycle; midway joiner; practice excluded; isolation and privacy | `backend/test_backend_cp5_milestones.py` (12) | Covered (CI 193) |
 | Simulated attainment (not observed) | `docs/research/championship_milestones.md`; `test_research_cp5_0.py` (13) | Covered |
-| Calendar-independent championship-name tests | §15.76; `backend/test_champ_name_helpers.py` (5) | Covered (local) |
-| CP5 engineering acceptance | Local verification complete (§15.77). CI 191 (`46614301340`): formatting failure, no tests ran (§15.79). CI 192 (`46619506497`): 2,955 of 2,956 passed, including all 87 CP5 tests; 1 calendar-dependent CP3A-5 assertion corrected test-only (§15.80) | **Open:** replacement full CI (expected 2,966) and owner acceptance |
+| Calendar-independent championship-name tests | §15.76; `backend/test_champ_name_helpers.py` (5) | Covered (CI 193) |
+| CP5 engineering acceptance | CI 191 (`46614301340`): formatting failure, no tests ran (§15.79). CI 192 (`46619506497`): 2,955 of 2,956 passed; 1 weekday-sensitive CP3A-5 assertion corrected test-only (§15.80). **CI 193** (`46629712079`, tested commit `43ad886`): **2,966 of 2,966 passed**, including all 87 CP5 tests and the 10 week-phase boundary checks (§15.81) | **Closed and accepted** (owner, 1 Dec 2026) |
 
 ## 6. Safety
 
 | Criterion | Evidence | Status |
 |---|---|---|
-| Full suite and CI green | **Intermediate CI accepted:** run 190 (ID 46351129511, commit `9862884`): 2,864 collected and passed, 0 failed, 0 skipped, 0 errors (§15.73). Failed historical evidence preserved: run 188 (2,850 passed, 10 failed, 1 hardware skip; §15.69) and run 189 (2,863 passed, 1 failed; §15.71), both corrected test-only | Intermediate CI gate **closed and accepted** (30 Nov 2026). **Open:** final CI and Phase 8 closure (CP4C, after CP4B) |
+| Full suite and CI green | **Latest accepted intermediate CI: run 193** (ID 46629712079, tested commit `43ad886`): 2,966 collected and passed, 0 failed, 0 skipped, 0 errors, after CP5 (§15.81). Earlier accepted intermediate CI: run 190 (ID 46351129511, commit `9862884`): 2,864 collected and passed, 0 failed, 0 skipped, 0 errors (§15.73). Failed historical evidence preserved: run 188 (2,850 passed, 10 failed, 1 hardware skip; §15.69) and run 189 (2,863 passed, 1 failed; §15.71), both corrected test-only | Intermediate CI gate **closed and accepted** (30 Nov 2026). **Open:** final CI and Phase 8 closure (CP4C, after CP4B) |
 | No unauthorised provider, protected-database, infrastructure or deployment action | Records §15.62–§15.67: only the authorised 6 counted requests (§15.66); disposable stores only | Covered |
 | Hosted items mapped (§9.4) | §9.4; page timings now include the CP4A local observation (§15.67) | Covered (hosted checks remain F3 obligations) |
 

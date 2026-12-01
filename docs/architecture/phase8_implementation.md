@@ -4686,3 +4686,52 @@ The assertion, added on 28 Nov, had only run in CI on Saturdays, Sundays and ear
 - The Auth processes were stopped afterwards.
 
 **Expected full-CI collection: 2,966** (2,956 + 10 boundary cases).
+
+### 15.81 CI run 193 accepted; Phase 8 CP5 (Championship Milestones) formally closed (owner, 1 Dec 2026)
+
+**Accepted consolidated CI (owner, after independent verification of the workflow, test log and commit):**
+- **Run:** CI 193, ID `46629712079`.
+- **Tested commit:** `43ad88689941d6db7d6059f6687e4409c3836bf3`. CI 193 tested exactly this commit; the documentation-only closure commit that carries this record was **not** tested by CI 193.
+- **Results:** 2,966 collected, **2,966 passed**, 0 failed, 0 skipped, 0 errors. Test step 47 min 25 s (2,845 s); job 10:45–11:33 UTC.
+- **Steps passed:** lint, formatting, migration from an empty database, real Supabase Auth (official image), pinned Playwright/Chromium, age, and the integrated suite (PostgreSQL, real Auth, browser tests). Both the AVX-512 and AVX2 variants ran.
+- **Included:**
+  - all 87 CP5 tests;
+  - the §15.76 calendar correction and every championship suite;
+  - the §15.80 test-only correction of the weekday-sensitive CP3A-5 assertion and its 10 boundary checks;
+  - all historical regression suites.
+- **Historical evidence preserved:** CI 191 (§15.79: formatting failure, no tests ran) and CI 192 (§15.80: 2,955 of 2,956 passed).
+
+**Competition calendar behaviour (as implemented and verified).** With no published round, Home shows:
+- **Upcoming** before publication, including on Friday after 08:00 SAST while publication is pending ("has not been published yet");
+- **No challenge** from Saturday 00:00 SAST;
+- a new **competition week from Tuesday 00:00 UTC** (Tuesday 02:00 SAST).
+
+Deterministic boundary tests cover each transition; CI 193 exercised the Tuesday "Upcoming" path, and earlier runs the weekend "No challenge" path.
+
+**CP5 closure: CP5.0 to CP5.4 formally closed.** Final milestone structure:
+
+| Points | Display title | Status |
+|---|---|---|
+| 0–149 | Armchair Analyst | Default starting title, muted; not a milestone |
+| 150–299 | Terrace Thinker | Milestone I |
+| 300–499 | Stadium Strategist | Milestone II |
+| 500+ | Touchline Tactician | Milestone III |
+
+All previously approved rules are preserved:
+- inclusive thresholds per championship, resetting with each championship;
+- titles derived from authoritative published standings, with official corrections recalculated using each championship's own definition;
+- prospective versioning by the immutable `championships.start_date` (v1 from `date.min`), so historical recognition is never rewritten;
+- private presentation (My Challenge → Current and History only);
+- no additional points, credits, prizes, rankings or competitive advantage, and never a measure of profitability or skill;
+- no new tables, migrations, jobs or dependencies.
+
+**Leaderboard (final owner decision, P8-CP5-LB-FINAL):**
+- Retained: the Weekly and Championship Leaderboards, including historical individual championship leaderboards.
+- An overall cumulative competitive leaderboard is not part of the MVP. Nothing was removed, because such a ranking never existed.
+- Personal lifetime statistics and History's "All championships" filter remain; Rewards and Achievements are unchanged. No further Leaderboard UI change is authorised.
+
+**Remaining Phase 8 gates:**
+- **CP4B:** European live validation (7 Dec 2026; separate approval; both switches stay `False` until accepted).
+- **CP4C:** final integrated CI and formal Phase 8 closure.
+
+The Phase 9 (Lucy) branch and preparation need separate authorisation.
