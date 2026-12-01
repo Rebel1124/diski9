@@ -4804,13 +4804,13 @@ No competition rule changes: scoring, ranking, credits, settlement, rewards, lev
 
 **Detection semantics.**
 - **A. Points:** an eligible round not acknowledged for points, not under review, counted toward a championship (`role = 'counted'`), with positive championship points. Practice, void, refunded, not-counted, pending-assignment and zero-point rounds never qualify; a round corrected from zero to positive before acknowledgement qualifies.
-- **B. Badges:** (round, badge) pairs not acknowledged for that round, from rounds not under review. Every award is kept (quantities); `Celebration.badge_types` gives each type once for the CP6.2 chips.
+- **B. Badges:** (round, badge) pairs not acknowledged for that round, from rounds not under review. Badge eligibility is exactly Phase 7's (competitive, entry ranked; independent of championship membership, assignment and points, D-2): a zero-point or not-counted round still celebrates its badges. Every award is kept (quantities); `Celebration.badge_types` gives each type once for the CP6.2 chips.
 - **C. Level:** the level calculated **without rounds under review**, above the highest acknowledged level. Beginner is never celebrated.
 - **D. Milestones:** milestones reached in a championship not under review, above the highest acknowledged for it. Armchair Analyst (none reached) never qualifies.
 - **Consolidation:** one `Celebration` per stream: rounds newest first (the first in full; the rest for the summary), badges, level, milestones, and its `acknowledgement` (exactly what it presents).
 
 **Acknowledgement semantics.** `acknowledge` receives the card's echoed token, validated strictly (stream, UUIDs, badge codes, level, milestone counts). In one transaction, under a row lock (`INSERT … ON CONFLICT DO NOTHING`, then `SELECT … FOR UPDATE`), it records only the part of what was presented that is still new and valid now (the lower of shown and current), merged with the stored state by union and maximum.
-- Nothing presented is acknowledged once it has been retracted or put under review; anything not presented stays pending; a forged or another participant's token acknowledges nothing (it is intersected with the viewer's own current achievements).
+- Nothing presented is acknowledged once it has been retracted or put under review; anything not presented stays pending. (As first committed, an edited token could add an achievement that became available after presentation; corrected by the signed presentation token, §15.84.)
 - Presentation (`pending`) records nothing; a card can reappear after a refresh until it is acknowledged.
 
 **Refinements resolved.**
@@ -4828,3 +4828,28 @@ No competition rule changes: scoring, ranking, credits, settlement, rewards, lev
 - Migration baseline rows for all three streams; deleted accounts excluded.
 
 **Tests.** `tests/test_celebrations.py` (28, pure rules); `tests/backend/test_backend_cp6_celebrations.py` (17, PostgreSQL story through the real settlement, finalisation, reopening and correction services, plus the migration). Migration-head assertions updated to `app_0011` (`test_backend_migrations.py`, `test_backend_upgrade_paths.py`; in `test_backend_phase8_r2_migration.py` two upgrades now assert the head revision) with a new merge-only privilege check. The app_0010 downgrade-refusal test is unchanged and still passes: downgrading to app_0009 first removes app_0011, then app_0010 refuses, so the database stays at app_0010 with its rolling data intact. No celebration UI is implemented (CP6.2).
+
+### 15.84 CP6.1 review findings and resolution (1 Dec 2026; awaiting review and owner acceptance)
+
+The independent review of `02198fb` (kept unchanged; this follow-up is a separate commit) raised three findings.
+
+**1. Acknowledgement token authenticity (confirmed and corrected).**
+- **Confirmed:** the token was plain JSON, validated for structure only. With a card for R0 open and R1 newly available, adding R1 to the token acknowledged R1, because the intersection with current achievements accepts anything current. Demonstrated by `test_an_edited_presentation_token_is_refused` (unit) and `test_an_edited_token_cannot_acknowledge_an_achievement_that_was_not_presented` (PostgreSQL).
+- **Resolution (existing infrastructure only):** `pending` returns a **signed presentation token**: the presented acknowledgement plus `sig = auth.crypto.derive(DISKI9_APP_SECRET_KEY, "celebration-presentation", canonical JSON of {participant, stream, exact presented achievements})`, the same keyed HMAC helper and application secret as the CSRF tokens. `acknowledge` recomputes the digest over the canonical form and compares in constant time; any edit, another participant's or stream's token, or a missing signature is refused (`ValidationFailed`) and nothing is recorded. A genuine token is still intersected with the current state, so a retraction or review while the card was open is still not acknowledged.
+- **No new state:** no table, session entry, token store or framework. Both service calls now take `secret` (CP6.2 passes `AuthSettings.secret()`). A token never expires: replaying a genuine token acknowledges only what it presented, which is the intended semantics.
+- **Limitation:** rotating `DISKI9_APP_SECRET_KEY` invalidates tokens of cards open at that moment; their acknowledgement is refused and the card reappears with a fresh token (no loss, no repetition after acknowledgement).
+
+**2. Badge eligibility (report wording corrected; behaviour unchanged).** The completion report listed "not counted toward a championship, awaiting championship assignment, zero points" as never qualifying; that applies to the **points** section only. Confirmed in code and now tested:
+- badges and levels come from `achievements._rounds` and `level_for` unchanged: competitive latest publication, entry ranked, independent of championship membership, assignment and points (Phase 7 D-2);
+- only the points section requires positive championship points in a round counted toward a championship;
+- practice, void and refunded (all-void) entries stay excluded by the existing rules.
+- Tests: `test_badges_and_levels_do_not_depend_on_points_or_championship_assignment` (unit: a round with no points section still celebrates every badge and the resulting promotion) and `test_badges_do_not_depend_on_championship_assignment_or_points` (PostgreSQL: a final round awaiting championship assignment celebrates its badges with no points section; once the earlier round is final it is counted and its points are celebrated). With the synthetic test offers every badge implies a won bucket and therefore a recovery, so the zero-point case is covered by the unit test (shown: a Foundation-only win returns 110 points at rank 6).
+
+**3. Migration and regression evidence.**
+- **Existing privileges unchanged:** a disposable database's privilege matrix (`diski9_app`, `anon`, `authenticated` × SELECT, INSERT, UPDATE, DELETE, TRUNCATE, plus row-level security) on every `app` table at `app_0010` and after `app_0011`: 45 → 46 tables, the only new one `celebration_acks`, **no difference on any existing table**. `celebration_acks`: SELECT, INSERT, UPDATE for `diski9_app`; no DELETE or TRUNCATE; nothing for the browser roles. `MERGE_ONLY` contains only the new table, so `schema.PROJECTION` for existing tables is unchanged.
+- **Backup and recovery:** the competition-database backup is a whole-database `pg_dump --format=custom --no-owner` (`docs/operations_hosting.md`; recorded by `backup record --kind postgres`), with no table filter, so the table is included automatically. Verified on disposable databases: the dump lists the table, its data, primary key, foreign key, row-level security and policy; `pg_restore` into an empty database restored the row intact.
+- **Regression totals corrected:** the CP6.1 run collected **265** tests (262 passed, 2 failed, 1 skipped), not 264. The 2 failures were the head-revision assertions in `test_backend_phase8_r2_migration.py`, updated in `02198fb`.
+- **Migration suites after the update:** `test_backend_migrations.py`, `test_backend_upgrade_paths.py`, `test_backend_phase8_r2_migration.py`, `test_backend_a3_active.py`, `test_backend_supabase_db.py` and `test_backend_f2_backup.py`, with the CP6 unit tests: **76 passed, 1 skipped** (the existing check needing a real Supabase auth schema).
+
+**Follow-up tests:** `tests/test_celebrations.py` 36 (28 + 8), `tests/backend/test_backend_cp6_celebrations.py` 19 (17 + 2), all passing.
+

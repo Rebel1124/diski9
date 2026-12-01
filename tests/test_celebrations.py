@@ -162,9 +162,65 @@ def test_one_consolidated_celebration_newest_round_first():
     assert ce._celebration("beta", f, ce.Acked()) is None
 
 
+SECRET = b"cp6-unit-test-only-secret-0123456789abcdef"
+ME, OTHER = UUID(int=900), UUID(int=901)
+
+
 def test_the_token_round_trips_and_is_validated():
     a = ce.Acked(frozenset({R[0]}), {R[0]: frozenset({F, DD})}, SEMI, {CH: 2})
     assert ce.parse_token(ce.to_token("beta", a), "beta") == a
+    assert ce.verify_token(SECRET, ME, "beta", ce.sign_token(SECRET, ME, "beta", a)) == a
+
+
+def test_an_edited_presentation_token_is_refused():
+    """Review finding 1: a card presents R0; R1 becomes available while it is open; the
+    browser adds R1. Without a signature the intersection with current achievements would
+    acknowledge R1; the signature refuses the edit."""
+    f_now = facts([rnd(0, points=150), rnd(1, points=115)])
+    shown = ce.Acked(frozenset({R[0]}))
+    token = ce.sign_token(SECRET, ME, "beta", shown)
+    edited = {**token, "rounds": sorted([*token["rounds"], str(R[1])])}
+    unsigned = ce.parse_token({k: v for k, v in edited.items() if k != "sig"}, "beta")
+    assert R[1] in ce.presented_and_valid(unsigned, f_now, ce.Acked()).points_rounds  # the gap
+    with pytest.raises(ValidationFailed):
+        ce.verify_token(SECRET, ME, "beta", edited)
+    got = ce.presented_and_valid(ce.verify_token(SECRET, ME, "beta", token), f_now, ce.Acked())
+    assert got.points_rounds == {R[0]}
+
+
+@pytest.mark.parametrize("change", [
+    lambda t: {**t, "level": "Pro"},
+    lambda t: {**t, "milestones": {str(CH): 3}},
+    lambda t: {**t, "badges": {str(R[0]): ["foundation_fundi", "goals_guru"]}},
+    lambda t: {k: v for k, v in t.items() if k != "sig"},
+    lambda t: {**t, "sig": "0" * 64},
+])  # fmt: skip
+def test_any_change_to_a_signed_token_is_refused(change):
+    t = ce.sign_token(
+        SECRET, ME, "beta", ce.Acked(badges={R[0]: frozenset({F})}, milestones={CH: 1})
+    )
+    with pytest.raises(ValidationFailed):
+        ce.verify_token(SECRET, ME, "beta", change(t))
+
+
+def test_a_token_is_bound_to_the_participant_stream_and_secret():
+    t = ce.sign_token(SECRET, ME, "beta", ce.Acked(frozenset({R[0]})))
+    for user, stream, secret in [(OTHER, "beta", SECRET), (ME, "official", SECRET),
+                                 (ME, "beta", SECRET[::-1])]:  # fmt: skip
+        with pytest.raises(ValidationFailed):
+            ce.verify_token(secret, user, stream, {**t, "stream": stream})
+    with pytest.raises(ValueError):  # an application secret is required
+        ce.sign_token(b"short", ME, "beta", ce.Acked())
+
+
+def test_badges_and_levels_do_not_depend_on_points_or_championship_assignment():
+    """Review finding 2: a ranked competitive round with no points celebration (zero
+    points, not counted, or awaiting assignment: ``points`` is None) still celebrates its
+    badges and counts toward the level; only the points section needs counted points."""
+    f = facts([rnd(0, list(ac.BADGES))])  # no points
+    new = ce.new_since(f, ce.Acked())
+    assert new.points_rounds == frozenset() and new.badges == {R[0]: set(ac.BADGES)}
+    assert new.level == SEMI
 
 
 @pytest.mark.parametrize("bad", [

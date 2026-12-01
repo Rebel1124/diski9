@@ -88,9 +88,12 @@ replaced them. Status as at commit after `88173f5` (CP4A), updated for the inter
 
 | Criterion | Evidence | Status |
 |---|---|---|
-| Detection rules (A points, B badges per round, C level, D milestones), under-review holds including aggregates, monotonic merge, presented-and-valid acknowledgement, baseline, token validation | `test_celebrations.py` (28) | Covered (CP6.1, local) |
-| Real services: new and existing-account baseline, zero-point, practice and refund exclusions, consolidation of unseen rounds, refresh, acknowledgement across sessions, later arrivals stay pending, corrections before and after acknowledgement, unchanged republication, reopened rounds, promotion, concurrent devices and first evaluations, stream isolation, privacy, account lifecycle, migration upgrade and downgrade | `backend/test_backend_cp6_celebrations.py` (17) | Covered (CP6.1, local) |
-| Runtime privileges: merge-only table (no DELETE or TRUNCATE), row-level security | `backend/test_backend_migrations.py`, `backend/test_backend_supabase_db.py` | Covered (CP6.1, local) |
+| Detection rules (A points, B badges per round, C level, D milestones), under-review holds including aggregates, monotonic merge, presented-and-valid acknowledgement, baseline, token validation | `test_celebrations.py` (36) | Covered (CP6.1, local) |
+| Real services: new and existing-account baseline, zero-point, practice and refund exclusions, consolidation of unseen rounds, refresh, acknowledgement across sessions, later arrivals stay pending, corrections before and after acknowledgement, unchanged republication, reopened rounds, promotion, concurrent devices and first evaluations, stream isolation, privacy, account lifecycle, migration upgrade and downgrade | `backend/test_backend_cp6_celebrations.py` (19) | Covered (CP6.1, local) |
+| Runtime privileges: merge-only table (no DELETE or TRUNCATE), row-level security; no change to any existing table's privileges | `backend/test_backend_migrations.py`, `backend/test_backend_supabase_db.py`; before/after privilege matrix (§15.84) | Covered (CP6.1, local) |
+| Signed presentation tokens: an edited, foreign, cross-stream or unsigned token is refused; a later achievement cannot be acknowledged from an earlier card | Both CP6 test files (§15.84) | Covered (CP6.1 review, local) |
+| Badge and level eligibility independent of championship assignment and points | Both CP6 test files (§15.84) | Covered (CP6.1 review, local) |
+| Backup and restore include the table | Whole-database `pg_dump`; disposable dump and restore (§15.84) | Covered (CP6.1 review, local) |
 | Celebration card, placement, accessibility, owner visual review | CP6.2 | Open |
 | CP6 engineering acceptance | Integrated full CI at CP6.3 | Open |
 

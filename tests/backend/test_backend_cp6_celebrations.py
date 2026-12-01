@@ -45,9 +45,11 @@ from diski9.backend.db import migrate, transaction
 from diski9.backend.services import achievements as ac
 from diski9.backend.services import celebrations as ce
 from diski9.backend.services import corrections as co
-from diski9.backend.services.common import NotFound
+from diski9.backend.services import leaderboards as lb
+from diski9.backend.services.common import NotFound, ValidationFailed
 
 DB = "diski9_cp6_celebrations_test"
+SECRET = b"cp6-test-only-application-secret-0123456789"  # test-only (production: AuthSettings)
 F, BB, C = ac.Badge.FOUNDATION_FUNDI, ac.Badge.BALANCED_BRAWLER, ac.Badge.CHALLENGER_CHAMP
 
 HOME4 = tuple((i, "1X2", "HOME") for i in range(4))
@@ -79,11 +81,17 @@ def who(world, i):
 
 
 def pending(world, i, stream="development", dev=True):
-    return ce.pending(world["engine"], who(world, i), stream=stream, include_development=dev)
+    return ce.pending(world["engine"], who(world, i), secret=SECRET, stream=stream,
+                      include_development=dev)  # fmt: skip
+
+
+def signed(world, i, acked, stream="development"):
+    """A presentation token as ``pending`` issues it (two genuine partial presentations)."""
+    return ce.sign_token(SECRET, world["u"][i], stream, acked)
 
 
 def ack(world, i, token, stream="development"):
-    return ce.acknowledge(world["engine"], who(world, i), token, stream=stream,
+    return ce.acknowledge(world["engine"], who(world, i), token, secret=SECRET, stream=stream,
                           include_development=True)  # fmt: skip
 
 
@@ -131,7 +139,7 @@ def test_r1_a_new_participant_is_celebrated_and_an_existing_account_is_baselined
 def test_zero_points_and_guests_get_no_celebration(world):
     c = pending(world, 2)  # ranked, zero championship points
     assert c is None or not c.rounds
-    assert ce.pending(world["engine"], GUEST, stream="development",
+    assert ce.pending(world["engine"], GUEST, secret=SECRET, stream="development",
                       include_development=True) is None  # fmt: skip
 
 
@@ -155,9 +163,23 @@ def test_r2_practice_and_r3_refund_are_excluded_and_unseen_rounds_consolidate(wo
 
 
 # ------------------------------------------------------------------ acknowledgement
+def test_an_edited_token_cannot_acknowledge_an_achievement_that_was_not_presented(world):
+    """Review finding 1: the R1 card is open; R3 became available meanwhile; the browser
+    adds R3 to the token. The edit breaks the signature: nothing is recorded."""
+    r3 = world["w"]["R3"]["round"]
+    tampered = {**world["c1"].token, "rounds": sorted([*world["c1"].token["rounds"], str(r3)])}
+    with pytest.raises(ValidationFailed):
+        ack(world, 0, tampered)
+    unsigned = {k: v for k, v in world["c1"].token.items() if k != "sig"}
+    with pytest.raises(ValidationFailed):
+        ack(world, 0, unsigned)
+    assert row(world, 0) is None  # nothing acknowledged
+    assert r3 in pending(world, 0).acknowledgement.points_rounds  # still pending
+
+
 def test_acknowledging_an_older_card_leaves_later_achievements_pending(world):
     """The R1 card stayed open while R3 was published: only R1 is acknowledged."""
-    stored = ack(world, 0, world["c1"].token())
+    stored = ack(world, 0, world["c1"].token)
     r1, r3 = world["w"]["R1"]["round"], world["w"]["R3"]["round"]
     assert (
         stored.points_rounds == {r1} and stored.milestones == world["c1"].acknowledgement.milestones
@@ -173,7 +195,7 @@ def test_a_correction_before_acknowledgement_retracts_and_restores(world):
     correct_all(eng, own, op, world["w"]["R3"], two_all)  # nobody recovers in R3
     assert pending(world, 0) is None  # R3 points, badges and Milestone II all retracted
     # the stale card cannot acknowledge what is no longer valid
-    ack(world, 0, world["c3"].token())
+    ack(world, 0, world["c3"].token)
     assert world["w"]["R3"]["round"] not in set(row(world, 0).points_rounds)
     correct_all(eng, fresh(eng, own), fresh(eng, op), world["w"]["R3"], winner)
     assert pending(world, 0) == world["c3"]  # restored: celebrated (never acknowledged)
@@ -184,17 +206,18 @@ def test_a_round_under_review_is_held_with_its_aggregates(world):
     w = world["w"]["R3"]
     reopen_correct(eng, own, op, w, [co.CorrectionInput(w["fixtures"][0], "FT", 1, 0)])
     assert pending(world, 0) is None  # R3 points, badges and championship A held
-    ack(world, 0, world["c3"].token())  # nothing can be acknowledged early
+    ack(world, 0, world["c3"].token)  # nothing can be acknowledged early
     assert w["round"] not in set(row(world, 0).points_rounds)
     finalise(eng, fresh(eng, op), w)
     assert pending(world, 0) == world["c3"]
 
 
 def test_after_acknowledgement_nothing_repeats_across_sessions_and_devices(world):
-    ack(world, 0, world["c3"].token())
+    ack(world, 0, world["c3"].token)
     assert pending(world, 0) is None
     p = principal(world["engine"], user_id=world["u"][0])  # another device and session
-    assert ce.pending(world["engine"], p, stream="development", include_development=True) is None
+    assert ce.pending(world["engine"], p, secret=SECRET, stream="development",
+                      include_development=True) is None  # fmt: skip
     assert row(world, 0).milestones == {str(next(iter(world["c3"].acknowledgement.milestones))): 2}
 
 
@@ -214,11 +237,11 @@ def test_unchanged_republication_and_corrections_after_acknowledgement(world):
 
 def test_acknowledgement_is_monotonic_and_cannot_be_widened(world):
     before = row(world, 0)
-    empty = ce.to_token("development", ce.Acked())
-    ack(world, 0, empty)
-    forged = ce.to_token("development", ce.Acked(frozenset({world["u"][5]}), {}, ac.Level.PRO,
-                                                 {world["u"][4]: 3}))  # fmt: skip
-    ack(world, 0, forged)  # nothing in it is a current achievement of u0
+    ack(world, 0, signed(world, 0, ce.Acked()))  # a genuine empty presentation
+    odd = ce.Acked(frozenset({world["u"][5]}), {}, ac.Level.PRO, {world["u"][4]: 3})
+    with pytest.raises(ValidationFailed):  # never issued: refused
+        ack(world, 0, ce.to_token("development", odd))
+    ack(world, 0, signed(world, 0, odd))  # even if issued: nothing in it is current for u0
     after = row(world, 0)
     assert (after.points_rounds, after.badges, after.level, after.milestones) == (
         before.points_rounds, before.badges, before.level, before.milestones)  # fmt: skip
@@ -235,7 +258,7 @@ def test_r4_r5_a_promotion_to_semi_pro(world):
     assert ac.my_achievements(world["engine"], who(world, 0), stream="development",
                               include_development=True).level == ac.Level.SEMI_PRO  # fmt: skip
     assert len(c.badges) >= len(c.badge_types)  # every award kept; each type once for chips
-    ack(world, 0, c.token())
+    ack(world, 0, c.token)
     assert pending(world, 0) is None and row(world, 0).level == "Semi-Pro"
 
 
@@ -264,8 +287,8 @@ def test_concurrent_acknowledgements_from_two_devices_keep_both(world):
     run(world, "R6", [(u[1], WIN)] + [(u[i], lose(i)) for i in (0, 2, 3, 4, 5)])
     c = pending(world, 1)
     a = c.acknowledgement
-    rounds_only = ce.to_token("development", ce.Acked(points_rounds=a.points_rounds))
-    rest = ce.to_token("development", ce.Acked(badges=a.badges, milestones=a.milestones))
+    rounds_only = signed(world, 1, ce.Acked(points_rounds=a.points_rounds))
+    rest = signed(world, 1, ce.Acked(badges=a.badges, milestones=a.milestones))
     _together(lambda: ack(world, 1, rounds_only), lambda: ack(world, 1, rest))
     assert pending(world, 1) is None
     r = row(world, 1)
@@ -285,9 +308,33 @@ def test_concurrent_first_evaluation_and_acknowledgement_are_safe(world):
     assert r.baseline_pending is False and world["w"]["R6"]["round"] in set(r.points_rounds)
     assert pending(world, 1) is None
     c = pending(world, 2)  # u2: never acknowledged anything (no row)
-    token = (c or ce.Celebration("development", (), (), None, (), ce.Acked())).token()
+    token = c.token if c else signed(world, 2, ce.Acked())
     _together(lambda: ack(world, 2, token), lambda: ack(world, 2, token))
     assert row(world, 2) is not None and pending(world, 2) is None
+
+
+def test_badges_do_not_depend_on_championship_assignment_or_points(world):
+    """Review finding 2 (Phase 7 D-2): badge eligibility ignores championship membership
+    and points. R10 is final while the earlier R9 is not, so R10 awaits championship
+    assignment (no championship points yet): its badges are celebrated, its points are
+    not. Once R9 is final, R10 is counted and its points are celebrated then. (With the
+    synthetic offers every badge implies a won bucket and therefore a recovery, so the
+    zero-point case itself is covered by the unit tests.)"""
+    u, eng, op = world["u"], world["engine"], world["op"]
+    plan = [(u[2], WIN)] + [(u[i], lose(i)) for i in (0, 1, 3, 4, 5)]
+    r9, r10 = build(eng, [plan, plan])
+    prepare(eng, op, [r9, r10], winner)
+    finalise(eng, op, r10)
+    res = lb.my_round_result(eng, who(world, 2), r10["round"], include_development=True)
+    assert res.status == "ranked" and res.counts_toward_championship is None
+    c = pending(world, 2)
+    assert r10["round"] not in {r.round_id for r in c.rounds}  # no points section yet
+    assert (r10["round"], F) in {(b.round_id, b.badge) for b in c.badges}
+    finalise(eng, fresh(eng, op), r9)
+    c = pending(world, 2)
+    assert {r9["round"], r10["round"]} <= {r.round_id for r in c.rounds}  # now counted
+    ack(world, 2, c.token)
+    assert pending(world, 2) is None
 
 
 # ------------------------------------------------------------------ isolation and privacy
@@ -297,8 +344,11 @@ def test_streams_are_isolated(world):
     with pytest.raises(NotFound):
         pending(world, 0, "development", dev=False)
     with pytest.raises(NotFound):
-        ce.acknowledge(world["engine"], who(world, 0), {"stream": "development"},
+        ce.acknowledge(world["engine"], who(world, 0), {"stream": "development"}, secret=SECRET,
                        stream="development", include_development=False)  # fmt: skip
+    with pytest.raises(ValidationFailed):  # a development presentation is not a beta one
+        ce.acknowledge(world["engine"], who(world, 0), signed(world, 0, ce.Acked()),
+                       secret=SECRET, stream="beta")  # fmt: skip
     assert row(world, 0, "beta") is None  # development acknowledgements stay there
 
 
@@ -307,11 +357,12 @@ def test_one_participant_cannot_acknowledge_for_another(world):
     run(world, "R7", [(u[4], WIN)] + [(u[i], lose(i)) for i in (0, 1, 2, 3, 5)])
     c4 = pending(world, 4)
     assert c4 and world["w"]["R7"]["round"] in c4.acknowledgement.points_rounds
-    ack(world, 5, c4.token())  # u5 echoes u4's celebration: it is intersected with u5's own
+    with pytest.raises(ValidationFailed):  # the token is bound to u4
+        ack(world, 5, c4.token)
     assert pending(world, 4) == c4
     r5 = row(world, 5)
     assert r5 is None or world["w"]["R7"]["round"] not in set(r5.points_rounds)
-    assert ce.acknowledge(world["engine"], GUEST, c4.token(), stream="development",
+    assert ce.acknowledge(world["engine"], GUEST, c4.token, secret=SECRET, stream="development",
                           include_development=True) is None  # fmt: skip
     assert pending(world, 4) == c4
 
@@ -330,8 +381,8 @@ def test_acknowledgements_follow_the_account_lifecycle(world):
     assert rule == "c"  # cascade
     with transaction(eng) as conn:
         uid = make_user(conn)
-    ce.acknowledge(eng, principal(eng, user_id=uid), ce.to_token("beta", ce.Acked()),
-                   stream="beta")  # fmt: skip
+    ce.acknowledge(eng, principal(eng, user_id=uid), ce.sign_token(SECRET, uid, "beta", ce.Acked()),
+                   secret=SECRET, stream="beta")  # fmt: skip
     with eng.connect() as conn:
         assert conn.execute(sa.text("SELECT count(*) FROM app.celebration_acks WHERE "
                                     "user_id = :u"), {"u": uid}).scalar_one() == 1  # fmt: skip

@@ -32,8 +32,11 @@ The only state is ``app.celebration_acks`` (app_0011): what was acknowledged.
   (``baseline_pending``) is replaced, silently, by the current state at its first
   evaluation. An account created later has no row (an empty acknowledgement).
 
-The participant always comes from the server-built principal; the browser only echoes
-the celebration it was shown, which can narrow an acknowledgement but never widen it.
+The participant always comes from the server-built principal. The browser echoes the
+signed presentation token it was given (a keyed digest over participant, stream and the
+exact achievements presented); an edited, foreign or unsigned token is refused, and a
+genuine one can still only narrow an acknowledgement (intersection with the current
+state), never widen it.
 Celebrations never affect credits, rankings, points, rewards, eligibility or settlement.
 """
 
@@ -50,6 +53,7 @@ from sqlalchemy import Connection, Engine, text
 
 from diski9.challenge import milestones as ms
 
+from ..auth.crypto import constant_time_equal, derive
 from ..auth.permissions import Principal
 from ..db import transaction
 from . import achievements as ac
@@ -212,6 +216,8 @@ class Celebration:
     level: ac.Level | None  # a promotion to Semi-Pro or Pro
     milestones: tuple[NewMilestone, ...]
     acknowledgement: Acked  # exactly what this celebration presents
+    #: the signed presentation token (``pending`` sets it): the browser echoes it unchanged
+    token: dict | None = None
 
     @property
     def badge_types(self) -> tuple[ac.Badge, ...]:
@@ -219,9 +225,40 @@ class Celebration:
         types = {b.badge for b in self.badges}
         return tuple(b for b in ac.BADGES if b in types)
 
-    def token(self) -> dict:
-        """JSON-safe echo of what was presented (for ``acknowledge``)."""
-        return to_token(self.stream, self.acknowledgement)
+
+#: purpose label for the keyed digest (separates it from CSRF and other derived values)
+PURPOSE = "celebration-presentation"
+
+
+def _check_secret(secret: bytes) -> bytes:
+    if not isinstance(secret, bytes) or len(secret) < 32:
+        raise ValueError("the application secret (DISKI9_APP_SECRET_KEY) is required")
+    return secret
+
+
+def _signature(secret: bytes, user_id: UUID, body: dict) -> str:
+    canonical = json.dumps({"user": str(user_id), **body}, sort_keys=True, separators=(",", ":"))
+    return derive(_check_secret(secret), PURPOSE, canonical)
+
+
+def sign_token(secret: bytes, user_id: UUID, stream: str, a: Acked) -> dict:
+    """The presentation token: exactly what is presented, bound to the participant and
+    stream by a keyed digest (``auth.crypto.derive`` with the application secret, as for
+    CSRF tokens). Nothing is stored: the server recomputes the digest on acknowledgement."""
+    body = to_token(stream, a)
+    return {**body, "sig": _signature(secret, user_id, body)}
+
+
+def verify_token(secret: bytes, user_id: UUID, stream: str, data) -> Acked:
+    """The presented acknowledgement, refused unless the token is exactly one issued to
+    this participant for this stream (any edit, another participant's or another stream's
+    token, or a missing signature is refused)."""
+    sig = data.get("sig") if isinstance(data, dict) else None
+    shown = parse_token({k: v for k, v in data.items() if k != "sig"} if sig else data, stream)
+    expected = _signature(secret, user_id, to_token(stream, shown))  # canonical form
+    if not constant_time_equal(sig if isinstance(sig, str) else None, expected):
+        raise _invalid("signature")
+    return shown
 
 
 def to_token(stream: str, a: Acked) -> dict:
@@ -404,12 +441,15 @@ def pending(
     engine: Engine,
     viewer: Principal | None,
     *,
+    secret: bytes,
     stream: str = "beta",
     include_development: bool = False,
 ) -> Celebration | None:
     """The viewer's unacknowledged celebration in one stream, or ``None`` (guests,
     nothing new, or the first evaluation of an existing account's baseline).
-    Presenting it records nothing: only ``acknowledge`` does."""
+    Presenting it records nothing: only ``acknowledge`` does. ``secret``: the
+    application secret (``AuthSettings.secret()``) that signs the presentation token."""
+    _check_secret(secret)
     me = _viewer(viewer)
     if me is None:
         return None
@@ -420,7 +460,10 @@ def pending(
         return None
     acked = Acked() if row is None else _load(row)
     facts = _facts(engine, me, stream, points_for=lambda r: r not in acked.points_rounds)
-    return _celebration(stream, facts, new_since(facts, acked))
+    c = _celebration(stream, facts, new_since(facts, acked))
+    if c is None:
+        return None
+    return replace(c, token=sign_token(secret, me, stream, c.acknowledgement))
 
 
 def acknowledge(
@@ -428,17 +471,20 @@ def acknowledge(
     viewer: Principal | None,
     token,
     *,
+    secret: bytes,
     stream: str = "beta",
     include_development: bool = False,
 ) -> Acked | None:
-    """Record the presented celebration (``Celebration.token()``, echoed by the browser):
-    only what is still new and valid now, merged monotonically with the stored state
-    under the row lock. Returns the stored state (``None`` for guests)."""
+    """Record the presented celebration (``Celebration.token``, echoed unchanged by the
+    browser and verified against this participant and stream): only what is still new
+    and valid now, merged monotonically with the stored state under the row lock.
+    Returns the stored state (``None`` for guests)."""
+    _check_secret(secret)
     me = _viewer(viewer)
     if me is None:
         return None
     _visible(stream, include_development)
-    shown = parse_token(token, stream)
+    shown = verify_token(secret, me, stream, token)
     with transaction(engine) as conn:
         row = _locked(conn, me, stream)
         acked = _load(row)
