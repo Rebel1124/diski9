@@ -4597,3 +4597,9 @@ The AVX-512 hardware skip remains possible on runners without that instruction s
 - CP5 engineering acceptance is **not closed**; it awaits independent review, the intermediate full CI and owner acceptance.
 - Both European `research_enabled` switches stay `False`.
 - No scoring, eligibility, lifecycle, leaderboard, rewards or schema change.
+
+**§15.77 addendum (1 Dec 2026, after independent review):**
+- **Genuine midway joiner:** u5 now has no entry in A's first counted round. R1 stays competitive with five entries; u5 enters from R3 (one round played, 150, Terrace Thinker) under the same definition and thresholds as u1.
+- **Official isolation:** an official championship row is inserted with the existing pattern from `test_backend_weekly_results` (a draft round in a practice role), because the official series is processed only once started (D-38). No participant's development titles reach official or beta views, and the official championship never appears in development views.
+- **Results:** `test_backend_cp5_milestones` 12 passed; `test_milestones`, `test_cp5_milestones_ui` and `test_stage_e_ui` 84 passed; `test_backend_stage_e_history` and `test_backend_weekly_results` 31 passed.
+- **Expected full-CI collection unchanged: 2,956.**

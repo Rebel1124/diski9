@@ -2,9 +2,10 @@
 
 Two development championships (two counted rounds each) through the real services:
 
-* A (published 20 Nov 2026): R1 u0 and u1 win (150 each, shared first place); R2 is a
-  practice round (three entries; u0 wins but nothing counts); R3 u0 and u5 win (u5 joins
-  midway). A: u0 300 (Stadium Strategist), u1 150, u5 150 (Terrace Thinker).
+* A (published 20 Nov 2026): R1 (five entries, competitive) u0 and u1 win (150 each, shared
+  first place); u5 has no entry. R2 is a practice round (three entries; u0 wins but nothing
+  counts). R3 u0 and u5 win: u5 joins midway, after A has commenced. A: u0 300 (Stadium
+  Strategist), u1 150, u5 150 (Terrace Thinker, from one round played).
 * B (published 25 Nov 2026): R4 u2 wins (150); u0 enters and loses (0, Armchair Analyst).
 
 Milestones are read from the authoritative published standings through the Current card
@@ -12,8 +13,8 @@ Milestones are read from the authoritative published standings through the Curre
 (``history_ui.summary`` over ``challenge_history.my_statistics``). Then a completed-
 championship correction moves u0 below and back above a threshold, a reopened round keeps
 the last published milestone until re-finalisation, and the definition follows each
-championship's stored start date. Development and beta stay isolated; personal views stay
-private."""
+championship's stored start date. Development, beta and official stay isolated; personal
+views stay private."""
 
 from __future__ import annotations
 
@@ -23,6 +24,7 @@ from datetime import UTC, date, datetime
 from types import SimpleNamespace
 
 import pytest
+import sqlalchemy as sa
 from champ_helpers import (
     WIN,
     build,
@@ -46,6 +48,7 @@ from plotly.utils import PlotlyJSONEncoder
 from svc_helpers import principal
 
 from diski9.app.challenge import history_ui, leaderboards_ui, pages, persist
+from diski9.backend.db import transaction
 from diski9.backend.services import challenge_history as ch
 from diski9.backend.services import corrections as co
 from diski9.backend.services import leaderboards as lb
@@ -67,7 +70,7 @@ def world(pg_url):
     u = users(eng, 6)
     others = range(2, 5)
     plan = [
-        [(u[0], WIN), (u[1], WIN)] + [(u[i], lose(i)) for i in others] + [(u[5], lose(5))],
+        [(u[0], WIN), (u[1], WIN)] + [(u[i], lose(i)) for i in others],  # R1: no u5
         [(u[0], WIN), (u[1], lose(1)), (u[2], lose(2))],  # R2: practice (three entries)
         [(u[0], WIN), (u[5], WIN)] + [(u[i], lose(i)) for i in (1, 2, 3, 4)],  # R3
         [(u[2], WIN), (u[0], lose(0))] + [(u[i], lose(i)) for i in (1, 3, 4)],  # R4: B
@@ -143,9 +146,17 @@ def test_a_new_championship_starts_at_armchair_analyst(world, monkeypatch):
 
 
 def test_a_midway_joiner_uses_the_same_thresholds(world):
-    s = standing(world, 5, A)  # u5 entered A from R3 only
-    assert (s.points, s.rounds_played) == (150, 2)  # R1 lost, R3 won
-    assert ms.progress(s.points, s.start_date).reached.points == 150
+    """u5 has no entry in A's first counted round (R1, competitive with five entries) and
+    joins at R3: one round played, the same fixed thresholds as everyone else."""
+    eng = world["engine"]
+    r1 = lb.weekly_board(eng, world["w"][0]["round"], include_development=True)
+    assert r1.classification == "competitive" and r1.entries == 5
+    assert ch.my_history(eng, who(world, 5), stream="development",
+                         include_development=True).total == 1  # R3 only  # fmt: skip
+    s = standing(world, 5, A)
+    assert (s.points, s.rounds_played) == (150, 1)
+    p, q = ms.progress(s.points, s.start_date), ms.progress(150, standing(world, 1, A).start_date)
+    assert p.definition == q.definition and p.reached.name == q.reached.name == "Terrace Thinker"
 
 
 def test_completed_championship_shows_the_final_title_without_a_target(world):
@@ -211,8 +222,49 @@ def test_review_keeps_the_last_published_title_until_republished(world, monkeypa
 
 # ------------------------------------------------------------------ D. isolation and privacy
 def test_streams_are_isolated(world):
-    beta = ch.my_statistics(world["engine"], who(world, 0), stream="beta")
-    assert beta.standings == ()  # development championships never reach beta
+    """Development, beta and official never share championships or titles. The official
+    series is processed only once started (D-38), so an official championship row is
+    inserted as in ``test_backend_weekly_results`` (a draft round, practice role)."""
+    eng = world["engine"]
+    with transaction(eng) as conn:
+        sid = conn.execute(
+            sa.text("SELECT id FROM app.championship_series WHERE code = 'official'")
+        ).scalar_one()
+        draft = conn.execute(
+            sa.text(
+                "INSERT INTO app.rounds (code, schedule_id, series_id, window_start_at, "
+                "window_end_at) SELECT 'cp5-official-draft', id, :s, now(), now() + interval "
+                "'1 day' FROM app.round_schedules WHERE code = 'weekend' AND active_to IS NULL "
+                "RETURNING id"
+            ),
+            {"s": sid},
+        ).scalar_one()
+        cid = conn.execute(
+            sa.text(
+                "INSERT INTO app.championships (stream, series_id, ordinal, start_date, "
+                "display_name) VALUES ('official', :s, 1, '2026-11-28', 'Championship Nov-26') "
+                "RETURNING id"
+            ),
+            {"s": sid},
+        ).scalar_one()
+        conn.execute(
+            sa.text(
+                "INSERT INTO app.championship_rounds (round_id, championship_id, "
+                "role) VALUES (:r, :c, 'practice')"
+            ),
+            {"r": draft, "c": cid},
+        )
+    # fmt: skip
+    for i in range(6):
+        p = who(world, i)
+        assert ch.my_statistics(eng, p, stream="beta").standings == ()
+        official = ch.my_statistics(eng, p, stream="official")
+        assert official.standings == ()  # development titles never reach official
+        assert "ms-chip" not in text(history_ui.summary(official))
+    assert lb.championship_board(eng, stream="official").rows == ()
+    # and the official championship never appears in development views
+    dev = {s.name for s in stats(world, 0).standings}
+    assert dev == {A, B} and standing(world, 0, A).points == 300
 
 
 def test_personal_views_are_private(world):
