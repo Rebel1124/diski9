@@ -4735,3 +4735,96 @@ All previously approved rules are preserved:
 - **CP4C:** final integrated CI and formal Phase 8 closure.
 
 The Phase 9 (Lucy) branch and preparation need separate authorisation.
+
+### 15.82 CP6.0 accepted: Achievement Notifications and Celebrations (owner, 1 Dec 2026)
+
+**Scope.** One consolidated, private celebration when a signed-in participant has newly earned:
+- **A.** positive championship points in a published competitive round (points, gross virtual credits returned, weekly rank, round);
+- **B.** reward badges (existing names, icons and colours);
+- **C.** a level promotion (Semi-Pro, Pro; never Beginner);
+- **D.** a championship milestone (I Terrace Thinker 150, II Stadium Strategist 300, III Touchline Tactician 500; Armchair Analyst never celebrated).
+
+No competition rule changes: scoring, ranking, credits, settlement, rewards, levels, milestone thresholds, championship boundaries, scheduling, eligibility, providers and the European switches are untouched.
+
+**Architecture (accepted).**
+- Achievements stay calculated by the existing services from authoritative published results. No achievement ledger, no duplicate calculation.
+- One small acknowledgement table, `app.celebration_acks` (migration `app_0011`), per participant and stream: a justified addition for reliable acknowledgement across refreshes, sessions and devices (browser storage was rejected: per device, repeats or loses celebrations).
+- One service (`backend/services/celebrations.py`), one reusable card (CP6.2), CSS-only confetti, no new dependency.
+- Not in scope: email, push, inbox or notification centre, event bus, background jobs, polling.
+
+**Owner decisions (CP6.0).**
+1. A level or milestone acknowledged, retracted by a correction and regained is not celebrated again. Badges: per-round semantics (refinement C below).
+2. Several unseen rounds: the latest qualifying round in full, earlier ones summarised.
+3. One brief confetti animation per card (about 30 CSS pieces, about 1.5 s), whatever it contains.
+4. Shown across eligible pages: a compact floating desktop card and a mobile bottom panel, never obstructing research, navigation, Portfolio Build, review or entry confirmation.
+5. Existing accounts: silent baseline, no back-fill; results published between release and an existing account's next visit may be absorbed silently (no genuine invited Beta participants yet).
+6. `app_0011` and the table approved, subject to the refinements.
+
+**Technical refinements (required).**
+- **A. Monotonic, concurrent acknowledgement:** never reduces stored values; merges, never overwrites; concurrent acknowledgements from several devices cannot lose state or acknowledge unseen achievements; safe concurrent baseline initialisation.
+- **B. Refresh and dismissal:** an unacknowledged card may reappear after a refresh; after acknowledgement it never repeats on any refresh, session or device. Dismissing the card or following its My Challenge link acknowledges what was presented; achievements arriving while it is open stay pending.
+- **C. Badge corrections:** celebrate genuinely new badges without repeating a corrected historical one (resolved in §15.83).
+- **D. Under review and corrections:** no premature celebration through aggregates (badge counts, level, milestones); consistent authoritative data; nothing invalid is acknowledged or presented; unchanged republication never re-celebrates; acknowledgement never overrides results.
+- **E. Baseline:** established before a new participant can earn a first result, without relying on a page visit.
+- **F. Privacy and lifecycle:** account deletion and retention, grants, constraints, foreign keys and downgrade reviewed; server-side principal and stream isolation; browser-supplied identity or values never authoritative; development data only where the server allows.
+
+**Final UI requirements (owner-approved; implemented in CP6.2; supersede the CP6.0 visual proposal with full-width badge rows and quantities).**
+- **Philosophy:** like unlocking an achievement in a game; *a bold celebratory header with compact supporting information*.
+- **Header:** a large, prominent, centred gold star (not a trophy); a centred, significantly larger, bold, gold "Congratulations!"; a centred subheading (for example "Championship Points Earned") and a centred round caption beneath it; existing Diski 9 gold theme; the CSS-only confetti; exciting without excessive animation or clutter.
+- **Supporting information:** minimal whitespace, padding, margins and section spacing; the three metrics (Credits returned, Weekly rank, Points earned) compact, centred and horizontal where width permits; concise centred earlier-round summary; no unnecessary separators; clear hierarchy and readability.
+- **Badges:** no quantities (they stay on Rewards); each newly earned type once, as a compact coloured chip with the existing icon and name, existing colours; chips centred side by side, wrapping on small screens; centred "New badges earned" heading; minimal padding. Presentation only: the backend still detects and acknowledges every badge, quantities included.
+- **Other types:** the same philosophy, context-appropriate headings and existing emblems; several types in one compact card with a single confetti animation; never consecutive pop-ups.
+- **Actions and accessibility:** "View in My Challenge" and "Dismiss"; adequate touch targets; readability; `prefers-reduced-motion`; a polite announcement; no unnecessary focus stealing; keyboard dismissal; no unnecessary mobile scrolling with several types; never obstructing critical workflows; compact floating desktop card and mobile bottom panel; no sound, no animation dependency.
+
+**Checkpoints:** CP6.0 (accepted), CP6.1 backend detection, acknowledgement and persistence, CP6.2 celebration UI and owner visual review, CP6.3 integrated regression, documentation, full CI and formal acceptance (a new integrated CI run).
+
+### 15.83 CP6.1 implementation: detection, acknowledgement and persistence (1 Dec 2026; awaiting review and owner acceptance)
+
+**Migration `app_0011` (`migrations_app/versions/app_0011_celebration_acks.py`).** `app.celebration_acks`:
+
+| Column | Meaning |
+|---|---|
+| `user_id`, `stream` | Primary key; `user_id` references `app.users` `ON DELETE CASCADE`; `stream` in development, beta, official |
+| `baseline_pending` | Set only on rows written by the migration for existing accounts |
+| `points_rounds uuid[]` | Rounds whose points celebration was acknowledged |
+| `badges jsonb` | `{round_id: [badge, ...]}` acknowledged per round (object, checked) |
+| `level` | Highest level acknowledged (Beginner, Semi-Pro, Pro, checked) |
+| `milestones jsonb` | `{championship_id: n}`: milestones acknowledged (object, checked) |
+| `updated_at` | Last change |
+
+- The migration writes a pending row for every non-deleted existing account in each of the three streams. Accounts created later have no row.
+- Row-level security with the `runtime_access` policy, like every table. The runtime role has SELECT, INSERT and UPDATE only: a new **merge-only** table kind (`schema.MERGE_ONLY`) with no DELETE or TRUNCATE, so the application can never remove an acknowledgement.
+- Downgrade drops the table (only acknowledgement state is lost). Re-upgrading baselines every existing account again, so a downgrade never causes historical celebrations.
+
+**Service (`backend/services/celebrations.py`).** `pending(engine, viewer, stream, include_development)` and `acknowledge(engine, viewer, token, stream, include_development)`, plus pure rules (`new_since`, `presented_and_valid`, `baseline`, `merge`). Facts come from one REPEATABLE READ snapshot, reusing:
+- `achievements._rounds` (eligible rounds and their badges: latest published score set, competitive, entry ranked, from the settlement it was built from) and `achievements.level_for`;
+- `leaderboards._round_championship` and the round's latest score set (points, gross, rank, as `my_round_result` shows them);
+- `milestones.progress` over the championship's current published standings and its `start_date`;
+- `leaderboards._review` (championship under review) and `rounds.status = 'settling'` (reopened round).
+
+**Detection semantics.**
+- **A. Points:** an eligible round not acknowledged for points, not under review, counted toward a championship (`role = 'counted'`), with positive championship points. Practice, void, refunded, not-counted, pending-assignment and zero-point rounds never qualify; a round corrected from zero to positive before acknowledgement qualifies.
+- **B. Badges:** (round, badge) pairs not acknowledged for that round, from rounds not under review. Every award is kept (quantities); `Celebration.badge_types` gives each type once for the CP6.2 chips.
+- **C. Level:** the level calculated **without rounds under review**, above the highest acknowledged level. Beginner is never celebrated.
+- **D. Milestones:** milestones reached in a championship not under review, above the highest acknowledged for it. Armchair Analyst (none reached) never qualifies.
+- **Consolidation:** one `Celebration` per stream: rounds newest first (the first in full; the rest for the summary), badges, level, milestones, and its `acknowledgement` (exactly what it presents).
+
+**Acknowledgement semantics.** `acknowledge` receives the card's echoed token, validated strictly (stream, UUIDs, badge codes, level, milestone counts). In one transaction, under a row lock (`INSERT … ON CONFLICT DO NOTHING`, then `SELECT … FOR UPDATE`), it records only the part of what was presented that is still new and valid now (the lower of shown and current), merged with the stored state by union and maximum.
+- Nothing presented is acknowledged once it has been retracted or put under review; anything not presented stays pending; a forged or another participant's token acknowledges nothing (it is intersected with the viewer's own current achievements).
+- Presentation (`pending`) records nothing; a card can reappear after a refresh until it is acknowledged.
+
+**Refinements resolved.**
+- **A (monotonic, concurrent):** union and maximum under a row lock; concurrent first acknowledgements are serialised by the primary key and lock; the runtime role cannot delete. Tested with two simultaneous devices acknowledging different halves (both kept) and two simultaneous first acknowledgements.
+- **B (refresh and dismissal):** presentation and acknowledgement are separate calls; tested for refresh before acknowledgement, no repetition afterwards in a new session or principal, and achievements arriving while an older card is open.
+- **C (badge corrections):** confirmed: the highest-acknowledged-count rule would miss the scenario (three Foundation Fundi acknowledged, one retracted, a new one in a later round returns the count to three). Resolved without a ledger or schema change beyond the approved table: the existing per-round badge results (`achievements.RoundBadges`) identify each badge by its round, so acknowledgements are stored per round. A restored badge in an acknowledged round is not new; a badge in another round is. Badges newly awarded by a correction in an acknowledged round, never previously celebrated, are celebrated once.
+- **D (under review):** rounds under review contribute no points, badges or level progression; a championship under review contributes no milestone; everything is held until republication and nothing is acknowledged meanwhile. Detection and acknowledgement each use one snapshot; unchanged republication is not re-celebrated (round already acknowledged; levels and milestones by maximum).
+- **E (baseline):** no lifecycle integration was needed. Existing accounts get a pending row from the migration, replaced silently at the first evaluation (concurrent evaluations serialise on the row lock). A new account has no row, an empty acknowledgement, and cannot have earned anything before it existed, so no page visit is assumed.
+- **F (privacy and lifecycle):** `ON DELETE CASCADE` with `app.users`, like every participant-owned table. Hard account deletion is not available yet (D-36, retention policy before launch; `username_history` blocks it); the table joins the D-36 inventory as participant data (no new personal data: identifiers and acknowledgement flags only). Soft-deleted accounts cannot sign in, so their rows are never read. The viewer always comes from the server-built principal; development requires the server's own setting (`NotFound` otherwise).
+
+**Decisions taken without explicit owner guidance (for review).**
+- A merge-only table kind (no DELETE for the runtime role).
+- A round awaiting championship assignment (`pending`) is held until counted.
+- A badge newly awarded by a correction in an already acknowledged round is celebrated once (never before celebrated).
+- Migration baseline rows for all three streams; deleted accounts excluded.
+
+**Tests.** `tests/test_celebrations.py` (28, pure rules); `tests/backend/test_backend_cp6_celebrations.py` (17, PostgreSQL story through the real settlement, finalisation, reopening and correction services, plus the migration). Migration-head assertions updated to `app_0011` (`test_backend_migrations.py`, `test_backend_upgrade_paths.py`; in `test_backend_phase8_r2_migration.py` two upgrades now assert the head revision) with a new merge-only privilege check. The app_0010 downgrade-refusal test is unchanged and still passes: downgrading to app_0009 first removes app_0011, then app_0010 refuses, so the database stays at app_0010 with its rolling data intact. No celebration UI is implemented (CP6.2).

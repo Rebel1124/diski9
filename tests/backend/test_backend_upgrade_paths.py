@@ -41,7 +41,7 @@ def _counts(url):
 
 def test_fresh_installation_reaches_head(fresh_url):
     migrate.upgrade(fresh_url)
-    assert migrate.current(fresh_url) == migrate.head() == "app_0010"
+    assert migrate.current(fresh_url) == migrate.head() == "app_0011"
     with _eng(fresh_url).connect() as conn:
         rule = conn.execute(
             text(

@@ -22,9 +22,9 @@ def test_downgrade_removes_everything_and_upgrade_recreates_it(fresh_url):
         assert conn.execute(text("SELECT to_regnamespace('app')")).scalar() is None
     assert migrate.current(pg_url) is None
     migrate.upgrade(pg_url)
-    assert migrate.current(pg_url) == migrate.head() == "app_0010"
+    assert migrate.current(pg_url) == migrate.head() == "app_0011"
     migrate.upgrade(pg_url)  # repeat: no-op, no error
-    assert migrate.current(pg_url) == "app_0010"
+    assert migrate.current(pg_url) == "app_0011"
     eng.dispose()
 
 
@@ -141,4 +141,7 @@ def test_runtime_role_privileges(pg_url):
         for t in schema.MIGRATION_ONLY:  # app_0008: schedules change only via migrations
             assert can(t, "SELECT"), t
             assert not (can(t, "INSERT") or can(t, "UPDATE") or can(t, "DELETE")), t
+        for t in schema.MERGE_ONLY:  # app_0011: acknowledgements are merged, never deleted
+            assert can(t, "SELECT") and can(t, "INSERT") and can(t, "UPDATE"), t
+            assert not (can(t, "DELETE") or can(t, "TRUNCATE")), t
     eng.dispose()

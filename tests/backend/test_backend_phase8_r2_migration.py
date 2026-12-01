@@ -36,7 +36,7 @@ def test_upgrade_of_a_populated_database_keeps_snapshots_and_references(fresh_ur
         before = _q(eng, "SELECT id, round_id FROM app.round_snapshots ORDER BY id")
         refs = _q(eng, "SELECT id, snapshot_id FROM app.submissions ORDER BY id")
         migrate.upgrade(fresh_url)
-        assert migrate.current(fresh_url) == "app_0010"
+        assert migrate.current(fresh_url) == migrate.head()  # app_0010 and later (app_0011)
         after = _q(eng, "SELECT id, round_id, edition FROM app.round_snapshots ORDER BY id")
         assert [(r.id, r.round_id) for r in after] == [tuple(r) for r in before]
         assert {r.edition for r in after} == {1}  # existing snapshots are edition 1
@@ -70,7 +70,7 @@ def test_downgrade_is_safe_without_rolling_data_and_restores_the_old_constraint(
                 "INSERT INTO app.round_snapshots (round_id, as_of, fingerprint, model_version, "
                 "feasibility) VALUES (:r, now(), :f, 'm', '{}')"), {"r": rid, "f": "a" * 16})  # fmt: skip
         migrate.upgrade(fresh_url)  # re-upgrade works
-        assert migrate.current(fresh_url) == "app_0010"
+        assert migrate.current(fresh_url) == migrate.head()  # app_0010 and later (app_0011)
     finally:
         eng.dispose()
 

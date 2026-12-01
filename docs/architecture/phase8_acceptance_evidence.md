@@ -84,6 +84,16 @@ replaced them. Status as at commit after `88173f5` (CP4A), updated for the inter
 | Calendar-independent championship-name tests | §15.76; `backend/test_champ_name_helpers.py` (5) | Covered (CI 193) |
 | CP5 engineering acceptance | CI 191 (`46614301340`): formatting failure, no tests ran (§15.79). CI 192 (`46619506497`): 2,955 of 2,956 passed; 1 weekday-sensitive CP3A-5 assertion corrected test-only (§15.80). **CI 193** (`46629712079`, tested commit `43ad886`): **2,966 of 2,966 passed**, including all 87 CP5 tests and the 10 week-phase boundary checks (§15.81) | **Closed and accepted** (owner, 1 Dec 2026) |
 
+## 5b. Achievement Notifications and Celebrations (CP6)
+
+| Criterion | Evidence | Status |
+|---|---|---|
+| Detection rules (A points, B badges per round, C level, D milestones), under-review holds including aggregates, monotonic merge, presented-and-valid acknowledgement, baseline, token validation | `test_celebrations.py` (28) | Covered (CP6.1, local) |
+| Real services: new and existing-account baseline, zero-point, practice and refund exclusions, consolidation of unseen rounds, refresh, acknowledgement across sessions, later arrivals stay pending, corrections before and after acknowledgement, unchanged republication, reopened rounds, promotion, concurrent devices and first evaluations, stream isolation, privacy, account lifecycle, migration upgrade and downgrade | `backend/test_backend_cp6_celebrations.py` (17) | Covered (CP6.1, local) |
+| Runtime privileges: merge-only table (no DELETE or TRUNCATE), row-level security | `backend/test_backend_migrations.py`, `backend/test_backend_supabase_db.py` | Covered (CP6.1, local) |
+| Celebration card, placement, accessibility, owner visual review | CP6.2 | Open |
+| CP6 engineering acceptance | Integrated full CI at CP6.3 | Open |
+
 ## 6. Safety
 
 | Criterion | Evidence | Status |

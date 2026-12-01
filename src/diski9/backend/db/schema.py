@@ -82,6 +82,20 @@ audit_log = Table(
     Column("job_run_id", BigInteger, nullable=True),
 )
 
+# CP6.1 (app_0011): what a participant has already been congratulated on, per stream
+celebration_acks = Table(
+    "celebration_acks",
+    metadata,
+    Column("user_id", UUID(as_uuid=True), primary_key=True),
+    Column("stream", Text, primary_key=True),
+    Column("baseline_pending", Boolean, nullable=False),
+    Column("points_rounds", ARRAY(UUID(as_uuid=True)), nullable=False),
+    Column("badges", JSONB, nullable=False),
+    Column("level", Text, nullable=False),
+    Column("milestones", JSONB, nullable=False),
+    Column("updated_at", DateTime(timezone=True), nullable=False),
+)
+
 championships = Table(
     "championships",
     metadata,
@@ -759,10 +773,14 @@ GUARDED = frozenset(
 APPEND_PURGE = frozenset({"auth_rate_events"})
 # written only by migrations; the runtime role may only read (app_0008, A3 Checkpoint 4B)
 MIGRATION_ONLY = frozenset({"round_schedules"})
+# inserted and merged, never deleted by the runtime role (removed only with the account by
+# ``ON DELETE CASCADE``): acknowledgements only ever grow (app_0011, CP6.1)
+MERGE_ONLY = frozenset({"celebration_acks"})
 PROJECTION = (
     frozenset(t.name for t in metadata.sorted_tables)
     - HISTORY
     - GUARDED
     - APPEND_PURGE
     - MIGRATION_ONLY
+    - MERGE_ONLY
 )
