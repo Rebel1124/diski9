@@ -4359,3 +4359,72 @@ Both failed because of calendar-dependent test set-up or test navigation weaknes
 - No additional CI, CP4B, CP4C, Phase 9 branch or design, provider request, protected database work, hosting change, merge, tag or release.
 - The Master Roadmap and the consolidated handover are to be updated separately.
 - Phase 9 (Lucy) is targeted for Thursday 3 December 2026, subject to explicit approval.
+
+### 15.74 CP5 Championship Milestones: CP5.0 research and CP5.1 design accepted (owner, 1 Dec 2026)
+
+**Scope (owner, 1 Dec 2026).** Phase 8 CP5 adds personal Championship Milestones, derived from authoritative championship points. Existing scoring, rankings, credits, rewards, achievements and competition rules are unchanged. Lucy remains exclusively a research assistant and never competes.
+
+**Sequence:**
+1. CP5.0 research;
+2. CP5.1 design;
+3. CP5.2 calculation;
+4. CP5.3 UI;
+5. CP5.4 integration and acceptance;
+6. intermediate full CI and owner acceptance;
+7. the Phase 9 branch, from the verified baseline, subject to approval.
+
+CP4B (7 Dec) and CP4C are unchanged.
+
+**CP5.0 research (accepted).**
+- Report: `docs/research/championship_milestones.md`. Script: `tools/research/cp5_0/milestones.py`. Results: `docs/research/cp5_0/results.json`. Tests: `tests/test_research_cp5_0.py` (13).
+- Simulated, not observed. Production `classify_round`, `score_round` and `aggregate_championship` are used throughout.
+- 50 configurations plus a conservative reference portfolio; 43 of 43 cross-checks pass.
+- Clarifications accepted:
+  - the reconciliation of CP3B-0's 15.6609% (a single portfolio; a Foundation-only win pays 98.28 at a 5% disadvantage) with CP5.0's 28.6% average;
+  - the conservative reference scenario;
+  - the pricing terminology;
+  - the treatment of incomplete championships and of competitive versus attempted rounds;
+  - the five-participant finding, recorded as a Phase 6 F5 operational consideration in `future_enhancements.md` (a provisional preference for 10–15 invited participants; not an acceptance requirement; no rule change).
+- **Research history:** the research recommended four milestones (150 / 300 / 500 / 750), which were briefly approved with other names. The owner then adopted three milestones.
+
+**Final milestones (owner):**
+
+| Milestone | Points (inclusive) | Name |
+|---|---|---|
+| I | 200 | Terrace Thinker |
+| II | 400 | Stadium Strategist |
+| III | 600 | Touchline Tactician |
+
+**Rationale:** easier to understand, equally spaced, football-themed, a progression from accessible to challenging to exceptional, and a cleaner track on mobile.
+
+**Simulated reach, 5% disadvantage, full / mixed participation:**
+
+| Field | ≥ 200 | ≥ 400 | ≥ 600 |
+|---|---|---|---|
+| 10 | 81.0% / 60.7% | 47.7% / 31.8% | 14.3% / 7.4% |
+| 100 | 63.3% / 43.2% | 14.9% / 9.0% | 1.2% / 0.9% |
+
+Higher milestones become harder as the field grows; prospective recalibration after Beta is anticipated.
+
+**CP5.1 design (accepted, revised to three milestones).** Design note: `docs/architecture/phase8_cp5_design.md`.
+- **Calculation:** one pure module, `challenge/milestones.py`, with versioned definitions (numerals, thresholds and names). Version 1 takes effect from `date.min`.
+- **Version selection:** by the immutable `app.championships.start_date`. Future versions apply prospectively; corrections recalculate with the championship's own definition.
+- **No new storage:** no database fields, migrations, tables, jobs, dependencies or separate engine.
+- **UI:**
+  - a compact strip in My Challenge → Current's championship card, using the existing award icon, numerals I–III, brand amber and a 0–600 track (visually capped; points never altered);
+  - markers distinguished by fill and check mark, not colour alone;
+  - no component before a championship starts;
+  - the final milestone for a completed championship;
+  - the "last published" note while under review;
+  - the milestone beside each championship in History.
+- **Out of scope:** no Leaderboard, Home or Rewards display, notifications or new navigation.
+
+**Cumulative leaderboard (decision).** The app already offers only Weekly and Championship leaderboards; no removal is required.
+- Retained: weekly and ten-round championship leaderboards, previous championship standings, personal lifetime statistics, History's "All championships" view, and lifetime Rewards and Achievements.
+- No overall cumulative competitive leaderboard is required for the MVP.
+- One explanatory sentence is added to "How points work".
+
+**Unchanged:**
+- Both European `research_enabled` switches stay `False`.
+- No eligibility, scoring or lifecycle rule changes.
+- No push or full CI until the owner reviews CP5.2 and CP5.3.

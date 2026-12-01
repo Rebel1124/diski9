@@ -41,6 +41,21 @@ to the owner's personal MacBook, including:
 Retained at Checkpoint 2 acceptance (25 Nov 2026), together with the pre-F5
 reassessment. Not implemented in Stage F3.
 
+## Operational consideration: invited Beta field size (Phase 6 F5; for future review)
+
+Recorded 1 Dec 2026 from the Phase 8 CP5.0 research
+([`../research/championship_milestones.md`](../research/championship_milestones.md) §4.6).
+A round is competitive only with at least five valid entries. In simulation, with five
+participants entering partially (10, 7 or 4 rounds), about **94%** of championships did not
+reach ten competitive rounds within 30 attempted rounds; with ten participants about 0.6%
+of rounds fell below five entries. The owner's provisional preference is to **invite a
+larger Beta group, potentially 10–15 participants**, rather than change the five-entry
+competitive round requirement.
+
+This is an operational consideration for review before F5, **not** a fixed Beta acceptance
+requirement. No change to competition eligibility, scoring or championship lifecycle rules
+is authorised.
+
 ## Achievements beyond the Phase 7 MVP (not committed)
 
 Phase 7 delivers six badges and three levels only
