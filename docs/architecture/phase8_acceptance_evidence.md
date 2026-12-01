@@ -73,6 +73,17 @@ replaced them. Status as at commit after `88173f5` (CP4A), updated for the inter
 | Research week: fixed Monday–Monday SAST; started matches removed at kick-off; no early incoming week; reset at Monday 00:00; no minimum count; empty state (P8-WEEK, §15.63) | `test_phase8_r4ab.py`; `backend/test_backend_phase8_cp3a5_research.py`; `test_phase8_cp4a.py` (boundary, calendar rule, thin or empty week); empty-week message `test_app.py::test_league_and_date_filters` (§15.67) | Covered |
 | Signed-in journey (real Supabase Auth) | `backend/test_backend_phase8_cp3a5.py::test_cp3a_integrated_journeys`: failed in CI run 189 on test navigation weaknesses; corrected (test only) and passed 3/3 locally with the real Supabase Auth v2.198.0 build on Monday's 4-page list (§15.71); passed in CI run 190 with the real Supabase Auth image (§15.73) | Covered (intermediate CI accepted); final CI (CP4C) still to confirm |
 
+## 5a. Championship Milestones (CP5)
+
+| Criterion | Evidence | Status |
+|---|---|---|
+| Thresholds 150 / 300 / 500 inclusive, Armchair Analyst below 150, versioned by `start_date` | `test_milestones.py` (44) | Covered |
+| Current card and History presentation, every state, accessible markers | `test_cp5_milestones_ui.py` (18); browser checks and screenshots at 390 / 768 / 1280 px (§15.75, §15.77) | Covered |
+| Points from published standings; corrections up and down (including completed championships); review keeps the last published title; lifecycle; midway joiner; practice excluded; isolation and privacy | `backend/test_backend_cp5_milestones.py` (12) | Covered (local) |
+| Simulated attainment (not observed) | `docs/research/championship_milestones.md`; `test_research_cp5_0.py` (13) | Covered |
+| Calendar-independent championship-name tests | §15.76; `backend/test_champ_name_helpers.py` (5) | Covered (local) |
+| CP5 engineering acceptance | Local verification complete (§15.77) | **Open:** intermediate full CI (expected 2,956) and owner acceptance |
+
 ## 6. Safety
 
 | Criterion | Evidence | Status |

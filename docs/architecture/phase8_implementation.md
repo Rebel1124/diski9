@@ -4524,3 +4524,76 @@ No other affected tests were found.
 `test_championship_lifecycle` plus the helper tests: 19 passed.
 
 **CI count effect:** +5 tests (the new helper file; the lifecycle additions are assertions within an existing test).
+
+### 15.77 CP5.4 integrated verification complete locally (1 Dec 2026; CP5 not yet closed)
+
+**PostgreSQL integration (`tests/backend/test_backend_cp5_milestones.py`, 12 tests, real services, disposable database).**
+
+The setup is two development championships of two counted rounds:
+- **A** (published 20 Nov): u0 and u1 share first place in R1; R2 is a practice round that u0 wins; u0 and u5 (who joins midway) win R3. Result: u0 300, u1 150, u5 150.
+- **B** (published 25 Nov): u2 wins R4; u0 enters and scores 0.
+
+Verified:
+- **A. Authoritative standings and corrections:**
+  - Titles come from published standings and agree between the real Current card (`pages.current_championship_card` over `championship_board`) and History (`history_ui.summary` over `my_statistics`).
+  - A completed-championship correction moves u0 from 300 to 150 (Stadium Strategist → Terrace Thinker), and a second correction moves him back. Championship A stays completed (D-30a).
+  - A reopened round keeps the last published title ("(last published)", "Based on the last published standings.") until re-finalisation, after which u2 falls below 150 to Armchair Analyst.
+- **B. Lifecycle:**
+  - The new championship starts at Armchair Analyst, and A's title does not carry forward; History keeps both.
+  - The midway joiner is judged against the same thresholds.
+  - A completed championship shows its final title with no target.
+  - A stream with no championship shows no component.
+  - The won practice round adds nothing (A stays at 300).
+- **C. Versioning:** start dates are read from storage (20 Nov and 25 Nov). With a controlled test definition effective 23 Nov, A keeps v1 and B uses the test definition. The live `DEFINITIONS` list is unchanged (one entry).
+- **D. Isolation and privacy:**
+  - Development championships never reach beta.
+  - Guests get nothing.
+  - u1 sees only u1's points (150, never u0's 300).
+  - The public leaderboard row and table carry no milestone fields or titles.
+
+**Browser** (`tools/cp5_milestones_preview/serve.py` plus `check.js`; real components and app assets; automated checks):
+
+| Width | Marker centres (share of track) | Horizontal overflow |
+|---|---|---|
+| 390 px | 0.301, 0.599, 0.997 | none |
+| 768 px | 0.301, 0.600, 0.999 | none |
+| 1280 px | 0.301, 0.600, 0.999 | none |
+
+At every width:
+- the markers sit at 150, 300 and 500 (target 0.30, 0.60, 1.00);
+- check marks appear only on reached markers, and the track has a text label;
+- Armchair Analyst is muted with an empty track;
+- 300 fills 60%;
+- 640 points fills a capped track ("500 of 500") while "640 pts" is shown unaltered;
+- the completed and review texts are present.
+
+Screenshots are in `docs/architecture/cp5_design/` (§15.75).
+
+**Regression (local):**
+
+| Suite | Result |
+|---|---|
+| Whole non-database suite (`tests/` excluding `tests/backend`) | **1,918 passed**, 0 failed (596 s) |
+| Related PostgreSQL suites: achievements, participant results, CP4A, R5, R5 week, results, Stage E admin and history, CP5 milestones, app persistence | **102 passed, 2 skipped** (the two existing Stage E admin tests that need a local Supabase Auth server; CI runs them) |
+| Calendar-affected and related championship suites (§15.76) | 119 passed |
+
+**Process note:** during regression a local baseline comparison briefly replaced the working tree with an older revision while two test runs were in progress. The tree was restored to HEAD (verified: no difference from HEAD apart from the two new uncommitted files), the affected runs were discarded, and both were rerun from scratch. The results above are from the reruns.
+
+**Expected next full-CI collection: 2,956** (collected locally), reconciled from CI 190's 2,864:
+
+| Addition | Tests |
+|---|---|
+| CP5.0 research | +13 |
+| CP5.2 calculation | +44 |
+| CP5.3 UI | +18 |
+| §15.76 calendar helper checks | +5 |
+| CP5.4 integration | +12 |
+| **Total** | **+92** |
+
+The AVX-512 hardware skip remains possible on runners without that instruction set.
+
+**Status:**
+- CP5.4 local verification is **complete**.
+- CP5 engineering acceptance is **not closed**; it awaits independent review, the intermediate full CI and owner acceptance.
+- Both European `research_enabled` switches stay `False`.
+- No scoring, eligibility, lifecycle, leaderboard, rewards or schema change.
