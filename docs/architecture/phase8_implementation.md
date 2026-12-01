@@ -4480,3 +4480,47 @@ Higher milestones become harder as the field grows; prospective recalibration af
 - CI 190 passed on 30 Nov, before the month changed. **The next full CI would fail on these** unless the tests derive the expected name from the publication date. This is a test-only correction requiring separate owner authorisation; nothing has been changed.
 
 **Expected next full-CI collection:** 2,864 + 13 (CP5.0 research) + 44 (CP5.2) + 18 (CP5.3) = **2,939**.
+
+### 15.76 Calendar-dependent championship-name tests corrected (test only; owner-authorised, 1 Dec 2026)
+
+**Original failures (found during CP5.3; §15.75).** 37 PostgreSQL tests failed locally on 1 Dec 2026:
+- `test_backend_stage_e_history` (5);
+- `test_backend_championship_backfill` (2), `_capacity` (6), `_corrections` (9), `_edges` (1), `_repair` (3);
+- `test_backend_championships` (6), `test_backend_dev_championship` (5).
+
+Each failed on an assertion such as `'Championship Dec-26' == 'Championship Nov-26 (2)'`. The same failures occur on the baseline without CP5. CI 190 (30 Nov) passed because it ran in November.
+
+**Root cause (common to all; test-only).** Championship names are `Championship MMM-YY` from the SAST date of the first associated round's publication (CH-03).
+- These suites build rounds through `champ_helpers.build`, or the development runner, without a publication time, so rounds are published "now".
+- They assert names written for November. From 00:00 SAST on 1 Dec, the same rounds name "Dec-26".
+- Production naming is correct: `base_name` gives "Dec-26" for a December publication. No production defect.
+- In `_edges`, only R1 and R4 had controlled times. R6, which tests the same-month suffix "Nov-26 (2)", was published "now".
+
+**Search for the same assumption.** Fixed names elsewhere are tied to controlled dates and are **kept unchanged**:
+- the unit tests (`test_championship_lifecycle`, `test_championship_corrections`, `test_stage_e_ui`, `test_cp5_milestones_ui`), which use explicit datetimes or hand-built objects;
+- `test_backend_weekly_results`, `test_backend_championship_repair` "(99)" and `test_backend_upgrade_paths`, which insert championships with fixed start dates and names;
+- `test_backend_f2_integration`, which expects `NotFound` for a beta "Nov-26" that never exists, so it is month-independent.
+
+No other affected tests were found.
+
+**Correction (tests only):**
+- **`tests/backend/champ_helpers.py`:**
+  - `NOV_26`, a controlled publication instant (20 Nov 2026 10:00 SAST), and `published_in_november(n)`, which gives one instant per round, a minute apart, preserving order;
+  - `expected_base_name(day)` and `sast_day(at)`: an independent formatter with its own month list and `ZoneInfo("Africa/Johannesburg")`. It never calls the production function it verifies.
+- **The six `build`-based suites:** pass `published=published_in_november(len(plan))`. The existing fixed names ("Championship Nov-26", "… (2)") stay valid, and every assertion is unchanged. `make_settlement_round` already supports a past `published_at` "e.g. to test SAST".
+- **`_edges`:** every publication is controlled. R1 to R3 are on 31 Oct (Oct-26); R4 is at 00:30 SAST on 1 Nov (Nov-26), as before; R5 onwards are from 2 Nov, so R6 names "Nov-26 (2)" deterministically.
+- **`test_backend_dev_championship`:** the production runner publishes with the real clock, so its preset expectations are now (status, counted) in championship order. The expected names are derived from each championship's stored, immutable `start_date` with the independent formatter, after asserting that `start_date` is the SAST day of its first round's stored publication. There is no second live-clock reading, so there is no midnight or month-boundary race.
+- **No change to:** production code, assertions (none weakened), retries, skips or timeouts.
+
+**Deterministic rollover verification:**
+- `test_championship_lifecycle` now also checks production naming at 30 Nov 21:59:59 UTC (Nov-26), 30 Nov 22:00 UTC (Dec-26) and 31 Dec 21:59:59 UTC (Dec-26). Existing checks cover 31 Dec 22:00 UTC (Jan-27, the year change) and the 31 Oct / 1 Nov SAST boundary.
+- New `tests/backend/test_champ_name_helpers.py` (5 tests, pure): the independent helper agrees with production at the November→December and December→January SAST boundaries, and the controlled instants always name "Nov-26" in order.
+
+**Rerun (local, disposable PostgreSQL, 1 Dec 2026):** 119 passed in 517.6 s, covering:
+- the 8 affected suites;
+- `test_backend_f2_integration`, `test_backend_weekly_results` and `test_backend_upgrade_paths`;
+- `test_champ_name_helpers`.
+
+`test_championship_lifecycle` plus the helper tests: 19 passed.
+
+**CI count effect:** +5 tests (the new helper file; the lifecycle additions are assertions within an existing test).

@@ -20,6 +20,7 @@ from champ_helpers import (
     isolated_engine,
     lose,
     operator,
+    published_in_november,
     results,
     settle,
     users,
@@ -48,7 +49,9 @@ def world(eng):
         [(u[0], lose(1)), (u[5], WIN)],
         [(u[i], WIN if i == 3 else lose(i)) for i in range(1, 6)],
     ]
-    made = dict(zip(ORDER, build(eng, plan), strict=True))
+    made = dict(
+        zip(ORDER, build(eng, plan, published=published_in_november(len(plan))), strict=True)
+    )  # names: Nov-26
     for k in ORDER:
         results(eng, op, made[k], winner)
     for k in ORDER:

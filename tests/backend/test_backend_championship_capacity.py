@@ -29,6 +29,7 @@ from champ_helpers import (
     owner,
     played,
     prepare,
+    published_in_november,
     reopen_correct,
     set_required,
     users,
@@ -55,7 +56,7 @@ def cap(pg_url):
     op, own = operator(eng), owner(eng)
     u = users(eng, 5)
     plan = [[(u[i], WIN if i == WINNERS[c] else lose(i)) for i in range(5)] for c in CODES]
-    made = build(eng, plan)
+    made = build(eng, plan, published=published_in_november(len(plan)))  # names: Nov-26
     prepare(eng, op, made, [void_majority if c in VOID else winner for c in CODES])
     w = dict(zip(CODES, made, strict=True))
     with transaction(eng) as conn:

@@ -7,7 +7,8 @@ test database would legitimately reserve slots)."""
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import sqlalchemy as sa
 from pg_helpers import make_user
@@ -22,6 +23,30 @@ from diski9.backend.services import corrections as co
 from diski9.backend.services import results as rs
 from diski9.backend.services import rounds as svc
 from diski9.backend.services import settlement as st
+
+# ---- month-derived championship names (CH-03), independent of the live clock (§15.76)
+#: an explicitly controlled publication instant: 20 Nov 2026 10:00 SAST. Suites asserting
+#: "Championship Nov-26" publish their rounds here (one minute apart, preserving order)
+#: so the expected names never depend on the real date.
+NOV_26 = datetime(2026, 11, 20, 8, 0, tzinfo=UTC)
+_SAST = ZoneInfo("Africa/Johannesburg")
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def published_in_november(n: int, start: datetime = NOV_26) -> dict[int, datetime]:
+    """Controlled publication instants for ``n`` rounds (for ``build(published=...)``)."""
+    return {k: start + timedelta(minutes=k) for k in range(n)}
+
+
+def expected_base_name(local_day: date) -> str:
+    """``Championship MMM-YY`` for a SAST calendar day, formatted here independently of
+    the production naming function (which these tests verify)."""
+    return f"Championship {_MONTHS[local_day.month - 1]}-{local_day.year % 100:02d}"
+
+
+def sast_day(at: datetime) -> date:
+    return at.astimezone(_SAST).date()
+
 
 WINNER = {0: (1, 0), 1: (1, 0), 2: (1, 0), 3: (1, 0), 4: (1, 1), 5: (1, 1), 6: (0, 0),
           7: (0, 1), 8: (0, 1)}  # fmt: skip

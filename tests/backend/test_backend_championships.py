@@ -21,6 +21,7 @@ from champ_helpers import (
     isolated_engine,
     lose,
     operator,
+    published_in_november,
     results,
     settle,
     users,
@@ -66,7 +67,7 @@ def life(pg_url):
         if k == 3:
             entries.append((u[8], REFUND))  # all nine predictions void: refunded
         plan.append(entries)
-    made = build(eng, plan)
+    made = build(eng, plan, published=published_in_november(len(plan)))  # names: Nov-26
     w = dict(zip(ORDER, made, strict=True))
     for name in ORDER:
         results(eng, op, w[name], void_majority if name == "V" else winner)

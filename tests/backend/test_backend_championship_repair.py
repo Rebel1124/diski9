@@ -26,6 +26,7 @@ from champ_helpers import (
     operator,
     owner,
     prepare,
+    published_in_november,
     reopen_correct,
     set_required,
     users,
@@ -51,7 +52,7 @@ def rep(pg_url):
     op, own = operator(eng), owner(eng)
     u = users(eng, 5)
     plan = [[(u[i], WIN if i == k else lose(i)) for i in range(5)] for k in (0, 1)]
-    made = build(eng, plan)
+    made = build(eng, plan, published=published_in_november(len(plan)))  # names: Nov-26
     prepare(eng, op, made)
     for w in made:
         finalise(eng, op, w)

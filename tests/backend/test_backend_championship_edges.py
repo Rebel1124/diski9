@@ -23,6 +23,7 @@ from champ_helpers import (
     isolated_engine,
     lose,
     operator,
+    published_in_november,
     results,
     settle,
     users,
@@ -70,8 +71,17 @@ def edge(pg_url):
         comp({1}),
         comp({2}),  # R11, R12, R13
     ]
-    published = {0: datetime(2026, 10, 31, 21, 30, tzinfo=UTC),
-                 3: datetime(2026, 10, 31, 22, 30, tzinfo=UTC)}  # fmt: skip
+    # every publication controlled (§15.76): R2, R3 just after R1 in October; R4 at
+    # 00:30 SAST on 1 November names "Nov-26"; R5 onwards later in November, so R6 names
+    # "Nov-26 (2)" whatever the real date
+    published = {
+        0: datetime(2026, 10, 31, 21, 30, tzinfo=UTC),
+        1: datetime(2026, 10, 31, 21, 40, tzinfo=UTC),
+        2: datetime(2026, 10, 31, 21, 50, tzinfo=UTC),
+        3: datetime(2026, 10, 31, 22, 30, tzinfo=UTC),
+    }
+    published |= {k: v for k, v in published_in_november(
+        len(plan), datetime(2026, 11, 2, 8, 0, tzinfo=UTC)).items() if k >= 4}  # fmt: skip
     made = build(eng, plan, published=published)
     w = dict(zip(NAMES, made, strict=True))
     for k in NAMES:

@@ -27,6 +27,10 @@ def test_names_use_the_sast_month_of_publication():
     assert (d.isoformat(), n) == ("2026-11-01", "Championship Nov-26")
     assert ch.base_name(datetime(2027, 1, 1, 0, 0, tzinfo=UTC))[1] == "Championship Jan-27"
     assert ch.base_name(datetime(2026, 12, 31, 22, 0, tzinfo=UTC))[1] == "Championship Jan-27"
+    # §15.76: the November to December boundary is midnight SAST (22:00 UTC)
+    assert ch.base_name(datetime(2026, 11, 30, 21, 59, 59, tzinfo=UTC))[1] == "Championship Nov-26"
+    assert ch.base_name(datetime(2026, 11, 30, 22, 0, tzinfo=UTC))[1] == "Championship Dec-26"
+    assert ch.base_name(datetime(2026, 12, 31, 21, 59, 59, tzinfo=UTC))[1] == "Championship Dec-26"
 
 
 def test_same_month_collisions_get_suffixes():

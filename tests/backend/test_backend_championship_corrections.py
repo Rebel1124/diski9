@@ -35,6 +35,7 @@ from champ_helpers import (
     operator,
     owner,
     prepare,
+    published_in_november,
     reopen_correct,
     restore,
     set_required,
@@ -69,7 +70,7 @@ def world(pg_url):
         plan = [[(u[i], WIN if i == win else lose(i)) for i in range(5) if i != skip] +
                 ([(u[5], WIN if win == 5 else lose(5))] if skip is not None else [])
                 for _, win, skip in specs]  # fmt: skip
-        made = build(eng, plan)
+        made = build(eng, plan, published=published_in_november(len(plan)))  # Nov-26
         prepare(eng, op, made)
         for (code, _, _), w in zip(specs, made, strict=True):
             st["w"][code] = w

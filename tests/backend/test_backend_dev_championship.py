@@ -16,7 +16,15 @@ from datetime import timedelta
 
 import pytest
 import sqlalchemy as sa
-from champ_helpers import drop, isolated_engine, operator, owner, set_required
+from champ_helpers import (
+    drop,
+    expected_base_name,
+    isolated_engine,
+    operator,
+    owner,
+    sast_day,
+    set_required,
+)
 from svc_helpers import principal, publish_dev
 
 from diski9.backend import dev_championship as dc
@@ -65,6 +73,26 @@ def integrity(eng):
 
 def champs(eng):
     return {c.name: c for c in dc.championships(eng)}
+
+
+def expected_names(eng) -> list[str]:
+    """The runner publishes with the real clock, so the expected month-derived names
+    (CH-03) are derived from each championship's first associated round as stored, with a
+    formatter independent of production; never from a second live-clock reading (§15.76)."""
+    rows = q(
+        eng,
+        "SELECT c.start_date, (SELECT r.published_at FROM app.championship_rounds cr "
+        "JOIN app.rounds r ON r.id = cr.round_id WHERE cr.championship_id = c.id "
+        "ORDER BY cr.assigned_at, r.deadline_at LIMIT 1) AS first_published "
+        "FROM app.championships c WHERE c.stream = 'development' ORDER BY c.ordinal",
+    )
+    names: list[str] = []
+    for r in rows:
+        assert r.start_date == sast_day(r.first_published)  # the SAST day of the first round
+        base = expected_base_name(r.start_date)
+        n = sum(1 for x in names if x == base or x.startswith(base + " ("))
+        names.append(base if n == 0 else f"{base} ({n + 1})")
+    return names
 
 
 # ------------------------------------------------------------------ participants and entries
@@ -170,31 +198,22 @@ def test_complete_ten_round_championship(pg_url):
 @pytest.mark.parametrize(
     ("preset", "expect"),
     [
-        ("with-practice", {"Championship Nov-26": ("completed", 3)}),
-        ("with-invalidated", {"Championship Nov-26": ("completed", 3)}),
-        (
-            "rollover",
-            {
-                "Championship Nov-26": ("completed", 3),
-                "Championship Nov-26 (2)": ("in_progress", 2),
-            },
-        ),
-        ("historical-invalidation-before-next", {"Championship Nov-26": ("completed", 3)}),
-        (
-            "historical-invalidation-after-next",
-            {
-                "Championship Nov-26": ("completed", 2),
-                "Championship Nov-26 (2)": ("in_progress", 1),
-            },
-        ),
+        # (status, counted) of each championship, oldest first; names derived as stored
+        ("with-practice", [("completed", 3)]),
+        ("with-invalidated", [("completed", 3)]),
+        ("rollover", [("completed", 3), ("in_progress", 2)]),
+        ("historical-invalidation-before-next", [("completed", 3)]),
+        ("historical-invalidation-after-next", [("completed", 2), ("in_progress", 1)]),
     ],  # fmt: skip
 )
 def test_presets_exercise_the_championship_rules(db, preset, expect):
     rep = dc.run_plan(db, dc.preset(preset, 3, **FAST), "p", operator(db), owner=owner(db),
                       say=quiet)  # fmt: skip
     assert rep.done, rep.log[-3:]
+    names = expected_names(db)
+    assert len(names) == len(expect)
     got = {k: (v.status, v.counted) for k, v in champs(db).items()}
-    assert got == expect
+    assert got == dict(zip(names, expect, strict=True))
     kinds = [r.kind for r in q(db, "SELECT (SELECT kind FROM app.score_sets x "
                                    "WHERE x.round_id = r.id ORDER BY revision DESC LIMIT 1) "
                                    "FROM app.rounds r ORDER BY deadline_at")]  # fmt: skip
@@ -206,7 +225,7 @@ def test_presets_exercise_the_championship_rules(db, preset, expect):
         assert kinds[1] == "void"  # round 2 reopened by the owner and invalidated
         assert any("reopened by the owner" in m for m in rep.log)
     if preset == "historical-invalidation-after-next":
-        assert champs(db)["Championship Nov-26"].champions  # boundary kept (D-30a)
+        assert champs(db)[names[0]].champions  # boundary kept (D-30a)
     integrity(db)
 
 

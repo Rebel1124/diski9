@@ -31,6 +31,7 @@ from champ_helpers import (
     operator,
     owner,
     prepare,
+    published_in_november,
     set_required,
     users,
     void_majority,
@@ -67,7 +68,7 @@ def world(pg_url):
         comp(lose(0), 2),  # R5
         [(u[i], WIN if i == 3 else lose(i)) for i in range(1, 6)],  # R6: u0 missed
     ]
-    made = build(eng, plan)
+    made = build(eng, plan, published=published_in_november(len(plan)))  # names: Nov-26
     prepare(eng, op, made, [winner, winner, winner, void_majority, winner, winner])
     for w in made:
         finalise(eng, op, w)
