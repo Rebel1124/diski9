@@ -116,3 +116,12 @@ document.addEventListener("keydown", function (e) {
   new MutationObserver(openTarget).observe(document.documentElement,
                                            { childList: true, subtree: true });
 })();
+
+/* Phase 8 CP6.2: Escape dismisses an open celebration card (the same action as its
+   Dismiss button, so it is acknowledged through the server). Focus is never moved. */
+document.addEventListener("keydown", function (e) {
+  if (e.key !== "Escape" || e.defaultPrevented) return;
+  const card = document.querySelector(".cel-card");
+  const btn = document.getElementById("cel-dismiss");
+  if (card && btn && card.getClientRects().length) btn.click();  // fixed: no offsetParent
+});

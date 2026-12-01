@@ -94,7 +94,10 @@ replaced them. Status as at commit after `88173f5` (CP4A), updated for the inter
 | Signed presentation tokens: an edited, foreign, cross-stream or unsigned token is refused; a later achievement cannot be acknowledged from an earlier card | Both CP6 test files (§15.84) | Covered (CP6.1 review, local) |
 | Badge and level eligibility independent of championship assignment and points | Both CP6 test files (§15.84) | Covered (CP6.1 review, local) |
 | Backup and restore include the table | Whole-database `pg_dump`; disposable dump and restore (§15.84) | Covered (CP6.1 review, local) |
-| Celebration card, placement, accessibility, owner visual review | CP6.2 | Open |
+| CP6.1 acceptance | Owner, 1 Dec 2026, after independent review of `67c8818` (§15.85) | **Accepted** |
+| Celebration card: every type and combination, chips once without quantities, shared rank, unseen rounds, accessibility, placement rules, once per page session, honest failure | `test_cp6_celebration_ui.py` (27) | Covered (CP6.2, local) |
+| Real browser journey at 390 / 768 / 1280 px: Home and fallback, excluded Match Lab, refresh, Dismiss, View in My Challenge, Escape, reload and other device, account change, guests, reduced motion, no overflow | `backend/test_backend_cp6_celebration_browser.py` (§15.86) | Covered (CP6.2, local) |
+| Owner visual review | Screenshots in `docs/architecture/cp6_design/` (§15.86) | **Open** (owner) |
 | CP6 engineering acceptance | Integrated full CI at CP6.3 | Open |
 
 ## 6. Safety

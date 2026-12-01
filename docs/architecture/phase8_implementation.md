@@ -4853,3 +4853,50 @@ The independent review of `02198fb` (kept unchanged; this follow-up is a separat
 
 **Follow-up tests:** `tests/test_celebrations.py` 36 (28 + 8), `tests/backend/test_backend_cp6_celebrations.py` 19 (17 + 2), all passing.
 
+### 15.85 CP6.1 formally accepted (owner, 1 Dec 2026)
+
+Following independent GitHub review of `67c88189d8214ab948627fac1648b39488e27085`, the owner accepted CP6.1: the signed presentation token over existing HMAC infrastructure; participant, stream and presented-achievement binding; authoritative revalidation before acknowledgement; per-round badge acknowledgement; monotonic acknowledgement and concurrency safeguards; the migration, privilege, backup and recovery evidence; the corrected badge-eligibility documentation; and the reported focused results and limitations. No further CP6.1 refinement is required. Both CP6.1 commits (`02198fb`, `67c8818`) are preserved. CI 193 remains the accepted full CI baseline until CP6.3.
+
+### 15.86 CP6.2 implementation: celebration card and application integration (1 Dec 2026; awaiting owner visual acceptance)
+
+**Architecture.** Presentation and wiring only; no backend, migration or dependency change.
+- `app/challenge/celebration_ui.py` (new): the card (`card`), the announcement, placement rules (`eligible`, `stream_for`), the page-session logic (`present`, `acknowledge`) and three callbacks (`register`). It renders the CP6.1 `Celebration` as returned and never calculates anything.
+- `app/app.py`: the shell gains `cel-root` (the card container), `cel-state` (a **memory** store: the page session's check flag and the signed token) and `cel-live` (a polite live region).
+- `app/challenge/callbacks.py`: registers the celebration callbacks.
+- `assets/style.css`: the `.cel-*` rules and a `.sr-only` utility (existing tokens; the gold is `--lv-pro`). `assets/diski9.js`: Escape dismisses an open card.
+
+**Presentation and timing.**
+- **Where:** Home outside Portfolio Build (the primary place), then My Challenge, Leaderboard or Training Ground as the fallback. **Never** on Portfolio Build (Home's `builder` list mode, which includes its review and confirmation), the Match Lab or unknown pages. On an excluded page the card is not read (it stays pending); a card already open is hidden there (never removed, never acknowledged) and shows again on an eligible page.
+- **When:** read once per page session (`pending`, one call) on the first eligible page; Home waits until its list mode is known, so it never flashes over Portfolio Build. No polling, no repeated queries.
+- **Stream:** the participant's current competition stream, as the Current championship card chooses it without a current round: `development` where the server shows development rounds, otherwise `beta`. One stream per card; acknowledgement uses the same stream and the token is bound to it.
+- **Layout:** desktop, a 340 px floating card top right below the navigation; mobile (≤ 720 px), a bottom panel 8 px from the edges (max 72 vh, scrolls internally if ever needed).
+
+**Visual design (P8-CP6-UI).** A 76 px filled gold star (60 px on mobile; pure CSS, a clipped gradient with a soft glow, a brief pop-in); "Congratulations!" centred, 30 px (26 px mobile), 800 weight, gold; the subheading for the first applicable type (Championship Points Earned, Championship Milestone Reached, Level Promotion, New Badges Earned) and the round caption, centred. Supporting information is compact: the three metrics (Credits returned, Weekly rank with `=` for a shared rank, Points earned) side by side; "Also +N points from K earlier rounds"; new badge types once each as compact coloured chips with the existing icon and colour (no quantities); the existing level emblem; the milestone with the existing award icon, championship and authoritative points. Further types follow as small uppercase section headings in a fixed order (points, badges, level, milestones). Actions: "View in My Challenge" (gold) and "Dismiss", 40 px high; a close button (32 px).
+
+**Confetti and accessibility.** One animation per card: 30 CSS pieces, 1.5 s, inside the card, `pointer-events: none`, `aria-hidden`; under `prefers-reduced-motion` the confetti is not displayed and the card, star and note do not animate. The card is a non-modal dialog (`role="dialog"`, `aria-modal="false"`, labelled by its heading); a polite live region announces a one-line summary; focus is never moved; Escape and both buttons dismiss. No sound, no dependency.
+
+**Acknowledgement.**
+- Dismiss, the close button, Escape and View in My Challenge all call `celebrations.acknowledge` with the signed token exactly as issued (held in the page's memory store); the application secret comes from `AuthSettings.secret()` on the server only. View in My Challenge navigates after the acknowledgement.
+- Displaying acknowledges nothing; a refresh before acknowledgement shows the card again (a new page session); after a successful acknowledgement nothing repeats on reload, in a new session or on another device. Achievements newly available but not in the token stay pending (CP6.1).
+- A failed acknowledgement is never reported as success: the card closes for this page session and a short note says it could not be saved and will appear again (the polite region says the same).
+- The participant always comes from the server-side principal. Sign-out, sign-in and account change are full page loads, so the memory store (and any token) is discarded; a token is bound to its participant in any case.
+- Any failure while checking shows no card and never affects the rest of the page.
+
+**Decisions taken without explicit owner guidance (for review).**
+1. **Match Lab excluded** from the fallback pages (research must not be obstructed); fallback = My Challenge, Leaderboard, Training Ground.
+2. **Home during an open challenge is Portfolio Build** (the challenge list is Home's content while entries are accepted), so the card does not show on Home then; it shows on the fallback pages. Between results publication and the next opening (normally Tuesday to Friday), Home shows it.
+3. **Stream rule** as the Current championship card (development where shown, otherwise beta); Official will follow the official scheduling work.
+4. **A close (×) button** in addition to Dismiss (same acknowledgement), and Escape.
+5. **Failure handling:** the card closes for the page session with an honest note rather than staying open for retries.
+6. **Gold primary action** ("View in My Challenge") to match the celebration theme; the star is CSS (no new icon).
+
+**Tests.**
+- `tests/test_cp6_celebration_ui.py` (27): every card type and combination, shared rank, several unseen rounds, chips once without quantities, accessibility attributes, styles (pointer events, reduced motion, mobile placement) and Escape; placement rules; once-per-page-session presentation, excluded pages leaving it pending, the fallback, guests, nothing qualifying, a failing check, Dismiss acknowledging the echoed token, an honest failed acknowledgement, no token.
+- `tests/backend/test_backend_cp6_celebration_browser.py` (1 journey, Chromium): the real app over a disposable database seeded through the real services (synthetic results; `tests/backend/cp6_browser_helpers.py`), real onboarded accounts and real application sessions (mock identity provider). Guests and an account with nothing new see no card; all four types at 1280, 768 and 390 px (no horizontal overflow, inside the viewport, below the navigation on desktop, at the bottom on mobile, confetti `pointer-events: none`); points and badges, badge-only, level and milestone cards; reduced motion (no confetti, no animation); navigation usable while open; refresh before acknowledgement, Dismiss, no repeat after reload or on another device; Match Lab first then Leaderboard, View in My Challenge navigating and acknowledging; Escape; focus not stolen; account change isolation. No page errors.
+- **Measured card height** with all four types (three rounds, six badge types, a promotion, two milestones): 602 px at 1280 and 768, 559 px at 390 × 844 (fits without scrolling).
+
+**Screenshots (actual implemented UI, synthetic results)** in `docs/architecture/cp6_design/`: `cp6_home_desktop_all_four_1280.png`, `cp6_home_mobile_points_badges_390.png`, `cp6_card_points_badges_1280.png`, `cp6_card_badge_only_1280.png`, `cp6_card_level_1280.png`, `cp6_card_milestone_1280.png`, `cp6_card_all_four_1280.png`, `cp6_all_four_768.png`, `cp6_all_four_390.png`.
+
+**Regression.** The full non-backend test suite plus the CP6, achievements, CP5 milestones, F2 integration and authentication web suites: **1,981 passed** (0 failed, 0 skipped). Repository-wide `ruff check .` and `ruff format --check .` pass.
+
+**Limitations.** Portfolio Build suppression (Home's builder mode) is verified by the placement rule and its unit tests, not in the browser journey (the journey has no open challenge). A failed acknowledgement is verified at the integration level (unit), not in the browser.

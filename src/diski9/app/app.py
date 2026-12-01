@@ -239,6 +239,12 @@ def competition_backend(auth):
     return Backend(auth.engine, show_development=show_dev)
 
 
+def celebration_layout() -> list:
+    from .challenge.celebration_ui import layout
+
+    return layout()
+
+
 def build_shell(data: ScreenerData, service: ChallengeService | None = None) -> html.Div:
     """Site shell: navigation, the Screener and Match Lab page (shown at ``/lab``) and
     the pages rendered into ``ch-root``: Portfolio Build (``/``, the Weekly Challenge
@@ -293,6 +299,8 @@ def build_shell(data: ScreenerData, service: ChallengeService | None = None) -> 
             dcc.Store(id="ch-fxpage", storage_type="memory", data=1),
             dcc.Store(id="d9-adopt", storage_type="session"),
             html.Div(id="adopt-root"),
+            # Phase 8 CP6.2: the achievement celebration card (one per page session)
+            *celebration_layout(),
         ]
     )
 

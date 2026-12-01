@@ -538,6 +538,9 @@ def home_signature(state, live) -> list:
 def register(app, data, service: ChallengeService) -> None:
     local = data.local
     adopt_ui.register(app, data, service)
+    from . import celebration_ui
+
+    celebration_ui.register(app, service)
 
     def your_view(state, lab_store):
         from . import rolling_ui
