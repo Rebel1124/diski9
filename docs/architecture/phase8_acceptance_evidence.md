@@ -113,7 +113,7 @@ replaced them. Status as at commit after `88173f5` (CP4A), updated for the inter
 | CP7.2 consent: `app_0012` (off by default, downgrade, privileges); opt-in and revocation audited; Account switch with CSRF | `backend/test_backend_cp7_portfolios.py`; `backend/test_backend_auth_web.py`; migration head tests (§15.98) | **Accepted** (owner, 2 Dec 2026; §15.101) |
 | CP7.2 visual review (desktop and mobile) | Screenshots in `docs/architecture/cp7_design/` from `backend/test_backend_cp7_portfolio_browser.py` (§15.98) | **Accepted** (owner, 2 Dec 2026; §15.101) |
 | CP7.3 integrated verification | Verification matrix §15.102; `backend/test_backend_cp7_integration.py` (CLI authentication and execution, scheduler tick, computer-only and mixed lifecycles, published void round, callback authorisation) plus the reused CP7.1 and CP7.2 evidence; 207 focused tests passed locally | Awaiting review |
-| CP7.3 full CI | One complete CI run against the CP7.3 commit (§15.102) | Pending |
+| CP7.3 full CI | **CI 195** (`46831692819`, commit `9cd1e61`): cancelled by the 60-minute job limit with 3,190 passed, 0 failed, 1 hardware skip after 3,191 of 3,218 tests; the 27 unreached tests pass locally. A timeout increase (60 to 75 minutes) is proposed for owner approval (§15.102) | Pending (CI configuration approval) |
 
 ## 6. Safety
 

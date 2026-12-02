@@ -556,3 +556,10 @@ The CP7.1 and CP7.2 evidence was reviewed first and is reused where satisfactory
 
 **Limitation (unchanged).** The tick and lifecycle tests satisfy the computer timing rule with the runner's window check (the scheduler has no time override). The rule itself is covered by the CP7.1 timing and boundary tests.
 
+**CI 195 (`46831692819`, tested commit `9cd1e61`): cancelled by the job time limit, no test failure.**
+- The `checks` job has `timeout-minutes: 60`. The run started at 07:19:24 UTC and was cancelled at 08:19:39 UTC.
+- At cancellation pytest had executed 3,191 of 3,218 collected tests: **3,190 passed, 0 failed, 0 errors, 1 skipped**. The skip is the known hardware-dependent `test_cp2b1_fit_v11.py::...[SkylakeX-AVX512F]` on an AMD EPYC runner, as in CI 188.
+- The 27 tests not reached (the end of `test_ui_edge_refine.py`, `test_ui_polish.py` and `test_your_view_persistence.py`) all passed locally: 43 tests across those three files.
+- *Cause:* the CP7 test files add about 8.4 minutes. Browser journey 172 s, CP7.3 integration 155 s, CP7.2 PostgreSQL 86 s, CP7.1 PostgreSQL 82 s. The test phase took 58.7 minutes, against about 55 minutes for the whole of CI 194 (3,054 tests), which leaves no margin within 60.
+- *Proposed fix (needs owner approval as a CI configuration change):* raise `timeout-minutes` from 60 to 75, as the limit was raised from 40 to 60 before (see the comment in `ci.yml`). Then run one complete CI again against the same code. No test is skipped or weakened.
+
