@@ -91,6 +91,15 @@ The wording lives in `src/diski9/app/lab.py` (`CONTEXT_ADJUST_NOTE`,
 
 ## Direction for Phase 7 (Lucy)
 
+*Reconciled 2 Dec 2026: Lucy is now **Phase 9**. The current design is in
+[`../architecture/phase9_lucy_design.md`](../architecture/phase9_lucy_design.md) and the decisions are in
+[`phase9_decisions.md`](phase9_decisions.md). The guidance below remains the shared framework: the
+research instructions are generated from the same `lab.py` constants. What changes: Lucy proposes
+only the five Section B/C values per team and never Section D (P9-D8). The user explicitly
+accepts, edits or rejects each value, and the existing Your View save path stores it (P9-D9).
+Lucy's "workspace" is limited to structured research runs, revisions and a usage ledger, kept for
+13 months (P9-D3). Conversations are not stored.*
+
 The guidance is written as a shared analytical framework: the same questions a
 person asks when adjusting a factor are the questions Lucy will work through. The
 intended Phase 7 experience (not built; nothing of it exists in the MVP):
