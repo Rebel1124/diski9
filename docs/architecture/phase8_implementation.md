@@ -565,3 +565,12 @@ The CP7.1 and CP7.2 evidence was reviewed first and is reused where satisfactory
 
 **CI timeout raised from 60 to 75 minutes (owner-approved, 2 Dec 2026).** The reason is recorded in `ci.yml` beside the setting: the evidence from CI 195 above. No test was removed, skipped, weakened or shortened, and no other CI or infrastructure change was made. One complete CI run follows against the CP7.3 code with this change.
 
+**CI 196 (`46841124933`, tested commit `171bb38`): passed.**
+- `171bb38` is the CP7.3 code of `9cd1e61` plus only the approved 75-minute time limit and its documented reason.
+- **3,218 collected, 3,218 passed, 0 failed, 0 errors, 0 skipped.** The hardware-dependent kernel test ran on this run's Intel Xeon runner.
+- Test step 53 min 28 s (pytest 3,208 s); job 54.8 min (08:25:27–09:20:14 UTC).
+- Lint, formatting and the clean schema migration passed.
+- No pytest warnings. The only warnings are Node.js deprecation notices (`punycode`, `url.parse`) from the CI setup tooling.
+- Slowest tests: the CP3A integrated journeys (134 s); the CP7.3 computer-only, mixed and void lifecycle (122 s); the CP6 browser journey (97 s); the CP7.2 portfolio browser journey (92 s setup plus 78 s).
+- **CI 196 is the new accepted full-CI baseline candidate**, subject to owner acceptance; CI 194 is the previous one.
+
