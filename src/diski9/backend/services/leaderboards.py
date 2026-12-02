@@ -34,11 +34,11 @@ from uuid import UUID
 from sqlalchemy import Connection, Engine, select, text
 
 from ...challenge import scoring
-from ..auth.accounts import LockedName, leaderboard_names
+from ..auth.accounts import LockedName, leaderboard_identities
 from ..auth.permissions import Principal
 from ..db.schema import championship_series, championship_versions, championships, rounds
 from . import championships as championships_svc
-from . import rolling
+from . import portfolios, rolling
 from .common import NotFound, ValidationFailed
 from .competition import ALLOCATION, current_designation_row, stream_of
 
@@ -59,6 +59,8 @@ class WeeklyRow:
     pending: int | None  # predictions still pending (provisional only)
     status: str  # ranked | refunded | round_void | in_progress | awaiting_round | provisional
     is_me: bool = False
+    computer: bool = False  # a computer opponent, from the server-side identity (CP7.2)
+    portfolio_ref: str | None = None  # set only when this viewer may open the portfolio now
 
 
 @dataclass(frozen=True)
@@ -97,6 +99,7 @@ class WeeklyBoard:
     # rolling entry (R1): until official results are published the board shows the
     # viewer only their own provisional row; other participants' performance is private
     private_until_published: bool = False
+    computer_entries: int = 0  # of ``entries``, those of computer opponents (CP7.2)
 
 
 @contextmanager
@@ -262,8 +265,11 @@ def weekly_board(
     page: int = 1,
     page_size: int = DEFAULT_PAGE_SIZE,
     include_development: bool = False,
+    secret: bytes | None = None,
 ) -> WeeklyBoard:
-    """The weekly leaderboard of one round, one page at a time (read-only)."""
+    """The weekly leaderboard of one round, one page at a time (read-only). With the
+    application ``secret``, published rows carry a portfolio reference where the viewer
+    may open that portfolio now (``portfolios`` applies every rule)."""
     if not 1 <= page_size <= MAX_PAGE_SIZE:
         raise ValidationFailed("Invalid page size.", [{"field": "page_size"}])
     me_id = _viewer(viewer)
@@ -291,13 +297,15 @@ def weekly_board(
         cur = current_designation_row(conn, round_id)
         round_void = cur is not None and cur.designation == "void"
         void_basis = cur.basis if round_void else None
-        entries_n = conn.execute(
+        entries_n, computers_n = conn.execute(
             text(
-                "SELECT count(*) FROM app.entries WHERE round_id = :r "
-                "AND locked_submission_id IS NOT NULL"
+                "SELECT count(*), count(ui.user_id) FROM app.entries e "
+                "LEFT JOIN app.user_identities ui ON ui.user_id = e.user_id "
+                "AND ui.provider = 'computer' WHERE e.round_id = :r "
+                "AND e.locked_submission_id IS NOT NULL"
             ),
             {"r": round_id},
-        ).scalar_one()
+        ).one()
         champ_name, champ_status, counts, note, slot, required = _round_championship(
             conn, round_id, stream
         )
@@ -308,6 +316,7 @@ def weekly_board(
             "counts_toward_championship": counts, "championship_note": note,
             "championship_round": slot, "championship_rounds_required": required,
             "window": window_label(r.window_start_at, r.window_end_at),
+            "computer_entries": computers_n,
         }  # fmt: skip
         if r.status == "open":
             return _empty(common, "open", page_size, entries=0, me_status=None)
@@ -320,7 +329,8 @@ def weekly_board(
         ).one_or_none()
         if latest is not None and r.status in ("final", "settling"):
             state = "final" if r.status == "final" else "under_review"
-            return _official(conn, common, state, latest, me_id, page, page_size)
+            refs = (round_id, viewer, secret)
+            return _official(conn, common, state, latest, me_id, page, page_size, refs)
         if r.status == "final":  # final before official results existed (awaiting backfill)
             return _empty(common, "unpublished", page_size, me_status=None)
         evaluation = conn.execute(
@@ -380,6 +390,7 @@ def _empty(common, state, page_size, *, entries=None, me_status=None) -> WeeklyB
     c = dict(common)
     if entries is not None:
         c["entries"] = entries
+        c["computer_entries"] = min(c.get("computer_entries", 0), entries)
     return WeeklyBoard(
         **c, state=state, revision=None, corrected=False, published_at=None,
         settled_predictions=None, pending_predictions=None, rows=(), total=0, page=1,
@@ -392,7 +403,7 @@ def _bounds(total: int, page: int, page_size: int) -> tuple[int, int]:
     return min(max(1, page), pages), pages
 
 
-def _official(conn, common, state, latest, me_id, page, page_size) -> WeeklyBoard:
+def _official(conn, common, state, latest, me_id, page, page_size, refs=None) -> WeeklyBoard:
     total = conn.execute(
         text("SELECT count(*) FROM app.round_scores WHERE score_set_id = :s"), {"s": latest.id}
     ).scalar_one()
@@ -416,14 +427,21 @@ def _official(conn, common, state, latest, me_id, page, page_size) -> WeeklyBoar
         ),
         {"s": latest.id, "lo": lo, "hi": hi, "me": me_id},
     ).all()
-    names = leaderboard_names(
+    names = leaderboard_identities(
         conn,
         [LockedName(x.user_id, x.locked_at, x.public_name_at_lock, x.privacy_mode_at_lock)
          for x in rows],
     )  # fmt: skip
+    links = {}
+    if refs is not None:
+        round_id, viewer, secret = refs
+        links = portfolios.board_refs(conn, round_id, [(x.entry_id, x.user_id) for x in rows],
+                                      viewer, secret)  # fmt: skip
     page_rows, me, me_page = [], None, None
-    for x, name in zip(rows, names, strict=True):
-        row = replace(_official_row(x, latest.kind), name=name, is_me=x.user_id == me_id)
+    for x, ident in zip(rows, names, strict=True):
+        row = replace(_official_row(x, latest.kind), name=ident.name, is_me=x.user_id == me_id,
+                      computer=ident.computer is not None,
+                      portfolio_ref=links.get(x.entry_id))  # fmt: skip
         if row.is_me:
             me, me_page = row, math.ceil(x.display_order / page_size)
         if lo <= x.display_order <= hi and not void_round:
@@ -449,9 +467,9 @@ def _provisional_board(conn, common, data, me_id, page, page_size) -> WeeklyBoar
     window = list(data[lo : lo + page_size])
     mine = [(i, d) for i, d in enumerate(data) if me_id is not None and d[0] == me_id]
     wanted = window + [d for _, d in mine if d not in window]
-    names = leaderboard_names(conn, [d[1] for d in wanted])
+    names = leaderboard_identities(conn, [d[1] for d in wanted])
     named = {
-        id(d): replace(d[2], name=n, is_me=d[0] == me_id)
+        id(d): replace(d[2], name=n.name, is_me=d[0] == me_id, computer=n.computer is not None)
         for d, n in zip(wanted, names, strict=True)
     }
     me, me_page, me_status = None, None, None
@@ -651,6 +669,7 @@ class ChampionshipRow:
     points: int
     recovery_rate: Decimal  # recoveries / valid competitive rounds played
     is_me: bool = False
+    computer: bool = False  # a computer opponent, from the server-side identity (CP7.2)
 
 
 @dataclass(frozen=True)
@@ -687,6 +706,7 @@ class ChampionshipBoard:
     reopened_after_completion: bool = False  # L-33: completed once, needs more rounds again
     not_counted_rounds: tuple[str, ...] = ()  # restored without capacity (CH-05)
     disclosure: str | None = None  # plain-language correction explanation
+    computer_total: int = 0  # of ``total``, computer opponents (CP7.2)
 
 
 @dataclass(frozen=True)
@@ -885,20 +905,26 @@ def championship_board(
             {"v": v.id, "lo": lo, "hi": hi, "me": me_id,
              "done": v.status == "completed"},
         ).all()  # fmt: skip
-        names = leaderboard_names(
+        names = leaderboard_identities(
             conn,
             [LockedName(x.user_id, x.locked_at, x.public_name_at_lock, x.privacy_mode_at_lock)
              for x in rows],
         )  # fmt: skip
+        computer_total = 0 if v is None else conn.execute(
+            text("SELECT count(*) FROM app.championship_standings cs JOIN app.user_identities ui "
+                 "ON ui.user_id = cs.user_id AND ui.provider = 'computer' "
+                 "WHERE cs.version_id = :v"), {"v": v.id},
+        ).scalar_one()  # fmt: skip
         page_rows, me, me_page, champions = [], None, None, []
         status = v.status if v is not None else c.status
         counted_rounds = v.counted_rounds if v is not None else c.counted_rounds
         completed = status == "completed"
-        for x, nm in zip(rows, names, strict=True):
+        for x, ident in zip(rows, names, strict=True):
+            nm = ident.name
             row = ChampionshipRow(
                 x.rank, x.same_rank > 1, nm, x.rounds_played, x.recoveries, x.qualifying_top10,
                 x.points, (Decimal(x.recoveries) / Decimal(x.rounds_played)).quantize(
-                    Decimal("0.0001")), x.user_id == me_id,
+                    Decimal("0.0001")), x.user_id == me_id, ident.computer is not None,
             )  # fmt: skip
             if row.is_me:
                 me, me_page = row, math.ceil(x.display_order / page_size)
@@ -945,6 +971,7 @@ def championship_board(
             reopened_after_completion=c.status == "in_progress" and c.completed_at is not None,
             not_counted_rounds=tuple(x.code for x in roles if x.role == "not_counted"),
             disclosure=_disclosure(c, c.counted_rounds, invalidated) if current else None,
+            computer_total=computer_total,
         )  # fmt: skip
 
 

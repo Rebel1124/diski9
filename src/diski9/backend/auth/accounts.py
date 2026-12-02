@@ -58,6 +58,7 @@ class AccountView:
     age_confirmed: bool
     roles: frozenset[str]
     features: frozenset[str]
+    portfolio_sharing: bool = False  # CP7.2 (app_0012): explicit, revocable, off by default
 
     def onboarded(self, terms_version: str) -> bool:
         return bool(self.username) and self.age_confirmed and terms_version in self.accepted_terms
@@ -135,6 +136,7 @@ def account(conn: Connection, user_id: UUID) -> AccountView:
             profiles.c.privacy_mode,
             profiles.c.anonymous_alias,
             profiles.c.username_changed_at,
+            profiles.c.portfolio_sharing,
         )
         .select_from(users)
         .outerjoin(user_private, user_private.c.user_id == users.c.id)
@@ -173,6 +175,7 @@ def account(conn: Connection, user_id: UUID) -> AccountView:
         age_confirmed=row.age_confirmed_at is not None,
         roles=roles,
         features=features,
+        portfolio_sharing=bool(row.portfolio_sharing),
     )
 
 
@@ -370,6 +373,38 @@ def set_privacy(conn: Connection, user_id: UUID, mode: str, *, retroactive: bool
     )
 
 
+def set_portfolio_sharing(conn: Connection, user_id: UUID, share: bool) -> None:
+    """Share (or stop sharing) the participant's confirmed portfolios with other
+    signed-in participants after each round's entry window closes (CP7.2). Explicit
+    and revocable; read at request time, so turning it off also hides past portfolios.
+    Independent of the anonymity setting. Audited."""
+    if not isinstance(share, bool):
+        raise AccountError("Unknown sharing setting.")
+    row = conn.execute(
+        select(profiles.c.portfolio_sharing).where(profiles.c.user_id == user_id).with_for_update()
+    ).one_or_none()
+    if row is None:
+        raise AccountError("Please finish setting up your account first.")
+    if row.portfolio_sharing == share:
+        return
+    now = db_now(conn)
+    conn.execute(
+        update(profiles)
+        .where(profiles.c.user_id == user_id)
+        .values(portfolio_sharing=share, portfolio_sharing_changed_at=now, updated_at=now)
+    )
+    record_audit(
+        conn,
+        action="account.portfolio_sharing_changed",
+        target_type="user",
+        target_id=str(user_id),
+        actor=user_id,
+        actor_role="participant",
+        before={"portfolio_sharing": row.portfolio_sharing},
+        after={"portfolio_sharing": share},
+    )
+
+
 def lock_snapshot(conn: Connection, user_id: UUID) -> tuple[str, str]:
     """(public name, privacy mode) to record on an entry when it locks (Phase 6C.3)."""
     row = conn.execute(
@@ -423,11 +458,54 @@ class LockedName:
     privacy_mode_at_lock: str
 
 
+def computer_keys(conn: Connection, ids) -> dict[UUID, str]:
+    """User id -> computer-opponent key for those of ``ids`` that are computer
+    opponents. Decided by the server-side identity (provider ``computer``), never by
+    a username."""
+    from ...challenge import opponents as opp
+
+    ids = list(set(ids))
+    if not ids:
+        return {}
+    rows = conn.execute(
+        select(user_identities.c.user_id, user_identities.c.subject).where(
+            user_identities.c.provider == opp.IDENTITY_PROVIDER,
+            user_identities.c.user_id.in_(ids),
+        )
+    ).all()
+    return {r.user_id: r.subject for r in rows if r.subject in opp.BY_KEY}
+
+
+@dataclass(frozen=True)
+class BoardName:
+    """A leaderboard display name and, for a computer opponent, its key."""
+
+    name: str
+    computer: str | None = None  # opponent key (opp01..opp20); None for a human
+
+
+def leaderboard_identities(conn: Connection, items: list[LockedName]) -> list[BoardName]:
+    """``leaderboard_names`` plus the computer identification (CP7.2): a computer
+    opponent is shown with its approved display name (which may contain characters
+    a stored username cannot, e.g. "Rusk & Research") and flagged from its identity."""
+    names = leaderboard_names(conn, items)
+    keys = computer_keys(conn, [i.user_id for i in items])
+    from ...challenge import opponents as opp
+
+    return [
+        BoardName(opp.display_name(keys[i.user_id]), keys[i.user_id])
+        if i.user_id in keys
+        else BoardName(n)
+        for i, n in zip(items, names, strict=True)
+    ]
+
+
 def leaderboard_names(conn: Connection, items: list[LockedName]) -> list[str]:
     """``leaderboard_name`` for many rows with two queries (a page of a leaderboard).
     Same rules, same result: the name recorded at lock, or the alias when the entry
     was anonymous at lock, anonymity was later applied retroactively, or the account
-    is deleted. Never an email address or an internal ID."""
+    is deleted. Never an email address or an internal ID. (Computer opponents' approved
+    display names come from ``leaderboard_identities``.)"""
     if not items:
         return []
     ids = list({i.user_id for i in items})

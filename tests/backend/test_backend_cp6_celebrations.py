@@ -397,7 +397,7 @@ def test_migration_baselines_existing_accounts_and_downgrades_cleanly(fresh_url)
             live, gone = make_user(conn), make_user(conn)
             conn.execute(sa.text("UPDATE app.users SET status = 'deleted', deleted_at = now() "
                                  "WHERE id = :u"), {"u": gone})  # fmt: skip
-        migrate.upgrade(fresh_url)
+        migrate.upgrade(fresh_url, "app_0011")
         assert migrate.current(fresh_url) == "app_0011"
 
         def rows():

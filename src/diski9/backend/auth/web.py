@@ -77,6 +77,7 @@ MESSAGES = {
     "password_changed": ("ok", "Your password was changed. Other devices were signed out."),
     "username_changed": ("ok", "Your username was changed."),
     "privacy_saved": ("ok", "Your privacy setting was saved."),
+    "sharing_saved": ("ok", "Your portfolio sharing setting was saved."),
     "welcome": ("ok", "Your account is ready."),
     "session_ended": ("info", "Your session has ended. Please sign in again."),
     "reauth_needed": ("info", "For your security, please enter your password again."),
@@ -888,6 +889,20 @@ def privacy():
     except acct.AccountError as exc:
         return _go_account_error(str(exc))
     return _go("/account", m="privacy_saved")
+
+
+@bp.route("/account/portfolio-sharing", methods=["POST"])
+@require_signed_in()
+def portfolio_sharing():
+    """Share confirmed portfolios after entries close (CP7.2): explicit opt-in, revocable."""
+    rt = runtime()
+    p = current_principal()
+    try:
+        with transaction(rt.engine) as conn:
+            acct.set_portfolio_sharing(conn, p.user_id, request.form.get("share") == "yes")
+    except acct.AccountError as exc:
+        return _go_account_error(str(exc))
+    return _go("/account", m="sharing_saved")
 
 
 def _go_account_error(text: str) -> Response:

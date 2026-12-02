@@ -24,6 +24,7 @@ from diski9.challenge.scoring import POINTS_150_75_V2
 
 from . import components as c
 from . import persist
+from . import portfolio_ui as pfu
 
 PAGE_SIZE = 50
 STREAM_LABEL = {"beta": "Beta", "official": "Official", "development": "Development"}
@@ -80,6 +81,17 @@ def viewer():
     try:
         return current_principal()
     except Exception:  # noqa: BLE001 - outside a request: a guest
+        return None
+
+
+def app_secret() -> bytes | None:
+    """The application secret (server only) for portfolio references; ``None`` when
+    authentication is not configured (no portfolio links are then offered)."""
+    try:
+        from diski9.backend.auth.web import runtime
+
+        return runtime().settings.secret()
+    except Exception:  # noqa: BLE001
         return None
 
 
@@ -351,11 +363,17 @@ def weekly_body(service, stream: str, code: str | None, page_no: int) -> list:
     rid = lb.round_id_for(b.engine, code, stream=stream, include_development=b.show_development)
     if rid is None:
         return [html.Div("That round is not available.", className="ch-ribbon warn")]
+    who, secret = viewer(), app_secret()
     try:
-        wb = lb.weekly_board(b.engine, rid, viewer=viewer(), page=page_no, page_size=PAGE_SIZE,
-                             include_development=b.show_development)  # fmt: skip
+        wb = lb.weekly_board(b.engine, rid, viewer=who, page=page_no, page_size=PAGE_SIZE,
+                             include_development=b.show_development, secret=secret)  # fmt: skip
     except NotFound:
         return [html.Div("That round is not available.", className="ch-ribbon warn")]
+    confirmed = None
+    if (wb.state not in ("final", "under_review") or wb.round_void) and secret is not None:
+        # after the entire entry window closes and until results are published (or for a
+        # void round, which has no ranked rows): the unranked list (CP7.2)
+        confirmed = pfu.confirmed_section(b.engine, rid, stream, who, secret, b.show_development)
     return [
         weekly_header(wb, stream),
         weekly_you(wb),
@@ -363,6 +381,8 @@ def weekly_body(service, stream: str, code: str | None, page_no: int) -> list:
         weekly_podium(wb),
         weekly_table(wb),
         pager(wb.page, wb.pages, wb.total, wb.page_size, wb.me_page, "lbw"),
+        confirmed,
+        pfu.detail_slot(),
     ]
 
 
@@ -402,6 +422,11 @@ def weekly_header(wb, stream: str) -> html.Div:
             html.Div(champ, className="small lb-head-champ"),
             html.Div(wb.championship_note, className="muted small")
             if wb.championship_note and wb.championship_status in ("not_counted", "void")
+            else None,
+            html.Div(
+                pfu.counts_text(wb.entries, wb.computer_entries), className="muted small lb-counts"
+            )
+            if wb.entries and not wb.private_until_published
             else None,
         ],  # fmt: skip
         className="lb-head",
@@ -505,7 +530,8 @@ def weekly_podium(wb):
         per_place.setdefault(r.position, []).append(r)
     for place, items in per_place.items():  # at most three names per place
         for r in items[:3]:
-            rows.append((place, r.name, num(r.returned)))
+            name = [r.name, pfu.computer_chip()] if r.computer else r.name
+            rows.append((place, name, num(r.returned)))
         if len(items) > 3:
             rows.append((place, f"and {len(items) - 3} others", ""))
     return c.podium(rows, value_label="Returned")
@@ -529,8 +555,7 @@ def weekly_table(wb):
     rows = []
     for r in wb.rows:
         rank = c.rank_cell(r.position, r.shared) if r.position is not None else "—"
-        name = [html.Span("You · ", className="lb-you-tag") if r.is_me else None,
-                html.Span(r.name, className="lb-name")]  # fmt: skip
+        name = pfu.name_parts(r.name, r.computer, r.portfolio_ref, r.is_me)
         if provisional:
             cells = [cell(rank, "Position", "rank"), cell(name, "Name", "lb-name-cell"),
                      cell(num(r.returned), "Returned so far", "num strong"),
@@ -650,6 +675,13 @@ def championship_header(cb, stream: str) -> html.Div:
                 [html.Strong(cb.name), stream_badge(stream), *pills], className="lb-head-line"
             ),  # fmt: skip
             progress(cb.counted_rounds, cb.rounds_required, cb.status == "completed"),
+            html.Div(
+                f"{plural(cb.total, 'ranked participant')} · {cb.total - cb.computer_total:,} "
+                f"human · {cb.computer_total:,} computer",
+                className="muted small lb-counts",
+            )
+            if cb.total
+            else None,
             champion,
             html.Div(
                 f"{plural(cb.pending_assignment, 'published round')} waiting for "
@@ -723,14 +755,7 @@ def championship_table(cb):
             html.Tr(
                 [
                     cell(c.rank_cell(r.position, r.shared), "Rank", "rank"),
-                    cell(
-                        [
-                            html.Span("You · ", className="lb-you-tag") if r.is_me else None,
-                            html.Span(r.name, className="lb-name"),
-                        ],
-                        "Name",
-                        "lb-name-cell",
-                    ),
+                    cell(pfu.name_parts(r.name, r.computer, None, r.is_me), "Name", "lb-name-cell"),
                     cell(f"{r.rounds_played:,}", "Played", "num"),
                     cell(f"{r.recoveries:,}", "Recoveries", "num"),
                     cell(f"{r.qualifying_top10:,}", "Top 10s", "num"),

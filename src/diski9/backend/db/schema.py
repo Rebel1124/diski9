@@ -310,6 +310,9 @@ profiles = Table(
     Column("privacy_mode", Text, nullable=False),
     Column("anonymous_alias", Text, nullable=False),
     Column("updated_at", DateTime(timezone=True), nullable=False),
+    # CP7.2 (app_0012): explicit, revocable portfolio-sharing consent (off by default)
+    Column("portfolio_sharing", Boolean, nullable=False, server_default=text("false")),
+    Column("portfolio_sharing_changed_at", DateTime(timezone=True), nullable=True),
 )
 
 result_observations = Table(

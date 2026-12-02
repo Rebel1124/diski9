@@ -102,6 +102,18 @@ replaced them. Status as at commit after `88173f5` (CP4A), updated for the inter
 | Suppression during an open Portfolio Build workflow in a real browser (build, review, confirmation; hidden then shown again; nothing acknowledged) | `backend/test_backend_cp6_celebration_browser.py::test_celebration_never_interrupts_an_open_portfolio_build` (§15.89) | Covered (CP6.3, local) |
 | CP6 engineering acceptance | Integrated coverage reconciled (§15.89). **CI 194** (`46710574790`, tested commit `d62bece`): **3,054 of 3,054 passed**, 0 failed, 0 skipped, 0 errors, including both CP6 browser tests (§15.90) | **Closed and accepted** (owner, 2 Dec 2026) |
 
+## 5c. Computer Opponents and Portfolio Sharing (CP7)
+
+| Criterion | Evidence | Status |
+|---|---|---|
+| CP7.0 research and design | `docs/architecture/phase8_cp7_design.md` at `584994d`; `docs/research/computer_opponents.md`; `test_research_cp7_0.py` (28) | **Accepted and closed** (owner, 2 Dec 2026; §15.94) |
+| CP7.1 backend: registry, engine, provisioning, runner, timing, retries, audit, reconciler step, CLI | `test_cp7_opponents.py` (54); `backend/test_backend_cp7_opponents.py` (20) (§15.95, §15.96) | **Accepted and closed** (owner, 2 Dec 2026; §15.97) |
+| CP7.2 identification and counts: Computer label from the identity, approved names, separate counts on Weekly and Championship boards | `backend/test_backend_cp7_portfolios.py`; `test_cp7_portfolios_ui.py`; browser journey (§15.98) | Covered (CP7.2, local) |
+| CP7.2 portfolio access: signed-in active viewers; immutable deadline on the database clock; fixture cutoffs and status do not disclose; draft and postponed hidden; eligibility and consent read per request; suspended and deleted never shown; forged, foreign and cross-stream references; Development isolation; results only from the published score set; reopening | `backend/test_backend_cp7_portfolios.py` (§15.98) | Covered (CP7.2, local) |
+| CP7.2 consent: `app_0012` (off by default, downgrade, privileges); opt-in and revocation audited; Account switch with CSRF | `backend/test_backend_cp7_portfolios.py`; `backend/test_backend_auth_web.py`; migration head tests (§15.98) | Covered (CP7.2, local) |
+| CP7.2 visual review (desktop and mobile) | Screenshots in `docs/architecture/cp7_design/` from `backend/test_backend_cp7_portfolio_browser.py` (§15.98) | Awaiting owner visual review |
+| CP7.3 integrated verification and full CI | Outstanding (§15.96 point 4; §15.98) | Open |
+
 ## 6. Safety
 
 | Criterion | Evidence | Status |

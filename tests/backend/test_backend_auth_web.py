@@ -603,3 +603,36 @@ def test_account_switching_changes_the_owner_tag(app, provider):
             app.preprocess_request()
             tags.append(owner_tag())
     assert tags[0] != tags[1] and "guest" not in tags
+
+
+# ---------------------------------------------------------------- CP7.2 portfolio sharing
+def _sharing(engine, email):
+    with engine.connect() as conn:
+        return conn.execute(
+            text("SELECT p.portfolio_sharing FROM app.profiles p JOIN app.user_private u "
+                 "ON u.user_id = p.user_id WHERE u.email = :e"), {"e": email},
+        ).scalar_one()  # fmt: skip
+
+
+def test_portfolio_sharing_is_off_by_default_and_can_be_turned_on_and_off(client, provider,
+                                                                          engine):  # fmt: skip
+    email = register(client, provider)
+    page = client.get("/account").get_data(as_text=True)
+    assert "Portfolio sharing" in page and 'name="share" value="yes" checked' not in page
+    assert _sharing(engine, email) is False
+    r = post(client, "/account/portfolio-sharing", {"share": "yes"}, page="/account")
+    assert r.status_code == 303 and "sharing_saved" in r.headers["Location"]
+    assert _sharing(engine, email) is True
+    assert 'name="share" value="yes" checked' in client.get("/account").get_data(as_text=True)
+    r = post(client, "/account/portfolio-sharing", {}, page="/account")  # unticked: revoke
+    assert r.status_code == 303 and _sharing(engine, email) is False
+
+
+def test_portfolio_sharing_needs_a_session_and_a_csrf_token(app, provider, engine):
+    guest = app.test_client()
+    r = guest.post("/account/portfolio-sharing", data={"share": "yes"}, headers=ORIGIN)
+    assert r.status_code in (302, 303, 400)  # never applied without a signed-in session
+    signed = app.test_client()
+    email = register(signed, provider)
+    r = signed.post("/account/portfolio-sharing", data={"share": "yes"}, headers=ORIGIN)
+    assert r.status_code == 400 and _sharing(engine, email) is False

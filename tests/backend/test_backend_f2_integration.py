@@ -260,9 +260,10 @@ def test_public_payloads_carry_no_identifiers_emails_or_selections(world):
                 assert f not in blob
             for fid in fids:  # no fixture ids, so no selections
                 assert fid not in blob
+    # CP7.2 added ``computer`` (opponent key) and ``portfolio_ref`` (opaque keyed digest)
     assert {f.name for f in dataclasses.fields(lb.WeeklyRow)} == {
         "position", "shared", "name", "returned", "net", "recovery", "points", "settled",
-        "pending", "status", "is_me"}  # fmt: skip
+        "pending", "status", "is_me", "computer", "portfolio_ref"}  # fmt: skip
 
 
 def test_history_ui_payload_is_scoped_and_identifier_free(world):

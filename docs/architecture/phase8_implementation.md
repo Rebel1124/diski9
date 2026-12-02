@@ -348,3 +348,75 @@ ChatGPT independently reviewed `8039094`. The owner accepted the architecture an
 - When F5 is implemented, its five valid human entries must be **genuine invited Beta participants**, never computer opponents, development participants or synthetic test accounts (recorded in `phase6c6_implementation.md` §13.16).
 
 **CP7.2 is authorised in full** (leaderboard identification, portfolio access and human sharing), following the accepted design at `584994d` and the CP7.1 backend. Suggested internal work packages, which are not acceptance gates: A identification and counts; B secure read-only portfolio access; C human sharing controls (the approved `app_0012` consent migration only); D post-closure portfolio discovery; E portfolio detail and history; F personality and strategy presentation; G privacy, security and UI verification. One combined visual review at the end. No full CI (CP7.3).
+
+### 15.98 CP7.2 leaderboard identification, portfolio access and human sharing (2 Dec 2026; awaiting independent review, visual review and owner acceptance)
+
+Implemented against the accepted design (`phase8_cp7_design.md` §7–§9 at `584994d`) and the CP7.1 backend. Work packages A–G, one combined visual review, no full CI (CP7.3).
+
+**A. Identification and counts.**
+- `accounts.leaderboard_identities` extends the central name resolution. Computer opponents are identified from the server-side identity (`user_identities.provider = 'computer'`), never from a username. They are shown with their approved display names ("Rusk & Research", "Pap & Points", "Sho't Left Sindi"), and anonymity rules for humans are unchanged.
+- Weekly and Championship rows carry a boolean `computer`. The opponent key is not exposed in public payloads, because it is an identity subject, which the existing F2 privacy test forbids.
+- Counts: Weekly "N entries · H participants · C computer"; Championship "N ranked participants · H human · C computer". One mixed table, with no change to ranking, ties or scoring.
+- The compact "Computer" label with a robot icon (Lucide "bot", added to the bundled icon set) appears on Weekly rows, the podium, Championship rows, the confirmed list and the portfolio card.
+
+**B. Portfolio access service (`services/portfolios.py`).** Every request applies every rule (§7.2):
+- a signed-in, onboarded viewer whose database status is `active`;
+- a published round, not draft or postponed, in the requested stream, with Development only where development is shown;
+- closure keyed only on the immutable deadline compared with the database clock (`clock_timestamp()`), never on status or fixture cutoffs;
+- eligibility read at request time: a computer opponent, an active human with sharing currently on, or the viewer;
+- references are a keyed digest of round and entry, resolved only within that round, and are not authorisation;
+- refusals for ineligible and unknown references are identical.
+
+**C. Consent (`app_0012`).**
+- Adds `profiles.portfolio_sharing boolean NOT NULL DEFAULT false` and `portfolio_sharing_changed_at`. No other schema change.
+- Existing table privileges and RLS cover the new columns. Downgrade drops both columns, so nobody shares.
+- `accounts.set_portfolio_sharing` is audited (`account.portfolio_sharing_changed`). A "Portfolio sharing" switch was added to the existing Account page (CSRF-protected POST `/account/portfolio-sharing`).
+- Revocation also hides past portfolios, because consent is read per request.
+
+**D. Discovery.** After the deadline and before a published score set (and for a round declared void), the Weekly panel shows the unranked "Confirmed portfolios" list:
+- alphabetical, eligible portfolios only, with the Computer label and counts ("· N not shared");
+- no position, return, point or settlement field (the record type has none);
+- guests see "Sign in to view confirmed portfolios";
+- before the lock job runs, the confirmed (now immutable) current submission is used.
+
+After publication, eligible names in the ranked board become links. Historical rounds work the same way through the existing round selector.
+
+**E. Portfolio detail.** A read-only card in the existing confirmed-entry layout shows:
+- the nine stored selections with buckets, locked reference odds and 40/30/20/10;
+- published results only from the latest published score set: rank, return and points from `round_scores`, and per-prediction verdicts from the entry settlement and verdicts of that publication's settlement run;
+- during a reopened review, the last published values, labelled "no longer definitive".
+
+Never shown: Your View, model or personal probabilities, analytics, emails, or user or entry IDs.
+
+**F. Personality and strategy.** Strategy, personality (in quotation marks) and group are kept separate, followed by the fixed statement "Computer opponents follow fixed selection rules and have no extra information."
+
+**G. Verification (local, disposable PostgreSQL).**
+- `test_cp7_portfolios_ui.py` (33 cases from 10 tests): parametrised eligibility matrix, references, label, links, counts, cards.
+- `backend/test_backend_cp7_portfolios.py` (16):
+  - before, at and after the deadline; the lock job not run; a fixture cutoff that is not closure; draft and postponed rounds;
+  - guests, suspended and non-onboarded viewers; suspended and deleted owners; anonymity; revocation including history;
+  - forged, foreign-round, other-secret and cross-stream references; Development isolation;
+  - no results before publication; exactly-published values; reopening (visible, under review, no new entry);
+  - leaderboard links and counts; championship identification;
+  - `app_0012` upgrade, downgrade and privileges.
+- `backend/test_backend_auth_web.py` (+2): sharing switch default, opt-in, revoke, CSRF.
+- `backend/test_backend_cp7_portfolio_browser.py` (1): real Chromium journey at 1280 and 390 px, with screenshots.
+- Two existing field allowlists (`test_backend_weekly_results.py`, `test_backend_f2_integration.py`) were extended deliberately for the new row fields; their no-identifier checks are unchanged. Migration head tests moved to `app_0012`.
+
+**Regression (local).**
+- One combined run of 26 test modules gave 500 passed and 1 skipped (it needs a real Supabase auth schema; available in CI). It covered CP7.0–CP7.2, leaderboards, history, championships and corrections, CP5 and CP6, accounts, auth web, migrations and upgrade paths, the scheduler, entries, the app and UI tests.
+- The one failure was in the new publication test, and it was investigated, not rerun:
+  - the reopening preview and confirmation plan at the database clock, and the synthetic results were observed up to two seconds after the deadline;
+  - a preview inside that horizon could see an observation still "in the future" that had arrived by the confirmation, so the token correctly differed;
+  - the test now takes the preview only once every observation lies in the past. No production change. It then passed 4 of 4 times, and the CP7.2 module passed (49).
+- Browser journey: passed.
+- `ruff check` and `ruff format --check`: clean.
+
+**Visual review:** `docs/architecture/cp7_design/cp72_*.png`, using synthetic development data ("Synthetic" usernames, "Dev Home/Away" fixtures, synthetic results).
+
+**Limitations:**
+- The confirmed list and the published board resolve a portfolio reference by recomputing digests over the round's entries: linear in entries, fine at MVP scale.
+- Non-rolling (legacy) rounds show the confirmed list rather than links on their provisional board.
+
+**CP7.3 remains outstanding** (§15.96 point 4, §15.97): real operator CLI, an integrated scheduler tick, real Supabase Auth regression, combined and bot-only lifecycles, settlement, corrections, refunds, history and privacy verification, full CI, and independent review.
+

@@ -6,7 +6,7 @@
   - the name decision (§3.2, option 1 approved);
   - acceptance of `opponents-v1`;
   - the final technical clarifications A–C (§7.2, §5.4, §5.6), each verified against the repository and schema.
-- **Formally accepted and closed (owner, 2 Dec 2026)** after ChatGPT's independent review of `57b4056..584994d`. The accepted design is this document at `584994d`. CP7.1 (backend) was accepted and closed on 2 Dec 2026; CP7.2 (leaderboard identification, portfolio access and human sharing) is authorised. CP7.3 is not yet authorised.
+- **Formally accepted and closed (owner, 2 Dec 2026)** after ChatGPT's independent review of `57b4056..584994d`. The accepted design is this document at `584994d`. CP7.1 (backend) was accepted and closed on 2 Dec 2026; CP7.2 (leaderboard identification, portfolio access and human sharing) is authorised and implemented (implementation record §15.98 of `phase8_implementation.md`; awaiting review). CP7.3 is not yet authorised.
 - Nothing here is implemented. No migration, production code, dependency, provider request or infrastructure change was made.
 
 **History:**

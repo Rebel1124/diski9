@@ -414,8 +414,11 @@ def test_rows_carry_no_identifiers_or_contact_details(engine, worlds):
     b = lb.weekly_board(engine, w["round"], viewer=me, include_development=True)
     ids = {str(x) for x in (*w["users"], *w["entries"], w["round"])}
     names = {f.name for f in fields(lb.WeeklyRow)}
+    # CP7.2: ``computer`` (the opponent key from the identity) and ``portfolio_ref`` (an
+    # opaque keyed digest, never an identifier) were added deliberately
     assert names == {"position", "shared", "name", "returned", "net", "recovery", "points",
-                     "settled", "pending", "status", "is_me"}  # fmt: skip
+                     "settled", "pending", "status", "is_me", "computer",
+                     "portfolio_ref"}  # fmt: skip
     text = repr(b)
     assert not any(i in text for i in ids) and "@" not in text
 

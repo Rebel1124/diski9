@@ -27,6 +27,13 @@
   <p class="muted small">Your email address is never shown. Switching back to public affects only later entries.</p>
   <div class="auth-actions"><button class="ch-btn" type="submit">Save privacy setting</button></div>
 </form>
+<form class="auth-card" method="post" action="/account/portfolio-sharing" novalidate>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+  <h2>Portfolio sharing</h2>
+  <label class="auth-check"><input type="checkbox" name="share" value="yes" {% if acct.portfolio_sharing %}checked{% endif %}> <span>Share my confirmed portfolios with other signed-in participants after entries close</span></label>
+  <p class="muted small">Off unless you turn it on. Portfolios are only ever shown after a round's entry deadline. Turning sharing off also hides your past portfolios. Your leaderboard privacy setting above still decides which name is shown.</p>
+  <div class="auth-actions"><button class="ch-btn" type="submit">Save sharing setting</button></div>
+</form>
 <section class="auth-card">
   <h2>Security</h2>
   <div class="auth-actions mt0">

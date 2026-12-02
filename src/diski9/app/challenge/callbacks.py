@@ -1242,5 +1242,25 @@ def register(app, data, service: ChallengeService) -> None:
         return ([lbu.body(service, t, s, value, 1)], [], [options] * n_round,
                 [value] * n_round)  # fmt: skip
 
+    @app.callback(
+        Output({"t": "lb-pf", "i": ALL}, "children"),
+        Input({"t": "lbp-open", "i": ALL}, "n_clicks"),
+        State(c.T("lb-stream", ALL), "value"),
+        State(c.T("lb-round", ALL), "value"),
+        prevent_initial_call=True,
+    )
+    def leaderboard_portfolio(_clicks, stream, rnd):
+        """A confirmed portfolio opened from a leaderboard name (CP7.2). The reference
+        in the element ID is not authorisation: the server checks everything again."""
+        from . import portfolio_ui
+
+        trig = ctx.triggered_id or {}
+        if not isinstance(trig, dict) or not ctx.triggered or not ctx.triggered[0].get("value"):
+            raise PreventUpdate
+        s = stream[0] if stream else "beta"
+        code = rnd[0] if rnd else None
+        out = portfolio_ui.detail(service, s, code, trig.get("i"))
+        return [out] * len(ctx.outputs_list)
+
 
 __all__ = ["apply_action", "key_str", "Decimal"]

@@ -1,0 +1,220 @@
+"""Phase 8 CP7.2 in a real browser (Chromium via Playwright) over the real app, a
+disposable database seeded through the real services with synthetic development data
+(``cp7_browser_helpers``) and real application sessions (mock identity provider).
+
+Journeys at 1280 and 390 px: the mixed Weekly Leaderboard (Computer label, counts,
+links only for eligible portfolios), a computer portfolio (strategy, personality and
+the fixed statement, published results), the Championship Leaderboard, the unranked
+Confirmed portfolios list after the deadline and before results (a private human not
+named), a shared human portfolio, a historical round, the Account sharing switch,
+guests (no links, sign-in prompt) and layout (no horizontal overflow).
+``DISKI9_SHOTS=<dir>`` also saves the visual review screenshots."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import threading
+from pathlib import Path
+
+import pytest
+from cp7_browser_helpers import seed
+from werkzeug.serving import make_server
+
+from diski9.app import app as appmod
+
+ROOT = Path(__file__).resolve().parents[2]
+DB = "diski9_cp72_browser_test"
+
+
+def _browser_ready() -> bool:
+    return shutil.which("node") is not None and subprocess.run(
+        ["node", "-e", "require('playwright')"], capture_output=True, cwd=ROOT
+    ).returncode == 0  # fmt: skip
+
+
+pytestmark = pytest.mark.skipif(not _browser_ready(), reason="node with playwright not available")
+
+
+@pytest.fixture(scope="module")
+def stack(pg_url, tmp_path_factory):
+    from champ_helpers import drop
+
+    from tests.test_app import _free_port
+
+    port = _free_port()
+    original = appmod.competition_backend
+    world = seed(pg_url, DB, port, tmp_path_factory.mktemp("cp72"))
+    server = make_server("127.0.0.1", port, world["app"].server, threaded=True)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield {**world, "base": f"http://127.0.0.1:{port}"}
+    finally:
+        server.shutdown()
+        appmod.competition_backend = original
+        world["engine"].dispose()
+        drop(pg_url, DB)
+
+
+SCRIPT = r"""
+const { chromium } = require('playwright');
+const out = { errors: [], checks: {} };
+const ok = (k, v) => { out.checks[k] = v; };
+const settle = async (p, ms = 1200) => { await p.waitForTimeout(ms);
+  await p.waitForFunction(() => !document.querySelector('._dash-loading-callback'), null, { timeout: 30000 }).catch(() => {}); };
+const overflow = (p) => p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+const body = (p) => p.locator('#ch-root').innerText().catch(() => '');
+async function open(b, who, w, h) {
+  const ctx = await b.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: SHOTS ? 2 : 1 });
+  if (who) await ctx.addCookies([{ name: NAME, value: COOKIES[who], url: BASE }]);
+  const p = await ctx.newPage();
+  p.on('pageerror', e => out.errors.push(who + ': ' + e.message));
+  p.on('console', m => { if (m.type() === 'error') out.errors.push(who + ' console: ' + m.text()); });
+  return [ctx, p];
+}
+async function board(p) { await p.goto(BASE + '/leaderboards'); await settle(p, 2500);
+  await p.waitForSelector(`[id*='"t":"lb-stream"']`, { timeout: 30000 });
+  await p.locator(`[id*='"t":"lb-stream"']`).first().click();
+  await p.getByRole('option', { name: 'Development', exact: true }).first().click();
+  await settle(p, 2000); await p.waitForSelector('.lb-head', { timeout: 30000 }); }
+async function chooseRound(p, code) {
+  const opt = p.getByRole('option', { name: code, exact: false }).first();
+  for (let i = 0; i < 4 && !(await opt.isVisible().catch(() => false)); i++) {
+    await p.keyboard.press('Escape'); await p.locator(`[id*='"t":"lb-round"']`).first().click();
+    await opt.waitFor({ state: 'visible', timeout: 4000 }).catch(() => {}); }
+  await opt.click(); await p.keyboard.press('Escape'); await p.locator('.lb-page h1.ch-h1:visible').first().click();
+  await settle(p, 2000); await p.waitForFunction((c) => document.querySelector('.lb-code')?.innerText.includes(c), code, { timeout: 30000 });
+}
+async function tab(p, label) { await p.locator('.ch-view label', { hasText: label }).click(); await settle(p, 2000); }
+async function completedChampionship(p) {  // R1 and R2 completed the first (two-round) one
+  const opt = p.getByRole('option').filter({ hasText: /^\s*Championship .*/ }).filter({ hasNotText: '(current)' }).first();
+  for (let i = 0; i < 4 && !(await opt.isVisible().catch(() => false)); i++) {
+    await p.keyboard.press('Escape'); await p.locator(`[id*='"t":"lb-round"']`).first().click();
+    await opt.waitFor({ state: 'visible', timeout: 4000 }).catch(() => {}); }
+  await opt.click(); await p.keyboard.press('Escape'); await p.locator('.lb-page h1.ch-h1:visible').first().click();
+  await settle(p, 2000); await p.waitForSelector('table.lb-champ', { timeout: 30000 });
+}
+async function openPortfolio(p, name) {
+  await p.locator('.lb-pf-link', { hasText: name }).first().click();
+  await p.waitForSelector('.lb-pf-card', { timeout: 30000 }); await settle(p, 600);
+}
+async function shot(p, name, sel) {
+  if (!SHOTS) return;
+  if (sel) await p.locator(sel).first().screenshot({ path: `${SHOTS}/cp72_${name}.png` });
+  else await p.screenshot({ path: `${SHOTS}/cp72_${name}.png`, fullPage: true });
+}
+const links = (p) => p.locator('.lb-pf-link').allInnerTexts();
+
+(async () => {
+  const b = await chromium.launch();
+  // desktop, signed in (no entry of their own)
+  { const [ctx, p] = await open(b, 'viewer', 1280, 900); await board(p);
+    await chooseRound(p, CODES.r2);
+    const t = await body(p);
+    ok('weekly counts', t.includes('23 entries · 3 participants · 20 computer'));
+    ok('weekly computer labels', await p.locator('table.lb .lb-computer').count());
+    const l = await links(p);
+    ok('weekly links', l);
+    ok('weekly approved names', ['Rusk & Research', 'Pap & Points', "Sho't Left Sindi"].every(n => t.includes(n)));
+    ok('weekly private not linked', !l.includes(NAMES.sipho) && t.includes(NAMES.sipho));
+    ok('weekly anonymous name hidden', !t.includes(NAMES.lerato));
+    await shot(p, 'weekly_desktop_1280');
+    await openPortfolio(p, 'Rusk & Research');
+    const c = await p.locator('.lb-pf-card').innerText();
+    ok('computer card', { strategy: c.includes('Strategy'), personality: c.includes('Personality'),
+      footnote: c.includes('Computer opponents follow fixed selection rules and have no extra information.'),
+      result: c.includes('Official result'), credits: c.includes('100 virtual (40 / 30 / 20 / 10)') });
+    await shot(p, 'computer_portfolio_desktop_1280', '.lb-pf-card');
+    await tab(p, 'Championship'); await completedChampionship(p);
+    const ct = await body(p);
+    ok('championship counts', ct.match(/\d+ ranked participants · \d+ human · 20 computer/) !== null);
+    ok('championship computer labels', await p.locator('table.lb .lb-computer').count());
+    await shot(p, 'championship_desktop_1280');
+    await tab(p, 'Weekly'); await chooseRound(p, CODES.r3);
+    const r3 = await body(p);
+    ok('confirmed list shown', r3.includes('Confirmed portfolios'));
+    ok('confirmed counts', r3.includes('23 entries · 3 participants · 20 computer · 1 not shared'));
+    ok('confirmed private not named', !r3.includes(NAMES.sipho) && !r3.includes(NAMES.lerato));
+    ok('confirmed no ranks', (await p.locator('.lb-confirmed').innerText()).match(/Rank|#\d|pts/) === null);
+    await shot(p, 'confirmed_desktop_1280', '.lb-confirmed');
+    await openPortfolio(p, NAMES.thandi);
+    const h = await p.locator('.lb-pf-card').innerText();
+    ok('shared human card', { strategy: h.includes('Strategy'), pending: h.includes('Results appear here once') });
+    await shot(p, 'human_portfolio_desktop_1280', '.lb-pf-card');
+    await chooseRound(p, CODES.r1);
+    await openPortfolio(p, 'Stoep Sitter Sam');
+    const hist = await p.locator('.lb-pf-card').innerText();
+    ok('historical card', hist.includes('Official result') && hist.includes('Stoep Sitter Sam'));
+    await shot(p, 'historical_portfolio_desktop_1280');
+    ok('desktop overflow', await overflow(p));
+    await p.goto(BASE + '/account'); await p.waitForTimeout(800);
+    ok('account sharing', (await p.locator('body').innerText()).includes('Portfolio sharing'));
+    await shot(p, 'sharing_controls_desktop_1280', 'form[action="/account/portfolio-sharing"]');
+    await ctx.close(); }
+  // mobile, signed in (an entrant who shares)
+  { const [ctx, p] = await open(b, 'thandi', 390, 844); await board(p);
+    await chooseRound(p, CODES.r2);
+    ok('mobile overflow board', await overflow(p));
+    await shot(p, 'weekly_mobile_390');
+    await openPortfolio(p, 'Vuvuzela Vibes');
+    ok('mobile overflow card', await overflow(p));
+    await shot(p, 'computer_portfolio_mobile_390', '.lb-pf-card');
+    await chooseRound(p, CODES.r3);
+    ok('mobile own entry listed', (await p.locator('.lb-confirmed').innerText()).includes('You'));
+    await shot(p, 'confirmed_mobile_390', '.lb-confirmed');
+    await tab(p, 'Championship'); await completedChampionship(p); await shot(p, 'championship_mobile_390');
+    ok('mobile overflow championship', await overflow(p));
+    await p.goto(BASE + '/account'); await p.waitForTimeout(800);
+    await shot(p, 'sharing_controls_mobile_390', 'form[action="/account/portfolio-sharing"]');
+    await ctx.close(); }
+  // guest
+  { const [ctx, p] = await open(b, null, 1280, 900); await board(p);
+    await chooseRound(p, CODES.r2);
+    ok('guest no links', (await links(p)).length);
+    ok('guest computer labels', await p.locator('table.lb .lb-computer').count());
+    await chooseRound(p, CODES.r3);
+    ok('guest sign-in prompt', (await body(p)).includes('Sign in to view confirmed portfolios'));
+    ok('guest no list items', await p.locator('.lb-confirmed-item').count());
+    await ctx.close(); }
+  await b.close();
+  console.log(JSON.stringify(out));
+})().catch(e => { console.error(e); process.exit(1); });
+"""
+
+
+def _run(stack) -> dict:
+    consts = {"BASE": stack["base"], "COOKIES": stack["cookies"], "NAME": stack["cookie_name"],
+              "SHOTS": os.environ.get("DISKI9_SHOTS", ""), "CODES": stack["codes"],
+              "NAMES": stack["names"]}  # fmt: skip
+    head = "".join(f"const {k} = {json.dumps(v)};\n" for k, v in consts.items())
+    res = subprocess.run(["node", "-e", head + SCRIPT], capture_output=True, text=True,
+                         timeout=900, cwd=ROOT)  # fmt: skip
+    assert res.returncode == 0, res.stderr[-4000:]
+    return json.loads(res.stdout.strip().splitlines()[-1])
+
+
+def test_portfolio_journeys_in_a_real_browser(stack):
+    out = _run(stack)
+    c = out["checks"]
+    assert out["errors"] == [], out["errors"]
+    assert c["weekly counts"] and c["weekly computer labels"] >= 20, c
+    assert c["weekly approved names"] and c["weekly private not linked"], c
+    assert c["weekly anonymous name hidden"], c
+    links = set(c["weekly links"])
+    assert {"Rusk & Research", "Thandi Synthetic"} <= links and "Sipho Synthetic" not in links
+    assert len(links) == 22  # 20 computers, Thandi, Lerato's alias; never Sipho
+    assert c["computer card"] == {"strategy": True, "personality": True, "footnote": True,
+                                  "result": True, "credits": True}  # fmt: skip
+    assert c["championship computer labels"] >= 20 and c["championship counts"], c
+    assert c["confirmed list shown"] and c["confirmed counts"], c
+    assert c["confirmed private not named"] and c["confirmed no ranks"], c
+    assert c["shared human card"] == {"strategy": False, "pending": True}, c
+    assert c["historical card"] and c["account sharing"], c
+    assert c["mobile own entry listed"], c
+    for k in ("desktop overflow", "mobile overflow board", "mobile overflow card",
+              "mobile overflow championship"):  # fmt: skip
+        assert c[k] <= 0, (k, c[k])
+    assert c["guest no links"] == 0 and c["guest computer labels"] >= 20, c
+    assert c["guest sign-in prompt"] and c["guest no list items"] == 0, c
