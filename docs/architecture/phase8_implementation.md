@@ -298,3 +298,39 @@ Implemented according to the accepted design (`phase8_cp7_design.md` at `584994d
   - the assertion now states the actual rule (every user with a ranked result appears) and pins exactly one refund;
   - no production code changed for this.
 - **Lint:** repository-wide lint and formatting pass.
+
+### 15.96 CP7.1 independent review refinements (2 Dec 2026; awaiting formal CP7.1 acceptance)
+
+ChatGPT independently reviewed `8039094`. The owner accepted the architecture and the 1.1 s runtime, and asked for four targeted points.
+
+**1. Catch-up window enforcement: a gap, now closed.**
+- *Finding:* `enter_round` checked the computer window once, before the pass. Each confirmation was then bounded only by the human entry deadline (`confirm_entry`), which can be later than the computer catch-up deadline E. A runner started just before E could keep submitting after E.
+- *Resolution:* `_window_closed(ctx)` re-applies the existing `window_reason` rule, using the database clock (`clock_timestamp()`):
+  - before each opponent is attempted: result `closed`, with nothing written;
+  - immediately before each `confirm_entry`, after the intent record: outcome `closed`, audited, with no entry.
+- The development override is kept as a fixed offset from the database clock, so elapsed time still counts. No new scheduler, timing state or migration.
+- The remaining interval is the few milliseconds between the final check and the confirmation transaction; the human deadline is enforced inside that transaction as before.
+- *Tests:*
+  - a runner started 2 s before E and delayed 3 s after its first confirmation submits exactly one opponent; the other 19 are `closed`, with no audit rows; a human can still enter afterwards;
+  - when the window closes between intent and confirmation, the outcome is `closed`, audited, with no entry.
+- Both tests fail against `8039094` and pass with the fix.
+
+**2. F5 human participation evidence: available, not yet used.**
+- No F5 participation evidence or reporting code exists. The F5 criterion (`phase6c6_stage_f_design.md`: a competitive round of at least five entries completes and a championship progresses) is documentation only. With opponents active, it would be met by computer entries alone.
+- `participation_counts` and `human_entry_user_ids` are therefore available for future integration only.
+- The mandatory requirement is recorded in `phase6c6_implementation.md` §13.16: F5 counts human entries only, needs at least five valid **human** entries, and reports human and computer counts separately; computer opponents never satisfy a human threshold.
+- The same section flags, for the owner when Phase 6 resumes, that F4's planned practice-round week would now be competitive in Beta.
+- No F5 reporting was built and Phase 6 was not resumed.
+
+**3. Lifecycle assertion strengthened (scoped to the championship).**
+- The championship holding rounds 1 and 2 is identified, and its latest version is checked to contain exactly those rounds.
+- Its standings must **equal** the set of users with a ranked result in those rounds: every ranked participant appears, and nobody else does. A participant whose only entry was refunded, and the human when refunded, must be absent.
+- A second assumption of the same kind was found while running it: the achievements check used opp01, whose round-2 entry was sometimes the refunded one (refunded entries are not badge-eligible). The check now uses an opponent ranked in both rounds, and verifies that a refunded opponent has exactly one eligible round.
+- No production scoring or refund rule changed.
+
+**4. Outstanding CP7.3 integrated verification** (recorded here; these are not CP7.1 checkpoints):
+- real operator CLI authentication and execution of `diski9 opponents ensure|enter|status`;
+- integrated scheduler execution (`jobs tick` with the `computer_entries` step) on the existing scheduler infrastructure and a disposable database;
+- real Supabase Auth regression coverage (the tests skipped locally);
+- full CI;
+- a combined computer and human competition lifecycle.

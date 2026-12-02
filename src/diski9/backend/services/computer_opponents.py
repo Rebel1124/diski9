@@ -433,8 +433,9 @@ def enter_round(
     fp = eng.pool_fingerprint(sid, snap.fingerprint, usable)
     report.fingerprint = fp
     leagues = {f.fixture_id: f.league_id for f in snap.fixtures}
+    offset = (at - now) if at is not None else timedelta(0)
     ctx = _Ctx(engine, round_id, r.code, stream, sid, snap, config, usable, leagues, fp,
-               is_rolling, job_run_id)  # fmt: skip
+               is_rolling, job_run_id, r, offset)  # fmt: skip
     for o in eng.REGISTRY:
         uid = accounts.get(o.key)
         if uid is None:
@@ -462,6 +463,22 @@ class _Ctx:
     fingerprint: str
     is_rolling: bool
     job_run_id: int | None
+    round_row: object  # the round as read at the start (its window never moves earlier)
+    offset: timedelta  # development override: ``at`` minus the database clock at the start
+
+
+def _window_closed(ctx: _Ctx) -> str | None:
+    """The computer-entry window re-checked now (database clock, plus the
+    development override's fixed offset so elapsed time still counts): a runner
+    that starts inside the window never submits after its catch-up deadline, even
+    while human entries remain open."""
+    with transaction(ctx.engine) as conn:
+        clock = conn.execute(text("SELECT clock_timestamp()")).scalar_one()
+    return window_reason(ctx.round_row, clock + ctx.offset)
+
+
+class _WindowClosed(Exception):
+    """The computer-entry window ended before this confirmation."""
 
 
 def _has_entry(engine: Engine, p: Principal, round_id: UUID) -> bool:
@@ -469,7 +486,7 @@ def _has_entry(engine: Engine, p: Principal, round_id: UUID) -> bool:
 
 
 def _classify(exc: BaseException) -> str:
-    if isinstance(exc, RoundClosed):
+    if isinstance(exc, RoundClosed | _WindowClosed):
         return "closed"
     if isinstance(exc, _Stale | entries_svc.FixtureClosed | entries_svc.PriceExpired
                   | entries_svc.ReviewChanged | VersionConflict):  # fmt: skip
@@ -483,6 +500,8 @@ def _attempt(ctx: _Ctx, o: eng.Opponent, uid: UUID) -> OpponentResult:
     p = computer_principal(ctx.engine, uid)
     if _has_entry(ctx.engine, p, ctx.round_id):
         return OpponentResult(o.key, "already_entered")
+    if why := _window_closed(ctx):  # nothing attempted, nothing written
+        return OpponentResult(o.key, "closed", why)
     with transaction(ctx.engine) as conn:
         last = last_attempt(conn, ctx.round_id, o.key)
     if not should_attempt(last, ctx.fingerprint):
@@ -528,13 +547,15 @@ def _submit(ctx: _Ctx, p: Principal, built: eng.BuildResult) -> tuple[str, str, 
                 raise _Stale("the edition or eligibility changed before confirmation")
             reviewed = list(rv.digests)
         e = entries_svc.get_entry(ctx.engine, p, ctx.round_id)
+        if why := _window_closed(ctx):  # immediately before the confirmation
+            raise _WindowClosed(why)
         view = entries_svc.confirm_entry(
             ctx.engine, p, ctx.round_id, draft_version=d.version,
             expected_entry_version=e.version,
             idempotency_key=f"cpu:{ctx.round_id}:{p.extra['opponent']}",
             replace=False, reviewed=reviewed,
         )  # fmt: skip
-    except (ServiceError, SQLAlchemyError, _Stale) as exc:
+    except (ServiceError, SQLAlchemyError, _Stale, _WindowClosed) as exc:
         kind = _classify(exc)
         msg = exc.message if isinstance(exc, ServiceError) else str(exc) or type(exc).__name__
         if isinstance(exc, SQLAlchemyError):

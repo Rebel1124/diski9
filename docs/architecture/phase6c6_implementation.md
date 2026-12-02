@@ -2228,3 +2228,24 @@ critical services (SSH, WireGuard, `ufw`, Caddy, guest agent) and private connec
 (tunnel SSH and HTTPS); monthly cost reconciliation against the $65 warning and $75
 ceiling. Also retained: the Hostinger refund decision (17 Dec 2026) and certificate
 expiry (24 May 2027).
+
+### 13.16 Mandatory F5 integration requirement from Phase 8 CP7 computer opponents (recorded 2 Dec 2026; Phase 6 remains paused)
+
+Phase 8 CP7.1 (`phase8_implementation.md` §15.95–§15.96) adds 20 permanent computer opponents that enter every applicable Beta round through the ordinary entry services. They count towards the five-entry competitive minimum (owner decision P8-CP7-DECISIONS). This affects the Stage F evidence definitions in `phase6c6_stage_f_design.md` §2 and §6.2.
+
+**Finding (2 Dec 2026).**
+- No F5 participation evidence or reporting code exists yet. The F5 criterion is documentation only: "a competitive round (≥ 5 valid entries) completes and a championship progresses".
+- With the opponents active, every Beta round reaches five entries without any human, so that criterion as written would be satisfied by computer entries alone.
+- `computer_opponents.participation_counts(engine, round_id)` (humans versus computers) and `human_entry_user_ids(conn, round_id)` exist for this purpose. **No existing check uses them yet.**
+
+**Mandatory requirement before F5 acceptance:**
+1. F5 human-participation evidence must count **human entries only**: accounts without a `computer` identity, via `participation_counts(...).humans` or `human_entry_user_ids`, or an equivalent query that excludes `user_identities.provider = 'computer'`.
+2. The F5 condition becomes "a round with **at least five valid human entries** completes and a championship progresses". Competitive classification alone (which includes opponents) is not F5 evidence.
+3. Any F5 evidence pack, report or acceptance check must state human and computer counts separately.
+4. Computer opponents must never satisfy any human participation threshold.
+
+**Related interaction for the owner when Phase 6 resumes (not decided here):**
+- F4's supervised genuine week was planned as a practice round with operator accounts and fewer than five entries.
+- With opponents active in Beta, a Beta round would be competitive and would populate the Beta championship.
+- Before F4 resumes, the owner should confirm how F4 interacts with opponents (for example, accept competitive F4 rounds with opponents, or run F4 on a non-Beta stream). Neither option requires work now.
+- This note builds no F5 reporting and does not resume Phase 6.

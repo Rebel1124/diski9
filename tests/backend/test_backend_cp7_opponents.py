@@ -555,18 +555,43 @@ def test_bot_only_and_mixed_rounds_through_settlement_and_championship(life):
     assert champs
     with transaction(engine) as conn:
         accounts = co.opponent_accounts(conn)
-    standings = q(engine, "SELECT DISTINCT user_id FROM app.championship_standings")
-    ids = {r.user_id for r in standings}
+    # scoped to the championship holding these rounds (its latest version)
+    champ = q(engine, "SELECT championship_id FROM app.championship_rounds WHERE round_id = :r",
+              r=v1.id)[0].championship_id  # fmt: skip
+    version = q(engine, "SELECT id, round_ids FROM app.championship_versions "
+                        "WHERE championship_id = :c ORDER BY version DESC LIMIT 1",
+                c=champ)[0]  # fmt: skip
+    assert set(version.round_ids) == {v1.id, v2.id}
+    ids = {r.user_id for r in q(engine, "SELECT user_id FROM app.championship_standings "
+                                        "WHERE version_id = :v", v=version.id)}  # fmt: skip
     ranked = {s.user_id for s in s1 + s2 if s.status == "ranked"}
+    refunded_only = {s.user_id for s in s2 if s.status == "void_refunded"} - ranked
+    # every participant with a ranked result appears, and nobody else does (a
+    # participant whose only entry was refunded has no ranked result)
+    assert ids == ranked
     assert set(accounts.values()) <= ids  # every opponent ranked in round 1
-    assert ranked <= ids  # opponents and the human alike, by their ranked results
+    assert not (refunded_only & ids)
+    assert (human.user_id in ids) == (human.user_id in ranked)
 
     # badges, levels and milestones follow automatically for an opponent
-    p = co.computer_principal(engine, accounts["opp01"])
+    # (an opponent ranked in both rounds; a refunded entry is not badge-eligible)
+    both = next(k for k, u in accounts.items() if u in {x.user_id for x in s2
+                                                        if x.status == "ranked"})  # fmt: skip
+    p = co.computer_principal(engine, accounts[both])
     mine = achievements.my_achievements(engine, p, stream="development",
                                         include_development=True)  # fmt: skip
     assert mine is not None and mine.eligible_rounds == 2
     assert mine.total > 0  # round 1 was all-correct: every opponent won badges
+    refunded = [k for k, u in accounts.items() if u in refunded_only | {
+        x.user_id for x in s2 if x.status == "void_refunded"}]  # fmt: skip
+    for k in refunded:  # when the refund fell on an opponent: one eligible round
+        r = achievements.my_achievements(
+            engine,
+            co.computer_principal(engine, accounts[k]),
+            stream="development",
+            include_development=True,
+        )
+        assert r.eligible_rounds == 1
     beta = achievements.my_achievements(engine, p, stream="beta")
     assert beta.total == 0 and beta.eligible_rounds == 0  # streams never mix
     from diski9.backend.services.common import NotFound
@@ -587,3 +612,74 @@ def test_bot_only_and_mixed_rounds_through_settlement_and_championship(life):
     assert len(entries_of(engine, v1.id)) == 20
     again = co.enter_round(engine, v1.id)  # reopening is for settlement, never for entry
     assert again.reason == "round is settling" and not again.results
+
+
+# ------------------------------------------------------------------ catch-up boundary
+def _window(engine, round_id):
+    r = q(engine, "SELECT published_at, deadline_at, window_start_at FROM app.rounds "
+                  "WHERE id = :r", r=round_id)[0]  # fmt: skip
+    return co.entry_window(r.published_at, r.deadline_at, r.window_start_at)
+
+
+def test_a_delayed_runner_submits_no_opponent_after_the_catch_up_window(engine, op, monkeypatch):
+    """The runner starts 2 s before the computer catch-up deadline (human entries stay
+    open for days); the first confirmation is delayed past that deadline, so no further
+    opponent is attempted."""
+    import time
+
+    view, _ = rolling_round(engine, op)
+    w = _window(engine, view.id)
+    assert w.end < view.deadline_at  # the computer window ends before human entry closes
+    real = es.confirm_entry
+
+    def slow(engine_, p, *a, **kw):
+        out = real(engine_, p, *a, **kw)
+        if p.extra.get("opponent") == "opp01":
+            time.sleep(3)  # the runner is delayed past the computer catch-up deadline
+        return out
+
+    monkeypatch.setattr(es, "confirm_entry", slow)
+    rep = co.enter_round(engine, view.id, at=w.end - timedelta(seconds=2))
+    res = by_key(rep)
+    assert res["opp01"].outcome == "confirmed"
+    assert all(res[o.key].outcome == "closed" for o in eng.REGISTRY[1:])
+    assert [r.key for r in entries_of(engine, view.id)] == ["opp01"]
+    assert {a.target_id.split(":")[1] for a in q(engine,
+            "SELECT target_id FROM app.audit_log WHERE target_type = 'computer_entry' "
+            "AND target_id LIKE :t", t=f"{view.id}:%")} == {"opp01"}  # fmt: skip
+    # human entries remain open: the computer deadline does not close the round
+    human = principal(engine)
+    d = save(engine, human, view, _human_keys(engine, view))
+    assert confirm_human(engine, human, view, d).active
+
+
+def _human_keys(engine, view):
+    from rolling_helpers import keys_excluding
+
+    with transaction(engine) as conn:
+        _, _, snap = svc_snapshots().CACHE.current(conn, view.id)
+    return keys_excluding(snap)
+
+
+def test_the_window_is_rechecked_immediately_before_each_confirmation(engine, op, monkeypatch):
+    import time
+
+    from diski9.backend.services import drafts
+
+    view, _ = rolling_round(engine, op)
+    w = _window(engine, view.id)
+    real = drafts.save_draft
+
+    def slow(engine_, p, *a, **kw):
+        out = real(engine_, p, *a, **kw)
+        if p.extra.get("opponent") == "opp01":
+            time.sleep(2)  # the window closes between the intent and the confirmation
+        return out
+
+    monkeypatch.setattr(drafts, "save_draft", slow)
+    rep = co.enter_round(engine, view.id, at=w.end - timedelta(seconds=1))
+    assert by_key(rep)["opp01"].outcome == "closed" and not rep.failed
+    assert not entries_of(engine, view.id)
+    log = audits(engine, view.id, "opp01")
+    assert [a.action for a in log] == [co.INTENT, co.OUTCOME]
+    assert log[1].after["outcome"] == "closed" and log[1].after["submission_id"] is None
