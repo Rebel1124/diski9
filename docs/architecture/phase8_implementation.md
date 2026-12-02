@@ -299,7 +299,7 @@ Implemented according to the accepted design (`phase8_cp7_design.md` at `584994d
   - no production code changed for this.
 - **Lint:** repository-wide lint and formatting pass.
 
-### 15.96 CP7.1 independent review refinements (2 Dec 2026; awaiting formal CP7.1 acceptance)
+### 15.96 CP7.1 independent review refinements (2 Dec 2026; accepted in §15.97)
 
 ChatGPT independently reviewed `8039094`. The owner accepted the architecture and the 1.1 s runtime, and asked for four targeted points.
 
@@ -334,3 +334,17 @@ ChatGPT independently reviewed `8039094`. The owner accepted the architecture an
 - real Supabase Auth regression coverage (the tests skipped locally);
 - full CI;
 - a combined computer and human competition lifecycle.
+
+### 15.97 CP7.1 formally accepted and closed; CP7.2 authorised (owner, 2 Dec 2026)
+
+**Review and acceptance.**
+- ChatGPT independently inspected `c380869` and confirmed that the catch-up window safeguards, the F5 documentation and the strengthened lifecycle tests resolve the review points.
+- The owner accepted the disclosed residual interval between the computer window check and the confirmation transaction as an **MVP operational limitation**; the competition entry deadline remains independently enforced inside the confirmation transaction.
+- **CP7.1 is formally accepted and closed.** The implementation and refinement commits (`8039094`, `c380869`) are preserved. No further CP7.1 refinement is required.
+- The outstanding CP7.3 integrated verification (§15.96 point 4, plus the bot-only lifecycle and settlement, corrections, refunds, history and privacy verification) is retained.
+
+**Phase 6 notes (no Phase 6 work resumed):**
+- The F4 decision is deferred until Phase 6 resumes. The current preference is to keep F4 a supervised practice exercise without prematurely starting the genuine Beta championship. No computer participation toggle is to be introduced for F4.
+- When F5 is implemented, its five valid human entries must be **genuine invited Beta participants**, never computer opponents, development participants or synthetic test accounts (recorded in `phase6c6_implementation.md` §13.16).
+
+**CP7.2 is authorised in full** (leaderboard identification, portfolio access and human sharing), following the accepted design at `584994d` and the CP7.1 backend. Suggested internal work packages, which are not acceptance gates: A identification and counts; B secure read-only portfolio access; C human sharing controls (the approved `app_0012` consent migration only); D post-closure portfolio discovery; E portfolio detail and history; F personality and strategy presentation; G privacy, security and UI verification. One combined visual review at the end. No full CI (CP7.3).
