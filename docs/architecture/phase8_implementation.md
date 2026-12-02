@@ -505,7 +505,7 @@ ChatGPT reviewed `f8714c1` and its screenshots and accepted the eight refinement
 
 **Supplementary acceptance (owner, 2 Dec 2026).** The final YOU badge refinement (`bd2cbda`: the person icon in the teal badge, plus desktop screenshots signed in as the participant) is accepted. No further visual change is required. The CP7.2 closure record `e20b35e` stands. **CP7.3 is authorised to resume.**
 
-### 15.102 CP7.3 integrated verification (2 Dec 2026; awaiting independent review and formal CP7.3 and CP7 acceptance)
+### 15.102 CP7.3 integrated verification (2 Dec 2026; accepted in §15.103)
 
 The CP7.1 and CP7.2 evidence was reviewed first and is reused where satisfactory. One focused module, `tests/backend/test_backend_cp7_integration.py`, covers the genuine gaps. Disposable databases, development rounds, synthetic results and relative times only. No migration, dependency or feature.
 
@@ -573,4 +573,48 @@ The CP7.1 and CP7.2 evidence was reviewed first and is reused where satisfactory
 - No pytest warnings. The only warnings are Node.js deprecation notices (`punycode`, `url.parse`) from the CI setup tooling.
 - Slowest tests: the CP3A integrated journeys (134 s); the CP7.3 computer-only, mixed and void lifecycle (122 s); the CP6 browser journey (97 s); the CP7.2 portfolio browser journey (92 s setup plus 78 s).
 - **CI 196 is the new accepted full-CI baseline candidate**, subject to owner acceptance; CI 194 is the previous one.
+
+### 15.103 CP7.3 formally accepted; CP7 closed in its entirety; CI 196 the accepted baseline (owner, 2 Dec 2026)
+
+**Acceptance.**
+- The owner independently reviewed CI 196, its raw test logs and the associated commits.
+- **CP7.3 is formally accepted, and CP7 (Computer Opponents and Portfolio Sharing) is closed in its entirety.**
+
+**Accepted full-CI baseline: CI 196** (`46841124933`, tested commit `171bb38`).
+- 3,218 collected and passed; 0 failed, 0 skipped, 0 errors.
+- Test step 53 min 28 s; job 54.8 min.
+- It supersedes CI 194 (`46710574790`, `d62bece`, 3,054 passed) as the accepted baseline. CI 194 remains preserved as earlier accepted evidence.
+
+**Preserved evidence:**
+- CI 195 (`46831692819`, `9cd1e61`): cancelled at the 60-minute job limit with 3,190 passed, 0 failed and 1 hardware skip;
+- the owner-approved CI time limit increase from 60 to 75 minutes (`171bb38`; reason recorded in `ci.yml`);
+- every earlier CP7 commit and acceptance record:
+  - CP7.0: `850008d`, `57b4056`, `584994d`, `65be7f4`;
+  - CP7.1: `8039094`, `c380869`, `8403b71`;
+  - CP7.2: `4cbe1e0`, `f8714c1`, `247c987`, `e20b35e`, `bd2cbda`, `c5a754e`;
+  - CP7.3: `9cd1e61`, `3bb695f`, `171bb38`, `ce2d33e`.
+
+**CP7 acceptance criteria: all satisfied.** No mandatory CP7 engineering work remains.
+- **Design:** CP7.0 accepted (`584994d`).
+- **Backend:** CP7.1 accepted (registry, engine, provisioning, runner, timing, retries, audit, reconciler step, CLI).
+- **Leaderboards and sharing:** CP7.2 accepted (identification and counts, portfolio access service, `app_0012` consent, confirmed list, portfolio card, sharing switch, visual refinements).
+- **Integrated verification:** CP7.3 accepted (matrix §15.102, both production fixes, CI 196).
+
+**Accepted limitations (unchanged):**
+- the residual interval between the computer window check and confirmation (CP7.1);
+- no separate close button for a displayed portfolio;
+- a portfolio already rendered stays visible until refreshed or replaced after consent revocation;
+- the tick and lifecycle tests satisfy the computer timing rule through the runner's window check (the rule itself is covered by the CP7.1 timing tests);
+- CI duration is now about 55 of the 75 minutes allowed.
+
+**Deferred enhancements and future operational requirements (preserved):**
+- historical strategy attribution for any future strategy version (`future_enhancements.md`);
+- the optional participation controls listed as not required in the CP7 design §0.2;
+- the F5 real-human participation reporting requirement and the F4 decision (`phase6c6_implementation.md` §13.16), deferred to Phase 6;
+- real hosted Supabase Auth and production operations checks, which remain Phase 6 (F3 and onwards) obligations.
+
+**Remaining Phase 8 work:**
+- CP4B, the European live validation (planned for 7 Dec 2026, separately authorised; both European research switches stay disabled until then);
+- CP4C, the final Phase 8 integrated acceptance gate, incorporating CP7.
+- Phase 9 (Lucy) and Phase 6 resumption each require separate approval.
 
