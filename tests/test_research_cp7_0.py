@@ -96,3 +96,10 @@ def test_the_published_results_are_consistent():
         assert r["weeks"] == d["seeds"]["result_weeks"] and len(r["per_strategy"]) == 20
         for v in r["per_strategy"].values():
             assert 0 <= v["recovery_rate"] <= 1 and v["recovery_rate"] + v["zero_return_rate"] <= 1
+
+
+def test_every_research_outcome_has_a_model_probability(pool):
+    # the prototype's missing-model branch was never exercised (design §2.3); production
+    # uses neutral constants instead of the market value
+    assert all(i.pm is not None for i in pool.items)
+    assert all(i.f["known"] == 1.0 for i in pool.items)

@@ -2,6 +2,38 @@
 
 **Research only (2 Dec 2026).** Offline, reproducible, no competition database, no provider request. Script: [`tools/research/cp7_0/opponents.py`](../../tools/research/cp7_0/opponents.py); results: [`cp7_0/results.json`](cp7_0/results.json); validation tests: `tests/test_research_cp7_0.py`. Design: [`../architecture/phase8_cp7_design.md`](../architecture/phase8_cp7_design.md).
 
+**Name mapping (owner, 2 Dec 2026).** The research uses the original working names and keys. The approved South African display names replace them, with **unchanged strategies, in the same order**. The simulation was not re-run, because display names do not affect strategies or seeds.
+
+| Production key | Research name (key) | Approved name |
+|---|---|---|
+| `opp01` | Captain Cautious (`captain_cautious`) | Stoep Sitter Sam |
+| `opp02` | The Guardian (`guardian`) | Tannie Two-Nil |
+| `opp03` | The Banker (`banker`) | Rooibos Ronnie |
+| `opp04` | Safe Hands (`safe_hands`) | Vetkoek Vincent |
+| `opp05` | The Professor (`professor`) | Kasi Codebook |
+| `opp06` | The Mathematician (`mathematician`) | Rusk & Research |
+| `opp07` | The Statistician (`statistician`) | Biltong Breakdown |
+| `opp08` | The Tactician (`tactician`) | Chakalaka Charts |
+| `opp09` | The Maverick (`maverick`) | Gatvol Gary |
+| `opp10` | The Underdog (`underdog`) | Spreadsheet Sbu |
+| `opp11` | The Contrarian (`contrarian`) | Kwaito Kickoff |
+| `opp12` | The Dark Horse (`dark_horse`) | Lekker Longshot |
+| `opp13` | Goal Machine (`goal_machine`) | Krugerrand Kenny |
+| `opp14` | The Wall (`wall`) | Spaza Spreads |
+| `opp15` | Double Trouble (`double_trouble`) | Pap & Points |
+| `opp16` | The Diplomat (`diplomat`) | Stokvel Steve |
+| `opp17` | The Wizard (`wizard`) | Howzit Hendrik |
+| `opp18` | The Explorer (`explorer`) | Sho't Left Sindi |
+| `opp19` | The Avenger (`avenger`) | Now-Now Nandi |
+| `opp20` | The Magician (`magician`) | Vuvuzela Vibes |
+
+Production uses the stable opponent keys shown; see design §3.
+
+**Prototype note (2 Dec 2026).**
+- With no model probability, `features()` gives the `model` feature the market value.
+- That branch was never exercised: all 413 pool outcomes have model probabilities, so no result here depends on it.
+- The refined design (§2.3) specifies neutral constants instead, so a market value is never used as a model estimate.
+
 ## 1. Question
 
 Can **one shared, bounded, weighted-random engine** give 20 computer opponents:

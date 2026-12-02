@@ -86,3 +86,51 @@ Open questions for CP7.0: competition qualification and the minimum participant 
 
 **Open owner questions:** design §11 (portfolio access by guests, pre-results visibility, streams, timing constants, chip label, option B, points distribution, starting weights).
 
+
+### 15.92 CP7.0 owner design decisions and refined design (2 Dec 2026; awaiting independent review and formal acceptance)
+
+**Decisions (owner, after review with ChatGPT).**
+- **Access and visibility:** portfolio access for signed-in viewers only, immediately after the **entire** round closes to entries (and during play, after results and in history).
+- **Streams:** Beta now; Official only with its separately authorised activation; Development in development environments.
+- **Timing:** submission at Friday 10:00 SAST, with late-publication and bounded catch-up.
+- **Identification:** a "Computer" label with a small robot icon.
+- **Participation: option A.** All 20 are permanently active, with no toggle, membership or management configuration. Those features are recorded as optional future enhancements only.
+- **Points:** opponents may occupy every points-paying position.
+- **Weights:** `opponents-v1` accepted as the initial weights, subject to independent verification.
+- **Names:** the South African names, with unchanged strategies in the same order.
+
+**Superseded:**
+- the working names;
+- option B and the championship-boundary rule (its weakness: a failed first entry could be read as exclusion);
+- portfolios only from published results.
+
+The initial design and research (`850008d`) are preserved. Design §12 lists what was superseded.
+
+**Repository verification (design §1).**
+- **Identity, sign-in and the principal:**
+  - a `computer` identity fits `user_identities` (provider pattern, `UNIQUE (provider, subject)`);
+  - the only sign-in provider is `supabase`, so opponents cannot sign in;
+  - `computer_principal` follows the F1 `participant_principal` refusal pattern;
+  - the Computer label comes from the identity, not the name.
+- **Names:** the `profiles.username` CHECK and D-05 rules **reject "Rusk & Research", "Pap & Points" and "Sho't Left Sindi"** (`&`, `'`), confirmed with `usernames.validate`. Recommended (owner decision, design §3.2): rule-compliant stored usernames, with the approved names displayed from the code registry through the single name resolver `accounts.leaderboard_names`. This needs no schema change.
+- **Streams and entries:**
+  - Official is code-gated (`AUTOMATABLE_STREAMS`);
+  - `confirm_entry` already enforces the deadline (`clock_timestamp`), fixture cutoffs, the edition and digests after the locks, one irrevocable submission and idempotency mismatch;
+  - provenance goes through `record_audit`.
+- **Schema:** **no change for CP7.1**, unless option 2 of design §3.2 is chosen. CP7.2 adds `app_0012` (`profiles.portfolio_sharing`).
+
+**Clarifications.**
+- **Completability:** a conditional guarantee by induction (a draw is made only among completable outcomes), distinguished from the empirical 10,000 of 10,000. Infeasible or stale pools give a typed result or a refusal. The production validator stays authoritative.
+- **Neutral benchmark (Howzit Hendrik):** fixture-uniform, then outcome-uniform within the fixture. Market frequencies follow availability (1X2 44%, OU 29%, BTTS 27% on the research pool).
+- **Missing model:** neutral constants, never market values. The research prototype's market fallback was never exercised (all 413 outcomes had model values), and a research test now pins that coverage.
+- **Shared scorelines:** one simulated scoreline per fixture per week and scenario, settled with `outcome_wins` for every market.
+- **Timing:** T = max(N, P + 60 min), with N = 10:00 SAST on the window-start date, and E = min(T + 24 h, C). No attempt if T ≥ C. Values are recomputed every tick, so no state is stored.
+- **Retries:** a fixed seed and the pool fingerprint F. An unchanged F reproduces the identical portfolio; a changed F (a stale snapshot) legitimately regenerates. There is no attempt counter, seed override or "regenerate" command. Opponents use separate transactions and each attempt is audited. Everything is locally testable without F3.
+
+**Post-closure discovery.** A signed-in, unranked "Confirmed portfolios" list in the Weekly Leaderboard panel between close and publication:
+- it shows eligible portfolios only (computer opponents and humans who share);
+- it has no ranks, points or returns, and non-sharers are not named;
+- the existing private provisional board is unchanged;
+- portfolios reuse the confirmed-entry card, and settlement detail appears only after publication.
+
+**Revised estimate:** about **35–44 hours, including owner reviews** (CP7.1 13.5–17.5, CP7.2 17.5–21.5, CP7.3 4–5). **Open owner decision:** design §3.2, how to display names containing `&` and `'`.
