@@ -10,7 +10,7 @@ This is a design record only. Nothing described here is implemented. The record 
 - the checkpoint plan, acceptance criteria and indicative estimates;
 - the plan for the feasibility spike.
 
-Every engineering checkpoint after CP9.1(a) needs explicit owner approval. Phase 9 stops for the Phase 8 CP4B European validation (7 December 2026), CP4C and the formal Phase 8 closure.
+Every engineering checkpoint after CP9.1(a) needs explicit owner approval. **Revised sequencing (P9-SEQ, 2 Dec 2026):** Phase 9 may continue before Phase 8 closure, one individually authorised checkpoint at a time. It pauses when required for the CP4B European validation (7 December 2026), CP4C and the formal Phase 8 closure, then resumes. Work that could interfere with Phase 8 acceptance, in particular CP9.7-A, stays deferred until the Phase 8 → Phase 9 reconciliation point.
 
 **Status labels used throughout:**
 
@@ -68,7 +68,7 @@ The owner's development principles apply unchanged:
 | Checkpoint | Status |
 |---|---|
 | CP9.0 Product vision and UX | **Product design agreed (2 Dec 2026).** Its technical design elements are **consolidated into CP9.1**; CP9.0 has no separate engineering deliverable. |
-| CP9.1 Technical architecture and feasibility | **(a) in progress:** this record. **(b)** the feasibility spike, not authorised: it waits for CP4B, CP4C, Phase 8 closure and explicit approval. |
+| CP9.1 Technical architecture and feasibility | **(a) accepted by the owner, 2 Dec 2026** (commits `2a9e72f`, `5d88dd6`; P9-CP91A-ACCEPT). **(b)** the feasibility spike, not yet authorised. Under P9-SEQ it may run before Phase 8 closure once provider accounts and settings have been reviewed and the owner explicitly authorises it. |
 | CP9.2 Football research framework | The product framework is agreed and its design is consolidated into CP9.1. CP9.2 **remains the engineering checkpoint** that implements the framework. Not authorised. |
 | CP9.3 Voice, costs and operational design | **Design consolidated into CP9.1** (sections 10, 11, 13 and 14). No separate engineering deliverable; voice implementation remains CP9.8. |
 | CP9.4 to CP9.10 | Unchanged identifiers; scope and estimates in section 12. Not authorised. |
@@ -376,12 +376,17 @@ All calculations reuse `odds.value` and `goal_model.markets`. The existing basel
 
 1. **Unadjusted State B views.**
    - With no adjustment, the Your View probability is the fitted market-implied probability. Any difference from the market is then **only fitting residual** (up to 2 pp for "good", 4 pp for "approximate").
-   - Proposal: show no Your View Difference or EV until at least one adjustment exists, and display the fit quality next to any State B value.
-   - Owner confirmation needed. This follows the owner's statement that fitting differences must not appear as value.
+   - **Owner decision (P9-D4-R1):** no Your View Difference or EV for an unadjusted view.
+   - The condition is whether the **final estimated goals differ from the starting (market-implied) estimated goals** for either team, after the existing rounding to 0.01 and the 0–10 clipping. It is not whether an individual adjustment is non-zero.
+   - Offsetting adjustments that net to the starting goals do **not** unlock a difference or EV based only on the fitting residual.
+   - The fit quality is displayed next to any State B value.
 2. **Fitting residual inside adjusted views.**
    - Even after adjustment, the difference against the actual market includes the fit residual.
-   - Proposal: show the fit residual explicitly beside the difference, for example "of which up to ±x pp reflects the market-implied fit".
-   - Not proposed: subtracting it, which would be a new calculation.
+   - **Owner direction (P9-D4-R1):** distinguish three parts, each from existing outputs by subtraction only (no new model):
+     - **fitting residual** = fitted starting probability − actual margin-removed market probability;
+     - **impact of qualitative adjustments** = Your View probability − fitted starting probability;
+     - **total difference** = Your View probability − actual market probability, which is the sum of the two.
+   - Final presentation and terminology are reviewed at CP9.7-A.
 3. **"Offered odds."** These are Diski 9's consensus **reference** odds, not an executable bookmaker offer (`odds.value` docstring). The existing wording ("reference value at those odds") is retained.
 4. **European research rows.**
    - "Throughout the application" includes UCL and UEL State B rows.
@@ -486,7 +491,10 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
 - The estimate is not artificially reduced.
 - It is not a budget or a deadline.
 
-**Sequence:** 9.1(a) → [CP4B, CP4C, Phase 8 closure, ordinary merge of Phase 8 into this branch on approval] → 9.1(b) → 9.2 → 9.4 → 9.5 → 9.6 → 9.7 (9.7-A first) → 9.8 → 9.9 → 9.10.
+**Sequence (revised, P9-SEQ):**
+- 9.1(a) (accepted) → provider account setup → 9.1(b) → 9.2 → 9.4 → 9.5 → 9.6 → 9.7 → 9.8 → 9.9 → 9.10, each individually authorised.
+- Phase 9 **pauses** when required for CP4B (7 Dec), CP4C and the formal Phase 8 closure, followed by the approved ordinary merge of Phase 8 into this branch. It resumes afterwards.
+- **CP9.7-A waits for that reconciliation point.** Where the order allows, the rest of CP9.7 (the proposal card and the apply path) may run before it.
 
 ### 12.1 Acceptance criteria by checkpoint
 
@@ -576,7 +584,7 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
 
 ## 13. Feasibility spike (CP9.1(b)) plan
 
-Not authorised until CP4B, CP4C and Phase 8 closure are complete **and** the owner explicitly approves the spike.
+Not yet authorised. Under P9-SEQ, the spike no longer waits for Phase 8 closure. It starts only after the provider accounts and settings have been reviewed and the owner explicitly authorises it. It pauses if it overlaps the CP4B, CP4C or closure activities.
 
 ### Constraints
 
@@ -705,9 +713,11 @@ Checked read-only on 2 Dec 2026; nothing was modified.
 - **Branch:** Phase 9 work happens on `feature/phase-9-lucy`, from `80e3144`. `feature/phase-6c6-operations` remains the Phase 8 branch for CP4B and CP4C.
 - **Shared files:** to avoid conflicts before the approved Phase 8 → Phase 9 ordinary merge (no rebase, no force push), this branch **does not edit**:
   - files Phase 8 is still likely to change: `phase8_implementation.md`, `phase8_acceptance_evidence.md`, `weekly_challenge_decisions.md`, `future_enhancements.md`;
-  - dependencies or application code.
+  - application code or dependencies, during CP9.1(a).
+
+  Under P9-SEQ, later authorised checkpoints may add code before reconciliation. That code goes into **new files** wherever possible (`src/diski9/lucy/`, the worker, new tests, a new migration), and edits to existing shared files stay small and are listed in each checkpoint report. Edits that could interfere with Phase 8 acceptance wait for reconciliation. These are `lab.py` value display, the Phase 8 test files and the European rules (CP9.7-A).
 - **Decision register:** for that reason the Phase 9 decisions are recorded in a **dedicated register**, [`../product/phase9_decisions.md`](../product/phase9_decisions.md). At the reconciliation merge, one pointer row (P9-REGISTER) and the P8-EURO / OD-3 amendment cross-references are added to `weekly_challenge_decisions.md`, and the Phase 9 deferred items are added to `future_enhancements.md`.
-- **Migration numbering:** `app_0013` is proposed for CP9.2, which comes after Phase 8 reconciliation. If Phase 8 adds a migration first, the Phase 9 revision is renumbered before it is created.
+- **Migration numbering:** the Lucy migration identifier is determined from the **actual migration head at implementation time** (currently `app_0012`, so the next would be `app_0013`). CP9.2 may now precede Phase 8 reconciliation (P9-SEQ). If both branches add a migration, the revision chain is reconciled at the merge before any shared database applies either one.
 
 ## 18. Outstanding assumptions, owner decisions and deferred items
 
@@ -726,7 +736,7 @@ Checked read-only on 2 Dec 2026; nothing was modified.
 
 | Decision | Checkpoint |
 |---|---|
-| Approval of the CP9.1(b) spike, after Phase 8 closure | 9.1(b) |
+| Approval of the CP9.1(b) spike, after the provider account review (P9-SEQ) | 9.1(b) |
 | Exact `lucy` schema and the `app_0013` migration | 9.2 |
 | Python `lucy` extra and the vendored SDK | 9.6 |
 | State B implementation scope, including §9.2 items 1–5 | 9.7-A |
