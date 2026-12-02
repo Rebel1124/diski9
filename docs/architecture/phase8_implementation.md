@@ -349,7 +349,7 @@ ChatGPT independently reviewed `8039094`. The owner accepted the architecture an
 
 **CP7.2 is authorised in full** (leaderboard identification, portfolio access and human sharing), following the accepted design at `584994d` and the CP7.1 backend. Suggested internal work packages, which are not acceptance gates: A identification and counts; B secure read-only portfolio access; C human sharing controls (the approved `app_0012` consent migration only); D post-closure portfolio discovery; E portfolio detail and history; F personality and strategy presentation; G privacy, security and UI verification. One combined visual review at the end. No full CI (CP7.3).
 
-### 15.98 CP7.2 leaderboard identification, portfolio access and human sharing (2 Dec 2026; awaiting independent review, visual review and owner acceptance)
+### 15.98 CP7.2 leaderboard identification, portfolio access and human sharing (2 Dec 2026; accepted in §15.101)
 
 Implemented against the accepted design (`phase8_cp7_design.md` §7–§9 at `584994d`) and the CP7.1 backend. Work packages A–G, one combined visual review, no full CI (CP7.3).
 
@@ -420,7 +420,7 @@ Never shown: Your View, model or personal probabilities, analytics, emails, or u
 
 **CP7.3 remains outstanding** (§15.96 point 4, §15.97): real operator CLI, an integrated scheduler tick, real Supabase Auth regression, combined and bot-only lifecycles, settlement, corrections, refunds, history and privacy verification, full CI, and independent review.
 
-### 15.99 CP7.2 independent review refinements (2 Dec 2026; awaiting formal CP7.2 acceptance)
+### 15.99 CP7.2 independent review refinements (2 Dec 2026; accepted in §15.101)
 
 ChatGPT independently inspected `4cbe1e0`. The implementation and visual direction were accepted, with targeted refinements requested. `4cbe1e0` is preserved.
 
@@ -458,7 +458,7 @@ ChatGPT independently inspected `4cbe1e0`. The implementation and visual directi
 
 **CP7.3 outstanding:** unchanged (§15.98).
 
-### 15.100 CP7.2 final visual consistency refinements (2 Dec 2026; awaiting formal CP7.2 acceptance)
+### 15.100 CP7.2 final visual consistency refinements (2 Dec 2026; accepted in §15.101)
 
 ChatGPT reviewed `f8714c1` and its screenshots and accepted the eight refinements. `4cbe1e0` and `f8714c1` are preserved.
 
@@ -479,4 +479,20 @@ ChatGPT reviewed `f8714c1` and its screenshots and accepted the eight refinement
 - Targeted regression: 112 UI and app tests, plus 55 PostgreSQL tests (F2 integration, weekly results, history, CP7.2), all passed.
 - `ruff check` and `ruff format --check`: clean.
 - New screenshots: `cp72_weekly_selected_desktop_1280.png`, `cp72_confirmed_selected_desktop_1280.png`, `cp72_confirmed_mobile_selected_390.png`; the others were regenerated.
+
+### 15.101 CP7.2 formally accepted and closed; CP7.3 authorised (owner, 2 Dec 2026)
+
+**Review and acceptance.**
+- ChatGPT independently reviewed `247c987` and its screenshots.
+- The owner accepted CP7.2, including all visual refinements. No further cosmetic change is required. **CP7.2 is formally accepted and closed.**
+- The implementation commits `4cbe1e0`, `f8714c1` and `247c987` are preserved.
+
+**Accepted MVP limitations:**
+- there is no separate close button for a displayed portfolio (changing the round clears it);
+- after sharing consent is revoked, a portfolio already rendered in a browser stays visible until it is refreshed or replaced (every later request is refused);
+- the published void-round PostgreSQL verification is carried forward to CP7.3.
+
+**CP7.3 is authorised in full:** integrated verification of the computer-opponent lifecycle, mixed and computer-only competition, settlement and history (including the published void round), privacy, security and stream isolation, integrated regression, and one complete CI run against the exact committed revision.
+- Satisfactory existing coverage is reused; focused tests are added for genuine gaps.
+- No new features, migrations or dependencies.
 
