@@ -373,7 +373,9 @@ def weekly_body(service, stream: str, code: str | None, page_no: int) -> list:
     if (wb.state not in ("final", "under_review") or wb.round_void) and secret is not None:
         # after the entire entry window closes and until results are published (or for a
         # void round, which has no ranked rows): the unranked list (CP7.2)
-        confirmed = pfu.confirmed_section(b.engine, rid, stream, who, secret, b.show_development)
+        declared_void = wb.round_void and wb.state in ("final", "under_review")  # published
+        confirmed = pfu.confirmed_section(b.engine, rid, stream, who, secret, b.show_development,
+                                          declared_void)  # fmt: skip
     return [
         weekly_header(wb, stream),
         weekly_you(wb),
@@ -676,8 +678,9 @@ def championship_header(cb, stream: str) -> html.Div:
             ),  # fmt: skip
             progress(cb.counted_rounds, cb.rounds_required, cb.status == "completed"),
             html.Div(
-                f"{plural(cb.total, 'ranked participant')} · {cb.total - cb.computer_total:,} "
-                f"human · {cb.computer_total:,} computer",
+                pfu.counts_text(
+                    cb.total, cb.computer_total, "ranked participant", "ranked participants"
+                ),
                 className="muted small lb-counts",
             )
             if cb.total

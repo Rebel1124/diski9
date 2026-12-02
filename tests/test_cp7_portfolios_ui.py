@@ -87,17 +87,78 @@ def test_names_link_only_with_a_reference():
     assert "You" in text_of(human) and "Computer" not in text_of(human)
 
 
-def test_counts_separate_humans_and_computers():
-    assert pfu.counts_text(24, 20) == "24 entries · 4 participants · 20 computer"
-    assert pfu.counts_text(21, 20) == "21 entries · 1 participant · 20 computer"
-    assert pfu.counts_text(1, 0) == "1 entry · 1 participant · 0 computer"
+def test_counts_separate_humans_and_computers_with_plurals():
+    assert pfu.counts_text(23, 20) == "23 entries · 3 humans · 20 computers"
+    assert pfu.counts_text(21, 20) == "21 entries · 1 human · 20 computers"
+    assert pfu.counts_text(1, 1) == "1 entry · 0 humans · 1 computer"
+    assert (pfu.counts_text(23, 20, "ranked participant", "ranked participants")
+            == "23 ranked participants · 3 humans · 20 computers")  # fmt: skip
+    assert "participants ·" not in pfu.counts_text(23, 20)  # humans are never "participants"
 
 
-def _portfolio(computer: str | None, result=None) -> pf.Portfolio:
+def _listed(monkeypatch, items, private=1):
+    from diski9.backend.services import portfolios as pf
+
+    cl = pf.ConfirmedList("dev-x", "development", tuple(items), len(items) + private,
+                          len(items) + private - 2, 2, private)  # fmt: skip
+    monkeypatch.setattr(pf, "confirmed_list", lambda *a, **k: cl)
+    return cl
+
+
+def test_the_confirmed_list_has_a_collapsed_mobile_expander(monkeypatch):
+    from diski9.backend.services import portfolios as pf
+
+    _listed(monkeypatch, [pf.ListedPortfolio("Gatvol Gary", True, "a" * 20),
+                          pf.ListedPortfolio("thandi", False, "b" * 20, True)])  # fmt: skip
+    sec = pfu.confirmed_section(None, None, "development", None, SECRET, True)
+    desk = [
+        x
+        for x in sec.children
+        if getattr(x, "className", "") and "lb-confirmed-desk" in x.className
+    ]
+    more = [
+        x
+        for x in sec.children
+        if getattr(x, "className", "") and "lb-confirmed-more" in x.className
+    ]
+    assert len(desk) == 1 and len(more) == 1
+    assert not getattr(more[0], "open", False)  # collapsed by default
+    assert text_of(more[0].children[0]) == "Show 2 confirmed portfolios"
+    ids = []
+
+    def walk(c):
+        if isinstance(c, list | tuple):
+            for x in c:
+                walk(x)
+        elif hasattr(c, "children"):
+            if getattr(c, "id", None):
+                ids.append(c.id["i"])
+            walk(c.children)
+
+    walk(sec)
+    assert sorted(ids) == sorted(["a" * 20, "b" * 20, "m:" + "a" * 20, "m:" + "b" * 20])  # unique
+    t = text_of(sec)
+    assert pfu.AWAITING in t and "3 entries · 1 human · 2 computers · 1 not shared" in t
+    void = text_of(pfu.confirmed_section(None, None, "development", None, SECRET, True, True))
+    assert pfu.DECLARED_VOID in void and "not published" not in void
+
+
+def test_a_mobile_link_opens_the_same_portfolio(monkeypatch):
+    seen = []
+    monkeypatch.setattr(pfu, "_detail", lambda s, st, code, ref: seen.append(ref) or "card")
+    out = pfu.detail(None, "development", "dev-x", "m:" + "a" * 20)
+    assert seen == ["a" * 20] and out.className == "lb-pf-result"
+    assert pfu.detail(None, "development", "dev-x", "a" * 20).children == "card"
+    monkeypatch.setattr(pfu, "_detail", lambda *a: None)
+    assert pfu.detail(None, "development", None, None) is None
+
+
+def _portfolio(computer: str | None, result=None, verdicts=None) -> pf.Portfolio:
     o = eng.BY_KEY.get(computer) if computer else None
+    verdicts = verdicts or (["won"] * 9 if result else [None] * 9)
     picks = tuple(
         pf.Pick(i + 1, b, f"Home{i} v Away{i}", "1X2", "Home win", Decimal("1.85"),
-                "won" if result else None, "2-1" if result else None)
+                verdicts[i], "2-1" if result else None)
         for i, b in enumerate("AAAABBBCC")
     )  # fmt: skip
     return pf.Portfolio(
@@ -133,6 +194,18 @@ def test_a_human_card_has_no_strategy_and_shows_published_results():
     review = pf.PublishedResult(1, True, False, "ranked", 3, Decimal("123.45"),
                                 Decimal("23.45"), True, 140)  # fmt: skip
     assert "under review, no longer definitive" in text_of(pfu.card(_portfolio(None, review)))
+
+
+def test_refund_wording_states_a_reason_only_when_the_published_verdicts_show_it():
+    res = pf.PublishedResult(1, False, False, "void_refunded", None, Decimal("100.00"),
+                             Decimal("0.00"), False, 0)  # fmt: skip
+    all_void = text_of(pfu.card(_portfolio(None, res, ["void"] * 9)))
+    assert (
+        "Refunded · 100 credits returned · not ranked · all nine predictions were void" in all_void
+    )
+    mixed = text_of(pfu.card(_portfolio(None, res, ["void"] * 8 + ["won"])))
+    assert "Refunded · 100 credits returned · not ranked" in mixed
+    assert "predictions were void" not in mixed
 
 
 def test_every_approved_computer_name_and_text_is_registered():

@@ -24,13 +24,17 @@ def computer_chip() -> html.Span:
                      title=COMPUTER_TITLE)  # fmt: skip
 
 
-def name_parts(name: str, computer: bool, ref: str | None, is_me: bool = False) -> list:
+MOBILE = "m:"  # element-ID prefix of the mobile list's links (the reference follows it)
+
+
+def name_parts(name: str, computer: bool, ref: str | None, is_me: bool = False,
+               id_prefix: str = "") -> list:  # fmt: skip
     """A leaderboard name: "You" tag, the name (a link when the viewer may open the
     portfolio now) and the Computer label."""
     label = (
         html.Button(
             name,
-            id=c.T("lbp-open", ref),
+            id=c.T("lbp-open", id_prefix + ref),
             n_clicks=0,
             className="lb-name lb-pf-link",
             title=f"View {name}'s confirmed portfolio",
@@ -45,21 +49,35 @@ def name_parts(name: str, computer: bool, ref: str | None, is_me: bool = False) 
     ]
 
 
-def counts_text(entries: int, computers: int) -> str:
-    """ "24 entries · 4 participants · 20 computer" (aggregate counts only)."""
-    humans = entries - computers
-    return (f"{entries:,} {'entry' if entries == 1 else 'entries'} · "
-            f"{humans:,} {'participant' if humans == 1 else 'participants'} · "
-            f"{computers:,} computer")  # fmt: skip
+def _n(n: int, one: str, many: str) -> str:
+    return f"{n:,} {one if n == 1 else many}"
+
+
+def counts_text(total: int, computers: int, noun: str = "entry",
+                nouns: str = "entries") -> str:  # fmt: skip
+    """ "23 entries · 3 humans · 20 computers" (aggregate counts only). Computer
+    opponents are participants too, so humans are never called "participants"."""
+    return (f"{_n(total, noun, nouns)} · {_n(total - computers, 'human', 'humans')} · "
+            f"{_n(computers, 'computer', 'computers')}")  # fmt: skip
 
 
 def detail_slot() -> html.Div:
     return html.Div(id=c.T("lb-pf", "w"), className="lb-pf-slot", **{"aria-live": "polite"})
 
 
-def confirmed_section(engine, round_id, stream: str, viewer, secret, show_dev: bool):
-    """The unranked list between entry closure and results publication (or for a
-    round declared void, which has no ranked rows)."""
+AWAITING = ("Entries have closed. Results are not published yet, so portfolios are listed "
+            "alphabetically, with no positions, returns or points.")  # fmt: skip
+DECLARED_VOID = (
+    "This round was officially declared void: every entry was refunded and there are no "
+    "positions or points. Confirmed portfolios are listed alphabetically."
+)
+
+
+def confirmed_section(engine, round_id, stream: str, viewer, secret, show_dev: bool,
+                      declared_void: bool = False):  # fmt: skip
+    """The unranked list between entry closure and results publication, or for a round
+    officially declared void (published, but with no ranked rows). Three columns on
+    wider screens; on phones the list is behind a collapsed expander."""
     from diski9.backend.services import portfolios as pf
 
     try:
@@ -73,25 +91,32 @@ def confirmed_section(engine, round_id, stream: str, viewer, secret, show_dev: b
                 className="ch-card ch-compact lb-confirmed",
             )  # fmt: skip
         return None  # before the entry deadline: nothing is revealed
-    items = [
-        html.Li(name_parts(i.name, i.computer, i.ref, i.is_me), className="lb-confirmed-item")
-        for i in cl.items
-    ]
+
+    def items(prefix: str) -> list:
+        return [html.Li(name_parts(i.name, i.computer, i.ref, i.is_me, prefix),
+                        className="lb-confirmed-item") for i in cl.items]  # fmt: skip
+
     count = counts_text(cl.entries, cl.computers)
     if cl.private:
         count += f" · {cl.private:,} not shared"
+    n = len(cl.items)
+    lists = [html.P("No shared portfolios in this round.", className="muted small")]
+    if n:
+        lists = [
+            html.Ul(items(""), className="lb-confirmed-list lb-confirmed-desk"),
+            html.Details(
+                [html.Summary(f"Show {_n(n, 'confirmed portfolio', 'confirmed portfolios')}",
+                              className="lb-confirmed-summary"),
+                 html.Ul(items(MOBILE), className="lb-confirmed-list section-body")],
+                className="more lb-confirmed-more",
+            ),
+        ]  # fmt: skip
     return html.Div(
         [
             html.H3("Confirmed portfolios", className="ch-h3"),
-            html.P(
-                "Entries have closed. Results are not published yet, so portfolios are "
-                "listed alphabetically, with no positions, returns or points.",
-                className="muted small",
-            ),
+            html.P(DECLARED_VOID if declared_void else AWAITING, className="muted small"),
             html.P(count, className="small lb-counts"),
-            html.Ul(items, className="lb-confirmed-list")
-            if items
-            else html.P("No shared portfolios in this round.", className="muted small"),
+            *lists,
             html.P(
                 "Participants choose whether to share their portfolios (Account settings). "
                 "Computer opponents' portfolios are always shown.",
@@ -108,20 +133,24 @@ def _when(at) -> str:
     return lbu.sast(at)
 
 
-def _result_line(res) -> html.Div:
+def _result_line(res, picks=()) -> html.Div:
     from . import leaderboards_ui as lbu
 
     if res.round_void:
         text = "Round void · every entry was refunded its 100 credits; no ranks or points"
     elif res.status == "void_refunded":
-        text = "Refunded (all predictions void) · 100 credits returned · not ranked"
+        # the reason is stated only when the published verdicts show it (D-33: all nine
+        # predictions void); otherwise neutral wording
+        verdicts = [x.verdict for x in picks]
+        why = (" · all nine predictions were void"
+               if len(verdicts) == 9 and all(v == "void" for v in verdicts) else "")  # fmt: skip
+        text = f"Refunded · 100 credits returned · not ranked{why}"
     else:
         rank = "—" if res.rank is None else f"#{res.rank}"
         pts = f" · {res.points:,} pts" if res.points is not None else ""
         rec = "Recovered" if res.recovered else "Not recovered"
-        text = (
-            f"Rank {rank} · returned {lbu.num(res.gross)} · net {lbu.signed(res.net)} · {rec}{pts}"
-        )
+        text = (f"Rank {rank} · returned {lbu.num(res.gross)} · net {lbu.signed(res.net)} · "
+                f"{rec}{pts}")  # fmt: skip
     label = ("Last published official result (under review, no longer definitive): "
              if res.under_review else "Official result: ")  # fmt: skip
     return html.Div([html.Strong(label), text],
@@ -191,7 +220,7 @@ def card(p) -> html.Div:
             about,
             html.Dl([i for k, v in facts for i in (html.Dt(k), html.Dd(v))],
                     className="ch-facts small"),
-            _result_line(p.result) if p.result else html.P(
+            _result_line(p.result, p.picks) if p.result else html.P(
                 "Results appear here once the round's official results are published.",
                 className="muted small"),
             html.Div(groups, className="ch-conf-grid"),
@@ -206,7 +235,16 @@ def card(p) -> html.Div:
 
 
 def detail(service, stream: str, code: str | None, ref: str | None):
-    """The portfolio card for a clicked name, after the server's checks."""
+    """The portfolio card for a clicked name, after the server's checks. It replaces any
+    card shown before, and its wrapper (``lb-pf-result``) is what ``diski9.js`` brings
+    into view after an explicit selection (never on the leaderboard's own load)."""
+    if isinstance(ref, str) and ref.startswith(MOBILE):  # a link in the mobile list
+        ref = ref[len(MOBILE) :]
+    out = _detail(service, stream, code, ref)
+    return None if out is None else html.Div(out, className="lb-pf-result")
+
+
+def _detail(service, stream: str, code: str | None, ref: str | None):
     from diski9.backend.services import portfolios as pf
     from diski9.backend.services.common import NotFound
 

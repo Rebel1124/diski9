@@ -2023,3 +2023,14 @@ table.grid.sc-recon td:first-child { white-space: nowrap; }
 .lb-personality { font-style: italic; }
 .lb-pf-note { margin: 6px 0 4px; }
 .lb-pf-card .ch-conf-grid { margin-top: 10px; }
+/* CP7.2 refinements: the Confirmed portfolios list keeps its three columns on wider
+   screens and sits behind a collapsed expander on phones (same breakpoint as the
+   leaderboard card layout); an opened portfolio is scrolled to below the sticky header */
+.lb-confirmed-more { display: none; margin: 8px 0; }
+.lb-confirmed-more > summary { color: var(--brand); }
+.lb-confirmed-more .lb-confirmed-list { grid-template-columns: minmax(0, 1fr); margin: 0; }
+@media (max-width: 640px) {
+  .lb-confirmed-desk { display: none; }
+  .lb-confirmed-more { display: block; }
+}
+.lb-pf-result { scroll-margin-top: 80px; }

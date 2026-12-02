@@ -169,6 +169,18 @@ owner approval. Detail and evidence:
 * API-Football subscription continuity: Pro expires 14 Dec 2026 with no auto-renewal
   (owner considering a longer term in December).
 
+## Computer opponents: historical strategy attribution (requirement for any future strategy version; recorded 2 Dec 2026, CP7.2 review)
+
+Historical computer portfolios already show their actual stored selections, buckets and
+locked odds. The strategy, personality and group shown beside them come from the active
+registry (`opponents-v1`), which is correct while `opponents-v1` is the only strategy
+version. **Any prospective strategy-version change must preserve accurate historical
+strategy attribution**: a portfolio must keep showing the strategy description that
+actually produced it (for example from the strategy version already recorded in each
+computer entry's audited intent, or a versioned registry). No persistence, schema change
+or versioning infrastructure is implemented now; this is a precondition for the design of
+any future version.
+
 ## Learn: future educational resources (recorded 27 Nov 2026; not MVP commitments)
 
 Owner direction at the Phase 8 CP2A closure. Core lightweight Learn content stays in

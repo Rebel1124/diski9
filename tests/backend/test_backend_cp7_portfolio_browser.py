@@ -66,8 +66,8 @@ const settle = async (p, ms = 1200) => { await p.waitForTimeout(ms);
   await p.waitForFunction(() => !document.querySelector('._dash-loading-callback'), null, { timeout: 30000 }).catch(() => {}); };
 const overflow = (p) => p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 const body = (p) => p.locator('#ch-root').innerText().catch(() => '');
-async function open(b, who, w, h) {
-  const ctx = await b.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: SHOTS ? 2 : 1 });
+async function open(b, who, w, h, extra = {}) {
+  const ctx = await b.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: SHOTS ? 2 : 1, ...extra });
   if (who) await ctx.addCookies([{ name: NAME, value: COOKIES[who], url: BASE }]);
   const p = await ctx.newPage();
   p.on('pageerror', e => out.errors.push(who + ': ' + e.message));
@@ -96,9 +96,14 @@ async function completedChampionship(p) {  // R1 and R2 completed the first (two
   await opt.click(); await p.keyboard.press('Escape'); await p.locator('.lb-page h1.ch-h1:visible').first().click();
   await settle(p, 2000); await p.waitForSelector('table.lb-champ', { timeout: 30000 });
 }
+// selecting a name brings its card into view (the card replaces any earlier one)
 async function openPortfolio(p, name) {
-  await p.locator('.lb-pf-link', { hasText: name }).first().click();
-  await p.waitForSelector('.lb-pf-card', { timeout: 30000 }); await settle(p, 600);
+  await p.locator('.lb-pf-link:visible', { hasText: name }).first().click();
+  await p.locator('.lb-pf-card', { hasText: name }).first().waitFor({ timeout: 30000 });
+  await settle(p, 1200);
+  return p.evaluate(() => { const r = document.querySelector('.lb-pf-card').getBoundingClientRect();
+    return { inView: r.top >= -2 && r.top < window.innerHeight, cards: document.querySelectorAll('.lb-pf-card').length,
+             scrollY: window.scrollY }; });
 }
 async function shot(p, name, sel) {
   if (!SHOTS) return;
@@ -112,8 +117,9 @@ const links = (p) => p.locator('.lb-pf-link').allInnerTexts();
   // desktop, signed in (no entry of their own)
   { const [ctx, p] = await open(b, 'viewer', 1280, 900); await board(p);
     await chooseRound(p, CODES.r2);
+    ok('no scroll on load', await p.evaluate(() => window.scrollY));
     const t = await body(p);
-    ok('weekly counts', t.includes('23 entries · 3 participants · 20 computer'));
+    ok('weekly counts', t.includes('23 entries · 3 humans · 20 computers'));
     ok('weekly computer labels', await p.locator('table.lb .lb-computer').count());
     const l = await links(p);
     ok('weekly links', l);
@@ -121,23 +127,27 @@ const links = (p) => p.locator('.lb-pf-link').allInnerTexts();
     ok('weekly private not linked', !l.includes(NAMES.sipho) && t.includes(NAMES.sipho));
     ok('weekly anonymous name hidden', !t.includes(NAMES.lerato));
     await shot(p, 'weekly_desktop_1280');
-    await openPortfolio(p, 'Rusk & Research');
+    ok('desktop open scrolls', await openPortfolio(p, 'Rusk & Research'));
     const c = await p.locator('.lb-pf-card').innerText();
     ok('computer card', { strategy: c.includes('Strategy'), personality: c.includes('Personality'),
       footnote: c.includes('Computer opponents follow fixed selection rules and have no extra information.'),
       result: c.includes('Official result'), credits: c.includes('100 virtual (40 / 30 / 20 / 10)') });
     await shot(p, 'computer_portfolio_desktop_1280', '.lb-pf-card');
+    await p.evaluate(() => window.scrollTo(0, 0)); await p.waitForTimeout(300);
+    ok('desktop second selection replaces', await openPortfolio(p, 'Pap & Points'));
     await tab(p, 'Championship'); await completedChampionship(p);
     const ct = await body(p);
-    ok('championship counts', ct.match(/\d+ ranked participants · \d+ human · 20 computer/) !== null);
+    ok('championship counts', ct.match(/\d+ ranked participants · \d+ humans · 20 computers/) !== null);
     ok('championship computer labels', await p.locator('table.lb .lb-computer').count());
     await shot(p, 'championship_desktop_1280');
     await tab(p, 'Weekly'); await chooseRound(p, CODES.r3);
     const r3 = await body(p);
     ok('confirmed list shown', r3.includes('Confirmed portfolios'));
-    ok('confirmed counts', r3.includes('23 entries · 3 participants · 20 computer · 1 not shared'));
+    ok('confirmed counts', r3.includes('23 entries · 3 humans · 20 computers · 1 not shared'));
     ok('confirmed private not named', !r3.includes(NAMES.sipho) && !r3.includes(NAMES.lerato));
     ok('confirmed no ranks', (await p.locator('.lb-confirmed').innerText()).match(/Rank|#\d|pts/) === null);
+    ok('desktop list shown, expander hidden', [await p.locator('.lb-confirmed-desk').isVisible(),
+      await p.locator('.lb-confirmed-more').isVisible()]);
     await shot(p, 'confirmed_desktop_1280', '.lb-confirmed');
     await openPortfolio(p, NAMES.thandi);
     const h = await p.locator('.lb-pf-card').innerText();
@@ -158,16 +168,30 @@ const links = (p) => p.locator('.lb-pf-link').allInnerTexts();
     await chooseRound(p, CODES.r2);
     ok('mobile overflow board', await overflow(p));
     await shot(p, 'weekly_mobile_390');
-    await openPortfolio(p, 'Vuvuzela Vibes');
+    ok('mobile open scrolls', await openPortfolio(p, 'Vuvuzela Vibes'));
     ok('mobile overflow card', await overflow(p));
     await shot(p, 'computer_portfolio_mobile_390', '.lb-pf-card');
     await chooseRound(p, CODES.r3);
-    ok('mobile own entry listed', (await p.locator('.lb-confirmed').innerText()).includes('You'));
+    const more = p.locator('.lb-confirmed-more');
+    ok('mobile expander', { collapsed: !(await more.evaluate(d => d.open)), desk: await p.locator('.lb-confirmed-desk').isVisible(),
+      summary: (await more.locator('summary').innerText()).trim() });
+    ok('mobile counts kept', (await p.locator('.lb-confirmed').innerText()).includes('23 entries · 3 humans · 20 computers'));
     await shot(p, 'confirmed_mobile_390', '.lb-confirmed');
+    await more.locator('summary').click(); await p.waitForTimeout(400);
+    ok('mobile own entry listed', (await more.innerText()).includes('You'));
+    await shot(p, 'confirmed_mobile_open_390', '.lb-confirmed');
+    ok('mobile list open scrolls', await openPortfolio(p, NAMES.thandi));
+    await shot(p, 'human_portfolio_mobile_390', '.lb-pf-card');
     await tab(p, 'Championship'); await completedChampionship(p); await shot(p, 'championship_mobile_390');
     ok('mobile overflow championship', await overflow(p));
     await p.goto(BASE + '/account'); await p.waitForTimeout(800);
     await shot(p, 'sharing_controls_mobile_390', 'form[action="/account/portfolio-sharing"]');
+    await ctx.close(); }
+  // reduced motion: the card is still brought into view (an instant jump)
+  { const [ctx, p] = await open(b, 'viewer', 1280, 900, { reducedMotion: 'reduce' }); await board(p);
+    await chooseRound(p, CODES.r2);
+    ok('reduced motion no scroll on load', await p.evaluate(() => window.scrollY));
+    ok('reduced motion open scrolls', await openPortfolio(p, 'Kasi Codebook'));
     await ctx.close(); }
   // guest
   { const [ctx, p] = await open(b, null, 1280, 900); await board(p);
@@ -200,6 +224,16 @@ def test_portfolio_journeys_in_a_real_browser(stack):
     c = out["checks"]
     assert out["errors"] == [], out["errors"]
     assert c["weekly counts"] and c["weekly computer labels"] >= 20, c
+    assert c["no scroll on load"] == 0 and c["reduced motion no scroll on load"] == 0, c
+    for k in ("desktop open scrolls", "mobile open scrolls", "mobile list open scrolls",
+              "reduced motion open scrolls"):  # fmt: skip
+        assert c[k]["inView"] and c[k]["scrollY"] > 0 and c[k]["cards"] == 1, (k, c[k])
+    second = c["desktop second selection replaces"]
+    assert second["inView"] and second["cards"] == 1, second  # replaced, never added
+    assert c["desktop list shown, expander hidden"] == [True, False], c
+    assert c["mobile expander"] == {"collapsed": True, "desk": False,
+                                    "summary": "Show 22 confirmed portfolios"}, c  # fmt: skip
+    assert c["mobile counts kept"], c
     assert c["weekly approved names"] and c["weekly private not linked"], c
     assert c["weekly anonymous name hidden"], c
     links = set(c["weekly links"])

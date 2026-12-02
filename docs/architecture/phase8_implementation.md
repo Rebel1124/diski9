@@ -420,3 +420,41 @@ Never shown: Your View, model or personal probabilities, analytics, emails, or u
 
 **CP7.3 remains outstanding** (§15.96 point 4, §15.97): real operator CLI, an integrated scheduler tick, real Supabase Auth regression, combined and bot-only lifecycles, settlement, corrections, refunds, history and privacy verification, full CI, and independent review.
 
+### 15.99 CP7.2 independent review refinements (2 Dec 2026; awaiting formal CP7.2 acceptance)
+
+ChatGPT independently inspected `4cbe1e0`. The implementation and visual direction were accepted, with targeted refinements requested. `4cbe1e0` is preserved.
+
+1. **Count wording.** One helper (`portfolio_ui.counts_text`) now produces the counts everywhere, with singular and plural forms, and never calls humans "participants" (computer opponents are participants too):
+   - Weekly: "23 entries · 3 humans · 20 computers";
+   - Championship: "23 ranked participants · 3 humans · 20 computers";
+   - Confirmed portfolios: the Weekly form plus "· 1 not shared".
+2. **Mobile Confirmed portfolios.**
+   - Wider screens keep the three-column list.
+   - At the existing 640 px card breakpoint, the list sits behind a collapsed native expander (the existing `details.more` pattern), headed "Show N confirmed portfolios", where N is the number of portfolios the viewer may open. The heading, explanatory text and counts stay visible.
+   - The two lists use distinct element IDs (the mobile links prefix the reference with `m:`, stripped on the server, which still performs every check).
+   - No search, filters, pages or client state.
+3. **Portfolio navigation.** Automatic scrolling was not implemented in `4cbe1e0`; it is now added.
+   - A `MutationObserver` in `diski9.js` (the Training Ground pattern) brings the portfolio into view when its wrapper (`lb-pf-result`) appears.
+   - The wrapper appears only after an explicit selection; the slot is empty when a leaderboard loads, so nothing scrolls on load.
+   - Smooth scrolling is used, or an instant jump under `prefers-reduced-motion`, with an 80 px scroll margin below the sticky header.
+   - A new selection replaces the card; it never adds another.
+4. **Refund wording (verified against production rules).**
+   - In the current scoring (`scoring.score_round`, `competition.score_status`), the published status `void_refunded` arises only from the all-nine-void basis (D-33). A void round is the separate `round_void` status.
+   - The card no longer asserts a reason from the status. It reads "Refunded · 100 credits returned · not ranked", and adds "all nine predictions were void" only when the published verdicts of all nine predictions show it.
+   - No settlement, refund or scoring change.
+5. **Void-round presentation.** For a round officially declared void (a published void score set), the list's text now reads "This round was officially declared void: every entry was refunded and there are no positions or points. Confirmed portfolios are listed alphabetically." The "Results are not published yet" text is kept only for rounds awaiting publication, including a provisional void. Visibility rules are unchanged.
+6. **Name spelling.** "Sho't Left Sindi" is kept with the straight apostrophe, as in the accepted registry.
+7. **Historical strategy versioning.** Recorded as a requirement for any future strategy version in `docs/product/future_enhancements.md`. Nothing implemented.
+8. **Privacy clarification (confirmed).**
+   - Consent is read on every request, so after revocation every later portfolio request is refused, including historical ones and those from leaderboard links. This is covered by `test_revoking_consent_hides_the_portfolio_immediately` and the history part of `test_results_appear_only_from_the_published_score_set`.
+   - A card already rendered in a browser stays visible until it is refreshed or replaced. This is accepted as an MVP limitation; no polling or real-time invalidation.
+
+**Tests.**
+- `test_cp7_portfolios_ui.py`: 36 cases, including count plurals, the expander and unique IDs, the declared-void text, refund wording in both cases, and mobile link resolution.
+- Browser journey: passed, including no scroll on load, scroll into view at 1280 and 390 px and from the mobile list, reduced motion, a second selection replacing the first, desktop list versus mobile expander, and the expander collapsed with the count "Show 22 confirmed portfolios".
+- Targeted regression of 10 modules: 180 passed.
+- `ruff check` and `ruff format --check`: clean.
+- Screenshots regenerated in `docs/architecture/cp7_design/` (new: `cp72_confirmed_mobile_open_390.png`, `cp72_human_portfolio_mobile_390.png`).
+
+**CP7.3 outstanding:** unchanged (§15.98).
+

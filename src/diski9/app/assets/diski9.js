@@ -125,3 +125,19 @@ document.addEventListener("keydown", function (e) {
   const btn = document.getElementById("cel-dismiss");
   if (card && btn && card.getClientRects().length) btn.click();  // fixed: no offsetParent
 });
+
+/* Phase 8 CP7.2: a confirmed portfolio opened from a leaderboard name is brought into
+   view. The wrapper appears only after an explicit selection (the slot is empty when a
+   leaderboard loads), and each selection replaces it with a new element, so each one
+   scrolls once. Reduced-motion preferences get an instant jump instead of smooth motion. */
+(function () {
+  let shown = null;
+  function reveal() {
+    const el = document.querySelector(".lb-pf-result");
+    if (!el || el === shown) return;
+    shown = el;
+    const reduce = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+  }
+  new MutationObserver(reveal).observe(document.documentElement, { childList: true, subtree: true });
+})();
