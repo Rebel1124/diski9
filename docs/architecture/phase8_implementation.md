@@ -57,11 +57,32 @@ Following independent GitHub review of `e549a993e7bd12262e94298a75d612b6c969ca44
 - about 20 permanent computer-controlled participants with distinctive names, personalities and prediction strategies;
 - genuine eligible nine-pick portfolios submitted before the deadlines (never assigned results), through the existing validation, settlement, scoring and championship infrastructure where practical;
 - clearly identified on the Leaderboard; the owner's preference is one shared Leaderboard with human participants, possibly after Beta;
-- explore reducing the number of computer opponents as human participation grows (about 100 active humans as an illustrative threshold);
+- ~~explore reducing the number of computer opponents as human participation grows~~ (superseded 2 Dec 2026, §15.91: opponents are permanent; participation is operator-configurable; no reduction mechanism);
 - explore showing computer opponents' selections after entries close, including history, and the same for human participants subject to privacy and consent safeguards;
 - no LLM calls or extra AI cost; Lucy stays a research assistant, never a participant.
 
 Open questions for CP7.0: competition qualification and the minimum participant requirement, championship points, rewards, privacy, historical integrity, selection strategies, participation consistency and effort. Proposed checkpoints: CP7.0 research, feasibility and product design; CP7.1 opponents and portfolio generation; CP7.2 Leaderboard integration and portfolio visibility; CP7.3 integrated verification and acceptance.
 
 **Revised sequence:** CP6 closed, then CP7 discussion and assessment, the agreed CP7 scope subject to feasibility and approval, then Phase 9 (Lucy). CP4B (European live validation, 7 Dec 2026) stays a separately authorised checkpoint; CP4C stays the final Phase 8 acceptance gate and incorporates any approved CP7 work.
+
+### 15.91 CP7.0 research, feasibility and design: Computer Opponents (2 Dec 2026; awaiting review and owner acceptance)
+
+**Authorisation and scope.** CP7.0 only: repository inspection, offline research and design. No production code, migration, dependency, provider request, protected database or infrastructure change. Design: `docs/architecture/phase8_cp7_design.md`. Research: `docs/research/computer_opponents.md`, `tools/research/cp7_0/opponents.py`, `docs/research/cp7_0/results.json`, `tests/test_research_cp7_0.py` (27 tests).
+
+**Approved product decisions recorded (design §0).** The 20 approved identities in five families; shared Weekly and Championship leaderboards with clear identification; opponents count towards the five-entry minimum; bot-only rounds and championships allowed; the same scoring, badge, level, milestone and A3 rules; genuine entries settled on real results; one common entry point; immutable portfolios; no bypassing validation; never counted for F5 human acceptance; stream isolation; post-close portfolio visibility (humans opt-in, revocable); no LLM or AI cost; Lucy never competes. **Participation (owner clarification):** simplicity first; option B (collective toggle) preferred, A acceptable, C only if negligible; **no reduction as human participation grows** (supersedes §15.90's proposal text).
+
+**Findings and recommendations (summary).**
+- **Engine:** one pure weighted-random engine (bounded features, `exp(Σβf)`, slot-by-slot draws among completable outcomes using the production rule); `opponents-v1` weight table; SHA-256 seeds per stream, round, opponent and strategy version; no retries.
+- **Research:**
+  - no historical pre-entry odds exist, so selection was measured on the real 17 Nov 2026 weekend pool and results on simulated scores;
+  - 10,000 of 10,000 portfolios valid; 0 mismatches against `selection_blocks`; no identical portfolios; mean overlap 0.019; families clearly distinct;
+  - simulated median weekly return 0 for all, recovery 28–43%; no dominant strategy under market truth; Analysts ahead under model truth.
+- **Architecture:** generalise the F1 development-participant pattern: a `computer` identity (no Supabase account, cannot sign in), `computer_principal`, entries through the ordinary draft, review and confirmation services, deterministic idempotency keys, audit provenance; one new reconciler step plus a CLI; no celebration special handling.
+- **Timing:** T = max(publication + 60 min, Friday 10:00 SAST); catch-up to min(T + 24 h, entry close); then skip and report.
+- **Participation: option B** through configuration (`DISKI9_OPPONENTS_STREAMS`) with a data-derived championship-boundary rule: no schema, no UI. C deferred.
+- **Schema:** none for CP7.1; one small migration in CP7.2 (`profiles.portfolio_sharing`).
+- **Portfolio visibility:** a separate server-side service with opaque per-round references; signed-in participants recommended; from published results for the MVP.
+- **Estimate:** about 31–38 hours plus owner reviews (CP7.1 14–17, CP7.2 13.5–16.5, CP7.3 3–4).
+
+**Open owner questions:** design §11 (portfolio access by guests, pre-results visibility, streams, timing constants, chip label, option B, points distribution, starting weights).
 

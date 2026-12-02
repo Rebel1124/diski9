@@ -1,0 +1,3330 @@
+{
+ "generated_by": "tools/research/cp7_0/opponents.py",
+ "pool": {
+  "source": "docs/research/weekly_challenge_risk/pool_weekend.json",
+  "as_of": "2026-11-17T22:00:00+00:00",
+  "eligible_outcomes": 413,
+  "by_bucket": {
+   "A": 67,
+   "B": 182,
+   "C": 164
+  },
+  "fixtures": 60,
+  "leagues": 6,
+  "with_model": 413
+ },
+ "seeds": {
+  "master": 20261202,
+  "selection_rounds": 500,
+  "result_weeks": 1000
+ },
+ "strategies": [
+  {
+   "key": "captain_cautious",
+   "name": "Captain Cautious",
+   "family": "Conservatives",
+   "betas": {
+    "prob": 3.0
+   },
+   "league_repeat": 0.0,
+   "market_repeat": 0.0,
+   "fixture_uniform": false,
+   "varies": false
+  },
+  {
+   "key": "guardian",
+   "name": "The Guardian",
+   "family": "Conservatives",
+   "betas": {
+    "prob": 1.5
+   },
+   "league_repeat": 0.0,
+   "market_repeat": 0.0,
+   "fixture_uniform": false,
+   "varies": false
+  },
+  {
+   "key": "banker",
+   "name": "The Banker",
+   "family": "Conservatives",
+   "betas": {
+    "prob": 1.5,
+    "x1x2": 2.0
+   },
+   "league_repeat": 0.0,
+   "market_repeat": 0.0,
+   "fixture_uniform": false,
+   "varies": false
+  },
+  {
+   "key": "safe_hands",
+   "name": "Safe Hands",
+   "family": "Conservatives",
+   "betas": {
+    "prob": 1.5,
+    "xgoals": 2.0
+   },
+   "league_repeat": 0.0,
+   "market_repeat": 0.0,
+   "fixture_uniform": false,
+   "varies": false
+  },
+  {
+   "key": "professor",
+   "name": "The Professor",
+   "family": "Analysts",
+   "betas": {
+    "ev": 3.0
+   },
+   "league_repeat": 0.0,
+   "market_repeat": 0.0,
+   "fixture_uniform": false,
+   "varies": false
+  },
+  {
+   "key": "mathematician",
+   "name": "The Mathematician",
+   "family": "Analysts",
+   "betas": {
+    "edge": 3.0
+   },
+   "league_repeat": 0.0,
+   "market_repeat": 0.0,
+   "fixture_uniform": false,
+   "varies": false
+  },
+  {
+   "key": "statistician",
+   "name": "The Statistician",
+   "family": "Analysts",
+   "betas": {
+    "model": 3.0
+   },
+   "league_repeat": 0.0,
+   "market_repeat": 0.0,
+   "fixture_uniform": false,
+   "varies": false
+  },
+  {
+   "key": "tactician",
+   "name": "The Tactician",
+   "family": "Analysts",
+   "betas": {
+    "model": 1.5,
+    "ev": 1.5
+   },
+   "league_repeat": 0.0,
+   "market_repeat": 0.0,
+   "fixture_uniform": false,
+   "varies": false
+  },
+  {
+   "key": "maverick",
+   "name": "The Maverick",
+   "family": "Risk Takers",
+   "betas": {
+    "prob": -3.0
+   },
+   "league_repeat": 0.0,
+   "market_repeat": 0.0,
+   "fixture_uniform": false,
+   "varies": false
+  },
+  {
+   "key": "underdog",
+   "name": "The Underdog",
+   "family": "Risk Takers",
+   "betas": {
+    "prob": -1.5,
+    "x1x2": 2.0
+   },
+   "league_repeat": 0.0,
+   "market_repeat": 0.0,
+   "fixture_uniform": false,
+   "varies": false
+  },
+  {
+   "key": "contrarian",
+   "name": "The Contrarian",
+   "family": "Risk Takers",
+   "betas": {
+    "rel_pos": 3.0,
+    "prob": -0.5
+   },
+   "league_repeat": 0.0,
+   "market_repeat": 0.0,
+   "fixture_uniform": false,
+   "varies": false
+  },
+  {
+   "key": "dark_horse",
+   "name": "The Dark Horse",
+   "family": "Risk Takers",
+   "betas": {
+    "prob": -1.5
+   },
+   "league_repeat": 0.0,
+   "market_repeat": 0.0,
+   "fixture_uniform": false,
+   "varies": false
+  },
+  {
+   "key": "goal_machine",
+   "name": "Goal Machine",
+   "family": "Market Specialists",
+   "betas": {
+    "xover": 2.0
+   },
+   "league_repeat": 0.0,
+   "market_repeat": 0.0,
+   "fixture_uniform": false,
+   "varies": false
+  },
+  {
+   "key": "the_wall",
+   "name": "The Wall",
+   "family": "Market Specialists",
+   "betas": {
+    "xunder": 2.0
+   },
+   "league_repeat": 0.0,
+   "market_repeat": 0.0,
+   "fixture_uniform": false,
+   "varies": false
+  },
+  {
+   "key": "double_trouble",
+   "name": "Double Trouble",
+   "family": "Market Specialists",
+   "betas": {
+    "xbtts": 2.0
+   },
+   "league_repeat": 0.0,
+   "market_repeat": 0.0,
+   "fixture_uniform": false,
+   "varies": false
+  },
+  {
+   "key": "diplomat",
+   "name": "The Diplomat",
+   "family": "Market Specialists",
+   "betas": {
+    "xdraw": 2.5
+   },
+   "league_repeat": 0.0,
+   "market_repeat": 0.0,
+   "fixture_uniform": false,
+   "varies": false
+  },
+  {
+   "key": "wizard",
+   "name": "The Wizard",
+   "family": "Unpredictables",
+   "betas": {},
+   "league_repeat": 0.0,
+   "market_repeat": 0.0,
+   "fixture_uniform": true,
+   "varies": false
+  },
+  {
+   "key": "explorer",
+   "name": "The Explorer",
+   "family": "Unpredictables",
+   "betas": {},
+   "league_repeat": -2.0,
+   "market_repeat": 0.0,
+   "fixture_uniform": false,
+   "varies": false
+  },
+  {
+   "key": "avenger",
+   "name": "The Avenger",
+   "family": "Unpredictables",
+   "betas": {},
+   "league_repeat": 0.0,
+   "market_repeat": -1.5,
+   "fixture_uniform": false,
+   "varies": false
+  },
+  {
+   "key": "magician",
+   "name": "The Magician",
+   "family": "Unpredictables",
+   "betas": {},
+   "league_repeat": 0.0,
+   "market_repeat": 0.0,
+   "fixture_uniform": false,
+   "varies": true
+  }
+ ],
+ "selection": {
+  "per_strategy": {
+   "captain_cautious": {
+    "name": "Captain Cautious",
+    "family": "Conservatives",
+    "valid": 500,
+    "built": 500,
+    "avg_market_probability": {
+     "A": 0.7079,
+     "B": 0.5354,
+     "C": 0.3229
+    },
+    "avg_model_probability": 0.5333,
+    "avg_model_edge_pp": -3.15,
+    "avg_model_ev_pct": -9.21,
+    "market_share": {
+     "1X2:HOME": 0.252,
+     "OU25:OVER_2_5": 0.245,
+     "BTTS:BTTS_YES": 0.192,
+     "OU25:UNDER_2_5": 0.096,
+     "1X2:AWAY": 0.09,
+     "BTTS:BTTS_NO": 0.082,
+     "1X2:DRAW": 0.044
+    },
+    "avg_leagues": 4.94,
+    "avg_markets": 2.89,
+    "distinct_portfolios": 500
+   },
+   "guardian": {
+    "name": "The Guardian",
+    "family": "Conservatives",
+    "valid": 500,
+    "built": 500,
+    "avg_market_probability": {
+     "A": 0.684,
+     "B": 0.5206,
+     "C": 0.3037
+    },
+    "avg_model_probability": 0.5167,
+    "avg_model_edge_pp": -2.83,
+    "avg_model_ev_pct": -8.67,
+    "market_share": {
+     "OU25:OVER_2_5": 0.247,
+     "1X2:HOME": 0.215,
+     "BTTS:BTTS_YES": 0.192,
+     "OU25:UNDER_2_5": 0.101,
+     "1X2:AWAY": 0.096,
+     "BTTS:BTTS_NO": 0.088,
+     "1X2:DRAW": 0.061
+    },
+    "avg_leagues": 4.96,
+    "avg_markets": 2.93,
+    "distinct_portfolios": 500
+   },
+   "banker": {
+    "name": "The Banker",
+    "family": "Conservatives",
+    "valid": 500,
+    "built": 500,
+    "avg_market_probability": {
+     "A": 0.7043,
+     "B": 0.5196,
+     "C": 0.2755
+    },
+    "avg_model_probability": 0.5032,
+    "avg_model_edge_pp": -4.43,
+    "avg_model_ev_pct": -10.46,
+    "market_share": {
+     "1X2:HOME": 0.486,
+     "1X2:AWAY": 0.19,
+     "OU25:OVER_2_5": 0.088,
+     "1X2:DRAW": 0.087,
+     "BTTS:BTTS_YES": 0.084,
+     "OU25:UNDER_2_5": 0.034,
+     "BTTS:BTTS_NO": 0.031
+    },
+    "avg_leagues": 4.98,
+    "avg_markets": 2.4,
+    "distinct_portfolios": 500
+   },
+   "safe_hands": {
+    "name": "Safe Hands",
+    "family": "Conservatives",
+    "valid": 500,
+    "built": 500,
+    "avg_market_probability": {
+     "A": 0.6693,
+     "B": 0.5192,
+     "C": 0.3362
+    },
+    "avg_model_probability": 0.53,
+    "avg_model_edge_pp": -1.53,
+    "avg_model_ev_pct": -7.12,
+    "market_share": {
+     "OU25:OVER_2_5": 0.351,
+     "BTTS:BTTS_YES": 0.258,
+     "OU25:UNDER_2_5": 0.163,
+     "BTTS:BTTS_NO": 0.135,
+     "1X2:HOME": 0.046,
+     "1X2:DRAW": 0.024,
+     "1X2:AWAY": 0.024
+    },
+    "avg_leagues": 4.97,
+    "avg_markets": 2.58,
+    "distinct_portfolios": 500
+   },
+   "professor": {
+    "name": "The Professor",
+    "family": "Analysts",
+    "valid": 500,
+    "built": 500,
+    "avg_market_probability": {
+     "A": 0.647,
+     "B": 0.4875,
+     "C": 0.2154
+    },
+    "avg_model_probability": 0.5288,
+    "avg_model_edge_pp": 3.09,
+    "avg_model_ev_pct": 6.19,
+    "market_share": {
+     "OU25:OVER_2_5": 0.336,
+     "BTTS:BTTS_YES": 0.244,
+     "1X2:HOME": 0.174,
+     "1X2:AWAY": 0.092,
+     "OU25:UNDER_2_5": 0.079,
+     "1X2:DRAW": 0.04,
+     "BTTS:BTTS_NO": 0.036
+    },
+    "avg_leagues": 4.81,
+    "avg_markets": 2.95,
+    "distinct_portfolios": 500
+   },
+   "mathematician": {
+    "name": "The Mathematician",
+    "family": "Analysts",
+    "valid": 500,
+    "built": 500,
+    "avg_market_probability": {
+     "A": 0.6366,
+     "B": 0.4889,
+     "C": 0.2504
+    },
+    "avg_model_probability": 0.5464,
+    "avg_model_edge_pp": 4.49,
+    "avg_model_ev_pct": 7.63,
+    "market_share": {
+     "OU25:OVER_2_5": 0.35,
+     "BTTS:BTTS_YES": 0.283,
+     "1X2:HOME": 0.146,
+     "OU25:UNDER_2_5": 0.085,
+     "1X2:AWAY": 0.072,
+     "BTTS:BTTS_NO": 0.044,
+     "1X2:DRAW": 0.021
+    },
+    "avg_leagues": 4.71,
+    "avg_markets": 2.95,
+    "distinct_portfolios": 500
+   },
+   "statistician": {
+    "name": "The Statistician",
+    "family": "Analysts",
+    "valid": 500,
+    "built": 500,
+    "avg_market_probability": {
+     "A": 0.6824,
+     "B": 0.5289,
+     "C": 0.3089
+    },
+    "avg_model_probability": 0.5416,
+    "avg_model_edge_pp": -0.66,
+    "avg_model_ev_pct": -4.24,
+    "market_share": {
+     "OU25:OVER_2_5": 0.286,
+     "BTTS:BTTS_YES": 0.249,
+     "1X2:HOME": 0.21,
+     "OU25:UNDER_2_5": 0.085,
+     "1X2:AWAY": 0.074,
+     "BTTS:BTTS_NO": 0.062,
+     "1X2:DRAW": 0.033
+    },
+    "avg_leagues": 4.93,
+    "avg_markets": 2.93,
+    "distinct_portfolios": 500
+   },
+   "tactician": {
+    "name": "The Tactician",
+    "family": "Analysts",
+    "valid": 500,
+    "built": 500,
+    "avg_market_probability": {
+     "A": 0.6634,
+     "B": 0.5066,
+     "C": 0.2641
+    },
+    "avg_model_probability": 0.537,
+    "avg_model_edge_pp": 1.46,
+    "avg_model_ev_pct": 1.46,
+    "market_share": {
+     "OU25:OVER_2_5": 0.32,
+     "BTTS:BTTS_YES": 0.244,
+     "1X2:HOME": 0.195,
+     "OU25:UNDER_2_5": 0.083,
+     "1X2:AWAY": 0.076,
+     "BTTS:BTTS_NO": 0.048,
+     "1X2:DRAW": 0.034
+    },
+    "avg_leagues": 4.84,
+    "avg_markets": 2.94,
+    "distinct_portfolios": 500
+   },
+   "maverick": {
+    "name": "The Maverick",
+    "family": "Risk Takers",
+    "valid": 500,
+    "built": 500,
+    "avg_market_probability": {
+     "A": 0.6434,
+     "B": 0.4602,
+     "C": 0.2113
+    },
+    "avg_model_probability": 0.4723,
+    "avg_model_edge_pp": -1.4,
+    "avg_model_ev_pct": -3.91,
+    "market_share": {
+     "OU25:OVER_2_5": 0.218,
+     "BTTS:BTTS_YES": 0.166,
+     "1X2:HOME": 0.157,
+     "1X2:AWAY": 0.141,
+     "BTTS:BTTS_NO": 0.126,
+     "OU25:UNDER_2_5": 0.102,
+     "1X2:DRAW": 0.09
+    },
+    "avg_leagues": 4.98,
+    "avg_markets": 2.94,
+    "distinct_portfolios": 500
+   },
+   "underdog": {
+    "name": "The Underdog",
+    "family": "Risk Takers",
+    "valid": 500,
+    "built": 500,
+    "avg_market_probability": {
+     "A": 0.6638,
+     "B": 0.4727,
+     "C": 0.2234
+    },
+    "avg_model_probability": 0.461,
+    "avg_model_edge_pp": -4.12,
+    "avg_model_ev_pct": -8.96,
+    "market_share": {
+     "1X2:HOME": 0.418,
+     "1X2:AWAY": 0.226,
+     "1X2:DRAW": 0.112,
+     "OU25:OVER_2_5": 0.082,
+     "BTTS:BTTS_YES": 0.069,
+     "BTTS:BTTS_NO": 0.052,
+     "OU25:UNDER_2_5": 0.043
+    },
+    "avg_leagues": 4.96,
+    "avg_markets": 2.38,
+    "distinct_portfolios": 500
+   },
+   "contrarian": {
+    "name": "The Contrarian",
+    "family": "Risk Takers",
+    "valid": 500,
+    "built": 500,
+    "avg_market_probability": {
+     "A": 0.6575,
+     "B": 0.4894,
+     "C": 0.2126
+    },
+    "avg_model_probability": 0.5043,
+    "avg_model_edge_pp": 0.16,
+    "avg_model_ev_pct": 1.71,
+    "market_share": {
+     "OU25:OVER_2_5": 0.26,
+     "1X2:HOME": 0.213,
+     "BTTS:BTTS_YES": 0.205,
+     "1X2:AWAY": 0.131,
+     "OU25:UNDER_2_5": 0.083,
+     "BTTS:BTTS_NO": 0.074,
+     "1X2:DRAW": 0.034
+    },
+    "avg_leagues": 4.98,
+    "avg_markets": 2.93,
+    "distinct_portfolios": 500
+   },
+   "dark_horse": {
+    "name": "The Dark Horse",
+    "family": "Risk Takers",
+    "valid": 500,
+    "built": 500,
+    "avg_market_probability": {
+     "A": 0.652,
+     "B": 0.4795,
+     "C": 0.2337
+    },
+    "avg_model_probability": 0.4846,
+    "avg_model_edge_pp": -1.7,
+    "avg_model_ev_pct": -5.14,
+    "market_share": {
+     "OU25:OVER_2_5": 0.225,
+     "BTTS:BTTS_YES": 0.186,
+     "1X2:HOME": 0.168,
+     "1X2:AWAY": 0.124,
+     "BTTS:BTTS_NO": 0.11,
+     "OU25:UNDER_2_5": 0.098,
+     "1X2:DRAW": 0.089
+    },
+    "avg_leagues": 5.01,
+    "avg_markets": 2.93,
+    "distinct_portfolios": 500
+   },
+   "goal_machine": {
+    "name": "Goal Machine",
+    "family": "Market Specialists",
+    "valid": 500,
+    "built": 500,
+    "avg_market_probability": {
+     "A": 0.6643,
+     "B": 0.5157,
+     "C": 0.2681
+    },
+    "avg_model_probability": 0.515,
+    "avg_model_edge_pp": -1.16,
+    "avg_model_ev_pct": -5.05,
+    "market_share": {
+     "OU25:OVER_2_5": 0.572,
+     "1X2:HOME": 0.087,
+     "1X2:DRAW": 0.077,
+     "1X2:AWAY": 0.076,
+     "BTTS:BTTS_YES": 0.067,
+     "OU25:UNDER_2_5": 0.065,
+     "BTTS:BTTS_NO": 0.058
+    },
+    "avg_leagues": 4.91,
+    "avg_markets": 2.7,
+    "distinct_portfolios": 500
+   },
+   "the_wall": {
+    "name": "The Wall",
+    "family": "Market Specialists",
+    "valid": 500,
+    "built": 500,
+    "avg_market_probability": {
+     "A": 0.666,
+     "B": 0.4851,
+     "C": 0.2998
+    },
+    "avg_model_probability": 0.5008,
+    "avg_model_edge_pp": -2.36,
+    "avg_model_ev_pct": -7.36,
+    "market_share": {
+     "OU25:UNDER_2_5": 0.33,
+     "OU25:OVER_2_5": 0.212,
+     "1X2:HOME": 0.159,
+     "BTTS:BTTS_YES": 0.146,
+     "1X2:AWAY": 0.064,
+     "1X2:DRAW": 0.046,
+     "BTTS:BTTS_NO": 0.044
+    },
+    "avg_leagues": 4.94,
+    "avg_markets": 2.81,
+    "distinct_portfolios": 500
+   },
+   "double_trouble": {
+    "name": "Double Trouble",
+    "family": "Market Specialists",
+    "valid": 500,
+    "built": 500,
+    "avg_market_probability": {
+     "A": 0.6528,
+     "B": 0.4993,
+     "C": 0.2979
+    },
+    "avg_model_probability": 0.5119,
+    "avg_model_edge_pp": -1.09,
+    "avg_model_ev_pct": -6.41,
+    "market_share": {
+     "BTTS:BTTS_YES": 0.447,
+     "BTTS:BTTS_NO": 0.237,
+     "OU25:OVER_2_5": 0.091,
+     "1X2:HOME": 0.082,
+     "1X2:AWAY": 0.055,
+     "1X2:DRAW": 0.05,
+     "OU25:UNDER_2_5": 0.038
+    },
+    "avg_leagues": 4.96,
+    "avg_markets": 2.61,
+    "distinct_portfolios": 500
+   },
+   "diplomat": {
+    "name": "The Diplomat",
+    "family": "Market Specialists",
+    "valid": 500,
+    "built": 500,
+    "avg_market_probability": {
+     "A": 0.6669,
+     "B": 0.5004,
+     "C": 0.236
+    },
+    "avg_model_probability": 0.4888,
+    "avg_model_edge_pp": -2.68,
+    "avg_model_ev_pct": -8.94,
+    "market_share": {
+     "OU25:OVER_2_5": 0.237,
+     "1X2:DRAW": 0.192,
+     "BTTS:BTTS_YES": 0.192,
+     "1X2:HOME": 0.158,
+     "BTTS:BTTS_NO": 0.082,
+     "OU25:UNDER_2_5": 0.073,
+     "1X2:AWAY": 0.066
+    },
+    "avg_leagues": 5.01,
+    "avg_markets": 2.91,
+    "distinct_portfolios": 500
+   },
+   "wizard": {
+    "name": "The Wizard",
+    "family": "Unpredictables",
+    "valid": 500,
+    "built": 500,
+    "avg_market_probability": {
+     "A": 0.6649,
+     "B": 0.5012,
+     "C": 0.2607
+    },
+    "avg_model_probability": 0.4954,
+    "avg_model_edge_pp": -2.51,
+    "avg_model_ev_pct": -7.48,
+    "market_share": {
+     "1X2:HOME": 0.218,
+     "OU25:OVER_2_5": 0.208,
+     "BTTS:BTTS_YES": 0.182,
+     "1X2:AWAY": 0.135,
+     "1X2:DRAW": 0.088,
+     "BTTS:BTTS_NO": 0.086,
+     "OU25:UNDER_2_5": 0.084
+    },
+    "avg_leagues": 4.98,
+    "avg_markets": 2.9,
+    "distinct_portfolios": 500
+   },
+   "explorer": {
+    "name": "The Explorer",
+    "family": "Unpredictables",
+    "valid": 500,
+    "built": 500,
+    "avg_market_probability": {
+     "A": 0.666,
+     "B": 0.5006,
+     "C": 0.2689
+    },
+    "avg_model_probability": 0.4991,
+    "avg_model_edge_pp": -2.35,
+    "avg_model_ev_pct": -7.37,
+    "market_share": {
+     "OU25:OVER_2_5": 0.234,
+     "1X2:HOME": 0.194,
+     "BTTS:BTTS_YES": 0.186,
+     "1X2:AWAY": 0.104,
+     "OU25:UNDER_2_5": 0.1,
+     "BTTS:BTTS_NO": 0.098,
+     "1X2:DRAW": 0.084
+    },
+    "avg_leagues": 5.99,
+    "avg_markets": 2.92,
+    "distinct_portfolios": 500
+   },
+   "avenger": {
+    "name": "The Avenger",
+    "family": "Unpredictables",
+    "valid": 500,
+    "built": 500,
+    "avg_market_probability": {
+     "A": 0.6666,
+     "B": 0.4978,
+     "C": 0.2738
+    },
+    "avg_model_probability": 0.4987,
+    "avg_model_edge_pp": -2.43,
+    "avg_model_ev_pct": -7.62,
+    "market_share": {
+     "OU25:OVER_2_5": 0.211,
+     "BTTS:BTTS_YES": 0.205,
+     "1X2:HOME": 0.193,
+     "1X2:AWAY": 0.108,
+     "BTTS:BTTS_NO": 0.106,
+     "OU25:UNDER_2_5": 0.104,
+     "1X2:DRAW": 0.074
+    },
+    "avg_leagues": 5.0,
+    "avg_markets": 3.0,
+    "distinct_portfolios": 500
+   },
+   "magician": {
+    "name": "The Magician",
+    "family": "Unpredictables",
+    "valid": 500,
+    "built": 500,
+    "avg_market_probability": {
+     "A": 0.6662,
+     "B": 0.4972,
+     "C": 0.2717
+    },
+    "avg_model_probability": 0.4982,
+    "avg_model_edge_pp": -2.4,
+    "avg_model_ev_pct": -7.33,
+    "market_share": {
+     "OU25:OVER_2_5": 0.238,
+     "1X2:HOME": 0.197,
+     "BTTS:BTTS_YES": 0.172,
+     "1X2:AWAY": 0.112,
+     "OU25:UNDER_2_5": 0.105,
+     "BTTS:BTTS_NO": 0.101,
+     "1X2:DRAW": 0.076
+    },
+    "avg_leagues": 4.98,
+    "avg_markets": 2.74,
+    "distinct_portfolios": 500
+   }
+  },
+  "crosscheck_selection_blocks": {
+   "checked": 540,
+   "mismatch": 0
+  },
+  "overlap": {
+   "mean_jaccard_all_pairs": 0.0188,
+   "median_jaccard_all_pairs": 0.0,
+   "identical_pairs_in_same_round": 0,
+   "pair_rounds": 95000,
+   "most_similar_pairs": [
+    {
+     "pair": "professor|mathematician",
+     "mean_jaccard": 0.0512
+    },
+    {
+     "pair": "mathematician|tactician",
+     "mean_jaccard": 0.0348
+    },
+    {
+     "pair": "professor|tactician",
+     "mean_jaccard": 0.0328
+    },
+    {
+     "pair": "banker|underdog",
+     "mean_jaccard": 0.0298
+    },
+    {
+     "pair": "captain_cautious|banker",
+     "mean_jaccard": 0.0287
+    },
+    {
+     "pair": "mathematician|contrarian",
+     "mean_jaccard": 0.0275
+    },
+    {
+     "pair": "captain_cautious|guardian",
+     "mean_jaccard": 0.0258
+    },
+    {
+     "pair": "professor|contrarian",
+     "mean_jaccard": 0.0255
+    }
+   ],
+   "least_similar_pairs": [
+    {
+     "pair": "banker|mathematician",
+     "mean_jaccard": 0.0099
+    },
+    {
+     "pair": "goal_machine|double_trouble",
+     "mean_jaccard": 0.0097
+    },
+    {
+     "pair": "underdog|goal_machine",
+     "mean_jaccard": 0.0091
+    },
+    {
+     "pair": "banker|safe_hands",
+     "mean_jaccard": 0.0088
+    },
+    {
+     "pair": "safe_hands|underdog",
+     "mean_jaccard": 0.0083
+    }
+   ],
+   "most_shared_outcome_per_round_mean": 4.27
+  }
+ },
+ "results": {
+  "market": {
+   "truth": "market",
+   "weeks": 1000,
+   "championships": 100,
+   "per_strategy": {
+    "captain_cautious": {
+     "name": "Captain Cautious",
+     "recovery_rate": 0.432,
+     "zero_return_rate": 0.545,
+     "mean_gross": 82.42,
+     "median_gross": 0.0,
+     "sd_gross": 138.83,
+     "p90_gross": 196.23,
+     "max_gross": 1789.7,
+     "mean_weekly_points": 49.5,
+     "weekly_wins_incl_shared": 36,
+     "championship_mean_points": 494.9,
+     "championship_sd_points": 167.7,
+     "championship_mean_rank": 8.22,
+     "championship_titles_incl_shared": 13,
+     "championship_rank_range": [
+      1,
+      19
+     ]
+    },
+    "guardian": {
+     "name": "The Guardian",
+     "recovery_rate": 0.395,
+     "zero_return_rate": 0.597,
+     "mean_gross": 79.99,
+     "median_gross": 0.0,
+     "sd_gross": 179.03,
+     "p90_gross": 193.72,
+     "max_gross": 3923.76,
+     "mean_weekly_points": 45.5,
+     "weekly_wins_incl_shared": 31,
+     "championship_mean_points": 455.5,
+     "championship_sd_points": 199.0,
+     "championship_mean_rank": 9.71,
+     "championship_titles_incl_shared": 12,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "banker": {
+     "name": "The Banker",
+     "recovery_rate": 0.383,
+     "zero_return_rate": 0.592,
+     "mean_gross": 77.38,
+     "median_gross": 0.0,
+     "sd_gross": 134.29,
+     "p90_gross": 205.41,
+     "max_gross": 2417.95,
+     "mean_weekly_points": 44.1,
+     "weekly_wins_incl_shared": 39,
+     "championship_mean_points": 441.0,
+     "championship_sd_points": 186.3,
+     "championship_mean_rank": 10.11,
+     "championship_titles_incl_shared": 5,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "safe_hands": {
+     "name": "Safe Hands",
+     "recovery_rate": 0.411,
+     "zero_return_rate": 0.588,
+     "mean_gross": 83.93,
+     "median_gross": 0.0,
+     "sd_gross": 185.86,
+     "p90_gross": 195.05,
+     "max_gross": 3766.02,
+     "mean_weekly_points": 47.7,
+     "weekly_wins_incl_shared": 37,
+     "championship_mean_points": 477.1,
+     "championship_sd_points": 174.7,
+     "championship_mean_rank": 8.8,
+     "championship_titles_incl_shared": 3,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "professor": {
+     "name": "The Professor",
+     "recovery_rate": 0.315,
+     "zero_return_rate": 0.685,
+     "mean_gross": 83.5,
+     "median_gross": 0.0,
+     "sd_gross": 226.65,
+     "p90_gross": 237.43,
+     "max_gross": 5738.65,
+     "mean_weekly_points": 39.3,
+     "weekly_wins_incl_shared": 59,
+     "championship_mean_points": 392.8,
+     "championship_sd_points": 171.7,
+     "championship_mean_rank": 11.43,
+     "championship_titles_incl_shared": 3,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "mathematician": {
+     "name": "The Mathematician",
+     "recovery_rate": 0.311,
+     "zero_return_rate": 0.689,
+     "mean_gross": 77.77,
+     "median_gross": 0.0,
+     "sd_gross": 215.22,
+     "p90_gross": 214.89,
+     "max_gross": 5692.02,
+     "mean_weekly_points": 39.4,
+     "weekly_wins_incl_shared": 56,
+     "championship_mean_points": 393.6,
+     "championship_sd_points": 194.0,
+     "championship_mean_rank": 11.13,
+     "championship_titles_incl_shared": 4,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "statistician": {
+     "name": "The Statistician",
+     "recovery_rate": 0.394,
+     "zero_return_rate": 0.6,
+     "mean_gross": 79.76,
+     "median_gross": 0.0,
+     "sd_gross": 194.67,
+     "p90_gross": 198.8,
+     "max_gross": 4645.73,
+     "mean_weekly_points": 46.2,
+     "weekly_wins_incl_shared": 37,
+     "championship_mean_points": 462.2,
+     "championship_sd_points": 172.3,
+     "championship_mean_rank": 9.52,
+     "championship_titles_incl_shared": 5,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "tactician": {
+     "name": "The Tactician",
+     "recovery_rate": 0.389,
+     "zero_return_rate": 0.611,
+     "mean_gross": 84.52,
+     "median_gross": 0.0,
+     "sd_gross": 149.33,
+     "p90_gross": 213.32,
+     "max_gross": 2835.66,
+     "mean_weekly_points": 47.1,
+     "weekly_wins_incl_shared": 57,
+     "championship_mean_points": 470.8,
+     "championship_sd_points": 181.6,
+     "championship_mean_rank": 9.09,
+     "championship_titles_incl_shared": 7,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "maverick": {
+     "name": "The Maverick",
+     "recovery_rate": 0.277,
+     "zero_return_rate": 0.723,
+     "mean_gross": 82.6,
+     "median_gross": 0.0,
+     "sd_gross": 330.63,
+     "p90_gross": 245.9,
+     "max_gross": 9541.69,
+     "mean_weekly_points": 35.8,
+     "weekly_wins_incl_shared": 77,
+     "championship_mean_points": 358.1,
+     "championship_sd_points": 168.4,
+     "championship_mean_rank": 12.54,
+     "championship_titles_incl_shared": 1,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "underdog": {
+     "name": "The Underdog",
+     "recovery_rate": 0.345,
+     "zero_return_rate": 0.654,
+     "mean_gross": 81.23,
+     "median_gross": 0.0,
+     "sd_gross": 136.68,
+     "p90_gross": 243.16,
+     "max_gross": 1103.91,
+     "mean_weekly_points": 42.3,
+     "weekly_wins_incl_shared": 63,
+     "championship_mean_points": 423.4,
+     "championship_sd_points": 187.9,
+     "championship_mean_rank": 10.24,
+     "championship_titles_incl_shared": 6,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "contrarian": {
+     "name": "The Contrarian",
+     "recovery_rate": 0.326,
+     "zero_return_rate": 0.674,
+     "mean_gross": 92.52,
+     "median_gross": 0.0,
+     "sd_gross": 400.85,
+     "p90_gross": 217.12,
+     "max_gross": 11273.48,
+     "mean_weekly_points": 40.0,
+     "weekly_wins_incl_shared": 62,
+     "championship_mean_points": 400.4,
+     "championship_sd_points": 191.1,
+     "championship_mean_rank": 11.42,
+     "championship_titles_incl_shared": 4,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "dark_horse": {
+     "name": "The Dark Horse",
+     "recovery_rate": 0.324,
+     "zero_return_rate": 0.675,
+     "mean_gross": 75.54,
+     "median_gross": 0.0,
+     "sd_gross": 124.55,
+     "p90_gross": 241.17,
+     "max_gross": 684.16,
+     "mean_weekly_points": 40.8,
+     "weekly_wins_incl_shared": 67,
+     "championship_mean_points": 407.8,
+     "championship_sd_points": 186.1,
+     "championship_mean_rank": 10.69,
+     "championship_titles_incl_shared": 1,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "goal_machine": {
+     "name": "Goal Machine",
+     "recovery_rate": 0.337,
+     "zero_return_rate": 0.662,
+     "mean_gross": 70.0,
+     "median_gross": 0.0,
+     "sd_gross": 109.5,
+     "p90_gross": 204.71,
+     "max_gross": 671.73,
+     "mean_weekly_points": 40.5,
+     "weekly_wins_incl_shared": 40,
+     "championship_mean_points": 405.4,
+     "championship_sd_points": 176.9,
+     "championship_mean_rank": 11.09,
+     "championship_titles_incl_shared": 4,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "the_wall": {
+     "name": "The Wall",
+     "recovery_rate": 0.366,
+     "zero_return_rate": 0.634,
+     "mean_gross": 82.11,
+     "median_gross": 0.0,
+     "sd_gross": 195.64,
+     "p90_gross": 222.71,
+     "max_gross": 4464.09,
+     "mean_weekly_points": 44.4,
+     "weekly_wins_incl_shared": 44,
+     "championship_mean_points": 443.6,
+     "championship_sd_points": 178.1,
+     "championship_mean_rank": 9.67,
+     "championship_titles_incl_shared": 6,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "double_trouble": {
+     "name": "Double Trouble",
+     "recovery_rate": 0.342,
+     "zero_return_rate": 0.657,
+     "mean_gross": 73.7,
+     "median_gross": 0.0,
+     "sd_gross": 146.24,
+     "p90_gross": 201.76,
+     "max_gross": 2500.76,
+     "mean_weekly_points": 41.4,
+     "weekly_wins_incl_shared": 39,
+     "championship_mean_points": 414.1,
+     "championship_sd_points": 181.7,
+     "championship_mean_rank": 10.95,
+     "championship_titles_incl_shared": 2,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "diplomat": {
+     "name": "The Diplomat",
+     "recovery_rate": 0.326,
+     "zero_return_rate": 0.672,
+     "mean_gross": 79.66,
+     "median_gross": 0.0,
+     "sd_gross": 202.84,
+     "p90_gross": 222.07,
+     "max_gross": 4235.39,
+     "mean_weekly_points": 40.0,
+     "weekly_wins_incl_shared": 53,
+     "championship_mean_points": 400.3,
+     "championship_sd_points": 199.8,
+     "championship_mean_rank": 11.16,
+     "championship_titles_incl_shared": 6,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "wizard": {
+     "name": "The Wizard",
+     "recovery_rate": 0.334,
+     "zero_return_rate": 0.666,
+     "mean_gross": 87.18,
+     "median_gross": 0.0,
+     "sd_gross": 309.03,
+     "p90_gross": 211.0,
+     "max_gross": 7029.38,
+     "mean_weekly_points": 40.6,
+     "weekly_wins_incl_shared": 59,
+     "championship_mean_points": 406.3,
+     "championship_sd_points": 180.8,
+     "championship_mean_rank": 10.83,
+     "championship_titles_incl_shared": 5,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "explorer": {
+     "name": "The Explorer",
+     "recovery_rate": 0.363,
+     "zero_return_rate": 0.636,
+     "mean_gross": 88.29,
+     "median_gross": 0.0,
+     "sd_gross": 255.94,
+     "p90_gross": 209.39,
+     "max_gross": 5306.21,
+     "mean_weekly_points": 44.0,
+     "weekly_wins_incl_shared": 52,
+     "championship_mean_points": 440.1,
+     "championship_sd_points": 207.9,
+     "championship_mean_rank": 10.07,
+     "championship_titles_incl_shared": 6,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "avenger": {
+     "name": "The Avenger",
+     "recovery_rate": 0.365,
+     "zero_return_rate": 0.635,
+     "mean_gross": 98.98,
+     "median_gross": 0.0,
+     "sd_gross": 484.47,
+     "p90_gross": 211.71,
+     "max_gross": 12990.6,
+     "mean_weekly_points": 44.0,
+     "weekly_wins_incl_shared": 48,
+     "championship_mean_points": 440.4,
+     "championship_sd_points": 176.7,
+     "championship_mean_rank": 9.79,
+     "championship_titles_incl_shared": 7,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "magician": {
+     "name": "The Magician",
+     "recovery_rate": 0.312,
+     "zero_return_rate": 0.687,
+     "mean_gross": 71.52,
+     "median_gross": 0.0,
+     "sd_gross": 199.98,
+     "p90_gross": 207.38,
+     "max_gross": 4900.62,
+     "mean_weekly_points": 37.5,
+     "weekly_wins_incl_shared": 44,
+     "championship_mean_points": 375.4,
+     "championship_sd_points": 189.5,
+     "championship_mean_rank": 12.1,
+     "championship_titles_incl_shared": 2,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    }
+   }
+  },
+  "model": {
+   "truth": "model",
+   "weeks": 1000,
+   "championships": 100,
+   "per_strategy": {
+    "captain_cautious": {
+     "name": "Captain Cautious",
+     "recovery_rate": 0.374,
+     "zero_return_rate": 0.613,
+     "mean_gross": 71.07,
+     "median_gross": 0.0,
+     "sd_gross": 147.77,
+     "p90_gross": 190.09,
+     "max_gross": 2685.39,
+     "mean_weekly_points": 43.1,
+     "weekly_wins_incl_shared": 26,
+     "championship_mean_points": 430.9,
+     "championship_sd_points": 172.3,
+     "championship_mean_rank": 9.18,
+     "championship_titles_incl_shared": 5,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "guardian": {
+     "name": "The Guardian",
+     "recovery_rate": 0.349,
+     "zero_return_rate": 0.647,
+     "mean_gross": 70.78,
+     "median_gross": 0.0,
+     "sd_gross": 121.17,
+     "p90_gross": 206.63,
+     "max_gross": 1784.26,
+     "mean_weekly_points": 41.3,
+     "weekly_wins_incl_shared": 37,
+     "championship_mean_points": 413.1,
+     "championship_sd_points": 202.9,
+     "championship_mean_rank": 10.08,
+     "championship_titles_incl_shared": 11,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "banker": {
+     "name": "The Banker",
+     "recovery_rate": 0.304,
+     "zero_return_rate": 0.683,
+     "mean_gross": 69.87,
+     "median_gross": 0.0,
+     "sd_gross": 318.27,
+     "p90_gross": 188.27,
+     "max_gross": 9557.27,
+     "mean_weekly_points": 36.0,
+     "weekly_wins_incl_shared": 35,
+     "championship_mean_points": 360.1,
+     "championship_sd_points": 169.1,
+     "championship_mean_rank": 11.14,
+     "championship_titles_incl_shared": 1,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "safe_hands": {
+     "name": "Safe Hands",
+     "recovery_rate": 0.361,
+     "zero_return_rate": 0.638,
+     "mean_gross": 69.53,
+     "median_gross": 0.0,
+     "sd_gross": 134.29,
+     "p90_gross": 187.66,
+     "max_gross": 2967.63,
+     "mean_weekly_points": 42.2,
+     "weekly_wins_incl_shared": 22,
+     "championship_mean_points": 421.6,
+     "championship_sd_points": 186.8,
+     "championship_mean_rank": 9.39,
+     "championship_titles_incl_shared": 7,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "professor": {
+     "name": "The Professor",
+     "recovery_rate": 0.342,
+     "zero_return_rate": 0.658,
+     "mean_gross": 110.09,
+     "median_gross": 0.0,
+     "sd_gross": 339.17,
+     "p90_gross": 284.91,
+     "max_gross": 7674.19,
+     "mean_weekly_points": 43.7,
+     "weekly_wins_incl_shared": 75,
+     "championship_mean_points": 436.9,
+     "championship_sd_points": 197.4,
+     "championship_mean_rank": 9.2,
+     "championship_titles_incl_shared": 9,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "mathematician": {
+     "name": "The Mathematician",
+     "recovery_rate": 0.371,
+     "zero_return_rate": 0.629,
+     "mean_gross": 123.61,
+     "median_gross": 0.0,
+     "sd_gross": 536.27,
+     "p90_gross": 287.7,
+     "max_gross": 15151.04,
+     "mean_weekly_points": 48.1,
+     "weekly_wins_incl_shared": 92,
+     "championship_mean_points": 480.9,
+     "championship_sd_points": 178.0,
+     "championship_mean_rank": 7.78,
+     "championship_titles_incl_shared": 12,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "statistician": {
+     "name": "The Statistician",
+     "recovery_rate": 0.375,
+     "zero_return_rate": 0.62,
+     "mean_gross": 84.98,
+     "median_gross": 0.0,
+     "sd_gross": 220.56,
+     "p90_gross": 220.77,
+     "max_gross": 5222.05,
+     "mean_weekly_points": 44.8,
+     "weekly_wins_incl_shared": 46,
+     "championship_mean_points": 448.4,
+     "championship_sd_points": 178.8,
+     "championship_mean_rank": 8.97,
+     "championship_titles_incl_shared": 7,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "tactician": {
+     "name": "The Tactician",
+     "recovery_rate": 0.351,
+     "zero_return_rate": 0.649,
+     "mean_gross": 85.94,
+     "median_gross": 0.0,
+     "sd_gross": 168.85,
+     "p90_gross": 233.7,
+     "max_gross": 2770.72,
+     "mean_weekly_points": 43.3,
+     "weekly_wins_incl_shared": 58,
+     "championship_mean_points": 432.6,
+     "championship_sd_points": 185.2,
+     "championship_mean_rank": 9.15,
+     "championship_titles_incl_shared": 7,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "maverick": {
+     "name": "The Maverick",
+     "recovery_rate": 0.285,
+     "zero_return_rate": 0.715,
+     "mean_gross": 80.56,
+     "median_gross": 0.0,
+     "sd_gross": 152.29,
+     "p90_gross": 267.32,
+     "max_gross": 926.9,
+     "mean_weekly_points": 36.6,
+     "weekly_wins_incl_shared": 68,
+     "championship_mean_points": 366.5,
+     "championship_sd_points": 181.4,
+     "championship_mean_rank": 10.9,
+     "championship_titles_incl_shared": 5,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "underdog": {
+     "name": "The Underdog",
+     "recovery_rate": 0.237,
+     "zero_return_rate": 0.763,
+     "mean_gross": 59.37,
+     "median_gross": 0.0,
+     "sd_gross": 125.89,
+     "p90_gross": 225.59,
+     "max_gross": 957.0,
+     "mean_weekly_points": 29.6,
+     "weekly_wins_incl_shared": 46,
+     "championship_mean_points": 295.9,
+     "championship_sd_points": 173.9,
+     "championship_mean_rank": 13.28,
+     "championship_titles_incl_shared": 2,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "contrarian": {
+     "name": "The Contrarian",
+     "recovery_rate": 0.304,
+     "zero_return_rate": 0.696,
+     "mean_gross": 101.48,
+     "median_gross": 0.0,
+     "sd_gross": 416.0,
+     "p90_gross": 255.9,
+     "max_gross": 11001.58,
+     "mean_weekly_points": 38.9,
+     "weekly_wins_incl_shared": 78,
+     "championship_mean_points": 388.5,
+     "championship_sd_points": 179.3,
+     "championship_mean_rank": 10.19,
+     "championship_titles_incl_shared": 6,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "dark_horse": {
+     "name": "The Dark Horse",
+     "recovery_rate": 0.294,
+     "zero_return_rate": 0.706,
+     "mean_gross": 78.01,
+     "median_gross": 0.0,
+     "sd_gross": 149.58,
+     "p90_gross": 250.67,
+     "max_gross": 1420.55,
+     "mean_weekly_points": 37.3,
+     "weekly_wins_incl_shared": 67,
+     "championship_mean_points": 372.7,
+     "championship_sd_points": 186.1,
+     "championship_mean_rank": 10.93,
+     "championship_titles_incl_shared": 5,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "goal_machine": {
+     "name": "Goal Machine",
+     "recovery_rate": 0.339,
+     "zero_return_rate": 0.66,
+     "mean_gross": 79.86,
+     "median_gross": 0.0,
+     "sd_gross": 196.51,
+     "p90_gross": 213.8,
+     "max_gross": 5008.55,
+     "mean_weekly_points": 41.6,
+     "weekly_wins_incl_shared": 50,
+     "championship_mean_points": 415.9,
+     "championship_sd_points": 190.2,
+     "championship_mean_rank": 9.87,
+     "championship_titles_incl_shared": 5,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "the_wall": {
+     "name": "The Wall",
+     "recovery_rate": 0.286,
+     "zero_return_rate": 0.714,
+     "mean_gross": 72.46,
+     "median_gross": 0.0,
+     "sd_gross": 249.84,
+     "p90_gross": 215.27,
+     "max_gross": 4859.83,
+     "mean_weekly_points": 34.5,
+     "weekly_wins_incl_shared": 36,
+     "championship_mean_points": 345.2,
+     "championship_sd_points": 173.0,
+     "championship_mean_rank": 11.86,
+     "championship_titles_incl_shared": 2,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "double_trouble": {
+     "name": "Double Trouble",
+     "recovery_rate": 0.299,
+     "zero_return_rate": 0.701,
+     "mean_gross": 77.31,
+     "median_gross": 0.0,
+     "sd_gross": 284.63,
+     "p90_gross": 207.27,
+     "max_gross": 5010.33,
+     "mean_weekly_points": 36.3,
+     "weekly_wins_incl_shared": 32,
+     "championship_mean_points": 362.6,
+     "championship_sd_points": 173.0,
+     "championship_mean_rank": 11.42,
+     "championship_titles_incl_shared": 4,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "diplomat": {
+     "name": "The Diplomat",
+     "recovery_rate": 0.283,
+     "zero_return_rate": 0.716,
+     "mean_gross": 72.9,
+     "median_gross": 0.0,
+     "sd_gross": 286.55,
+     "p90_gross": 216.08,
+     "max_gross": 8298.05,
+     "mean_weekly_points": 34.7,
+     "weekly_wins_incl_shared": 43,
+     "championship_mean_points": 346.6,
+     "championship_sd_points": 169.8,
+     "championship_mean_rank": 11.56,
+     "championship_titles_incl_shared": 0,
+     "championship_rank_range": [
+      2,
+      20
+     ]
+    },
+    "wizard": {
+     "name": "The Wizard",
+     "recovery_rate": 0.287,
+     "zero_return_rate": 0.712,
+     "mean_gross": 78.53,
+     "median_gross": 0.0,
+     "sd_gross": 259.22,
+     "p90_gross": 217.81,
+     "max_gross": 5370.07,
+     "mean_weekly_points": 35.2,
+     "weekly_wins_incl_shared": 47,
+     "championship_mean_points": 351.6,
+     "championship_sd_points": 177.1,
+     "championship_mean_rank": 11.51,
+     "championship_titles_incl_shared": 2,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "explorer": {
+     "name": "The Explorer",
+     "recovery_rate": 0.312,
+     "zero_return_rate": 0.688,
+     "mean_gross": 72.19,
+     "median_gross": 0.0,
+     "sd_gross": 132.66,
+     "p90_gross": 216.34,
+     "max_gross": 1298.58,
+     "mean_weekly_points": 38.3,
+     "weekly_wins_incl_shared": 46,
+     "championship_mean_points": 383.4,
+     "championship_sd_points": 172.9,
+     "championship_mean_rank": 10.55,
+     "championship_titles_incl_shared": 4,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "avenger": {
+     "name": "The Avenger",
+     "recovery_rate": 0.315,
+     "zero_return_rate": 0.685,
+     "mean_gross": 78.1,
+     "median_gross": 0.0,
+     "sd_gross": 230.88,
+     "p90_gross": 220.72,
+     "max_gross": 5161.87,
+     "mean_weekly_points": 38.6,
+     "weekly_wins_incl_shared": 44,
+     "championship_mean_points": 386.3,
+     "championship_sd_points": 194.4,
+     "championship_mean_rank": 10.67,
+     "championship_titles_incl_shared": 5,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    },
+    "magician": {
+     "name": "The Magician",
+     "recovery_rate": 0.32,
+     "zero_return_rate": 0.68,
+     "mean_gross": 81.33,
+     "median_gross": 0.0,
+     "sd_gross": 267.77,
+     "p90_gross": 214.19,
+     "max_gross": 6757.79,
+     "mean_weekly_points": 39.1,
+     "weekly_wins_incl_shared": 52,
+     "championship_mean_points": 391.4,
+     "championship_sd_points": 179.2,
+     "championship_mean_rank": 10.65,
+     "championship_titles_incl_shared": 5,
+     "championship_rank_range": [
+      1,
+      20
+     ]
+    }
+   }
+  }
+ },
+ "example_portfolios_round_0": {
+  "captain_cautious": [
+   {
+    "bucket": "A",
+    "fixture": 1557473,
+    "league": 39,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.631,
+    "odds": "1.50"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1550197,
+    "league": 135,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.701,
+    "odds": "1.35"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1575221,
+    "league": 78,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.871,
+    "odds": "1.09"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1575227,
+    "league": 78,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.614,
+    "odds": "1.51"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1557469,
+    "league": 39,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.576,
+    "odds": "1.62"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1557470,
+    "league": 39,
+    "market": "BTTS",
+    "outcome": "BTTS_NO",
+    "p_market": 0.441,
+    "odds": "2.10"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1550204,
+    "league": 135,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.564,
+    "odds": "1.70"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1550202,
+    "league": 135,
+    "market": "OU25",
+    "outcome": "UNDER_2_5",
+    "p_market": 0.399,
+    "odds": "2.38"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1575226,
+    "league": 78,
+    "market": "BTTS",
+    "outcome": "BTTS_NO",
+    "p_market": 0.379,
+    "odds": "2.46"
+   }
+  ],
+  "guardian": [
+   {
+    "bucket": "A",
+    "fixture": 1552824,
+    "league": 61,
+    "market": "1X2",
+    "outcome": "AWAY",
+    "p_market": 0.652,
+    "odds": "1.45"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1575227,
+    "league": 78,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.625,
+    "odds": "1.50"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1575225,
+    "league": 78,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.62,
+    "odds": "1.50"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1550197,
+    "league": 135,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.623,
+    "odds": "1.51"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1575226,
+    "league": 78,
+    "market": "1X2",
+    "outcome": "AWAY",
+    "p_market": 0.576,
+    "odds": "1.65"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1570462,
+    "league": 140,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.547,
+    "odds": "1.74"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1570457,
+    "league": 140,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.594,
+    "odds": "1.57"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1563263,
+    "league": 40,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.338,
+    "odds": "2.76"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1563272,
+    "league": 40,
+    "market": "1X2",
+    "outcome": "DRAW",
+    "p_market": 0.287,
+    "odds": "3.25"
+   }
+  ],
+  "banker": [
+   {
+    "bucket": "A",
+    "fixture": 1552822,
+    "league": 61,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.645,
+    "odds": "1.45"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1557474,
+    "league": 39,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.674,
+    "odds": "1.41"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1550202,
+    "league": 135,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.691,
+    "odds": "1.36"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1575229,
+    "league": 78,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.609,
+    "odds": "1.54"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1552819,
+    "league": 61,
+    "market": "OU25",
+    "outcome": "UNDER_2_5",
+    "p_market": 0.414,
+    "odds": "2.31"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1570453,
+    "league": 140,
+    "market": "BTTS",
+    "outcome": "BTTS_NO",
+    "p_market": 0.505,
+    "odds": "1.83"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1550199,
+    "league": 135,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.499,
+    "odds": "1.92"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1557471,
+    "league": 39,
+    "market": "1X2",
+    "outcome": "DRAW",
+    "p_market": 0.264,
+    "odds": "3.60"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1570458,
+    "league": 140,
+    "market": "1X2",
+    "outcome": "AWAY",
+    "p_market": 0.205,
+    "odds": "4.60"
+   }
+  ],
+  "safe_hands": [
+   {
+    "bucket": "A",
+    "fixture": 1575222,
+    "league": 78,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.746,
+    "odds": "1.27"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1575224,
+    "league": 78,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.67,
+    "odds": "1.40"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1563270,
+    "league": 40,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.612,
+    "odds": "1.52"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1563268,
+    "league": 40,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.701,
+    "odds": "1.33"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1563265,
+    "league": 40,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.536,
+    "odds": "1.73"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1570462,
+    "league": 140,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.547,
+    "odds": "1.74"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1570458,
+    "league": 140,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.516,
+    "odds": "1.81"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1570459,
+    "league": 140,
+    "market": "BTTS",
+    "outcome": "BTTS_NO",
+    "p_market": 0.332,
+    "odds": "2.80"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1550198,
+    "league": 135,
+    "market": "OU25",
+    "outcome": "UNDER_2_5",
+    "p_market": 0.326,
+    "odds": "2.90"
+   }
+  ],
+  "professor": [
+   {
+    "bucket": "A",
+    "fixture": 1575227,
+    "league": 78,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.625,
+    "odds": "1.50"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1575221,
+    "league": 78,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.795,
+    "odds": "1.17"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1575225,
+    "league": 78,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.656,
+    "odds": "1.44"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1563270,
+    "league": 40,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.612,
+    "odds": "1.52"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1570454,
+    "league": 140,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.481,
+    "odds": "1.94"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1552820,
+    "league": 61,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.472,
+    "odds": "2.01"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1570460,
+    "league": 140,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.48,
+    "odds": "1.99"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1550202,
+    "league": 135,
+    "market": "1X2",
+    "outcome": "AWAY",
+    "p_market": 0.121,
+    "odds": "7.80"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1575226,
+    "league": 78,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.205,
+    "odds": "4.63"
+   }
+  ],
+  "mathematician": [
+   {
+    "bucket": "A",
+    "fixture": 1550202,
+    "league": 135,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.601,
+    "odds": "1.58"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1575229,
+    "league": 78,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.63,
+    "odds": "1.47"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1575225,
+    "league": 78,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.62,
+    "odds": "1.50"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1552826,
+    "league": 61,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.616,
+    "odds": "1.50"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1557472,
+    "league": 39,
+    "market": "OU25",
+    "outcome": "UNDER_2_5",
+    "p_market": 0.431,
+    "odds": "2.22"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1550206,
+    "league": 135,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.492,
+    "odds": "1.94"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1550199,
+    "league": 135,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.499,
+    "odds": "1.92"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1557474,
+    "league": 39,
+    "market": "OU25",
+    "outcome": "UNDER_2_5",
+    "p_market": 0.364,
+    "odds": "2.60"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1563264,
+    "league": 40,
+    "market": "1X2",
+    "outcome": "AWAY",
+    "p_market": 0.246,
+    "odds": "3.80"
+   }
+  ],
+  "statistician": [
+   {
+    "bucket": "A",
+    "fixture": 1550198,
+    "league": 135,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.674,
+    "odds": "1.40"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1563268,
+    "league": 40,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.701,
+    "odds": "1.33"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1550202,
+    "league": 135,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.691,
+    "odds": "1.36"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1552826,
+    "league": 61,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.616,
+    "odds": "1.50"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1557472,
+    "league": 39,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.569,
+    "odds": "1.68"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1552827,
+    "league": 61,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.561,
+    "odds": "1.66"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1563269,
+    "league": 40,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.522,
+    "odds": "1.78"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1563267,
+    "league": 40,
+    "market": "1X2",
+    "outcome": "AWAY",
+    "p_market": 0.344,
+    "odds": "2.71"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1575229,
+    "league": 78,
+    "market": "BTTS",
+    "outcome": "BTTS_NO",
+    "p_market": 0.37,
+    "odds": "2.50"
+   }
+  ],
+  "tactician": [
+   {
+    "bucket": "A",
+    "fixture": 1575226,
+    "league": 78,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.643,
+    "odds": "1.46"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1552824,
+    "league": 61,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.616,
+    "odds": "1.50"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1570455,
+    "league": 140,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.782,
+    "odds": "1.21"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1575225,
+    "league": 78,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.656,
+    "odds": "1.44"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1552819,
+    "league": 61,
+    "market": "BTTS",
+    "outcome": "BTTS_NO",
+    "p_market": 0.406,
+    "odds": "2.30"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1550199,
+    "league": 135,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.544,
+    "odds": "1.74"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1563265,
+    "league": 40,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.472,
+    "odds": "2.00"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1570462,
+    "league": 140,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.317,
+    "odds": "3.00"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1557474,
+    "league": 39,
+    "market": "OU25",
+    "outcome": "UNDER_2_5",
+    "p_market": 0.364,
+    "odds": "2.60"
+   }
+  ],
+  "maverick": [
+   {
+    "bucket": "A",
+    "fixture": 1575226,
+    "league": 78,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.621,
+    "odds": "1.50"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1550198,
+    "league": 135,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.674,
+    "odds": "1.40"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1552824,
+    "league": 61,
+    "market": "1X2",
+    "outcome": "AWAY",
+    "p_market": 0.652,
+    "odds": "1.45"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1575229,
+    "league": 78,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.609,
+    "odds": "1.54"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1563271,
+    "league": 40,
+    "market": "BTTS",
+    "outcome": "BTTS_NO",
+    "p_market": 0.449,
+    "odds": "2.05"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1557468,
+    "league": 39,
+    "market": "BTTS",
+    "outcome": "BTTS_NO",
+    "p_market": 0.443,
+    "odds": "2.10"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1570454,
+    "league": 140,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.525,
+    "odds": "1.82"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1563274,
+    "league": 40,
+    "market": "1X2",
+    "outcome": "AWAY",
+    "p_market": 0.106,
+    "odds": "8.70"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1552823,
+    "league": 61,
+    "market": "1X2",
+    "outcome": "AWAY",
+    "p_market": 0.136,
+    "odds": "7.00"
+   }
+  ],
+  "underdog": [
+   {
+    "bucket": "A",
+    "fixture": 1563270,
+    "league": 40,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.673,
+    "odds": "1.39"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1552824,
+    "league": 61,
+    "market": "1X2",
+    "outcome": "AWAY",
+    "p_market": 0.652,
+    "odds": "1.45"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1570455,
+    "league": 140,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.782,
+    "odds": "1.21"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1550197,
+    "league": 135,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.623,
+    "odds": "1.51"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1557470,
+    "league": 39,
+    "market": "BTTS",
+    "outcome": "BTTS_NO",
+    "p_market": 0.441,
+    "odds": "2.10"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1552827,
+    "league": 61,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.444,
+    "odds": "2.12"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1552825,
+    "league": 61,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.492,
+    "odds": "1.89"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1563267,
+    "league": 40,
+    "market": "1X2",
+    "outcome": "AWAY",
+    "p_market": 0.344,
+    "odds": "2.71"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1550201,
+    "league": 135,
+    "market": "1X2",
+    "outcome": "AWAY",
+    "p_market": 0.118,
+    "odds": "8.00"
+   }
+  ],
+  "contrarian": [
+   {
+    "bucket": "A",
+    "fixture": 1552826,
+    "league": 61,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.616,
+    "odds": "1.50"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1575226,
+    "league": 78,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.643,
+    "odds": "1.46"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1575223,
+    "league": 78,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.706,
+    "odds": "1.33"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1557476,
+    "league": 39,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.612,
+    "odds": "1.55"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1557471,
+    "league": 39,
+    "market": "OU25",
+    "outcome": "UNDER_2_5",
+    "p_market": 0.433,
+    "odds": "2.21"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1550203,
+    "league": 135,
+    "market": "1X2",
+    "outcome": "AWAY",
+    "p_market": 0.482,
+    "odds": "1.96"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1557470,
+    "league": 39,
+    "market": "OU25",
+    "outcome": "UNDER_2_5",
+    "p_market": 0.453,
+    "odds": "2.11"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1570454,
+    "league": 140,
+    "market": "1X2",
+    "outcome": "AWAY",
+    "p_market": 0.147,
+    "odds": "6.50"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1550197,
+    "league": 135,
+    "market": "1X2",
+    "outcome": "AWAY",
+    "p_market": 0.176,
+    "odds": "5.33"
+   }
+  ],
+  "dark_horse": [
+   {
+    "bucket": "A",
+    "fixture": 1557476,
+    "league": 39,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.603,
+    "odds": "1.57"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1570461,
+    "league": 140,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.674,
+    "odds": "1.39"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1550197,
+    "league": 135,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.647,
+    "odds": "1.43"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1575227,
+    "league": 78,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.625,
+    "odds": "1.50"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1552819,
+    "league": 61,
+    "market": "BTTS",
+    "outcome": "BTTS_NO",
+    "p_market": 0.406,
+    "odds": "2.30"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1550204,
+    "league": 135,
+    "market": "BTTS",
+    "outcome": "BTTS_NO",
+    "p_market": 0.485,
+    "odds": "1.93"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1550203,
+    "league": 135,
+    "market": "OU25",
+    "outcome": "UNDER_2_5",
+    "p_market": 0.412,
+    "odds": "2.31"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1563273,
+    "league": 40,
+    "market": "1X2",
+    "outcome": "DRAW",
+    "p_market": 0.136,
+    "odds": "6.85"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1552827,
+    "league": 61,
+    "market": "1X2",
+    "outcome": "AWAY",
+    "p_market": 0.285,
+    "odds": "3.30"
+   }
+  ],
+  "goal_machine": [
+   {
+    "bucket": "A",
+    "fixture": 1552824,
+    "league": 61,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.681,
+    "odds": "1.39"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1550205,
+    "league": 135,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.615,
+    "odds": "1.53"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1557473,
+    "league": 39,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.631,
+    "odds": "1.50"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1550202,
+    "league": 135,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.601,
+    "odds": "1.58"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1570462,
+    "league": 140,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.547,
+    "odds": "1.74"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1575229,
+    "league": 78,
+    "market": "1X2",
+    "outcome": "AWAY",
+    "p_market": 0.471,
+    "odds": "2.01"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1557469,
+    "league": 39,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.548,
+    "odds": "1.74"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1552825,
+    "league": 61,
+    "market": "1X2",
+    "outcome": "DRAW",
+    "p_market": 0.187,
+    "odds": "5.05"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1575226,
+    "league": 78,
+    "market": "1X2",
+    "outcome": "DRAW",
+    "p_market": 0.219,
+    "odds": "4.33"
+   }
+  ],
+  "the_wall": [
+   {
+    "bucket": "A",
+    "fixture": 1575221,
+    "league": 78,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.795,
+    "odds": "1.17"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1552822,
+    "league": 61,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.63,
+    "odds": "1.50"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1575222,
+    "league": 78,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.746,
+    "odds": "1.27"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1575229,
+    "league": 78,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.609,
+    "odds": "1.54"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1557472,
+    "league": 39,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.569,
+    "odds": "1.68"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1563270,
+    "league": 40,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.536,
+    "odds": "1.73"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1557470,
+    "league": 39,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.559,
+    "odds": "1.66"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1550198,
+    "league": 135,
+    "market": "OU25",
+    "outcome": "UNDER_2_5",
+    "p_market": 0.326,
+    "odds": "2.90"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1570459,
+    "league": 140,
+    "market": "OU25",
+    "outcome": "UNDER_2_5",
+    "p_market": 0.341,
+    "odds": "2.75"
+   }
+  ],
+  "double_trouble": [
+   {
+    "bucket": "A",
+    "fixture": 1550202,
+    "league": 135,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.691,
+    "odds": "1.36"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1575223,
+    "league": 78,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.706,
+    "odds": "1.33"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1557475,
+    "league": 39,
+    "market": "1X2",
+    "outcome": "AWAY",
+    "p_market": 0.601,
+    "odds": "1.58"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1557474,
+    "league": 39,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.636,
+    "odds": "1.49"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1570462,
+    "league": 140,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.547,
+    "odds": "1.74"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1552822,
+    "league": 61,
+    "market": "BTTS",
+    "outcome": "BTTS_NO",
+    "p_market": 0.431,
+    "odds": "2.15"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1552825,
+    "league": 61,
+    "market": "BTTS",
+    "outcome": "BTTS_NO",
+    "p_market": 0.508,
+    "odds": "1.83"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1575226,
+    "league": 78,
+    "market": "BTTS",
+    "outcome": "BTTS_NO",
+    "p_market": 0.379,
+    "odds": "2.46"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1550198,
+    "league": 135,
+    "market": "BTTS",
+    "outcome": "BTTS_NO",
+    "p_market": 0.355,
+    "odds": "2.62"
+   }
+  ],
+  "diplomat": [
+   {
+    "bucket": "A",
+    "fixture": 1552824,
+    "league": 61,
+    "market": "1X2",
+    "outcome": "AWAY",
+    "p_market": 0.652,
+    "odds": "1.45"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1563270,
+    "league": 40,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.612,
+    "odds": "1.52"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1575226,
+    "league": 78,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.643,
+    "odds": "1.46"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1552823,
+    "league": 61,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.674,
+    "odds": "1.41"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1563274,
+    "league": 40,
+    "market": "OU25",
+    "outcome": "UNDER_2_5",
+    "p_market": 0.405,
+    "odds": "2.31"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1550206,
+    "league": 135,
+    "market": "OU25",
+    "outcome": "UNDER_2_5",
+    "p_market": 0.508,
+    "odds": "1.88"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1563272,
+    "league": 40,
+    "market": "BTTS",
+    "outcome": "BTTS_NO",
+    "p_market": 0.457,
+    "odds": "2.02"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1575228,
+    "league": 78,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.241,
+    "odds": "3.90"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1552820,
+    "league": 61,
+    "market": "1X2",
+    "outcome": "DRAW",
+    "p_market": 0.288,
+    "odds": "3.30"
+   }
+  ],
+  "wizard": [
+   {
+    "bucket": "A",
+    "fixture": 1550202,
+    "league": 135,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.691,
+    "odds": "1.36"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1563274,
+    "league": 40,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.712,
+    "odds": "1.30"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1552826,
+    "league": 61,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.616,
+    "odds": "1.50"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1550198,
+    "league": 135,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.674,
+    "odds": "1.40"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1557470,
+    "league": 39,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.547,
+    "odds": "1.75"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1563272,
+    "league": 40,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.543,
+    "odds": "1.70"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1550206,
+    "league": 135,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.547,
+    "odds": "1.70"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1550197,
+    "league": 135,
+    "market": "1X2",
+    "outcome": "DRAW",
+    "p_market": 0.201,
+    "odds": "4.68"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1552823,
+    "league": 61,
+    "market": "1X2",
+    "outcome": "DRAW",
+    "p_market": 0.19,
+    "odds": "5.00"
+   }
+  ],
+  "explorer": [
+   {
+    "bucket": "A",
+    "fixture": 1550202,
+    "league": 135,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.691,
+    "odds": "1.36"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1570455,
+    "league": 140,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.63,
+    "odds": "1.47"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1575227,
+    "league": 78,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.614,
+    "odds": "1.51"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1575223,
+    "league": 78,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.706,
+    "odds": "1.33"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1563273,
+    "league": 40,
+    "market": "BTTS",
+    "outcome": "BTTS_NO",
+    "p_market": 0.496,
+    "odds": "1.86"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1552821,
+    "league": 61,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.521,
+    "odds": "1.83"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1557470,
+    "league": 39,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.547,
+    "odds": "1.75"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1552826,
+    "league": 61,
+    "market": "1X2",
+    "outcome": "DRAW",
+    "p_market": 0.254,
+    "odds": "3.75"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1563265,
+    "league": 40,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.334,
+    "odds": "2.81"
+   }
+  ],
+  "avenger": [
+   {
+    "bucket": "A",
+    "fixture": 1575223,
+    "league": 78,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.698,
+    "odds": "1.36"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1552825,
+    "league": 61,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.701,
+    "odds": "1.35"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1550197,
+    "league": 135,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.647,
+    "odds": "1.43"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1575225,
+    "league": 78,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.62,
+    "odds": "1.50"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1557467,
+    "league": 39,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.532,
+    "odds": "1.80"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1570458,
+    "league": 140,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.536,
+    "odds": "1.76"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1563267,
+    "league": 40,
+    "market": "BTTS",
+    "outcome": "BTTS_NO",
+    "p_market": 0.411,
+    "odds": "2.25"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1552827,
+    "league": 61,
+    "market": "1X2",
+    "outcome": "AWAY",
+    "p_market": 0.285,
+    "odds": "3.30"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1552824,
+    "league": 61,
+    "market": "OU25",
+    "outcome": "UNDER_2_5",
+    "p_market": 0.319,
+    "odds": "2.97"
+   }
+  ],
+  "magician": [
+   {
+    "bucket": "A",
+    "fixture": 1563274,
+    "league": 40,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.712,
+    "odds": "1.30"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1570459,
+    "league": 140,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.659,
+    "odds": "1.42"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1550197,
+    "league": 135,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.623,
+    "odds": "1.51"
+   },
+   {
+    "bucket": "A",
+    "fixture": 1552823,
+    "league": 61,
+    "market": "1X2",
+    "outcome": "HOME",
+    "p_market": 0.674,
+    "odds": "1.41"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1563263,
+    "league": 40,
+    "market": "OU25",
+    "outcome": "OVER_2_5",
+    "p_market": 0.512,
+    "odds": "1.84"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1557474,
+    "league": 39,
+    "market": "BTTS",
+    "outcome": "BTTS_NO",
+    "p_market": 0.441,
+    "odds": "2.10"
+   },
+   {
+    "bucket": "B",
+    "fixture": 1570460,
+    "league": 140,
+    "market": "BTTS",
+    "outcome": "BTTS_YES",
+    "p_market": 0.509,
+    "odds": "1.83"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1550201,
+    "league": 135,
+    "market": "1X2",
+    "outcome": "DRAW",
+    "p_market": 0.189,
+    "odds": "5.00"
+   },
+   {
+    "bucket": "C",
+    "fixture": 1550198,
+    "league": 135,
+    "market": "BTTS",
+    "outcome": "BTTS_NO",
+    "p_market": 0.355,
+    "odds": "2.62"
+   }
+  ]
+ },
+ "runtime_seconds": 612.3
+}
