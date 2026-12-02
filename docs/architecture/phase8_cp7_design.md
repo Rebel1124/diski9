@@ -6,7 +6,7 @@
   - the name decision (§3.2, option 1 approved);
   - acceptance of `opponents-v1`;
   - the final technical clarifications A–C (§7.2, §5.4, §5.6), each verified against the repository and schema.
-- No owner decision remains open. Awaiting independent review and formal CP7.0 acceptance. CP7.1–CP7.3 are not authorised.
+- **Formally accepted and closed (owner, 2 Dec 2026)** after ChatGPT's independent review of `57b4056..584994d`. The accepted design is this document at `584994d`. CP7.1 is authorised (backend, following this design). CP7.2 and CP7.3 are not yet authorised.
 - Nothing here is implemented. No migration, production code, dependency, provider request or infrastructure change was made.
 
 **History:**

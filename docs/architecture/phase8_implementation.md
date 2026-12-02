@@ -183,3 +183,24 @@ ChatGPT reviewed `b7a8fd5..57b4056`, including the refined design, the research 
 **Estimate unchanged:** about 35–44 hours, including owner reviews.
 
 **Open decisions:** none.
+
+### 15.94 CP7.0 formally accepted and closed; CP7.1 authorised (owner, 2 Dec 2026)
+
+**Review and acceptance.**
+- ChatGPT independently reviewed `57b4056..584994d` and confirmed the final refinement touched only the four documented files.
+- The owner accepted the final design, the research evidence, `opponents-v1` and every product decision. **CP7.0 is closed for research and design.**
+- The accepted design is `docs/architecture/phase8_cp7_design.md` at `584994d`.
+- The research and refinement commits (`850008d`, `57b4056`, `584994d`) are preserved.
+
+**CP7.1 is authorised in full:** the computer-opponent backend, following the accepted design. Suggested internal work packages, which are not acceptance gates:
+- 7.1A identities and registry;
+- 7.1B the shared engine;
+- 7.1C automated entry;
+- 7.1D timing, scheduling, retries and audit;
+- 7.1E lifecycle and integrity verification.
+
+**Boundaries:**
+- no migration;
+- no participation configuration;
+- no CP7.2 (portfolio visibility) or CP7.3;
+- no full CI until CP7.3.
