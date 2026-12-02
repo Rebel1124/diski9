@@ -503,3 +503,5 @@ ChatGPT reviewed `f8714c1` and its screenshots and accepted the eight refinement
 - New desktop screenshots signed in as Thandi: `cp72_weekly_you_desktop_1280.png`, `cp72_championship_you_desktop_1280.png`, `cp72_confirmed_you_desktop_1280.png`.
 - No backend, privacy, selection or competition logic changed. Focused tests: the CP7.2 unit and UI tests (61) and the browser journey passed.
 
+**Supplementary acceptance (owner, 2 Dec 2026).** The final YOU badge refinement (`bd2cbda`: the person icon in the teal badge, plus desktop screenshots signed in as the participant) is accepted. No further visual change is required. The CP7.2 closure record `e20b35e` stands. **CP7.3 is authorised to resume.**
+
