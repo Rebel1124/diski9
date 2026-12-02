@@ -134,7 +134,7 @@ The figures below are **simulated** and depend on which truth scenario applies. 
 
 **Overall pattern:**
 - Every strategy has a **median weekly return of 0 credits**.
-- Weekly recovery (at least 100 credits back) is about **28–43%**.
+- Weekly recovery (at least 100 credits back) is about **28–43% under market truth** and about **24–38% under model truth** (results.json: 27.7–43.2% and 23.7–37.5%). These are simulated frequencies, not observed historical performance.
 - Outcomes are highly variable, with a weekly standard deviation of 110–540 credits.
 - Under market truth, every strategy's mean return is 70–99 credits, consistent with the bookmaker margin. **No strategy dominates.**
 - Under market truth, 19 of the 20 strategies finished somewhere between 1st and 20th across the 100 championships; Captain Cautious's range was 1st to 19th.

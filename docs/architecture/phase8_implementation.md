@@ -134,3 +134,52 @@ The initial design and research (`850008d`) are preserved. Design §12 lists wha
 - portfolios reuse the confirmed-entry card, and settlement detail appears only after publication.
 
 **Revised estimate:** about **35–44 hours, including owner reviews** (CP7.1 13.5–17.5, CP7.2 17.5–21.5, CP7.3 4–5). **Open owner decision:** design §3.2, how to display names containing `&` and `'`.
+
+### 15.93 CP7.0 final design clarifications (2 Dec 2026; awaiting independent review and formal CP7.0 acceptance)
+
+ChatGPT reviewed `b7a8fd5..57b4056`, including the refined design, the research engine, the tests and the evidence. The owner then decided the following.
+
+**Decisions.**
+- **Names, option 1 approved:**
+  - stored usernames "Rusk and Research", "Pap and Points" and "Shot Left Sindi", displayed as "Rusk & Research", "Pap & Points" and "Sho't Left Sindi";
+  - the other 17 names unchanged;
+  - display through the opponent registry and `accounts.leaderboard_names`;
+  - stored and display skeletons reserved;
+  - a conflict with an existing human is reported, never repaired.
+- **`opponents-v1` accepted;** no further calibration or simulation. The missing-model correction (neutral constants) is retained for production.
+- **Recovery ranges stated separately:** about 28–43% under market truth and about 24–38% under model truth. Both are simulated, not observed.
+
+**A. Visibility and reopened rounds: no gap.**
+- `rounds.deadline_at` is set once, by the `app.set_once` trigger at head.
+- `app.submission_deadline_guard` refuses any submission unless the round is `open` and before the deadline. `_check_open` repeats this under the lock.
+- Status leaves `open` only through `lock_round`, which is refused before the deadline. `reopen_round` is `final → settling`, for settlement corrections only. No service postpones, suspends or re-opens a published round for entry.
+- The visibility predicate is keyed only on database `now ≥ deadline` (published, not draft or postponed), so revealed portfolios can never be copied into that round.
+- No new state, table or migration. CP7.2 tests pin the boundary and the guards.
+
+**B. Deterministic generation.**
+- **Inputs:** every weight and eligibility input (probabilities, odds, market, league, kickoff, bucket bands) comes from the immutable edition (HISTORY tables). Its existing `RoundSnapshot.fingerprint` is recomputed on load.
+- **F** = SHA-256(`snapshot_id`, that fingerprint, sorted open fixture ids, strategy version).
+- **Canonical candidate order:** sorted by outcome key.
+- **Draw:** one PCG64 `random()` per slot over cumulative weights.
+- **Behaviour:** the same version, S and F reproduce the identical portfolio. Regeneration happens only for unconfirmed opponents when F changes.
+- No new persistence: F lives in the audit row.
+
+**C. Attempt audit.**
+- `confirm_entry` owns its transaction. The runner writes a `computer_entry.intent` record (committed before the attempt; no intent means no attempt) and a `computer_entry.outcome` record (committed after commit or rollback) through `record_audit` into the insert-only `audit_log`.
+- Successful submissions are committed independently.
+- Failure handling writes only audit.
+- An audit failure becomes a failed step in the existing tick report and alert.
+- A missing outcome is treated as transient, which is safe because a retry reproduces the identical portfolio.
+- No attempt-tracking table.
+
+**Efficiency and checkpoints.**
+- Approved:
+  - production `selection_blocks` directly, subject to runtime;
+  - reuse of existing components and of the F1 runner;
+  - combined screenshot reviews;
+  - no duplicated documentation.
+- CP7.1, CP7.2 and CP7.3 stay the checkpoints. Internal work packages need no separate approval unless a material decision arises. CP7.3 keeps the integrated verification and full-CI gate.
+
+**Estimate unchanged:** about 35–44 hours, including owner reviews.
+
+**Open decisions:** none.

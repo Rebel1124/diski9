@@ -1,8 +1,12 @@
 # Phase 8 CP7.0: Computer Opponents and Strategy Benchmarking (research, feasibility and refined design)
 
 **Status:**
-- **Refined design, 2 Dec 2026.** It incorporates the owner's approved decisions (§0) and answers the owner's technical clarifications, verified against the repository and schema (§1, §2, §4, §5, §7).
-- Awaiting independent review and formal owner acceptance. CP7.1–CP7.3 are not authorised.
+- **Final design, 2 Dec 2026.** It incorporates:
+  - the owner's approved decisions (§0);
+  - the name decision (§3.2, option 1 approved);
+  - acceptance of `opponents-v1`;
+  - the final technical clarifications A–C (§7.2, §5.4, §5.6), each verified against the repository and schema.
+- No owner decision remains open. Awaiting independent review and formal CP7.0 acceptance. CP7.1–CP7.3 are not authorised.
 - Nothing here is implemented. No migration, production code, dependency, provider request or infrastructure change was made.
 
 **History:**
@@ -49,8 +53,8 @@
 | Identification | "Computer" label with a small robot icon |
 | Participation | **Option A:** all 20 are permanently active in the applicable streams |
 | Championship points | Opponents may occupy any position, including every points-paying one |
-| Strategy weights | `opponents-v1` as the initial weights, subject to independent verification |
-| Names | The South African names in §3 |
+| Strategy weights | `opponents-v1` **accepted** as the initial strategy configuration (ChatGPT inspected the weights and evidence; no further calibration or simulation) |
+| Names | The South African names in §3. **Option 1 approved** for the three names containing `&` and `'` (§3.2) |
 
 **Not required (recorded as optional future enhancements only; no tables, interfaces or infrastructure for them):**
 - individual inclusion or exclusion;
@@ -71,7 +75,7 @@ Each claim below was checked in the current source and migrations.
 | Can opponents sign in? | The only provider is `SupabaseAuthProvider` (`name = "supabase"`, `auth/provider.py`). `accounts.ensure_app_user` maps only the provider's own verified identity (provider + subject), and sessions are created only through that sign-in. No code path issues a `computer` identity or a session for one. | **No.** No Supabase account, password, email or session is ever created. |
 | Can the principal act for humans? | The `participant_principal` pattern (F1) refuses any account whose identities are not exactly the expected provider. `computer_principal` does the same for `computer`: exactly one `computer` identity, a subject in the code registry, account `active`. It has no HTTP route and is used only by the runner. | **No.** Any account with a `supabase` identity is refused. |
 | Can humans impersonate opponents? | Humans cannot create or link a `computer` identity (sign-in creates `supabase` identities only). Names: see the row below. The "Computer" label is derived **server-side from the identity**, never from the name. | **No.** A look-alike name never gets the label. |
-| Do the approved names fit? | `app.profiles.username`: `char_length 3–24` and `^[A-Za-z0-9][A-Za-z0-9 ._-]*[A-Za-z0-9]$` (`app_0001`, repeated in `auth/usernames.py`). All 20 names are 11–17 characters, but **"Rusk & Research", "Pap & Points" and "Sho't Left Sindi" violate the character rule** (`&`, `'`). This was confirmed with `usernames.validate`; the other 17 names, and the stored forms in §3.2, pass. | **A design decision is needed. No workaround weakens integrity.** Recommended: §3.2 (no schema change). |
+| Do the approved names fit? | `app.profiles.username`: `char_length 3–24` and `^[A-Za-z0-9][A-Za-z0-9 ._-]*[A-Za-z0-9]$` (`app_0001`, repeated in `auth/usernames.py`). All 20 names are 11–17 characters, but **"Rusk & Research", "Pap & Points" and "Sho't Left Sindi" violate the character rule** (`&`, `'`). This was confirmed with `usernames.validate`; the other 17 names, and the stored forms in §3.2, pass. | **Decided: §3.2 option 1** (compliant stored usernames, approved names displayed from the registry; no schema change). |
 | Do reserved names work? | `usernames.RESERVED` is an exact-skeleton list (lower case, separators removed, common substitutions mapped) plus three prefixes. | Adding each opponent's display and stored-name skeletons prevents humans registering them (§3.2). |
 | Does stream isolation hold? | Accounts are global, as for humans. Entries belong to a round, and the stream comes from the round (`competition.stream_of`). Leaderboards, championships and achievements are read per stream (`leaderboards._visible`, `_outside_stream`). Official is **code-gated**: `jobs/config.AUTOMATABLE_STREAMS = {development, beta}`, and `DISKI9_JOBS_STREAMS=official` is refused. | Holds without change. The runner uses the same gate, so Official opponents start only with the separately approved activation. |
 | Are entry protections intact? | `entries.confirm_entry` authorises `SUBMIT_ENTRY`, requires an active account, locks the round and entry, re-reads the current edition after the locks, and checks the deadline by `clock_timestamp()` (`_check_open`), the fixture cutoffs (`_check_fixture_cutoffs`) and the reviewed digests (rolling). The `app_0010` triggers allow one irrevocable submission. A reused idempotency key with a different portfolio raises `IdempotencyMismatch`. | Opponents use this function unchanged, so every protection applies. |
@@ -199,11 +203,21 @@ The per-opponent table is in §3.
 - A fixed footnote in the portfolio view reads: "Computer opponents follow fixed selection rules and have no extra information."
 - Personalities never imply performance, knowledge or abilities.
 
-### 3.2 Names containing `&` and `'` (owner decision requested)
+### 3.2 Names containing `&` and `'` (decided: option 1, owner, 2 Dec 2026)
 
-The database username rule rejects three approved names. Options:
+The database username rule rejects three approved names. Option 1 was approved; options 2 and 3 are kept below for the record.
 
-1. **Recommended: registry display names, no schema change.**
+| Stored username (account record) | Displayed everywhere |
+|---|---|
+| Rusk and Research | Rusk & Research |
+| Pap and Points | Pap & Points |
+| Shot Left Sindi | Sho't Left Sindi |
+| The other 17 | Stored and displayed exactly as approved |
+
+- Display uses the existing opponent registry and the central name resolver.
+- There is no username-constraint migration and no general-purpose display-name system.
+
+1. **Approved: registry display names, no schema change.**
    - Each opponent's stored username is a rule-compliant form, used only as the account record:
      - "Rusk and Research";
      - "Pap and Points";
@@ -214,12 +228,13 @@ The database username rule rejects three approved names. Options:
      - every approved name is shown exactly, escaped by Dash like any text;
      - a future rename is a code change that applies consistently in current and historical views, because the identity, seed and history are keyed by `user_id` and opponent key, never by name;
      - `entries.public_name_at_lock` keeps the stored username. It is not shown for computer accounts.
-2. **Relax the username rule** (allow `&` and `'`). This needs a migration of the `profiles` CHECK and changes D-05 for every human. **Not recommended.**
-3. **Adjust the three names** (for example "Rusk and Research"). This needs no work, but changes the owner's names.
+2. *Not chosen:* relax the username rule (a migration of the `profiles` CHECK, changing D-05 for every human).
+3. *Not chosen:* adjust the three names.
 
-**Reserved names (with option 1):**
+**Reserved names:**
 - The skeletons of all 20 display names and of the three stored forms join `usernames.RESERVED`, for example `ruskresearch` and `ruskandresearch`.
-- Provisioning refuses (and reports) if a human already holds any of these names. It never renames a human.
+- Provisioning checks every reserved skeleton against existing profiles. If a human already holds a conflicting name, it **reports the conflict**, skips only that opponent and never renames or modifies the human account.
+- Reservation applies to new registrations and renames through `usernames.validate`; existing accounts are not changed.
 
 ## 4. Identity and entry architecture (CP7.1)
 
@@ -293,9 +308,32 @@ These are read from the round row at every tick. No timing state is stored.
 
 ### 5.4 Retries: reproduction versus regeneration
 
-- **Pool fingerprint F** = digest of (edition id, sorted eligible outcome keys after cutoffs).
-- **Seed S** is fixed per (stream, round, opponent, strategy version).
-- The build is deterministic in (S, F).
+**Inputs and the fingerprint (clarification B, verified).**
+
+Everything that affects weights or eligibility comes from one immutable edition plus the clock:
+
+| Input | Where it comes from |
+|---|---|
+| Market and model probabilities, reference odds, market and outcome | `snapshot_offers` |
+| League and kickoff | `snapshot_fixtures` |
+| Bucket bands | `config_version`, fixed for the round |
+
+- The edition rows are insert-only (`round_snapshots`, `snapshot_fixtures` and `snapshot_offers` are HISTORY tables). Each edition is written once and never updated.
+- `snapshots.load_snapshot` recomputes `RoundSnapshot.fingerprint` (round, kind, `snapshot_at`, `config_version`, and per outcome its key, market probability, odds, model probability, bookmaker groups and latest observation) and refuses a mismatch.
+- So the edition's `snapshot_id` plus that existing fingerprint pin every value.
+- The only time-dependent input is which fixtures are still before their cutoff.
+
+**Definitions:**
+- **Pool fingerprint F** = SHA-256 of (`snapshot_id`, `RoundSnapshot.fingerprint`, the sorted fixture ids still open, strategy version).
+  - This reuses the existing fingerprint. There is no new hashing scheme and nothing new to persist: F is recorded only in the attempt audit (§5.6).
+- **Seed S** = SHA-256(stream, round code, opponent key, strategy version), fixed for the round.
+- **Canonical order:** the candidate list is sorted by the outcome key (fixture id, market, outcome) before any weight is computed. Results never depend on database row order or dictionary order.
+- **Draw:**
+  - one `Generator(PCG64(S)).random()` value per slot, mapped through the cumulative weights of the sorted candidates;
+  - the PCG64 bit stream is stable across NumPy versions, unlike convenience methods such as `choice`;
+  - Vuvuzela Vibes draws its per-round preferences from the same generator first, in a fixed order.
+- **Result:** identical strategy version, S and F reproduce the identical portfolio. A unit test pins this with a fixed snapshot.
+- **Regeneration** happens only when F changes (a new edition, or a fixture passing its cutoff), and only for an opponent with **no confirmed entry**. A confirmed opponent is never rebuilt (§4).
 
 | Situation | Action |
 |---|---|
@@ -310,7 +348,7 @@ These are read from the round row at every tick. No timing state is stored.
 - **At most one attempt** per opponent per tick, and only inside [T, E).
 - **Already confirmed portfolios** are never regenerated, replaced or withdrawn: `replace = False`, the irrevocable triggers and the idempotency key all enforce this.
 - **Failures are isolated:** each opponent has its own transaction, so a failure never affects another opponent's confirmed entry.
-- **Audit:** every attempt is audited (`computer_entry.attempt`: opponent key, strategy key and version, F, seed digest, model coverage, outcome). The submission records `submitted_at` and `snapshot_id`.
+- **Audit:** every attempt is audited before and after (§5.6). The submission records `submitted_at` and `snapshot_id`.
 - **Missed rounds:** a missed or failed round has no effect on later rounds, because no participation state exists.
 
 ### 5.5 Where it runs
@@ -327,6 +365,29 @@ These are read from the round row at every tick. No timing state is stored.
   - the runner and step are tested against the disposable PostgreSQL cluster with real services, using rounds whose times are set relative to the database clock (the established test pattern);
   - the F1 development-championship runner can include opponents in development rounds;
   - nothing needs hosting.
+
+### 5.6 Attempt audit persistence (clarification C)
+
+`confirm_entry` runs in **its own transaction** (`transaction(engine)` inside the service). So the runner never writes audit inside it. It writes two audit records, each in its own short committed transaction, through the existing `ops.record_audit` into the insert-only `audit_log` (HISTORY, JSONB `after`, `job_run_id`).
+
+**1. Before the attempt: `computer_entry.intent`.**
+- Contents: opponent key, strategy key and version, F, seed digest, portfolio digest (the nine outcome keys) and model coverage.
+- It is committed **before** `confirm_entry` is called. If it cannot be written, **no attempt is made** and the step reports the failure.
+- So no submission can exist without its provenance.
+
+**2. After the attempt: `computer_entry.outcome`.**
+- Contents: `confirmed` (with the submission id), `stale` (refused because the edition changed or a fixture passed its cutoff), `transient` (database unavailable, lock timeout, serialisation failure), `unexpected` (any other refusal) or `infeasible`.
+- It is written after `confirm_entry` has committed or rolled back. A rolled-back entry transaction therefore **cannot erase** the failure evidence.
+
+**Properties:**
+- **Successful submissions are committed independently** by `confirm_entry`. A later audit failure never affects them.
+- **Failure handling never modifies an entry.** Its only write is the audit row. The runner never calls `withdraw` or `replace`, and skips opponents with a confirmed entry before anything else.
+- **An audit persistence failure is reported safely:**
+  - it is caught, logged and returned as a failed step outcome in the existing tick report (`job_runs`), which the operations notifier alerts on;
+  - the runner continues with the other opponents.
+- **Missing outcome record:** if an intent has no outcome record and no submission exists, the next tick treats it as transient. This is safe because a retry with the same F rebuilds the **identical** portfolio (§5.4), so a lost audit record can never enable a search for alternative portfolios.
+- **Retry decision:** read the opponent's latest outcome for the round from `audit_log` (`target_type = 'computer_entry'`, `target_id = '<round_id>:<opponent key>'`). Retry when it is `transient`, or when F has changed. Do not retry `unexpected` or `infeasible` with an unchanged F.
+- **No attempt-tracking table** is needed.
 
 ## 6. Qualification, history and integrity
 
@@ -357,13 +418,30 @@ These are read from the round row at every tick. No timing state is stored.
 
 | Round state | Others' portfolios |
 |---|---|
-| Entry window open (`status = open` and `now < C`) | Not accessible |
-| Entire entry window closed (`now ≥ C` or `status ≠ open`) | Eligible confirmed portfolios visible |
+| Entry window open (`now < C`, whatever the status) | Not accessible |
+| Entire entry window closed (database `now ≥ C`, round published, not `draft` or `postponed`) | Eligible confirmed portfolios visible |
 | Matches in progress | Visible |
 | Results published | Visible |
 | Historical rounds | Visible |
 
-- **"Closed"** uses the same test as `entries._check_open`, so a portfolio can never be viewable while the round still accepts entries, and visibility does not wait for the lock job.
+- **"Closed" is keyed only on the immutable deadline** (clarification A, below), not on status. Visibility does not wait for the lock job.
+
+**Clarification A: postponement, reopening and deadline changes (verified in source and migrations).**
+
+| Safeguard | Evidence | Effect |
+|---|---|---|
+| The deadline is set once | `app.set_once()` trigger on `rounds.deadline_at` (`app_0001`, re-created with `deadline_at` in `app_0003` and `app_0006`, the current head's trigger) | C can never be extended or moved after publication. There is no deadline-extension path |
+| The database refuses late submissions | `app.submission_deadline_guard()` (`app_0001`): a submission insert requires `status = 'open'` **and** `transaction_timestamp() < deadline_at`. `confirm_entry._check_open` repeats this under the round lock with `clock_timestamp()` | Once `now ≥ C`, no entry can be accepted for that round, whatever its status |
+| Status leaves `open` only by locking | The only `set_status` callers: publish (`draft → open`), `lock_round` (`open → locked`, **refused before the deadline**), settlement (`→ settling`, `→ final`), `corrections.reopen_round` (`final → settling`) | No path sets a published round back to `open`. No service sets `postponed` or suspends a published round: the `POSTPONE_ROUND` capability exists, but no service implements it |
+| Reopening is for settlement corrections only | `reopen_round` requires `final` and sets `settling`. Rolling rounds also have the one-irrevocable-submission triggers (`app_0010`) | A reopened round re-settles existing entries. It never accepts entries (the submission guard requires `open`) |
+| Suspension and cancellation | Account suspension is per user. A round void or cancellation is a designation on settled entries | Neither reopens entry |
+
+**Conclusion: no gap.**
+- Revealed portfolios can never be copied into a new entry for the same round, because the deadline is immutable and enforced by a database trigger.
+- A temporarily non-open round cannot expose portfolios early: the predicate requires `now ≥ C`, so even a hypothetical future "postponed before the deadline" state stays hidden until the original immutable deadline. Draft and postponed rounds are excluded outright, as on the existing boards.
+- Any future feature accepting entries after C would need a new round with its own deadline.
+- **No new state, table or migration.** CP7.2 tests pin the predicate at the boundary, and a regression test pins the set-once deadline and the trigger refusing a submission after C.
+- Entries committed in the instant around C (a confirmation that passed `_check_open` just before C) appear as soon as they commit. They were made without sight of any portfolio.
 - Per-fixture cutoffs do not count as closure: during the window, every selection stays hidden.
 
 **Eligible portfolio:**
@@ -434,7 +512,7 @@ There is no live dashboard, live ranking or new polling.
 
 ## 9. Schema changes
 
-- **CP7.1: none**, subject to the owner choosing §3.2 option 1 or 3. Option 2 would add a migration.
+- **CP7.1: none** (§3.2 option 1 approved).
 - **CP7.2: one small migration, `app_0012`.**
   - It adds `profiles.portfolio_sharing boolean NOT NULL DEFAULT false` and `portfolio_sharing_changed_at`.
   - A per-human, revocable consent must be persisted, and no existing column has that meaning: `privacy_mode` and `privacy_history` describe anonymity; entitlements are product grants.
@@ -466,22 +544,25 @@ There is no live dashboard, live ranking or new polling.
   - the name override and reserved names (+0.5 h);
   - the neutral missing-model rule (+0.25 h);
   - the closed-interval list, signed-in gating and the closure boundary (+2.5 to 3.5 h, implementation and tests).
+- **Final clarifications** (canonical order and PCG64 draw, write-ahead attempt audit, deadline-keyed predicate tests) fit within these ranges. The write-ahead audit replaces the single attempt record, and the sorting and draw replace `rng.choice`. **The estimate is unchanged.**
+
+Internal work packages inside CP7.1–CP7.3 need no separate approval unless a material architectural or product decision arises. CP7.3 keeps the final integrated verification and full-CI acceptance gate.
 
 **Ways to reduce effort without weakening integrity, privacy or reliability:**
-1. Call `selection_blocks` directly instead of porting the fast rule. This is simpler and removes a divergence risk.
+1. Call `selection_blocks` directly instead of porting the fast rule, subject to reasonable runtime. About 9 calls per opponent, 180 per pass, measured in CP7.1. This is simpler and removes a divergence risk.
 2. Reuse the My Challenge confirmed-entry card and the existing leaderboard panel rather than new pages.
 3. Reuse the F1 development-championship runner for lifecycle tests.
 4. Combine the CP7.2 screenshots into one review.
 5. Fold the CP7.3 documentation into the CP7.2 closure if CP7.2 lands cleanly (saves about 1 h).
 
-## 11. Open owner decision
+## 11. Owner decisions
 
-1. **Names with `&` and `'` (§3.2):**
-   - option 1 (recommended): registry display names, no schema change;
-   - option 2: relax the username rule (migration);
-   - option 3: adjust the three names.
+All decided:
+- names: §3.2 option 1;
+- `opponents-v1` accepted;
+- the clarifications A–C are answered in §7.2, §5.4 and §5.6.
 
-Everything else in §0 is decided. Independent verification of `opponents-v1` remains part of the review.
+**Research figures:** simulated weekly recovery was about **28–43% under market truth** and **24–38% under model truth** (results.json: 27.7–43.2% and 23.7–37.5%). These are simulated, not observed historical performance.
 
 ## 12. Superseded material (historical evidence)
 
@@ -494,3 +575,7 @@ Everything else in §0 is decided. Independent verification of `opponents-v1` re
 | "Recommended" signed-in access | Approved: signed-in viewers only |
 | Missing model: `model` took the market value | Neutral constants; never the market (§2.3) |
 | `diski9 opponents enter` and a toggle in the reconciler step | Reconciler step and CLI without participation configuration (§5.5) |
+| "Closed" = `now ≥ C` **or** `status ≠ open` (refined design, `57b4056`) | `now ≥ C` only, on the immutable deadline; `draft` and `postponed` excluded (§7.2, clarification A) |
+| One `computer_entry.attempt` audit record | Write-ahead `intent` and separate `outcome` records, each committed in its own transaction (§5.6) |
+| Fingerprint as "edition id + sorted outcome keys"; draw with `rng.choice` (research) | F reuses `snapshot_id` plus the existing `RoundSnapshot.fingerprint` plus open fixtures plus version. Candidates are sorted canonically, with one PCG64 `random()` per slot (§5.4). The research results are unaffected |
+| Names decision open (§11 of `57b4056`) | §3.2 option 1 approved |
