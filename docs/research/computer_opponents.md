@@ -19,7 +19,7 @@
 | `opp11` | The Contrarian (`contrarian`) | Kwaito Kickoff |
 | `opp12` | The Dark Horse (`dark_horse`) | Lekker Longshot |
 | `opp13` | Goal Machine (`goal_machine`) | Krugerrand Kenny |
-| `opp14` | The Wall (`wall`) | Spaza Spreads |
+| `opp14` | The Wall (`the_wall`) | Spaza Spreads |
 | `opp15` | Double Trouble (`double_trouble`) | Pap & Points |
 | `opp16` | The Diplomat (`diplomat`) | Stokvel Steve |
 | `opp17` | The Wizard (`wizard`) | Howzit Hendrik |

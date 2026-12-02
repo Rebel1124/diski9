@@ -204,3 +204,97 @@ ChatGPT reviewed `b7a8fd5..57b4056`, including the refined design, the research 
 - no participation configuration;
 - no CP7.2 (portfolio visibility) or CP7.3;
 - no full CI until CP7.3.
+
+### 15.95 CP7.1 computer opponents backend (2 Dec 2026; awaiting independent review and owner acceptance)
+
+Implemented according to the accepted design (`phase8_cp7_design.md` at `584994d`). No migration, no dependency, no participation configuration, and no CP7.2 (visibility) work.
+
+**7.1A: identities and registry.**
+- **Registry:** `src/diski9/challenge/opponents.py` holds the 20 opponents (`opp01`–`opp20`) with:
+  - the approved display names, families, factual strategies and personalities (kept separate);
+  - the stored usernames ("Rusk and Research", "Pap and Points", "Shot Left Sindi"; the other 17 as approved);
+  - fixed aliases `Anonymous 910000NN`;
+  - the research key for the evidence mapping.
+- **Mapping correction:** the CP7.0 mapping tables had The Wall's key as `wall`; the research code and evidence use `the_wall`. Both tables are corrected.
+- **Provisioning:** `services/computer_opponents.ensure_opponents` is idempotent, serialised by an advisory lock and audited (`computer_opponents.created`). Each opponent gets one `computer` identity (subject = key), a profile, and no email, role, terms acceptance, entitlement or session.
+- **Conflicts:** if a human already holds a reserved name, the conflict is reported and that opponent skipped. The human account is never modified.
+- **Reserved names:** `usernames.computer_skeletons()` reserves 22 skeletons (all display names with `&`/`'` removed, plus the stored forms), so `Rusk Research`, `st0ep sitter sam`, `Sho-t Left Sindi` and similar are refused.
+- **Principal:** `computer_principal` accepts only an active account whose single identity is a registered `computer` identity. It refuses humans and stray computer identities, and has no HTTP route.
+- **No sign-in:** the only sign-in provider is `supabase`.
+
+**7.1B: the shared engine.**
+- One pure `build()` with the `opponents-v1` weights, which a test proves identical to the research table and order.
+- Each slot is drawn among the outcomes the **production `selection_blocks`** leaves open.
+- Candidates are sorted canonically by outcome key; each slot uses one `Generator(PCG64(seed)).random()` over the cumulative weights.
+- The seed is SHA-256(stream, round code, key, version); names never matter.
+- Missing model probabilities use neutral constants (model 0.5, edge/EV/relative 0), never market values.
+- An empty or infeasible pool returns `reason="infeasible"`.
+- **Pool fingerprint:** `pool_fingerprint` = SHA-256(`snapshot_id`, the existing `RoundSnapshot.fingerprint`, the version and the **actual eligible outcome set**). The eligible set comes from `editions.usable_outcomes`, the same eligibility, fixture-cutoff and **price-freshness** rule a human faces.
+- **Runtime:** a 20-opponent pass on the real 413-outcome pool takes about **1.1 s** using `selection_blocks` directly, so no optimisation was needed.
+
+**7.1C: automated entry.**
+- `enter_round` enters each opponent without a confirmed entry, each in its own service transactions, through `drafts.save_draft`, `review.review_portfolio` (rolling rounds) and `entries.confirm_entry`, with `replace=False` and the key `cpu:<round_id>:<key>`.
+- Every validation, deadline, cutoff, freshness, lock, digest and irrevocability check is the human path's.
+- An opponent with an entry is skipped before anything else.
+- Submissions record `submitted_at` and `snapshot_id`. Submission views use the market fallback.
+
+**7.1D: timing, scheduling, retries and audit.**
+- **Timing:** `entry_window`: T = max(10:00 SAST on the window-start date, publication + 60 min); E = min(T + 24 h, close); no attempt if T ≥ close. Recomputed from the round row each time.
+- **Reconciler:** a `computer_entries` step (job `scheduler.computer_entries`) in the existing tick, for open rounds in configured automatable streams with an opponent missing.
+- **Stream gates:** Official is refused by the same code gate as the scheduler; a runner limited to other streams refuses as well.
+- **CLI:** `diski9 opponents ensure|enter|status` (operator, `RUN_JOBS`). `--at` decides the window only and is accepted only for development rounds outside production.
+- **Retries:**
+  - an unchanged fingerprint rebuilds the identical portfolio;
+  - `stale`, `transient` and unrecorded outcomes are retried;
+  - `unexpected` and `infeasible` are held until the fingerprint changes;
+  - there is no attempt counter, seed override or regenerate command.
+- **Audit:** a committed `computer_entry.intent` record comes before each attempt (no intent, no attempt), and a separate `computer_entry.outcome` record follows it. They are correlated by attempt id and the intent's audit id.
+- **Failure reporting:** audit or entry failures mark the step `retryable_failure` in `job_runs`, which feeds the existing operations alerts. One opponent's failure never stops the others.
+
+**7.1E: verification.**
+- `tests/test_cp7_opponents.py` (54, no database):
+  - registry, names, usernames, aliases and weights;
+  - reserved look-alikes;
+  - all 20 strategies valid on the real pool;
+  - the fixed-input regression pin;
+  - canonical order, seeds and fingerprint;
+  - missing model;
+  - empty and infeasible pools;
+  - varying preferences and runtime;
+  - the timing cases, including the half-open boundaries, late and too-late publication, and status;
+  - the retry policy;
+  - failure flags;
+  - CLI parsing.
+- `tests/backend/test_backend_cp7_opponents.py` (18, PostgreSQL):
+  - provisioning;
+  - a name conflict;
+  - the principal;
+  - all 20 entered with a human, including counts and audit correlation;
+  - reruns and two concurrent runners (one submission each, unchanged);
+  - the window and the development-only override;
+  - Official and stream refusal;
+  - isolated failure;
+  - held-until-new-edition;
+  - stale then reproduced;
+  - transient then reproduced;
+  - an eligible-set fingerprint change (freshness);
+  - interruption after intent;
+  - outcome-audit failure (the entry stands);
+  - intent-audit failure (no attempt);
+  - the reconciler step's `job_runs` failure;
+  - the reconciler decision table;
+  - an isolated-database lifecycle: a bot-only competitive round; a mixed round with a missed opponent and refunds (`entry-all-void`); a two-round championship with opponents and the human; achievements (development stream only, Beta empty); the next round entered by the opponent that missed; reopening for settlement keeping every entry and accepting none.
+- **F5:** `participation_counts` and `human_entry_user_ids` exclude computer identities, so F5 human-participation evidence uses them.
+
+**Verification results (local, disposable cluster; no full CI, which stays the CP7.3 gate).**
+- **Focused:** 54 unit tests and 18 PostgreSQL tests pass. The CP7.0 research tests still pass (28). The PostgreSQL module passed seven times in a row, and the corrected lifecycle test five more times on its own.
+- **Wider regression:**
+  - the full non-database suite: **2,067 passed**;
+  - 24 PostgreSQL modules covering accounts, auth, integrity, operations, preparation, refresh, S-07, schedule safeguards, the scheduler and its locking, Stage E admin, the F2 rehearsal, entries, drafts, R2, R4-C, the F1 runner, achievements, CP6 celebrations, the operator CLI, settlement ops, weekly results and concurrency: **486 passed, 46 skipped, 1 failed**.
+  - The skips need a real Supabase Auth server, which this container does not have; CI runs them.
+- **The one failure was a test defect, found and corrected:**
+  - the lifecycle test asserted that the human always appears in the championship standings;
+  - `entry-all-void` refunds whichever entry shares the fewest matches, which depends on the random round's portfolios, so it sometimes refunds the human, who then legitimately has no counted result;
+  - the assertion now states the actual rule (every user with a ranked result appears) and pins exactly one refund;
+  - no production code changed for this.
+- **Lint:** repository-wide lint and formatting pass.

@@ -7,6 +7,9 @@ through the existing services as the explicit :data:`SYSTEM` actor:
 ==============  ===============================================  ==========================
 Step            Due when (database clock)                        Service
 ==============  ===============================================  ==========================
+computer        open round inside its computer-entry window      ``computer_opponents.
+entries         (T = max(10:00 SAST, publication + 60 min) to    enter_round`` (CP7.1)
+                min(T + 24 h, close)), an opponent not entered
 lock            open round, ``now >= deadline_at``               ``rounds.lock_round``
 results         locked/settling real round, provider calls on,   ``results.import_results``
                 refresh interval elapsed
@@ -64,7 +67,7 @@ from ..db.schema import job_runs
 from ..db.schema import rounds as rounds_t
 from ..repositories import ops
 from ..repositories import results as results_repo
-from ..services import corrections, results, settlement
+from ..services import computer_opponents, corrections, results, settlement
 from ..services import rounds as rounds_svc
 from ..services.common import ServiceError
 from ..services.rounds import SYSTEM
@@ -80,6 +83,7 @@ JOB = {
     "settle": "scheduler.settle",
     "settle_final": "scheduler.settle",
     "finalise": "scheduler.finalise",
+    "computer_entries": "scheduler.computer_entries",
 }
 PROVIDER_JOBS = ("scheduler.results", "scheduler.results_full")
 MAX_IDS_PER_REQUEST = 20  # the provider's /fixtures ``ids`` limit (results_fetch)
@@ -186,6 +190,10 @@ class _RoundState:
     earliest: datetime | None
     blocking_alerts: int
     history: dict[str, _History]
+    # Phase 8 CP7.1: computer opponents still to enter an open round (0 = none) and,
+    # when they cannot enter now, why (their window is computed from the round row)
+    computer_missing: int = 0
+    computer_wait: str | None = None
 
 
 # ------------------------------------------------------------------ database reads
@@ -239,13 +247,17 @@ def _state(engine: Engine, rid: UUID, code: str, stream: str) -> _RoundState:
         r = conn.execute(select(rounds_t).where(rounds_t.c.id == rid)).one()
         now = db_now(conn)
         earliest = blocking = None
+        missing, wait = 0, None
+        if r.status == "open":
+            missing = computer_opponents.missing_count(conn, rid)
+            wait = computer_opponents.window_reason(r, now)
         if r.status in ("locked", "settling"):
             earliest = settlement.earliest_finalisation(conn, r)
             blocking = len(results_repo.open_alerts(conn, rid, blocking_only=True))
         hist = {job: _history(conn, job, code) for job in set(JOB.values())}
     return _RoundState(
         rid, code, stream, r.status, r.result_mode, r.deadline_at, r.settle_cutoff_at,
-        now, earliest, blocking or 0, hist,
+        now, earliest, blocking or 0, hist, missing, wait,
     )  # fmt: skip
 
 
@@ -308,7 +320,14 @@ def _decide(s: _RoundState, cfg: SchedulerConfig, done: set[str], new_evidence: 
         if s.deadline_at is not None and s.now >= s.deadline_at:
             if "lock" not in done and ready("lock"):
                 want.append("lock")
-        elif s.deadline_at is not None:
+            return want, notes
+        if s.computer_missing and "computer_entries" not in done:
+            if s.computer_wait is None:
+                if ready("computer_entries"):
+                    want.append("computer_entries")
+            else:
+                note("computer_entries", Outcome.SKIPPED, s.computer_wait)
+        if s.deadline_at is not None:
             note("lock", Outcome.SKIPPED, f"entries open until {s.deadline_at:%Y-%m-%d %H:%M} UTC")
         return want, notes
     if s.status not in ("locked", "settling"):
@@ -543,6 +562,17 @@ class _Run:
                 outcome = Outcome.SUCCEEDED
                 detail = f"version {res.version}" if res.version else "no material change"
                 detail += f", {res.open_blocking_alerts} blocking alert(s) open"
+            elif step == "computer_entries":
+                res = computer_opponents.enter_round(
+                    self.engine, s.id, job_run_id=run_id, streams=self.cfg.streams
+                )
+                if res.failed:
+                    outcome = Outcome.RETRYABLE
+                elif res.count("confirmed"):
+                    outcome = Outcome.SUCCEEDED
+                else:
+                    outcome = Outcome.SKIPPED
+                detail = res.summary()
             elif step == "finalise":
                 res = corrections.finalise_round(self.engine, SYSTEM, s.id)
                 if res.finalised:

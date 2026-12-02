@@ -218,6 +218,30 @@ def add_parsers(sub) -> None:
     _operator_args(p)
 
     s = sub.add_parser(
+        "opponents",
+        help="computer opponents (Phase 8 CP7.1): provisioning, entry and status",
+    )
+    os_ = s.add_subparsers(dest="action", required=True)
+    p = os_.add_parser("ensure", help="create any missing computer opponent account (audited)")
+    _operator_args(p)
+    p = os_.add_parser(
+        "enter",
+        help="enter the computer opponents in a round now if it is inside their window "
+        "(the scheduler does this automatically; never replaces a confirmed entry)",
+    )
+    _round_arg(p)
+    _operator_args(p)
+    p.add_argument(
+        "--at",
+        type=_when,
+        help="development rounds only: decide the window as of this time (entry rules "
+        "still use the database clock)",
+    )
+    p = os_.add_parser("status", help="window, per-opponent entries and human/computer counts")
+    _round_arg(p)
+    _operator_args(p)
+
+    s = sub.add_parser(
         "dev-championship",
         help="development only: resumable championship scenarios through the real services",
     )
@@ -879,7 +903,42 @@ def _dev_championship(args, engine) -> int:
     return 4
 
 
+def _opponents(args, engine) -> int:
+    from diski9.backend.auth.permissions import Capability, authorize
+    from diski9.backend.services import computer_opponents as co
+
+    p = _principal(engine, args.operator)
+    authorize(p, Capability.RUN_JOBS)
+    if args.action == "ensure":
+        rep = co.ensure_opponents(engine, actor=p.user_id)
+        print(f"Computer opponents: {rep.existing} already existed, {len(rep.created)} created "
+              "(no sign-in possible; audited).")  # fmt: skip
+        for key, name in rep.conflicts:
+            print(f"  conflict: {key} not created; the name is held by a participant "
+                  f"({name!r}); that account was not changed.")  # fmt: skip
+        return 1 if rep.conflicts else 0
+    rid = _round_id(engine, args.code)
+    if args.action == "enter":
+        rep = co.enter_round(engine, rid, at=args.at, actor=p.user_id)
+        print(f"{rep.stream} {rep.round_code}: {rep.summary()}")
+        for r in rep.results:
+            if r.outcome not in ("confirmed", "already_entered"):
+                print(f"  {r.key}: {r.outcome}{' - ' + r.detail if r.detail else ''}")
+        return 1 if rep.failed else 0
+    rep, rows, counts = co.round_status(engine, rid)
+    print(f"{rep.stream} {rep.round_code}: computer entries "
+          f"{'due now' if rep.reason is None else rep.reason}")  # fmt: skip
+    print(f"  entries: {counts.total} ({counts.humans} participants, "
+          f"{counts.computers} computer)")  # fmt: skip
+    for r in rows:
+        when = _fmt(r.entered_at) if r.entered_at else "not entered"
+        last = f" (last attempt: {r.last_outcome})" if r.last_outcome else ""
+        print(f"  {r.key} {r.display_name:18} {when}{last}")
+    return 0
+
+
 HANDLERS = {
+    "opponents": _opponents,
     "dev-championship": _dev_championship,
     "results": _results,
     "settle": _settle,

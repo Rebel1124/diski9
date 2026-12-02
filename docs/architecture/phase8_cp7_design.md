@@ -190,7 +190,7 @@ The per-opponent table is in §3.
 | `opp11` | Kwaito Kickoff | Risk Takers | Favours positive relative disagreement between model and market (`rel_pos` +3, `prob` −0.5) | High energy from the first whistle. | The Contrarian (`contrarian`) |
 | `opp12` | Lekker Longshot | Risk Takers | Moderate preference for lower probabilities (`prob` −1.5) | Always looking for a lekker surprise. | The Dark Horse (`dark_horse`) |
 | `opp13` | Krugerrand Kenny | Market Specialists | Prefers Over 2.5 goals (over +2) | Only deals in gold-standard selections. | Goal Machine (`goal_machine`) |
-| `opp14` | Spaza Spreads | Market Specialists | Prefers Under 2.5 goals (under +2) | Knows the price of everything on the shelf. | The Wall (`wall`) |
+| `opp14` | Spaza Spreads | Market Specialists | Prefers Under 2.5 goals (under +2) | Knows the price of everything on the shelf. | The Wall (`the_wall`) |
 | `opp15` | Pap & Points | Market Specialists | Prefers Both Teams to Score markets (BTTS +2) | Loads up on football predictions. | Double Trouble (`double_trouble`) |
 | `opp16` | Stokvel Steve | Market Specialists | Prefers draws (draw +2.5) | Pools the information and shares out the insights. | The Diplomat (`diplomat`) |
 | `opp17` | Howzit Hendrik | Unpredictables | Neutral random eligible selections (fixture-balanced, §2.3) | You never know what he'll say next. | The Wizard (`wizard`) |

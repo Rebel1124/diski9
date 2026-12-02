@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import secrets
 from dataclasses import dataclass
+from functools import cache
 
 PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]*[A-Za-z0-9]$")
 ALIAS_PATTERN = re.compile(r"^Anonymous [0-9]{4,8}$")
@@ -100,6 +101,21 @@ def _skeleton(value: str) -> str:
     return re.sub(r"[ ._-]", "", value.lower().translate(_LEET))
 
 
+@cache
+def computer_skeletons() -> frozenset[str]:
+    """Skeletons reserved for the computer opponents (Phase 8 CP7.1): every approved
+    display name (``&`` and ``'`` removed, as no username can contain them) and every
+    stored username, so no human can register or rename to one of them or a common
+    substitution of one."""
+    from diski9.challenge.opponents import REGISTRY
+
+    out = set()
+    for o in REGISTRY:
+        for name in (o.display_name, o.username):
+            out.add(_skeleton(re.sub(r"[&']", "", name)))
+    return frozenset(out)
+
+
 def validate(raw: str) -> Username:
     value = " ".join((raw or "").split())  # trim and collapse inner whitespace
     if not 3 <= len(value) <= 24:
@@ -112,7 +128,11 @@ def validate(raw: str) -> Username:
     if re.search(r"[ ._-]{2,}", value):
         raise UsernameError("Avoid repeated separators.")
     skeleton = _skeleton(value)
-    if skeleton in RESERVED or any(skeleton.startswith(r) for r in ("diski9", "admin", "lucy")):
+    if (
+        skeleton in RESERVED
+        or skeleton in computer_skeletons()
+        or any(skeleton.startswith(r) for r in ("diski9", "admin", "lucy"))
+    ):
         raise UsernameError("That username is reserved. Please choose another.")
     words = {w.translate(_LEET) for w in re.split(r"[ ._-]", value.lower()) if w}
     if any(w in skeleton for w in SLURS) or words & OFFENSIVE or skeleton in OFFENSIVE:

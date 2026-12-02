@@ -1006,9 +1006,14 @@ def main(argv: list[str] | None = None) -> int:
         from diski9.admin_cli import run_audit
 
         return run_audit(args)
-    if args.command in ("results", "settle", "dev-results", "competition", "dev-championship") or (
-        args.command == "round" and args.action in ROUND_ACTIONS
-    ):
+    if args.command in (
+        "results",
+        "settle",
+        "dev-results",
+        "competition",
+        "dev-championship",
+        "opponents",
+    ) or (args.command == "round" and args.action in ROUND_ACTIONS):
         from diski9.settlement_cli import run as run_settlement
 
         return run_settlement(args)
