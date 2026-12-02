@@ -207,6 +207,27 @@ const nameRow = (p, sel) => p.evaluate((s) => { const c = document.querySelector
     await p.goto(BASE + '/account'); await p.waitForTimeout(800);
     await shot(p, 'sharing_controls_mobile_390', 'form[action="/account/portfolio-sharing"]');
     await ctx.close(); }
+  // desktop, signed in as the participant who shares (Thandi): the YOU badge (with its
+  // person icon) follows their own name; it marks the signed-in participant, and the gold
+  // selection marks the displayed portfolio, independently
+  { const [ctx, p] = await open(b, 'thandi', 1280, 900); await board(p);
+    await chooseRound(p, CODES.r2);
+    ok('desktop you row', await nameRow(p, 'table.lb tr.me td.lb-name-cell'));
+    ok('desktop you icon', await p.locator('table.lb tr.me .lb-you-badge .ic-user').count());
+    await openPortfolio(p, NAMES.thandi);
+    ok('desktop own selected with badge', [await selected(p),
+      await p.locator('table.lb tr.me .lb-pf-link.selected ~ .lb-you-badge').count()]);
+    await p.evaluate(() => window.scrollTo(0, 0)); await p.waitForTimeout(300);
+    await shot(p, 'weekly_you_desktop_1280');
+    await tab(p, 'Championship'); await completedChampionship(p);
+    ok('championship you row', await nameRow(p, 'table.lb tr.me td.lb-name-cell'));
+    await shot(p, 'championship_you_desktop_1280');
+    await tab(p, 'Weekly'); await chooseRound(p, CODES.r3);
+    await openPortfolio(p, NAMES.thandi);
+    ok('desktop list you', await nameRow(p, '.lb-confirmed-desk .lb-confirmed-item:has(.lb-you-badge)'));
+    await p.evaluate(() => document.querySelector('.lb-confirmed').scrollIntoView());
+    await shot(p, 'confirmed_you_desktop_1280', '.lb-confirmed');
+    await ctx.close(); }
   // reduced motion: the card is still brought into view (an instant jump)
   { const [ctx, p] = await open(b, 'viewer', 1280, 900, { reducedMotion: 'reduce' }); await board(p);
     await chooseRound(p, CODES.r2);
@@ -267,6 +288,10 @@ def test_portfolio_journeys_in_a_real_browser(stack):
     assert c["shared human card"] == {"strategy": False, "pending": True}, c
     assert c["historical card"] and c["account sharing"], c
     assert c["mobile own entry listed"] == ["lb-name", "lb-you-badge"], c
+    assert c["desktop you row"] == ["lb-name", "lb-you-badge"] and c["desktop you icon"] == 1, c
+    assert c["desktop own selected with badge"] == [[NAMES_THANDI], 1], c
+    assert c["championship you row"] == ["lb-name", "lb-you-badge"], c
+    assert c["desktop list you"] == ["lb-name", "lb-you-badge"], c
     assert c["mobile summary open"] == "Hide confirmed portfolios", c
     assert c["mobile you badge after name"] == ["lb-name", "lb-you-badge"], c
     assert c["mobile podium badges"] >= 1, c  # the Computer label on podium cards

@@ -47,7 +47,7 @@ def name_parts(name: str, computer: bool, ref: str | None, is_me: bool = False,
 
 def you_badge() -> html.Span:
     """The compact teal "You" badge, after the name like the Computer label."""
-    return html.Span("You", className="lb-you-badge")
+    return html.Span([c.icon("user", "ic-sm"), "You"], className="lb-you-badge")
 
 
 LINK = "lb-name lb-pf-link"

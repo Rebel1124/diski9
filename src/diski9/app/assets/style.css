@@ -2038,9 +2038,10 @@ table.grid.sc-recon td:first-child { white-space: nowrap; }
 .lb-pf-result { scroll-margin-top: 80px; }
 /* CP7.2 visual consistency: the teal "You" badge sits after the name, like the Computer
    label (same size and shape); the mobile expander's summary reads Show / Hide */
-.lb-you-badge { display: inline-flex; align-items: center; margin-left: 6px; padding: 1px 7px;
+.lb-you-badge { display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 1px 7px;
   border: 1px solid var(--accent); border-radius: 999px; color: var(--accent); font-size: 10.5px;
   font-weight: 600; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; vertical-align: 1px; }
 .lb-confirmed-more .when-open { display: none; }
 .lb-confirmed-more[open] .when-open { display: inline; }
 .lb-confirmed-more[open] .when-closed { display: none; }
+.lb-you-badge .ic { width: 12px; height: 12px; }  /* the same icon size as the Computer label */

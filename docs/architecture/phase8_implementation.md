@@ -496,3 +496,10 @@ ChatGPT reviewed `f8714c1` and its screenshots and accepted the eight refinement
 - Satisfactory existing coverage is reused; focused tests are added for genuine gaps.
 - No new features, migrations or dependencies.
 
+**Addendum to §15.101: final CP7.2 visual refinement (owner, 2 Dec 2026).**
+- The teal YOU badge now carries the existing person outline icon (`user`), at the Computer label's icon size, spacing and alignment.
+- It follows the signed-in participant's name on the Weekly board, the Championship board, podium cards and both Confirmed portfolios lists.
+- *Finding:* the earlier desktop Confirmed portfolios screenshot came from the "Viewer Synthetic" account, which has no entry. Thandi Synthetic was selected (gold) but correctly had no YOU badge: the badge marks the signed-in participant, not the selected portfolio. It was not a rendering inconsistency.
+- New desktop screenshots signed in as Thandi: `cp72_weekly_you_desktop_1280.png`, `cp72_championship_you_desktop_1280.png`, `cp72_confirmed_you_desktop_1280.png`.
+- No backend, privacy, selection or competition logic changed. Focused tests: the CP7.2 unit and UI tests (61) and the browser journey passed.
+

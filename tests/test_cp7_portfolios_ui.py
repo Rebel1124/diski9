@@ -90,6 +90,22 @@ def test_names_link_only_with_a_reference():
     assert [p.className for p in parts] == ["lb-name lb-pf-link", "lb-you-badge", "lb-computer"]
 
 
+def test_the_you_badge_has_the_person_icon_and_follows_the_name_on_the_podium():
+    badge = pfu.you_badge()
+    assert "You" in text_of(badge) and badge.className == "lb-you-badge"
+    assert "ic-user" in badge.children[0].className  # the existing person outline icon
+    from types import SimpleNamespace
+
+    row = SimpleNamespace(position=1, shared=False, name="Thandi", returned=Decimal("120.00"),
+                          computer=False, is_me=True)  # fmt: skip
+    other = SimpleNamespace(position=2, shared=False, name="Gatvol Gary",
+                            returned=Decimal("110.00"), computer=True, is_me=False)  # fmt: skip
+    wb = SimpleNamespace(state="final", round_void=False, page=1, rows=[row, other])
+    pod = lbu.weekly_podium(wb)
+    blob = str(pod.to_plotly_json()) + repr(pod)
+    assert "lb-you-badge" in blob and "lb-computer" in blob
+
+
 def test_only_the_displayed_portfolio_name_is_selected():
     ids = [
         {"t": "lbp-open", "i": r} for r in ("a" * 20, "b" * 20, "m:" + "a" * 20, "m:" + "b" * 20)
