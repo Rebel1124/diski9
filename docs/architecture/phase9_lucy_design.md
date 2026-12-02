@@ -1,0 +1,750 @@
+# Phase 9: Lucy AI football research assistant (design record)
+
+*CP9.1(a), 2 December 2026, branch `feature/phase-9-lucy` (from the CP7 closure commit `80e3144`).*
+
+This is a design record only. Nothing described here is implemented. The record covers:
+
+- the agreed architecture;
+- the owner decisions D-1 to D-14 (register: [`../product/phase9_decisions.md`](../product/phase9_decisions.md));
+- the reconciled history;
+- the checkpoint plan, acceptance criteria and indicative estimates;
+- the plan for the feasibility spike.
+
+Every engineering checkpoint after CP9.1(a) needs explicit owner approval. Phase 9 stops for the Phase 8 CP4B European validation (7 December 2026), CP4C and the formal Phase 8 closure.
+
+**Status labels used throughout:**
+
+| Label | Meaning |
+|---|---|
+| **[V]** | verified in code, data or an official vendor page on 2 Dec 2026 |
+| **[A]** | an assumption to confirm in the CP9.1(b) spike or at a later checkpoint |
+| **[U]** | could not be verified |
+| **Agreed** | an owner decision |
+| **Proposed** | for approval at the named checkpoint |
+
+## Contents
+
+1. Scope, principles and checkpoint status
+2. Baseline and branch
+3. Owner decisions (summary)
+4. Architecture
+5. Research sources and the API-Football prohibition
+6. Research framework and baseline states
+7. Internal tools: essential and optional
+8. Your View integration
+9. State B Your View value (approved product rule change)
+10. Usage safeguards and cost controls
+11. Privacy, retention and licensing
+12. Checkpoint plan, acceptance criteria and estimates
+13. Feasibility spike (CP9.1(b)) plan
+14. Owner account setup checklist
+15. Reconciliation of documents and corrections
+16. The `research/weekly-pools` branch
+17. Branching, merge and shared-file policy
+18. Outstanding assumptions, owner decisions and deferred items
+
+---
+
+## 1. Scope, principles and checkpoint status
+
+**Product promise:** "We calculate the probabilities. You analyse the match. You make the call."
+
+Lucy brings the existing Match Lab methodology to life. She is not a competing research philosophy and never a competitor.
+
+- **Who can use Lucy:** she is private to the owner, with access possible for a few explicitly entitled Beta testers. She remains private after public launch.
+- **Jenkins:** a possible future male, public and paid assistant. He is out of Phase 9 scope; the design only keeps that future a matter of configuration.
+
+The owner's development principles apply unchanged:
+
+- MVP first;
+- simplicity and robustness;
+- no overengineering;
+- proportionate testing;
+- controlled progression;
+- reuse of the existing services.
+
+### Checkpoint status (D-12)
+
+| Checkpoint | Status |
+|---|---|
+| CP9.0 Product vision and UX | **Product design agreed (2 Dec 2026).** Its technical design elements are **consolidated into CP9.1**; CP9.0 has no separate engineering deliverable. |
+| CP9.1 Technical architecture and feasibility | **(a) in progress:** this record. **(b)** the feasibility spike, not authorised: it waits for CP4B, CP4C, Phase 8 closure and explicit approval. |
+| CP9.2 Football research framework | The product framework is agreed and its design is consolidated into CP9.1. CP9.2 **remains the engineering checkpoint** that implements the framework. Not authorised. |
+| CP9.3 Voice, costs and operational design | **Design consolidated into CP9.1** (sections 10, 11, 13 and 14). No separate engineering deliverable; voice implementation remains CP9.8. |
+| CP9.4 to CP9.10 | Unchanged identifiers; scope and estimates in section 12. Not authorised. |
+
+## 2. Baseline and branch
+
+Verified on 2 Dec 2026 before branching:
+
+- `feature/phase-6c6-operations` at `80e3144659a9c17e69d594af6ac4605c667ed0fa`, identical locally and on the remote, with a clean tree.
+- `feature/phase-9-lucy` did not exist.
+- The branch was created from `80e3144` in a separate worktree, so the Phase 8 checkout is untouched.
+
+| Item | Value |
+|---|---|
+| Accepted engineering baseline | CI196 (run 46841124933), tested commit `171bb386b1a81a246fe27683e7dface7bde0d412`: 3,218 collected and passed, zero failures, skips or errors |
+| Records | [`phase8_acceptance_evidence.md`](phase8_acceptance_evidence.md); `phase8_implementation.md` §15.103 |
+| Migration head | `app_0012` |
+| European switches | both off (`european_research_competitions()` returns none) |
+
+## 3. Owner decisions (summary)
+
+The full wording is in [`phase9_decisions.md`](../product/phase9_decisions.md), rows P9-D1 to P9-D14.
+
+| # | Decision | State |
+|---|---|---|
+| D-1 | Local development, then an **outbound-only** Lucy worker co-hosted with Diski 9 on the VPS (subject to the Phase 6 approvals). Managed LiveKit agent hosting deferred. LiveKit Cloud remains the transport. WireGuard-only posture preserved; no new inbound ports. Assess VPS resources before deployment. | Approved |
+| D-2 | One LiveKit worker for Chat and Talk, with a transport-independent Python core | Approved |
+| D-3 | `lucy` schema with `research_runs`, `research_revisions` and `usage_ledger`; **13 months' retention** for research runs and usage; no transcripts or audio stored; exact schema and migration at CP9.2 | Approved in principle |
+| D-4 | **State B subjective Your View value allowed throughout the application** (Match Lab, Lucy, Presentation, later Jenkins); independent model edge and EV remain unavailable in State B | Product direction approved; implementation scope at its checkpoint (section 9) |
+| D-5 | **Lucy and Jenkins may never initiate API-Football requests, directly or indirectly.** No owner-only exception. | Rejected exception; firm prohibition |
+| D-6 | One OpenAI model for conversation and research; initial candidate `gpt-6.2-sol`, subject to feasibility; no premature routing | Approved subject to validation |
+| D-7 | Initial safeguards (section 10); configurable, not hardcoded | Approved in principle |
+| D-8 | Lucy proposes only the five Section B/C categories; **Section D stays under the user's sole control** | Approved |
+| D-9 | Refuse to apply a proposal when Your View is `preserved` or `incompatible`; direct the user to Match Lab revise/reset | Approved |
+| D-10 | Phase 9 development, acceptance, rehearsals and initial recording on the owner's local machine; three distinct readiness levels | Approved |
+| D-11 | Beta access through the existing entitlements; per-tester cost limits deferred; Jenkins out of scope | Approved |
+| D-12 | CP9.0 to CP9.3 design consolidated into CP9.1; CP9.2 remains the research-framework engineering checkpoint | Approved |
+| D-13 | Optional `lucy` Python extra; vendored LiveKit browser SDK; no frontend framework; no mandatory AI dependency; the spike uses an isolated environment | Approved in principle |
+| D-14 | Providers OpenAI, LiveKit Cloud, Deepgram and Cartesia; owner account setup checklist before the spike (section 14); data terms and paid plans subject to owner review | Approved in principle |
+
+---
+
+## 4. Architecture
+
+### 4.1 Components
+
+```
+ Browser (owner, over WireGuard / localhost)          LiveKit Cloud
+ ┌──────────────────────────────────┐   WebRTC      ┌────────────────────────┐
+ │ Dash app: Lucy tab, dock,        │◄──audio──────►│ room per Lucy session  │
+ │ Presentation route               │  text / RPC   └───────────▲────────────┘
+ │ assets/lucy.js (vendored SDK)    │                           │ outbound WebSocket
+ └──────┬───────────────────────────┘                           │ (no inbound port)
+        │ HTTPS (session cookie, CSRF)                           │
+ ┌──────▼───────────────────────────┐         ┌─────────────────┴────────────────────┐
+ │ Diski 9 web (Flask/Dash)         │         │ lucy worker (separate process)        │
+ │ • POST /lucy/session → token     │         │ LiveKit Agents: Deepgram STT →        │
+ │   (require_feature lucy.*)       │         │ OpenAI LLM → Cartesia TTS             │
+ │ • Apply to Your View: existing   │         │ diski9.lucy core                      │
+ │   save_your_view (user click)    │         │  assistant config (Lucy; later Jenkins)│
+ │ • Preview: lab.breakdown +       │         │  methodology ← lab.py constants        │
+ │   goal_model.markets             │         │  read-only tools · research operation  │
+ └──────┬───────────────────────────┘         └──────┬───────────────────┬────────────┘
+        │                                            │ read-only         │ HTTPS
+ ┌──────▼──────────────┐ ┌──────────────────┐        │ (writes: lucy     ▼
+ │ App PostgreSQL       │ │ lucy schema       │◄──────┘  schema only)  OpenAI Responses API
+ │ (Supabase): accounts,│ │ runs · revisions ·│                       (+ hosted web_search)
+ │ Your View, drafts,   │ │ usage ledger      │
+ │ entries, entitlements│ └──────────────────┘
+ └─────────────────────┘
+ Football store (SQLite today; PostgreSQL before public production, D-39a): read-only to the worker
+ No API-Football client, key or ingestion entry point is reachable from the worker (D-5).
+```
+
+### 4.2 Principles
+
+1. **One Lucy runtime (D-2).**
+   - The LiveKit agent worker serves Chat and Talk in one `AgentSession`. Chat is the same session with audio off: the frontend sends `lk.chat` text and receives `lk.transcription` **[V]**.
+   - Chat and Talk therefore share one context with no synchronisation infrastructure.
+   - No LLM loop runs inside Gunicorn (2 workers, 60 s timeout).
+   - If LiveKit or a provider is unavailable, Lucy shows "unavailable" and **the rest of Diski 9 is unaffected**.
+2. **A transport-independent core (`diski9.lucy`).**
+   - It holds the assistant configuration, the methodology, tools, research operation, schemas, validation and usage accounting as plain Python.
+   - It is tested with scripted fake LLM and search responses: no network, no cost.
+   - The worker is a thin adapter.
+3. **Research calls OpenAI directly.**
+   - The research operation and quick web lookups call the OpenAI **Responses API** with the hosted `web_search` tool and structured output, through the `openai` SDK.
+   - This is the main independence control (a clean context, section 6.2). It does not depend on whether LiveKit's plugins expose hosted search **[U]**.
+   - The conversational model inside LiveKit uses the standard OpenAI plugin with the same model (D-6).
+4. **No AI write path to user decisions, enforced by database privileges.**
+   - The worker's role is read-only on the football store and on the requesting user's own Your View, draft and entry (through narrow service functions or views). It writes **only** to the `lucy` schema.
+   - Your View changes happen only in the Dash app, after an explicit user click, through the existing `save_your_view`.
+5. **One assistant definition, several personas (Jenkins-ready, not multi-agent).**
+   - An `Assistant` configuration holds key, display name, entitlement prefix, persona text, TTS voice, greeting and reserved name.
+   - The methodology, tools, schemas, presentation and safeguards are shared.
+   - Sessions and research runs are keyed by (user, assistant), so contexts never mix.
+   - Jenkins later means a configuration entry, a `jenkins.*` feature seed (a data migration), a voice and a reserved name.
+
+### 4.3 Hosting (D-1)
+
+- **Outbound only.** A LiveKit agent worker connects **out** to LiveKit Cloud, so no inbound port is needed and the WireGuard-only posture (Phase 6 F3 CP2, Option C) is preserved.
+- **Development:** the worker and the app run on the owner's machine, with no infrastructure change.
+- **Later production:** a `diski9-lucy` service beside `diski9-web` on the VPS. This depends on:
+  - Phase 6 CP3: application credentials on the VPS, and the final egress policy, which the CP3 notes already defer until after Phase 9;
+  - least-privilege database roles;
+  - a **VPS resource assessment**. The KVM2 has 2 vCPU and 8 GB; the worker's memory and CPU with Silero VAD and the turn detector are to be measured in the spike and again before deployment **[A]**.
+- **Managed hosting is deferred.** LiveKit-hosted agents run only in Frankfurt, Ashburn or Mumbai, with 10–20 s cold starts on Build **[V]**. They would need a public authenticated tool endpoint, which is out of policy.
+
+### 4.4 Sessions and continuity
+
+- **`POST /lucy/session`** requires a signed-in, onboarded account, CSRF, `require_feature("lucy.research")` and, for Talk, `lucy.voice`. It then:
+  - creates a random room;
+  - dispatches the worker with **HMAC-signed metadata** (user, assistant, session, expiry), which the worker verifies before serving;
+  - returns a short-lived join token (proposed 10 minutes, renewed on reconnect; the SDK default is 6 hours **[V]**).
+- **Continuity:**
+  - The app is a single page (`dcc.Location(refresh=False)`, `dcc.Link`), so a dock mounted at the top level keeps the connection across tab navigation **[V]**.
+  - A reload reconnects within a grace period (proposed 2 minutes).
+  - The Flask pages (`/account`, `/auth/*`) end the live session.
+  - Research runs persist, so results and presentation views survive a new session.
+- **One active session per user (D-7):** a new tab takes over and the old one is told.
+- **No stored conversation:** context lives only in the session (D-3).
+
+## 5. Research sources and the API-Football prohibition (D-5)
+
+**Lucy's sources are limited to:**
+
+1. the existing Diski 9 football database (read-only tools, section 7);
+2. OpenAI Web Search.
+
+Quantitative results always come from the existing Diski 9 analytical services.
+
+**Prohibition.** Neither Lucy nor Jenkins may initiate an API-Football request, directly or indirectly, for any purpose or user (owner, Beta or public). This covers:
+- general questions;
+- match research;
+- injuries, suspensions and line-ups;
+- history;
+- portfolio review.
+
+The existing approved ingestion and refresh processes remain independent of Lucy and unchanged. The API-Football renewal is a separate ingestion decision and is **not** a Lucy dependency.
+
+**Enforcement, in layers** (acceptance requirement A-API in section 12):
+
+1. **No code path.**
+   - `diski9.lucy` and the worker must not import `diski9.api_football`, `diski9.ingestion`, `diski9.jobs`, the odds collectors or any refresh, sweep or tick entry point.
+   - A static import-graph test enforces this.
+2. **No credentials.** The worker's environment has no `DISKI9_API_FOOTBALL_KEY`, and the worker's settings refuse to start if one is present.
+3. **No indirect trigger.**
+   - Lucy's tools read stored data only.
+   - No tool writes a job, request, schedule or flag that an ingestion process reads.
+   - The worker's database role has no write privilege outside the `lucy` schema.
+4. **Runtime proof.** A test patches `ApiFootballClient.get` and the HTTP transport to fail on any call, then exercises every Lucy tool, the research operation (with a fake LLM), portfolio review and the session flow. It asserts zero provider calls and zero ingestion-run rows.
+
+**Coverage disclosure.** Every database answer states:
+- its coverage (competitions and seasons);
+- its freshness (latest result recorded and latest ingestion).
+
+Lucy uses web research (cited) beyond that coverage.
+
+**Current coverage of the local football store** (read-only check, 2 Dec 2026):
+
+| Competition | Seasons |
+|---|---|
+| Premier League, Championship, PSL, SA 1st Division | 2023–2026 |
+| La Liga, Ligue 1, Bundesliga, Serie A | 2025–2026 |
+| UCL / UEL | in a separate research store; switches off |
+
+- **Freshness:** the latest ingestion was 16 Nov 2026 and the latest standings snapshot 15 Nov 2026. **Any refresh needs separate authorisation (D-10).**
+- **Not stored:** players, line-ups, injuries, scorers, cards, xG, transfers, managers, and anything before 2023.
+
+## 6. Research framework and baseline states
+
+### 6.1 One methodology, generated from code
+
+The research instructions are generated from the Match Lab constants in `src/diski9/app/lab.py`, which are the single source of truth:
+
+- `CATEGORIES`, `CATEGORY_GUIDANCE`;
+- `CONTEXT_ADJUST_NOTE`, `FACTORS_NOTE`, `FACTORS_CAUTION`;
+- `CONTEXT_MAX = 1.0`, `CATEGORY_MAX = 2.0`, `SLIDER_STEP = 0.05`;
+- final estimated goals clipped to `0–ADJUST_MAX (10)`.
+
+The five categories each apply per team:
+
+1. Match Context;
+2. Squad & Availability;
+3. Fitness & Scheduling;
+4. Tactics & Management;
+5. Match Conditions & Motivation.
+
+That makes **ten values**. The limits are boundaries, not recommended sizes. Zero is valid, and overlap and double counting must be assessed. There are no injury coefficients, new categories or AI-specific rules. **Section D (`manual`) is never proposed (D-8).**
+
+**Output per category:**
+- findings, each with its sources and an evidence class (confirmed, credible report, speculative or conflicting, unavailable);
+- freshness, and fact confidence versus impact confidence;
+- which team's attack or defence is affected;
+- whether the baseline already reflects it;
+- the home and away values, with rationale and uncertainty.
+
+There is also an overlap note across categories. Pre-kickoff timing applies throughout: post-match information is never used and is flagged when found.
+
+### 6.2 State A (independent model): independent-first, enforced in the architecture
+
+1. **Market-free projection.**
+   - `research_context(fixture)` builds the research input by an **allowlist** from the Match Lab payload: fixture, independent estimated goals and probabilities, form, positions, head-to-head, schedule.
+   - Odds, consensus, market probabilities and comparisons are structurally absent. A property test checks that no odds or market keys or values appear.
+2. **Clean research context.** The research call is built from the methodology plus the projection, never from conversation history. Its tools are the database tools and web search; there is no odds tool.
+3. **Seal before reveal.**
+   - The validated output is written to `research_runs` as **sealed**, with the time and the baseline stamp. Validation covers ranges, 0.05 steps, all ten values present and combined goals within 0–10.
+   - `market_comparison(run_id)` refuses until the run is sealed.
+   - The comparison is deterministic (`odds.value.compare`), never produced by the LLM.
+4. **Append-only revisions.** A change after the reveal is a `research_revisions` row with a reason, labelled "revised after market reveal". The sealed original is immutable (database trigger).
+5. **Best-effort leakage controls.**
+   - Web search uses `blocked_domains` for bookmaker and odds sites (up to 100 **[V]**).
+   - Instructions say to disregard prices.
+   - A post-check pattern scan flags "possible market exposure" on the run.
+   - An evaluation compares outputs with and without injected price-bearing content.
+   - Independence cannot be guaranteed: articles may mention prices, and web search has no date filter.
+
+### 6.3 State B (reliable market-implied goals)
+
+- The projection includes the market-implied goals, labelled as a market starting point.
+- The question becomes whether the market over- or under-reacted to the information. A known injury is not automatically an adjustment.
+- Price movement alone does not establish cause. Historical odds snapshots are not assumed, and no new collection is added.
+- Results follow the State B Your View value rule (section 9). Independent model edge and EV are never shown.
+
+### 6.4 State C (no reliable baseline)
+
+- The research operation checks `lab.starting_point(r)` on the server and refuses.
+- The same function serves the Analyse Match button and conversational requests, so the restriction holds in the operation, not just the UI.
+- Lucy produces no goals, probabilities, adjustments or EV.
+- General football questions remain available.
+
+### 6.5 Interaction types
+
+| Type | Behaviour |
+|---|---|
+| Quick question | Conversational; may use one tool or web lookup; no proposal and no run record |
+| Full match research | Analyse Match, or the equivalent request; the standard five-category run; creates a sealed run |
+| Portfolio review | Read-only; uses existing research runs and stored data; at most one-line lookups unless the owner explicitly starts a full investigation on one fixture; never batch research, optimisation, selection or submission |
+
+## 7. Internal tools: essential and optional
+
+All tools are typed, bounded and read-only. Fixture identifiers are validated against the visible research universe (`leagues.research_visible`). No SQL text ever comes from the LLM.
+
+### 7.1 Essential: required for research, market comparison, Your View and portfolio review
+
+| Tool | Reuses | New work |
+|---|---|---|
+| `research_context(fixture)`: market-free projection (State A/B/C gate) | `ScreenerData.detail` payload (form windows with match rows, goals windows, head-to-head, positions), `lab.starting_point`, `lab_context` | allowlist projection plus property test |
+| `fixture_facts(fixture)`: kickoff, venue (neutral classification), rest days since the last stored match | fixture payload; one small query for previous kickoffs | small |
+| `market_comparison(run_id, market)`: after seal only | `odds.implied.normalise`, `odds.value.compare / edge_pp / expected_value`, the latest consensus view | seal guard, State B labels |
+| `preview(state, markets)`: revised goals, probabilities, fair odds | `lab.breakdown`, `goal_model.markets` | thin wrapper |
+| `portfolio_review(round)`: the caller's own draft or entry with sources | `drafts.get_draft`, `entries.get_entry`, `review.review_portfolio`, `challenge.analysis.evaluate_sources` (independence assumption labelled) | read-only adapter; no correlation measures |
+| `store_coverage()`: coverage and freshness disclosure | football store metadata (`ingestion_runs`, result timestamps) | small |
+
+### 7.2 Optional: general historical conversation, initial smaller set
+
+| Tool | Reuses | New work |
+|---|---|---|
+| `team_results(team, from, to, competition?, venue?)` | `fixtures` table and team registry | one bounded query |
+| `head_to_head_history(team_a, team_b)` (all stored seasons) | the same query shape | small |
+| `table_as_of(competition, date)` (recomputed from stored results) | the standings logic from results | small to moderate |
+
+- **Not built:** player and squad history, records before 2023, scorer tables, and any new ingestion, vector store or knowledge base. Web search covers these questions, with citations.
+- **Fallback:** if CP9.4 time is tight, the optional tools are dropped first. The essential set alone satisfies every structured-research, Your View and portfolio requirement.
+
+## 8. Your View integration (D-8, D-9)
+
+- **Proposal card:** accept or reject each category and team; values editable in 0.05 steps within the limits; a deterministic preview of goals, probabilities, fair odds and, where allowed, value (section 9).
+- **The preview is temporary.** Lucy may update the preview automatically. Saving is separate and **requires an explicit user click**.
+- **Applying** builds the new state as the current Your View state with only the **selected Section B/C values replaced** (not added). Unselected categories and **Section D are untouched**. It then calls the existing `save_your_view(..., expected_version=...)`, which keeps the version checks, server-resolved baseline stamp, R3 absolute goals and provenance.
+- **Refusals:**
+  - the proposal's baseline stamp differs from the current context stamp (stale proposal);
+  - Your View is `preserved` or `incompatible`: the user is directed to Match Lab revise/reset first (D-9);
+  - a version conflict: the existing message is shown.
+- **Context:** Lucy applies only to the **live research context**. Rolling-entry rounds already carry the live research view (origin `research`, R3). Frozen historical round contexts are never written.
+- **ML-01:** the `lab-gate` safeguard is unchanged. The Match Lab reloads the saved view after an apply.
+
+## 9. State B Your View value (D-4, approved product rule change)
+
+### 9.1 Approved direction
+
+The distinction is **independent statistical model versus subjective assessment**, not human versus AI research. For State B, everywhere (Match Lab, Lucy, Presentation, later Jenkins):
+
+| Item | State B |
+|---|---|
+| Diski 9 Model Edge | unavailable (unchanged) |
+| Diski 9 Model EV | unavailable (unchanged) |
+| Your View adjusted probabilities | available (unchanged) |
+| Your View fair odds | **available** (new) |
+| **Your View Probability Difference** (vs the actual margin-removed market probability, in pp) | **available** (new) |
+| **Your View Estimated EV** (adjusted probability × offered odds − 1) | **available** (new) |
+
+**Worked example:**
+- market fair probability 46.7%, odds 2.05, Your View 53.8%;
+- difference: +7.1 pp;
+- EV: 0.538 × 2.05 − 1 = **+10.29%**.
+
+This is valid arithmetic, but it is conditional on the subjective assessment being accurate.
+
+**Note text** (to be refined, consistent with Training Ground): "Your View is based on subjective adjustments to market-implied estimated goals. These results do not represent an independent Diski 9 statistical edge."
+
+All calculations reuse `odds.value` and `goal_model.markets`. The existing baseline and market reliability requirements are unchanged.
+
+### 9.2 Points to settle in the implementation scope (flagged, not resolved here)
+
+1. **Unadjusted State B views.**
+   - With no adjustment, the Your View probability is the fitted market-implied probability. Any difference from the market is then **only fitting residual** (up to 2 pp for "good", 4 pp for "approximate").
+   - Proposal: show no Your View Difference or EV until at least one adjustment exists, and display the fit quality next to any State B value.
+   - Owner confirmation needed. This follows the owner's statement that fitting differences must not appear as value.
+2. **Fitting residual inside adjusted views.**
+   - Even after adjustment, the difference against the actual market includes the fit residual.
+   - Proposal: show the fit residual explicitly beside the difference, for example "of which up to ±x pp reflects the market-implied fit".
+   - Not proposed: subtracting it, which would be a new calculation.
+3. **"Offered odds."** These are Diski 9's consensus **reference** odds, not an executable bookmaker offer (`odds.value` docstring). The existing wording ("reference value at those odds") is retained.
+4. **European research rows.**
+   - "Throughout the application" includes UCL and UEL State B rows.
+   - This amends accepted decision P8-EURO and the CP2B.2 scope, whose live acceptance (CP4B) is still open.
+   - **Implement only after Phase 8 closure**, and amend the P8-EURO record at that time.
+5. **Portfolio analysis.**
+   - `challenge.analysis.personal_probability` already uses State B adjusted, and **unadjusted** market-implied, probabilities in the Your View portfolio source (expected gross, recovery). That is already a subjective value measure at portfolio level.
+   - Review its labels for consistency, and whether unadjusted market-implied selections should be described as fit-based, in the same checkpoint.
+   - Nothing here changes scoring, eligibility, buckets or settlement.
+
+### 9.3 Impact assessment
+
+| Area | Impact |
+|---|---|
+| Match Lab | `lab.lab_outputs` currently shows `NO_EDGE_NOTE` instead of `value_check` when the starting point is market-implied. It would instead show a **Your View-only** value check: no model column, new labels, note and fit indicator. The bookmaker card's fitted comparison (`fitted_comparison`) stays model-free. |
+| Terminology and education | Four terms (section 9.1) in `education.py` and the glossary, aligned with Training Ground topic 7 (edge and EV); Match Lab EV explainer wording |
+| Tests | Assertions on `NO_EDGE_NOTE` in `tests/test_phase8_cp2b1.py` (2 places, including a browser check), `tests/test_phase8_cp2b2.py` and `tests/test_phase8_cp4a.py` change deliberately. New tests: State B value correctness (the worked example), the unadjusted case, the no-model-column invariant, the European case. |
+| Acceptance records | The CP2B.1 (OD-3 "market-only edge and EV restrictions retained"), P8-EURO and CP2B.2 records are amended by a new decision, P9-D4. Historical acceptance evidence stays as it was. |
+| Lucy and Presentation | Use the same functions; no separate logic |
+| Effort | **8–14 h** (implementation, copy, tests, browser checks at 390/1280 px, records) |
+
+### 9.4 Proposed checkpoint
+
+**CP9.7 (Your View integration), as a first and separately reviewable work package (CP9.7-A).**
+
+- **Prerequisite:** Phase 8 closed and reconciled into this branch by the approved ordinary merge. It touches `lab.py` and Phase 8 test files, so implementing it earlier would risk merge conflicts and would disturb the open CP2B.2 acceptance.
+- The detailed scope is presented for approval at the start of CP9.7.
+
+## 10. Usage safeguards and cost controls (D-7)
+
+### 10.1 Initial design settings
+
+All are configurable settings (environment or settings class), not constants.
+
+| Setting | Initial value |
+|---|---|
+| Lucy monthly operating budget (in-app ceiling) | US$50; when reached, new investigations and voice sessions are blocked |
+| Feasibility spike cap | US$15 (separate) |
+| In-app alerts | US$25 and US$40 month-to-date (shown in the Lucy panel and the `diski9 lucy usage` CLI) |
+| Active sessions per user | 1 |
+| Concurrent investigations per user | 1 |
+| Web searches per investigation | 12 |
+| Research timeout | 120 s (partial results labelled) |
+| Automatic retries | 1, transient errors only |
+| Voice session duration | 60 minutes, extendable after confirmation |
+| Voice idle timeout | 10 minutes |
+| Transcripts and audio | not stored |
+
+**Proportionate extras (proposed defaults, configurable):**
+- a token cap per investigation (about 150k);
+- a daily investigation cap (15);
+- text idle end (30 minutes);
+- global concurrency (2 while owner-only).
+
+The **usage ledger** records estimated cost per call (model tokens, search calls, STT minutes, TTS characters, session minutes) using a configurable price table. There is no dashboard or billing system. Any budget increase needs owner approval.
+
+### 10.2 Vendor spending controls
+
+Do not rely on vendor alerts alone. Verification status is given in section 14.4. The in-app ceiling is the primary enforceable control. Vendor hard limits are a backstop where they exist.
+
+## 11. Privacy, retention and licensing
+
+- **No audio recording** (no LiveKit egress) and **no transcripts** stored.
+- The ledger keeps counts and estimated costs only. Research runs keep structured findings, citations and values.
+- **Retention:** research runs, revisions and the usage ledger are kept for **13 months** (D-3), then purged by a scheduled purge (implemented at CP9.2; job wiring is subject to the Phase 6 scheduler approvals).
+- **Licensing:**
+  - Research runs store **citations** (URL, title, publisher, date) and Lucy's **own summaries**, not copied page text.
+  - OpenAI requires prominent, clickable citations for web search results **[V]**.
+  - Retention of third-party content is to be confirmed against OpenAI's terms at CP9.2 **[A]**.
+- **Provider data handling** (owner review per D-14):
+
+| Provider | Handling |
+|---|---|
+| OpenAI | API data not used for training by default; abuse-monitoring logs up to 30 days; web search not zero-retention eligible **[V]** |
+| Deepgram | the `mip_opt_out` parameter excludes requests from model improvement; its price effect is unknown **[U]** |
+| Cartesia | may retain content under its data processing agreement unless on Enterprise zero retention **[S]**; its terms allow training on inputs and outputs unless the customer opts out (§5.3(c)) **[V]**, so opt out during setup |
+| LiveKit | media is relayed, not recorded |
+
+- **Presentation Mode** hides the account menu, username, email and diagnostics. It shows the AI disclosure and the virtual-credit framing.
+
+---
+
+## 12. Checkpoint plan, acceptance criteria and estimates
+
+Estimates are indicative hours including owner review. Revised after D-1 to D-14.
+
+| CP | Scope (summary) | Revised | Earlier (2 Dec review) |
+|---|---|---|---|
+| 9.1 | (a) this design record and register; (b) feasibility spike with scripts, checklist and owner-run sessions | **18–28** (a: 8–12; b: 10–16) | 16–26 |
+| 9.2 | Research framework: generated methodology, State A/B variants, output schema and validators, State gate, market-free projection, `app_0013` `lucy` schema (runs, revisions, ledger, sealed-run trigger, 13-month purge) | **10–16** | 10–16 |
+| 9.4 | Internal tools: essential 12–18; optional historical 4–8 | **16–26** | 16–24 |
+| 9.5 | External research: web search wrapper, domain policy, citations, source date and pre-kickoff check, untrusted-content handling, budgets. **No API-Football work.** | **14–22** | 18–30 |
+| 9.6 | Text experience: worker (text mode), session endpoint, Lucy tab (two columns), dock, Ask Lucy from Match Lab, orb states, research panel with progress and cancel, unavailable state. Reuses the Match Lab category cards and guidance, `prob_bars`, the comparison and breakdown tables, the `ch-card` styles, the icon set and the theme tokens | **26–40** | 30–45 |
+| 9.7 | Your View integration (proposal card, replace-not-accumulate, refusals, save) plus **9.7-A State B rule change** (8–14) | **22–36** | 14–22 |
+| 9.8 | Voice: STT and TTS, turn detection, barge-in, mute, stop and end, timeouts, keyterms, audio-reactive orb, reconnect, Chat fallback | **20–32** | 20–32 |
+| 9.9 | Presentation Mode as a view layer over stored runs and the deterministic preview (Views 1–4 plus portfolio; manual and allowlisted voice navigation) | **20–30** | 22–34 |
+| 9.10 | Security, evaluation, provider-failure drills, API-Football prohibition proof (A-API), Phase 8 reconciliation (if not earlier), full CI, closure | **17–26** | 16–24 |
+| **Total** | | **163–256** | 162–253 |
+
+**Why the total barely changes:**
+- Removing API-Football (−4 to −8 h) and reusing UI (−4 to −5 h) are offset by the approved State B rule change (+8 to +14 h), the conversational spike sequence and the account checklist (+2 h), and the A-API proof (+1 to +2 h).
+- The estimate is not artificially reduced.
+- It is not a budget or a deadline.
+
+**Sequence:** 9.1(a) → [CP4B, CP4C, Phase 8 closure, ordinary merge of Phase 8 into this branch on approval] → 9.1(b) → 9.2 → 9.4 → 9.5 → 9.6 → 9.7 (9.7-A first) → 9.8 → 9.9 → 9.10.
+
+### 12.1 Acceptance criteria by checkpoint
+
+**9.1(b) spike** (owner-run; targets agreed):
+
+| Area | Target |
+|---|---|
+| Voice latency | median first audio within about 2 s of the end of the owner's speech, in a quiet room |
+| Interruption | speech stops within about 0.5 s |
+| Football terminology | at least 90% of a 30-term list (clubs, players, analytical terms) transcribed correctly with keyterms, owner's South African accent |
+| Research | a run completes in at most 90 s and costs at most US$0.60 |
+| Conversation | the conversational sequence (section 13) is rated acceptable by the owner |
+| Platform | text-only mode works; the model's availability, structured outputs and tool use are confirmed |
+| Spend | total under US$15; no production data; no API-Football requests |
+
+**9.2:**
+- invalid outputs rejected: ranges, steps, missing categories, combined goals outside 0–10, any Section D value;
+- State C refused at the operation;
+- projection property test (no odds keys or values);
+- sealed runs immutable at the database level; revisions append-only;
+- the purge removes rows older than 13 months.
+
+**9.4:**
+- every numeric tool output equals the existing service result on golden fixtures;
+- `market_comparison` refuses before the seal;
+- portfolio tools expose only the caller's own data;
+- coverage and freshness disclosed;
+- no SQL from the LLM.
+
+**9.5:**
+- injected instructions in fake sources are ignored and never cause a tool call;
+- search and token budgets enforced;
+- each finding has a source or the class "unavailable";
+- post-kickoff sources flagged;
+- citations captured as URL, title, publisher and date.
+
+**9.6:**
+- guests and non-entitled accounts refused at the endpoint;
+- the app builds and the full suite passes **without** the `lucy` extra installed;
+- conversation survives tab navigation;
+- State C: button hidden and refused on the server;
+- citations clickable;
+- "Lucy unavailable" isolation.
+
+**9.7:**
+- replace-not-accumulate;
+- untouched categories and Section D preserved;
+- stale, preserved or incompatible proposals refused (D-9);
+- version conflicts handled;
+- no save without an explicit click;
+- ML-01 browser check;
+- **9.7-A:** the State B value rule with the worked example (+7.1 pp, +10.29%), no model column in State B, the unadjusted-view rule, the European case, terminology consistent with Training Ground.
+
+**9.8:** the owner's rehearsal checklist (accent, names, interruptions, latency medians), visible transcripts, shared Chat and Talk context, reconnect and fallback.
+
+**9.9:**
+- every voice command maps only to an allowlisted presentation tool;
+- the market reveal is refused before the seal in State A;
+- State B labelled subjective;
+- a privacy screenshot check (no account data or diagnostics);
+- 16:9 and OBS-compatible;
+- the simulated 15-minute episode: historical question, domestic State A, eligible State B, portfolio review.
+
+**9.10 and phase exit:**
+- evaluation set (about 10 upcoming fixtures, owner-rated);
+- historical Q&A accuracy against the store;
+- leakage and prompt-injection tests;
+- each provider unavailable leaves Diski 9 fully functional;
+- safeguards verified;
+- **A-API:** the static import-graph test, the no-credential start check and the runtime zero-provider-call test (section 5) all pass, proving no Lucy operation can initiate an API-Football request or trigger ingestion;
+- full CI green;
+- owner acceptance.
+
+**Three distinct readiness levels (D-10):**
+
+| Level | Meaning |
+|---|---|
+| Phase 9 engineering acceptance | CP9.10 |
+| Private local recording readiness | 9.8 and 9.9 accepted, Cartesia commercial plan active, local data freshness acceptable, which needs separately authorised refreshes |
+| Production deployment readiness | Phase 6 CP3 onwards: VPS credentials, egress, resources, roles, scheduler for the purge |
+
+### 12.2 Testing approach
+
+- **Fakes, not providers.** Scripted fake LLM and search responses, recorded fixtures and deterministic golden fixtures. No network in CI.
+- **Manual live tests.** Live evaluations carry a `live` marker, are excluded by default and are run manually with owner approval.
+- **CI budget.** CI currently uses about 55 of 75 minutes. The Lucy test addition targets under 3 minutes, with no voice browser journeys; voice relies on the owner's checklists.
+
+## 13. Feasibility spike (CP9.1(b)) plan
+
+Not authorised until CP4B, CP4C and Phase 8 closure are complete **and** the owner explicitly approves the spike.
+
+### Constraints
+
+- **Isolation:** `spikes/lucy/` with its own `requirements.txt` and virtualenv. No change to `pyproject.toml` or `uv.lock`, and not imported by the app.
+- **Data and spend:**
+  - run locally by the owner, with scripts and a checklist prepared by Claude;
+  - US$15 cap;
+  - **no production data and no API-Football requests**: the spike reads only an owner-approved local copy of stored fixtures, or synthetic payloads.
+
+### Measurements
+
+- voice latency, interruption, accent and keyterm accuracy, and the Cartesia voice shortlist;
+- text-only mode;
+- the model's availability, structured outputs and tool use;
+- research time and cost on two or three upcoming fixtures;
+- worker memory and CPU (input to the VPS assessment).
+
+### Realistic conversational sequence (for the YouTube experience)
+
+1. **General football discussion:** a historical question answered from stored data with a coverage note, plus one answered by cited web search.
+2. **Structured match research request:** "Lucy, analyse Arsenal against Liverpool", or a current fixture.
+3. **Research progress:** a prompt acknowledgement; progress per category; conversation stays possible while research runs; cancel tested once.
+4. **Discussion of findings:** a concise spoken summary with the evidence on screen; at least one category concluded at 0.00.
+5. **Follow-up and challenge:** the owner disputes one adjustment. Lucy defends it or revises it with reasons, and a revision is recorded as a revision.
+
+The owner rates naturalness, accuracy, latency, interruption handling and willingness to disagree. The results are recorded in this document.
+
+## 14. Owner account setup checklist
+
+This checklist is prepared for the owner. **No account is created in CP9.1(a).**
+
+### 14.1 Accounts and plans
+
+| Provider | Plan to start with | Allowance (verified 2 Dec 2026 unless marked) |
+|---|---|---|
+| OpenAI API | Pay-as-you-go project dedicated to Lucy (a separate project from anything else) | No free allowance; `gpt-6.2-sol` $2.00 / $0.10 cached / $10.00 per 1M tokens; web search $10 per 1,000 calls plus content tokens |
+| LiveKit Cloud | Build (free) | 1,000 agent session minutes, 5,000 WebRTC minutes, 5 concurrent sessions; Ship from $50/month only if justified |
+| Deepgram | Pay-as-you-go | $200 free credit, no card needed; Nova-3 $0.0048/min (promotional), keyterm add-on $0.0013/min |
+| Cartesia | Free for development; **Pro ($5/month, 100k credits) or higher before publishing any YouTube content** | Free: 20k credits, **not licensed for commercial use**; Pro overage $65 per 1M characters |
+
+### 14.2 Credentials and local storage
+
+- **Create:**
+  - one API key per provider, scoped to the Lucy project where the provider supports projects (OpenAI);
+  - one LiveKit project API key and secret.
+- **Store** them only in a local file outside the repository (for example `~/.config/diski9-lucy/spike.env`, `chmod 600`) or in the macOS Keychain. **Never** commit, paste into chat, share in screenshots or put on the VPS during Phase 9.
+- **Lucy credentials only:** do not reuse any API-Football credential or any Diski 9 database credential. The spike needs neither.
+- **Revocation:** revoke and recreate keys after the spike if they were exposed in recordings or logs.
+
+### 14.3 Privacy and data settings
+
+- **OpenAI:**
+  - confirm the organisation's data controls (no training on API data, which is the default);
+  - accept the 30-day abuse-monitoring retention or request zero retention (not available for web search).
+- **Deepgram:** use `mip_opt_out=true` on requests (model-improvement opt-out); check whether it changes the price.
+- **Cartesia:** opt out of training on inputs and outputs (Terms §5.3(c)); review the data processing agreement retention terms; zero retention is Enterprise only.
+- **LiveKit:** do not enable egress or recording.
+- **Microphone:** browser microphone permission for localhost only.
+
+### 14.4 Spending controls
+
+**Recommended configuration:**
+- **OpenAI:** a Lucy project spend limit with **"Enforce a hard limit" switched on**. Use about US$40 a month for normal operation, and set it to US$15 during the spike.
+- **LiveKit:** stay on Build.
+- **Deepgram:** use the free credit with **no card on file**.
+- **Cartesia:** Free for development. On Pro, **leave overages off** (the default).
+
+Alerts are configured in addition, never instead.
+
+### 14.5 Vendor hard-limit verification (2 Dec 2026)
+
+Each item was read on the official page on 2 Dec 2026 unless marked [U].
+
+| Provider | Hard limit? | Mechanism and behaviour at the limit | Caveat |
+|---|---|---|---|
+| OpenAI | **Yes, if enabled** | Project or organisation spend limit with "Enforce a hard limit". When reached: HTTP 429 `project_spend_limit_exceeded`. "Spend alerts do not enforce a cap." | Enforcement lags slightly, so recorded spend can exceed the limit a little. Prepaid credit is **not** a reliable cutoff: OpenAI's help page says do not rely on the prepaid balance as an instantaneous spending cutoff, and overrun becomes a negative balance. |
+| LiveKit Build | **Yes, built in** | The included allowance is a hard cap; new requests fail instead of incurring overage. Resets on the 1st. | Ship bills overage with no documented cap. |
+| Deepgram | **Effectively yes, with no card on file** | When the credit is exhausted: HTTP 402 | Once a card is added, usage continues and is billed. No documented spending-cap feature [U]. |
+| Cartesia | **Yes** | Free: no overages, so requests stop at the credit limit. Pro and higher: overages **off by default**, and requests are blocked when credits run out. | With overages switched on, Pro bills $65 per 1M credits and has no dollar cap. **Free is personal and non-commercial only** (Terms §§4.1, 5.3(b)). §5.3(c) allows training on Inputs and Outputs **unless you opt out**, so opt out during setup. |
+| Diski 9 (in-app) | **Yes, by design** | The usage ledger ceiling (US$50/month) blocks new investigations and voice sessions; alerts at $25 and $40 | Estimates from a configurable price table; reconciled with vendor invoices monthly |
+
+**LiveKit metering.** Agent session minutes meter agents **deployed on LiveKit Cloud**. A self-hosted worker most likely uses WebRTC participant minutes only (5,000 per month on Build), but the documentation does not say so explicitly [U]. The spike confirms it.
+
+### 14.6 Commercial use
+
+- Cartesia commercial rights need Pro or higher.
+- OpenAI output is the customer's to use, under OpenAI's terms.
+- Deepgram transcripts carry no publication restriction **[A]**.
+- LiveKit is transport only.
+- Confirm the AI-voice disclosure in every published video.
+
+## 15. Reconciliation of documents and corrections
+
+| # | Item | Resolution |
+|---|---|---|
+| R-1 | "Supabase remains the authoritative data store" | **Clarified:** Supabase PostgreSQL holds accounts, entitlements, competition data and Your View. The **football store** (fixtures, results, standings, odds, model inputs) is a separate database: SQLite today, PostgreSQL before public production (D-39a). Lucy reads the football store read-only. |
+| R-2 | Section D manual adjustment exists | Recorded as excluded from Lucy (D-8), in sections 6.1 and 8 |
+| R-3 | State B edge/EV conflict | Resolved by the D-4 product rule change, with implementation at CP9.7-A (section 9) |
+| R-4 | API-Football exception proposed in the 2 Dec review | **Withdrawn.** Firm prohibition (D-5, section 5); removed from the architecture, framework, plan, risks and costs |
+| R-5 | Earlier Lucy notes ("Phase 7", "separate schema", "workspace, notes, tool-call audit") in `phase6c_architecture_considerations.md` §8 and `match_lab_factor_guidance.md` | Annotated in place on this branch, pointing here. Current scope: a `lucy` schema limited to runs, revisions and usage (13 months); no notes or workspace store; no transcripts. |
+| R-6 | Hosting preference | Managed hosting deferred; outbound-only co-hosted worker, dependent on Phase 6 CP3 (section 4.3) |
+| R-7 | Football database freshness | Latest ingestion 16 Nov 2026; refreshes need separate authorisation (section 5) |
+| R-8 | Outdated CI190 "current" references | **Repository:** CI190 appears only in historical records (P8-CI190-ACCEPT, acceptance evidence), which are correct as history and unchanged; the accepted baseline is CI196 throughout. **Owner documents:** *Master Roadmap Rev 7* §15 ("Protected environments and work practices") still presents CI190 as the current baseline, so Rev 8 should state CI196 (run 46841124933, tested commit `171bb38`, 3,218 passed, closure `80e3144`). The Word documents are not stored in the repository, so the correction is recorded here for the owner and ChatGPT to apply. |
+| R-9 | Effort-estimate arithmetic | The listed Phase 9 checkpoint figures sum to **147–233 h**, which is correct. The roadmap's parenthetical "prior 132–209 h plus 15–25 h gives 147–234 h" is out by 1 h at the upper bound, because 209 + 25 = 234 differs from the itemised 233; the earlier 132–209 h figure was itself rounded. Rev 8 should quote the itemised totals only, now **163–256 h** (section 12). |
+
+## 16. The `research/weekly-pools` branch
+
+Checked read-only on 2 Dec 2026; nothing was modified.
+
+- **What it is:** the D-29 weekly research collector (Phase 6C.0).
+  - A scheduled job writes research files only (`research/weekly_pools/…`) to that branch.
+  - Friday capture: fixtures, odds and frozen model payloads.
+  - A daily results check at about 07:16 UTC, recorded in `runs.jsonl`, using one request when a pool is open.
+  - Its README states the data is never read by the app or written to a competition database.
+- **Isolation:** the branch diverged from the early project history (merge base `0286fa8`). It shares no files with `feature/phase-6c6-operations` or this branch that either side changes.
+- **Phase 9: no implication.** Lucy never reads it and never makes provider requests.
+- **Phase 8 CP4B: no conflict expected.**
+  - The collector uses the same API-Football subscription, at about one request a day plus a Friday capture.
+  - CP4B's hard maximum of 12 counted requests applies to CP4B's own requests, and the subscription's daily quota is far larger.
+  - Its next capture (Friday 4 Dec) falls before CP4B (Monday 7 Dec).
+- **14 Dec expiry:** after the subscription expires, the collector's requests will fail unless the subscription is renewed. That belongs to the renewal decision, not to Phase 9.
+- No change to its workflow or branch is proposed.
+
+## 17. Branching, merge and shared-file policy
+
+- **Branch:** Phase 9 work happens on `feature/phase-9-lucy`, from `80e3144`. `feature/phase-6c6-operations` remains the Phase 8 branch for CP4B and CP4C.
+- **Shared files:** to avoid conflicts before the approved Phase 8 → Phase 9 ordinary merge (no rebase, no force push), this branch **does not edit**:
+  - files Phase 8 is still likely to change: `phase8_implementation.md`, `phase8_acceptance_evidence.md`, `weekly_challenge_decisions.md`, `future_enhancements.md`;
+  - dependencies or application code.
+- **Decision register:** for that reason the Phase 9 decisions are recorded in a **dedicated register**, [`../product/phase9_decisions.md`](../product/phase9_decisions.md). At the reconciliation merge, one pointer row (P9-REGISTER) and the P8-EURO / OD-3 amendment cross-references are added to `weekly_challenge_decisions.md`, and the Phase 9 deferred items are added to `future_enhancements.md`.
+- **Migration numbering:** `app_0013` is proposed for CP9.2, which comes after Phase 8 reconciliation. If Phase 8 adds a migration first, the Phase 9 revision is renumbered before it is created.
+
+## 18. Outstanding assumptions, owner decisions and deferred items
+
+### Technical assumptions (spike or later checkpoint)
+
+1. `gpt-6.2-sol` API availability, structured outputs, tool use with hosted web search, and voice latency.
+2. LiveKit long-running tool pattern: background research with conversation continuing, progress over RPC, and cancel.
+3. Whether self-hosted workers consume only WebRTC minutes. The documentation meters agent session minutes for Cloud-deployed agents, but does not state the self-hosted case explicitly.
+4. Deepgram accuracy for the owner's accent and football names with keyterms; `mip_opt_out` cost.
+5. Cartesia stock female voice suitability. Pro overage is off by default; the page does not say how to turn it off again once enabled, so leave it off.
+6. Worker resource use on the KVM2.
+7. Licensing of stored citations and summaries over 13 months.
+8. The audio-reactive orb using livekit-client audio levels.
+
+### Owner decisions still open (at the named checkpoints)
+
+| Decision | Checkpoint |
+|---|---|
+| Approval of the CP9.1(b) spike, after Phase 8 closure | 9.1(b) |
+| Exact `lucy` schema and the `app_0013` migration | 9.2 |
+| Python `lucy` extra and the vendored SDK | 9.6 |
+| State B implementation scope, including §9.2 items 1–5 | 9.7-A |
+| Acceptance of the provider data terms and the Cartesia plan timing | before the spike / before publishing |
+| Local football store refreshes for testing and recording | separate |
+| Phase 8 → Phase 9 merge timing | after Phase 8 closure |
+
+### Deferred (not Phase 9)
+
+- Jenkins (implementation, public access, paid offering);
+- managed LiveKit agent hosting;
+- historical calibration, automated learning and research performance dashboards using the retained runs;
+- per-Beta-tester cost limits;
+- a usage dashboard and billing;
+- additional research providers (Brave);
+- a public tool endpoint;
+- human-like avatars;
+- built-in recording and editing;
+- long-term conversational memory;
+- automated background research;
+- portfolio optimisation or submission.
