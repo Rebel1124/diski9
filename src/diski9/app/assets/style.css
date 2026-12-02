@@ -2009,7 +2009,9 @@ table.grid.sc-recon td:first-child { white-space: nowrap; }
 .lb-computer .ic { width: 12px; height: 12px; }
 .lb-pf-link { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; cursor: pointer;
   text-align: left; text-decoration: underline; text-decoration-color: var(--brand); text-underline-offset: 3px; }
-.lb-pf-link:hover, .lb-pf-link:focus-visible { color: var(--brand); }
+/* gold marks only the selected portfolio's name; hover thickens the underline */
+.lb-pf-link:hover { text-decoration-thickness: 2px; }
+.lb-pf-link.selected { color: var(--brand); font-weight: 600; text-decoration-thickness: 2px; }
 .lb-pf-link:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 3px; }
 .lb-counts { margin-top: 2px; font-variant-numeric: tabular-nums; }
 .lb-confirmed { margin-top: 14px; }
@@ -2034,3 +2036,11 @@ table.grid.sc-recon td:first-child { white-space: nowrap; }
   .lb-confirmed-more { display: block; }
 }
 .lb-pf-result { scroll-margin-top: 80px; }
+/* CP7.2 visual consistency: the teal "You" badge sits after the name, like the Computer
+   label (same size and shape); the mobile expander's summary reads Show / Hide */
+.lb-you-badge { display: inline-flex; align-items: center; margin-left: 6px; padding: 1px 7px;
+  border: 1px solid var(--accent); border-radius: 999px; color: var(--accent); font-size: 10.5px;
+  font-weight: 600; text-transform: uppercase; letter-spacing: .05em; white-space: nowrap; vertical-align: 1px; }
+.lb-confirmed-more .when-open { display: none; }
+.lb-confirmed-more[open] .when-open { display: inline; }
+.lb-confirmed-more[open] .when-closed { display: none; }

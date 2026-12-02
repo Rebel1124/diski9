@@ -60,7 +60,13 @@ def weekly(wb) -> str:
 def test_final_competitive_round():
     t = weekly(wboard())
     assert "counted round 4 of 10" in t and "Final · published 20 Nov 2026 12:00 SAST" in t
-    assert "Points" in t and "=1" in t and "You · " in t and "Not recovered" in t
+    assert (
+        "Points" in t
+        and "=1" in t
+        and "lb-you-badge" in t
+        and '"You"' in t
+        and "Not recovered" in t
+    )
     assert "#3" in t and "Beta" in t and not UUID.search(t)
 
 

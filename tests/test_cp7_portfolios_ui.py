@@ -81,10 +81,34 @@ def test_names_link_only_with_a_reference():
     plain = pfu.name_parts("Gatvol Gary", True, None)
     assert all(getattr(p, "id", None) is None for p in plain if p is not None)
     linked = pfu.name_parts("Gatvol Gary", True, "a" * 20, is_me=False)
-    button = linked[1]
+    button = linked[0]
     assert button.id == {"t": "lbp-open", "i": "a" * 20} and "Computer" in text_of(linked)
     human = pfu.name_parts("thandi", False, None, is_me=True)
     assert "You" in text_of(human) and "Computer" not in text_of(human)
+    # the badges follow the name: name, You, Computer (never a "You ·" prefix)
+    parts = [x for x in pfu.name_parts("Thandi", True, "c" * 20, is_me=True) if x is not None]
+    assert [p.className for p in parts] == ["lb-name lb-pf-link", "lb-you-badge", "lb-computer"]
+
+
+def test_only_the_displayed_portfolio_name_is_selected():
+    ids = [
+        {"t": "lbp-open", "i": r} for r in ("a" * 20, "b" * 20, "m:" + "a" * 20, "m:" + "b" * 20)
+    ]
+    plain, sel = pfu.LINK, pfu.LINK + " selected"
+    assert pfu.link_classes(ids, None) == [plain] * 4  # nothing displayed: nothing selected
+    assert pfu.link_classes(ids, "a" * 20) == [sel, plain, sel, plain]  # desktop and mobile
+    assert pfu.link_classes(ids, "m:" + "b" * 20) == [plain, sel, plain, sel]
+
+
+def test_a_refusal_selects_no_name(monkeypatch):
+    monkeypatch.setattr(
+        pfu, "_detail", lambda *a: pfu.html.Div("not available", className="ch-ribbon")
+    )
+    _, shown = pfu.detail_and_shown(None, "development", "dev-x", "a" * 20)
+    assert shown is False
+    monkeypatch.setattr(pfu, "_detail", lambda *a: pfu.card(_portfolio("opp06")))
+    _, shown = pfu.detail_and_shown(None, "development", "dev-x", "a" * 20)
+    assert shown is True
 
 
 def test_counts_separate_humans_and_computers_with_plurals():
@@ -123,7 +147,9 @@ def test_the_confirmed_list_has_a_collapsed_mobile_expander(monkeypatch):
     ]
     assert len(desk) == 1 and len(more) == 1
     assert not getattr(more[0], "open", False)  # collapsed by default
-    assert text_of(more[0].children[0]) == "Show 2 confirmed portfolios"
+    closed, opened = more[0].children[0].children
+    assert (closed.children, closed.className) == ("Show 2 confirmed portfolios", "when-closed")
+    assert (opened.children, opened.className) == ("Hide confirmed portfolios", "when-open")
     ids = []
 
     def walk(c):

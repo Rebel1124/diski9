@@ -458,3 +458,25 @@ ChatGPT independently inspected `4cbe1e0`. The implementation and visual directi
 
 **CP7.3 outstanding:** unchanged (§15.98).
 
+### 15.100 CP7.2 final visual consistency refinements (2 Dec 2026; awaiting formal CP7.2 acceptance)
+
+ChatGPT reviewed `f8714c1` and its screenshots and accepted the eight refinements. `4cbe1e0` and `f8714c1` are preserved.
+
+1. **Selected participant highlighting.**
+   - *Finding:* in `f8714c1` the gold name was only the hover and keyboard-focus style. A clicked button keeps focus, so it looked selected, but nothing tracked the displayed portfolio.
+   - *Now:* the portfolio callback also sets the name links' class. Only the name whose portfolio is displayed carries `selected` (gold), on both its desktop and mobile links.
+   - Selecting another name moves the highlight. A refused request selects nothing (`portfolio_ui.detail_and_shown`).
+   - Changing the round re-renders the board and the empty portfolio slot, which clears the selection. There is no other way to clear a displayed portfolio.
+   - Hover now thickens the underline instead of turning gold. No new stores or client state.
+2. **You badge.** "You" is now a compact teal badge after the name, matching the Computer label's size, shape and placement. It appears on Weekly rows, Championship rows, the Confirmed portfolios list on desktop and mobile, and podium cards. The teal highlighting of the viewer's own row and the card's "your portfolio" heading are unchanged.
+3. **Mobile expander wording.** The summary holds both phrases, "Show N confirmed portfolios" (with a dynamic count) and "Hide confirmed portfolios". CSS on the native `details[open]` state shows one of them; no callbacks or client state.
+4. **CP7.3 verification (added):** a PostgreSQL scenario for a **published void round** (the declared-void Confirmed portfolios text and the "Round void" portfolio result). This joins the outstanding items in §15.96 point 4 and §15.98, all of which are preserved.
+
+**Tests.**
+- `test_cp7_portfolios_ui.py`: 38 cases, including badge order, link classes (selected on desktop and mobile, nothing selected without a displayed card), a refusal selecting nothing, and the open and closed summary phrases.
+- `test_stage_e_ui.py`: the row-name expectation was updated from the old "You · " prefix to the badge.
+- Browser journey: passed. Nothing is selected on load; the highlight follows the first and then the second selection, and is cleared by a round change; it shows in the desktop and mobile lists; the badge follows the name on the mobile board and in the list; the summary reads "Hide confirmed portfolios" when open.
+- Targeted regression: 112 UI and app tests, plus 55 PostgreSQL tests (F2 integration, weekly results, history, CP7.2), all passed.
+- `ruff check` and `ruff format --check`: clean.
+- New screenshots: `cp72_weekly_selected_desktop_1280.png`, `cp72_confirmed_selected_desktop_1280.png`, `cp72_confirmed_mobile_selected_390.png`; the others were regenerated.
+

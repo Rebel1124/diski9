@@ -532,7 +532,11 @@ def weekly_podium(wb):
         per_place.setdefault(r.position, []).append(r)
     for place, items in per_place.items():  # at most three names per place
         for r in items[:3]:
-            name = [r.name, pfu.computer_chip()] if r.computer else r.name
+            name = [
+                r.name,
+                pfu.you_badge() if r.is_me else None,
+                pfu.computer_chip() if r.computer else None,
+            ]
             rows.append((place, name, num(r.returned)))
         if len(items) > 3:
             rows.append((place, f"and {len(items) - 3} others", ""))

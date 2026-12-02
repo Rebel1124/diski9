@@ -26,6 +26,7 @@ from werkzeug.serving import make_server
 from diski9.app import app as appmod
 
 ROOT = Path(__file__).resolve().parents[2]
+NAMES_THANDI = "Thandi Synthetic"
 DB = "diski9_cp72_browser_test"
 
 
@@ -111,6 +112,11 @@ async function shot(p, name, sel) {
   else await p.screenshot({ path: `${SHOTS}/cp72_${name}.png`, fullPage: true });
 }
 const links = (p) => p.locator('.lb-pf-link').allInnerTexts();
+// the names whose links carry the selection highlight (the displayed portfolio)
+const selected = (p) => p.locator('.lb-pf-link.selected').allInnerTexts();
+// the badges after a name, in DOM order: [name, ...badges] for the first row matching
+const nameRow = (p, sel) => p.evaluate((s) => { const c = document.querySelector(s);
+  return c ? [...c.querySelectorAll('.lb-name, .lb-you-badge, .lb-computer')].map(e => e.className.split(' ')[0]) : null; }, sel);
 
 (async () => {
   const b = await chromium.launch();
@@ -127,7 +133,9 @@ const links = (p) => p.locator('.lb-pf-link').allInnerTexts();
     ok('weekly private not linked', !l.includes(NAMES.sipho) && t.includes(NAMES.sipho));
     ok('weekly anonymous name hidden', !t.includes(NAMES.lerato));
     await shot(p, 'weekly_desktop_1280');
+    ok('no selection on load', await selected(p));
     ok('desktop open scrolls', await openPortfolio(p, 'Rusk & Research'));
+    ok('selected after first', await selected(p));
     const c = await p.locator('.lb-pf-card').innerText();
     ok('computer card', { strategy: c.includes('Strategy'), personality: c.includes('Personality'),
       footnote: c.includes('Computer opponents follow fixed selection rules and have no extra information.'),
@@ -135,12 +143,16 @@ const links = (p) => p.locator('.lb-pf-link').allInnerTexts();
     await shot(p, 'computer_portfolio_desktop_1280', '.lb-pf-card');
     await p.evaluate(() => window.scrollTo(0, 0)); await p.waitForTimeout(300);
     ok('desktop second selection replaces', await openPortfolio(p, 'Pap & Points'));
+    ok('selected after second', await selected(p));
+    await p.evaluate(() => window.scrollTo(0, 0)); await p.waitForTimeout(300);
+    await shot(p, 'weekly_selected_desktop_1280');
     await tab(p, 'Championship'); await completedChampionship(p);
     const ct = await body(p);
     ok('championship counts', ct.match(/\d+ ranked participants · \d+ humans · 20 computers/) !== null);
     ok('championship computer labels', await p.locator('table.lb .lb-computer').count());
     await shot(p, 'championship_desktop_1280');
     await tab(p, 'Weekly'); await chooseRound(p, CODES.r3);
+    ok('round change clears selection', [await selected(p), await p.locator('.lb-pf-card').count()]);
     const r3 = await body(p);
     ok('confirmed list shown', r3.includes('Confirmed portfolios'));
     ok('confirmed counts', r3.includes('23 entries · 3 humans · 20 computers · 1 not shared'));
@@ -150,6 +162,8 @@ const links = (p) => p.locator('.lb-pf-link').allInnerTexts();
       await p.locator('.lb-confirmed-more').isVisible()]);
     await shot(p, 'confirmed_desktop_1280', '.lb-confirmed');
     await openPortfolio(p, NAMES.thandi);
+    ok('confirmed selected', await p.locator('.lb-confirmed-desk .lb-pf-link.selected').allInnerTexts());
+    await shot(p, 'confirmed_selected_desktop_1280', '.lb-confirmed');
     const h = await p.locator('.lb-pf-card').innerText();
     ok('shared human card', { strategy: h.includes('Strategy'), pending: h.includes('Results appear here once') });
     await shot(p, 'human_portfolio_desktop_1280', '.lb-pf-card');
@@ -167,6 +181,8 @@ const links = (p) => p.locator('.lb-pf-link').allInnerTexts();
   { const [ctx, p] = await open(b, 'thandi', 390, 844); await board(p);
     await chooseRound(p, CODES.r2);
     ok('mobile overflow board', await overflow(p));
+    ok('mobile you badge after name', await nameRow(p, 'table.lb tr.me td.lb-name-cell'));
+    ok('mobile podium badges', await p.locator('.ch-pod-rank ~ div .lb-computer, .ch-podium .lb-computer').count());
     await shot(p, 'weekly_mobile_390');
     ok('mobile open scrolls', await openPortfolio(p, 'Vuvuzela Vibes'));
     ok('mobile overflow card', await overflow(p));
@@ -178,9 +194,13 @@ const links = (p) => p.locator('.lb-pf-link').allInnerTexts();
     ok('mobile counts kept', (await p.locator('.lb-confirmed').innerText()).includes('23 entries · 3 humans · 20 computers'));
     await shot(p, 'confirmed_mobile_390', '.lb-confirmed');
     await more.locator('summary').click(); await p.waitForTimeout(400);
-    ok('mobile own entry listed', (await more.innerText()).includes('You'));
+    ok('mobile summary open', (await more.locator('summary').innerText()).trim());
+    ok('mobile own entry listed', await nameRow(p, '.lb-confirmed-more .lb-confirmed-item:has(.lb-you-badge)'));
     await shot(p, 'confirmed_mobile_open_390', '.lb-confirmed');
     ok('mobile list open scrolls', await openPortfolio(p, NAMES.thandi));
+    ok('mobile selected', await p.locator('.lb-confirmed-more .lb-pf-link.selected').allInnerTexts());
+    await p.evaluate(() => document.querySelector('.lb-confirmed').scrollIntoView());
+    await shot(p, 'confirmed_mobile_selected_390', '.lb-confirmed');
     await shot(p, 'human_portfolio_mobile_390', '.lb-pf-card');
     await tab(p, 'Championship'); await completedChampionship(p); await shot(p, 'championship_mobile_390');
     ok('mobile overflow championship', await overflow(p));
@@ -246,7 +266,15 @@ def test_portfolio_journeys_in_a_real_browser(stack):
     assert c["confirmed private not named"] and c["confirmed no ranks"], c
     assert c["shared human card"] == {"strategy": False, "pending": True}, c
     assert c["historical card"] and c["account sharing"], c
-    assert c["mobile own entry listed"], c
+    assert c["mobile own entry listed"] == ["lb-name", "lb-you-badge"], c
+    assert c["mobile summary open"] == "Hide confirmed portfolios", c
+    assert c["mobile you badge after name"] == ["lb-name", "lb-you-badge"], c
+    assert c["mobile podium badges"] >= 1, c  # the Computer label on podium cards
+    assert c["no selection on load"] == [] and c["selected after first"] == ["Rusk & Research"], c
+    assert c["selected after second"] == ["Pap & Points"], c  # the highlight moves
+    assert c["round change clears selection"] == [[], 0], c
+    assert c["confirmed selected"] == [NAMES_THANDI], c
+    assert c["mobile selected"] == [NAMES_THANDI], c
     for k in ("desktop overflow", "mobile overflow board", "mobile overflow card",
               "mobile overflow championship"):  # fmt: skip
         assert c[k] <= 0, (k, c[k])

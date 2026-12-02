@@ -36,17 +36,29 @@ def name_parts(name: str, computer: bool, ref: str | None, is_me: bool = False,
             name,
             id=c.T("lbp-open", id_prefix + ref),
             n_clicks=0,
-            className="lb-name lb-pf-link",
+            className=LINK,
             title=f"View {name}'s confirmed portfolio",
         )  # fmt: skip
         if ref
         else html.Span(name, className="lb-name")
     )
-    return [
-        html.Span("You · ", className="lb-you-tag") if is_me else None,
-        label,
-        computer_chip() if computer else None,
-    ]
+    return [label, you_badge() if is_me else None, computer_chip() if computer else None]
+
+
+def you_badge() -> html.Span:
+    """The compact teal "You" badge, after the name like the Computer label."""
+    return html.Span("You", className="lb-you-badge")
+
+
+LINK = "lb-name lb-pf-link"
+
+
+def link_classes(ids: list, opened: str | None) -> list:
+    """Class names for every name link: the one whose portfolio is displayed is marked
+    ``selected`` (its desktop and mobile links alike); all others keep the default."""
+    base = None if opened is None else opened.removeprefix(MOBILE)
+    return [f"{LINK} selected" if base and str(i.get("i", "")).removeprefix(MOBILE) == base
+            else LINK for i in ids]  # fmt: skip
 
 
 def _n(n: int, one: str, many: str) -> str:
@@ -105,8 +117,11 @@ def confirmed_section(engine, round_id, stream: str, viewer, secret, show_dev: b
         lists = [
             html.Ul(items(""), className="lb-confirmed-list lb-confirmed-desk"),
             html.Details(
-                [html.Summary(f"Show {_n(n, 'confirmed portfolio', 'confirmed portfolios')}",
-                              className="lb-confirmed-summary"),
+                [html.Summary(
+                    [html.Span(f"Show {_n(n, 'confirmed portfolio', 'confirmed portfolios')}",
+                               className="when-closed"),
+                     html.Span("Hide confirmed portfolios", className="when-open")],
+                    className="lb-confirmed-summary"),
                  html.Ul(items(MOBILE), className="lb-confirmed-list section-body")],
                 className="more lb-confirmed-more",
             ),
@@ -242,6 +257,17 @@ def detail(service, stream: str, code: str | None, ref: str | None):
         ref = ref[len(MOBILE) :]
     out = _detail(service, stream, code, ref)
     return None if out is None else html.Div(out, className="lb-pf-result")
+
+
+def detail_and_shown(service, stream: str, code: str | None, ref: str | None):
+    """(component, whether a portfolio card is displayed): only a displayed card moves
+    the selection highlight; a refusal leaves no name selected."""
+    out = detail(service, stream, code, ref)
+    shown = (
+        out is not None
+        and getattr(out.children, "className", "") == "ch-card ch-compact lb-pf-card"
+    )
+    return out, shown
 
 
 def _detail(service, stream: str, code: str | None, ref: str | None):

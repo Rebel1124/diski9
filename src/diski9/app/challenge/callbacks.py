@@ -1244,6 +1244,7 @@ def register(app, data, service: ChallengeService) -> None:
 
     @app.callback(
         Output({"t": "lb-pf", "i": ALL}, "children"),
+        Output({"t": "lbp-open", "i": ALL}, "className"),
         Input({"t": "lbp-open", "i": ALL}, "n_clicks"),
         State(c.T("lb-stream", ALL), "value"),
         State(c.T("lb-round", ALL), "value"),
@@ -1259,8 +1260,13 @@ def register(app, data, service: ChallengeService) -> None:
             raise PreventUpdate
         s = stream[0] if stream else "beta"
         code = rnd[0] if rnd else None
-        out = portfolio_ui.detail(service, s, code, trig.get("i"))
-        return [out] * len(ctx.outputs_list)
+        out, shown = portfolio_ui.detail_and_shown(service, s, code, trig.get("i"))
+        slots, links = ctx.outputs_list
+        # the displayed portfolio's name is highlighted; a new round re-renders the board
+        # (and an empty slot), which clears it
+        classes = portfolio_ui.link_classes([x["id"] for x in links],
+                                            trig.get("i") if shown else None)  # fmt: skip
+        return [out] * len(slots), classes
 
 
 __all__ = ["apply_action", "key_str", "Decimal"]

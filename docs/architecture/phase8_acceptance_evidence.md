@@ -112,7 +112,7 @@ replaced them. Status as at commit after `88173f5` (CP4A), updated for the inter
 | CP7.2 portfolio access: signed-in active viewers; immutable deadline on the database clock; fixture cutoffs and status do not disclose; draft and postponed hidden; eligibility and consent read per request; suspended and deleted never shown; forged, foreign and cross-stream references; Development isolation; results only from the published score set; reopening | `backend/test_backend_cp7_portfolios.py` (§15.98) | Covered (CP7.2, local) |
 | CP7.2 consent: `app_0012` (off by default, downgrade, privileges); opt-in and revocation audited; Account switch with CSRF | `backend/test_backend_cp7_portfolios.py`; `backend/test_backend_auth_web.py`; migration head tests (§15.98) | Covered (CP7.2, local) |
 | CP7.2 visual review (desktop and mobile) | Screenshots in `docs/architecture/cp7_design/` from `backend/test_backend_cp7_portfolio_browser.py` (§15.98) | Awaiting owner visual review |
-| CP7.3 integrated verification and full CI | Outstanding (§15.96 point 4; §15.98) | Open |
+| CP7.3 integrated verification and full CI | Outstanding (§15.96 point 4; §15.98; §15.100: published void-round PostgreSQL scenario added) | Open |
 
 ## 6. Safety
 
