@@ -44,3 +44,24 @@ Following independent GitHub review of `e549a993e7bd12262e94298a75d612b6c969ca44
 **Pre-CI verification.** The full non-backend suite plus the CP6, migrations, upgrade paths, R2 migration, Supabase privileges, achievements and CP5 milestones suites: **1,985 passed**; both CP6 browser tests passed (journey and open Portfolio Build). Repository-wide `ruff check .` and `ruff format --check .` pass.
 
 **Expected full-suite count.** CI 193 collected 2,966. CP6 adds 36 (`test_celebrations.py`) + 19 (`test_backend_cp6_celebrations.py`) + 31 (`test_cp6_celebration_ui.py`) + 2 (`test_backend_cp6_celebration_browser.py`) = 88; the CP6.1 migration-head and privilege changes edit existing tests. **Expected: 3,054**, matching local collection.
+
+### 15.90 CP6.3 accepted; CP6 formally closed; CI 194 the accepted baseline; CP7 proposed (owner, 2 Dec 2026)
+
+**Acceptance.** After independent review of `d62bece` (against `e549a99`), the new Portfolio Build browser test and the CI 194 execution logs, the owner accepted CP6.3 and **closed CP6 (Achievement Notifications and Celebrations) in its entirety** (CP6.0 to CP6.3).
+
+**Accepted full-CI baseline: CI run 194**, ID `46710574790`, manually dispatched, tested commit `d62bece3844c7b4bb75a65c02aba7842db9dd755`: **3,054 collected, 3,054 passed, 0 failed, 0 skipped, 0 errors** (expected 3,054 = CI 193's 2,966 + 88 CP6 tests); test suite 51 min 19 s. All steps passed: lint, formatting, migration from an empty database, real Supabase Auth, Playwright and Chromium, and the test suite including both CP6 browser tests. Only infrastructure notices (GitHub's Node 20 deprecation, a Node `punycode` deprecation, the initdb trust notice). This closure commit is documentation-only and was not tested by CI 194.
+
+**Preserved.** Every CP6 decision (§15.82 to §15.89): the architecture and `app_0011`; refinements A to F; per-round badge acknowledgement; signed presentation tokens; the final card design (single milestone); placement, stream and acknowledgement behaviour; and the accepted MVP limitations listed in §15.89. No competition rule changed.
+
+**Next proposed priority: CP7, Computer Opponents and Strategy Benchmarking (proposed; not approved).** Recorded pending CP7.0 discussion and explicit approval. Preliminary direction only:
+- about 20 permanent computer-controlled participants with distinctive names, personalities and prediction strategies;
+- genuine eligible nine-pick portfolios submitted before the deadlines (never assigned results), through the existing validation, settlement, scoring and championship infrastructure where practical;
+- clearly identified on the Leaderboard; the owner's preference is one shared Leaderboard with human participants, possibly after Beta;
+- explore reducing the number of computer opponents as human participation grows (about 100 active humans as an illustrative threshold);
+- explore showing computer opponents' selections after entries close, including history, and the same for human participants subject to privacy and consent safeguards;
+- no LLM calls or extra AI cost; Lucy stays a research assistant, never a participant.
+
+Open questions for CP7.0: competition qualification and the minimum participant requirement, championship points, rewards, privacy, historical integrity, selection strategies, participation consistency and effort. Proposed checkpoints: CP7.0 research, feasibility and product design; CP7.1 opponents and portfolio generation; CP7.2 Leaderboard integration and portfolio visibility; CP7.3 integrated verification and acceptance.
+
+**Revised sequence:** CP6 closed, then CP7 discussion and assessment, the agreed CP7 scope subject to feasibility and approval, then Phase 9 (Lucy). CP4B (European live validation, 7 Dec 2026) stays a separately authorised checkpoint; CP4C stays the final Phase 8 acceptance gate and incorporates any approved CP7 work.
+

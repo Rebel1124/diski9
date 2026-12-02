@@ -100,13 +100,13 @@ replaced them. Status as at commit after `88173f5` (CP4A), updated for the inter
 | Owner visual review | Screenshots in `docs/architecture/cp6_design/` (§15.86); design approved by the owner, single-milestone refinement (§15.87) | **CP6.2 accepted** (owner, 1 Dec 2026; §15.88) |
 | One milestone displayed (highest new, most recent on ties); every milestone in the token acknowledged; no later celebration of a suppressed milestone | `test_cp6_celebration_ui.py` (31); browser journey (§15.87) | Covered (CP6.2, local) |
 | Suppression during an open Portfolio Build workflow in a real browser (build, review, confirmation; hidden then shown again; nothing acknowledged) | `backend/test_backend_cp6_celebration_browser.py::test_celebration_never_interrupts_an_open_portfolio_build` (§15.89) | Covered (CP6.3, local) |
-| CP6 engineering acceptance | Integrated coverage reconciled (§15.89); expected 3,054 tests; full CI at CP6.3 | Open (CI pending) |
+| CP6 engineering acceptance | Integrated coverage reconciled (§15.89). **CI 194** (`46710574790`, tested commit `d62bece`): **3,054 of 3,054 passed**, 0 failed, 0 skipped, 0 errors, including both CP6 browser tests (§15.90) | **Closed and accepted** (owner, 2 Dec 2026) |
 
 ## 6. Safety
 
 | Criterion | Evidence | Status |
 |---|---|---|
-| Full suite and CI green | **Latest accepted intermediate CI: run 193** (ID 46629712079, tested commit `43ad886`): 2,966 collected and passed, 0 failed, 0 skipped, 0 errors, after CP5 (§15.81). Earlier accepted intermediate CI: run 190 (ID 46351129511, commit `9862884`): 2,864 collected and passed, 0 failed, 0 skipped, 0 errors (§15.73). Failed historical evidence preserved: run 188 (2,850 passed, 10 failed, 1 hardware skip; §15.69) and run 189 (2,863 passed, 1 failed; §15.71), both corrected test-only | Intermediate CI gate **closed and accepted** (30 Nov 2026). **Open:** final CI and Phase 8 closure (CP4C, after CP4B) |
+| Full suite and CI green | **Latest accepted intermediate CI: run 194** (ID 46710574790, tested commit `d62bece`): 3,054 collected and passed, 0 failed, 0 skipped, 0 errors, after CP6 (§15.90). Earlier accepted intermediate CI: run 193 (ID 46629712079, commit `43ad886`): 2,966 collected and passed, after CP5 (§15.81). Earlier accepted intermediate CI: run 190 (ID 46351129511, commit `9862884`): 2,864 collected and passed, 0 failed, 0 skipped, 0 errors (§15.73). Failed historical evidence preserved: run 188 (2,850 passed, 10 failed, 1 hardware skip; §15.69) and run 189 (2,863 passed, 1 failed; §15.71), both corrected test-only | Intermediate CI gate **closed and accepted** (30 Nov 2026). **Open:** final CI and Phase 8 closure (CP4C, after CP4B) |
 | No unauthorised provider, protected-database, infrastructure or deployment action | Records §15.62–§15.67: only the authorised 6 counted requests (§15.66); disposable stores only | Covered |
 | Hosted items mapped (§9.4) | §9.4; page timings now include the CP4A local observation (§15.67) | Covered (hosted checks remain F3 obligations) |
 
