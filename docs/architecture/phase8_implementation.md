@@ -563,3 +563,5 @@ The CP7.1 and CP7.2 evidence was reviewed first and is reused where satisfactory
 - *Cause:* the CP7 test files add about 8.4 minutes. Browser journey 172 s, CP7.3 integration 155 s, CP7.2 PostgreSQL 86 s, CP7.1 PostgreSQL 82 s. The test phase took 58.7 minutes, against about 55 minutes for the whole of CI 194 (3,054 tests), which leaves no margin within 60.
 - *Proposed fix (needs owner approval as a CI configuration change):* raise `timeout-minutes` from 60 to 75, as the limit was raised from 40 to 60 before (see the comment in `ci.yml`). Then run one complete CI again against the same code. No test is skipped or weakened.
 
+**CI timeout raised from 60 to 75 minutes (owner-approved, 2 Dec 2026).** The reason is recorded in `ci.yml` beside the setting: the evidence from CI 195 above. No test was removed, skipped, weakened or shortened, and no other CI or infrastructure change was made. One complete CI run follows against the CP7.3 code with this change.
+

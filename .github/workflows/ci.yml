@@ -27,12 +27,12 @@ concurrency:
 jobs:
   checks:
     runs-on: ubuntu-24.04
-    # 60 (was 40; owner-approved, Phase 8 R2, 28 Nov 2026). History: 30 -> 40 when the
-    # browser tests added ~5 min and tooling ~1 min (Phase 6C.6 Stage B). By R2 the suite
-    # had grown to ~2600 tests: run #179 spent 33.6 min in the test step and run #180
-    # was cancelled at 40 min with pytest at 97%, so 40 left no margin for runner
-    # variance. No test is skipped, removed or shortened to save time.
-    timeout-minutes: 60
+    # 75 (was 60; owner-approved, Phase 8 CP7.3, 2 Dec 2026). The CP7 tests add ~8.4 min
+    # (3,218 tests): run #195 spent 58.7 min in the test step and was cancelled at the
+    # 60-minute limit with pytest at 99% (3,190 passed, 0 failed, 1 hardware skip).
+    # Earlier: 40 -> 60 (Phase 8 R2, 28 Nov 2026; run #180 cancelled at 40 min, 97%) and
+    # 30 -> 40 (Phase 6C.6 Stage B). No test is skipped, removed or shortened to save time.
+    timeout-minutes: 75
     services:
       postgres:
         image: postgres:17
