@@ -112,7 +112,8 @@ replaced them. Status as at commit after `88173f5` (CP4A), updated for the inter
 | CP7.2 portfolio access: signed-in active viewers; immutable deadline on the database clock; fixture cutoffs and status do not disclose; draft and postponed hidden; eligibility and consent read per request; suspended and deleted never shown; forged, foreign and cross-stream references; Development isolation; results only from the published score set; reopening | `backend/test_backend_cp7_portfolios.py` (§15.98) | **Accepted** (owner, 2 Dec 2026; §15.101) |
 | CP7.2 consent: `app_0012` (off by default, downgrade, privileges); opt-in and revocation audited; Account switch with CSRF | `backend/test_backend_cp7_portfolios.py`; `backend/test_backend_auth_web.py`; migration head tests (§15.98) | **Accepted** (owner, 2 Dec 2026; §15.101) |
 | CP7.2 visual review (desktop and mobile) | Screenshots in `docs/architecture/cp7_design/` from `backend/test_backend_cp7_portfolio_browser.py` (§15.98) | **Accepted** (owner, 2 Dec 2026; §15.101) |
-| CP7.3 integrated verification and full CI | Outstanding (§15.96 point 4; §15.98; §15.100: published void-round PostgreSQL scenario added) | Open |
+| CP7.3 integrated verification | Verification matrix §15.102; `backend/test_backend_cp7_integration.py` (CLI authentication and execution, scheduler tick, computer-only and mixed lifecycles, published void round, callback authorisation) plus the reused CP7.1 and CP7.2 evidence; 207 focused tests passed locally | Awaiting review |
+| CP7.3 full CI | One complete CI run against the CP7.3 commit (§15.102) | Pending |
 
 ## 6. Safety
 

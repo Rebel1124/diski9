@@ -435,7 +435,7 @@ def enter_round(
     leagues = {f.fixture_id: f.league_id for f in snap.fixtures}
     offset = (at - now) if at is not None else timedelta(0)
     ctx = _Ctx(engine, round_id, r.code, stream, sid, snap, config, usable, leagues, fp,
-               is_rolling, job_run_id, r, offset)  # fmt: skip
+               is_rolling, job_run_id, r, offset, actor)  # fmt: skip
     for o in eng.REGISTRY:
         uid = accounts.get(o.key)
         if uid is None:
@@ -465,6 +465,7 @@ class _Ctx:
     job_run_id: int | None
     round_row: object  # the round as read at the start (its window never moves earlier)
     offset: timedelta  # development override: ``at`` minus the database clock at the start
+    requested_by: UUID | None = None  # the operator who ran ``opponents enter`` (CP7.3)
 
 
 def _window_closed(ctx: _Ctx) -> str | None:
@@ -517,6 +518,8 @@ def _attempt(ctx: _Ctx, o: eng.Opponent, uid: UUID) -> OpponentResult:
         "pool_size": built.pool_size, "model_coverage": built.model_coverage,
         "betas": dict(built.betas) if o.varies else None,
     }  # fmt: skip
+    if ctx.requested_by is not None:  # an operator's manual run (the scheduler has job_run_id)
+        intent["requested_by"] = str(ctx.requested_by)
     try:
         intent_id = _audit(ctx.engine, INTENT, ctx.round_id, o.key, uid, intent, ctx.job_run_id)
     except AuditFailed as exc:

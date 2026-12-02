@@ -505,3 +505,54 @@ ChatGPT reviewed `f8714c1` and its screenshots and accepted the eight refinement
 
 **Supplementary acceptance (owner, 2 Dec 2026).** The final YOU badge refinement (`bd2cbda`: the person icon in the teal badge, plus desktop screenshots signed in as the participant) is accepted. No further visual change is required. The CP7.2 closure record `e20b35e` stands. **CP7.3 is authorised to resume.**
 
+### 15.102 CP7.3 integrated verification (2 Dec 2026; awaiting independent review and formal CP7.3 and CP7 acceptance)
+
+The CP7.1 and CP7.2 evidence was reviewed first and is reused where satisfactory. One focused module, `tests/backend/test_backend_cp7_integration.py`, covers the genuine gaps. Disposable databases, development rounds, synthetic results and relative times only. No migration, dependency or feature.
+
+**Verification matrix.**
+
+| Requirement | Evidence (existing reused; **new** in bold) |
+|---|---|
+| **A. Computer opponent lifecycle** | |
+| Provisioning and identity classification; no sign-in, sessions, email or roles; reserved names | `test_backend_cp7_opponents.py::test_provisioning_is_idempotent_and_accounts_cannot_sign_in`, `::test_a_reserved_name_conflict_is_reported_and_the_human_is_untouched`; `test_cp7_opponents.py` (usernames, reserved skeletons) |
+| All 20 approved personalities, names and strategies | `test_cp7_opponents.py` (registry, names, weights equal to the research); `test_cp7_portfolios_ui.py::test_every_approved_computer_name_and_text_is_registered`; **CLI `status` lists every approved name** |
+| Deterministic selection; valid A3 portfolios | `test_cp7_opponents.py` (all 20 valid on the real 413-outcome pool, pinned digests, canonical order, seeds, fingerprint, missing model, infeasible pool); `test_backend_cp7_opponents.py::test_runner_enters_all_twenty_through_the_ordinary_services` (9 distinct fixtures each) |
+| Scheduling, late publication and catch-up | `test_cp7_opponents.py` (timing table, `window_reason`); `test_backend_cp7_opponents.py::test_the_window_is_enforced...`, the two catch-up boundary tests, `::test_the_reconciler_decides_when_computer_entries_are_due`; **`test_the_scheduler_tick_runs_the_computer_entries_step`** (a real `jobs tick`: one succeeded `scheduler.computer_entries` job run, 20 entries, not repeated, Official refused by configuration) |
+| Retries, idempotency and audit evidence | `test_backend_cp7_opponents.py` (held until the pool changes, stale regenerates, transient reproduces, fingerprint follows the eligible set, reruns and concurrent runners, intent and outcome correlation); **the CLI test: a rerun reports "20 already in", and every manual attempt is attributed to the authenticated operator** |
+| Failure isolation and interrupted attempt recovery | `test_backend_cp7_opponents.py::test_one_failure_never_stops_the_others`, `::test_an_interruption_after_the_intent_is_retried_identically`, outcome-audit and intent-audit failure tests, `::test_the_reconciler_step_reports_failures_through_job_runs` |
+| Operator command line (real authentication path) | **`test_the_operator_cli_authenticates_and_runs_ensure_enter_and_status`**: the real parser, `settlement_cli.run` and its guard, and `authenticate_operator` (mock provider password check, database roles). A wrong password and a participant without the capability are refused (exit 3, nothing changed). `ensure`, `enter --at` and `status` succeed |
+| **B. Mixed competition** | |
+| Identical rules; rankings, points, shared positions | **`test_computer_only_mixed_and_void_rounds_through_publication`**: a human whose portfolio equals opp05's gets the same rank and points; the human's row is marked shared; computer opponents hold points-paying (top-10) places; Weekly counts are 21 entries and 20 computers. Also `test_backend_cp7_opponents.py::test_bot_only_and_mixed_rounds_through_settlement_and_championship` |
+| Championship progression and late joiners | **Same test:** the late joiner enters only the second championship's first round, and its standing is exactly that round's points with 1 round played. CP5 `test_backend_cp5_milestones.py::test_a_midway_joiner_uses_the_same_thresholds` |
+| **C. Computer-only competition** | **Same test:** two bot-only rounds, each competitive (deadline designation `championship`) with `participation_counts` humans = 0, complete a championship with 20 ranked computers and a champion. The competitive minimum is met while human (F5) evidence stays at zero (§13.16 of `phase6c6_implementation.md`) |
+| **D. Settlement and history** | |
+| Normal settlement, corrections, reopening, refunds | `test_backend_cp7_opponents.py` lifecycle (entry-all-void refund, reopening keeps 20 entries and refuses entry); `test_backend_cp7_portfolios.py::test_results_appear_only_from_the_published_score_set` (reopening: last published values under review; no late entry) |
+| **Published void round (carried forward from CP7.2)** | **Same CP7.3 test:** the `round-invalid-majority` scenario publishes a void score set (every row `round_void`); the Weekly board has no rows; the Confirmed portfolios list shows the declared-void text (not "not published"), 20 computer portfolios; a portfolio shows "Round void" with no rank |
+| Historical integrity, locked odds, published results | `test_backend_cp7_portfolios.py` (stored locked odds by position, per-position verdicts equal to the published settlement legs, history after revocation); browser journey (historical round) |
+| Badges, levels and milestones | `test_backend_cp7_opponents.py` lifecycle (achievements for an opponent ranked in both rounds; refunded entry not eligible; Beta isolation); **CP7.3 test: milestones from a computer-only championship's published standings** |
+| **E. Privacy, security, isolation** | |
+| No disclosure before the entire entry window closes | `test_backend_cp7_portfolios.py` (before, at and after the deadline; fixture cutoff; draft and postponed; immutable deadline) |
+| Consent, revocation and anonymity | `test_backend_cp7_portfolios.py`; `test_backend_auth_web.py` (switch and CSRF) |
+| Direct reference and callback authorisation | `test_backend_cp7_portfolios.py` (forged, foreign-round, other-secret, cross-stream references); **`test_the_portfolio_callback_path_is_authorised_on_the_server`** (the callback's own path: guest refused, forged desktop and mobile IDs refused, cross-stream refused, only a displayed card selected) |
+| No private analytics or Your View | `test_backend_cp7_portfolios.py` (no identity subject, no model fields); `test_backend_f2_integration.py` (payload allowlists); CP7.3 callback test |
+| Development, Beta and Official isolation; Official automation disabled | `test_backend_cp7_opponents.py::test_official_rounds_and_unconfigured_streams_are_refused`; **CP7.3 tick test (configuration refuses `official`)**; `test_backend_cp7_portfolios.py` (Development hidden unless shown) |
+| No computer sessions or impersonation | `test_backend_cp7_opponents.py` (no sessions or identities beyond `computer`; `computer_principal` refuses humans and stray identities); the only sign-in provider is `supabase` |
+| Computer opponents cannot satisfy the F5 real-human requirement | `participation_counts` and `human_entry_user_ids` separate humans from computers (`test_backend_cp7_opponents.py::test_runner_enters_all_twenty...`, lifecycle `(1, 19)`); **CP7.3: bot-only competitive rounds report humans = 0 although they qualify as competitive; the tick test reports `(0, 20)`**; the requirement itself is recorded in `phase6c6_implementation.md` §13.16 (F5 counts genuine invited Beta humans only) |
+| Browser coverage | `test_backend_cp7_portfolio_browser.py` (real Chromium at 1280 and 390 px, signed in as a viewer, as the sharing participant and as a guest: labels, counts, links, confirmed list, cards, selection, YOU badge, expander, scrolling, reduced motion, account switch, no overflow) |
+| **F. Integrated regression** | `ruff check` and `ruff format --check` (all files); migration head and upgrade-path tests (`app_0012`); one complete CI run against the committed revision (below) |
+
+**Defect found and fixed.**
+- Manual `opponents enter` runs did not record the operator on the attempts: the operator was passed only to provisioning. Each attempt's intent now records `requested_by` (the authenticated operator) when the run is manual.
+- Scheduler runs remain attributed through `job_run_id`. The audit actor stays the computer account the runner acted for.
+- No schema or behaviour change.
+- The CLI's `status` count line now reads "N humans, M computers", matching CP7.2's wording.
+
+**Local verification.**
+- The focused CP7 and related batch of 10 modules gave **207 passed**: CP7.0 research, CP7.1 unit and PostgreSQL, CP7.2 unit and PostgreSQL, the new CP7.3 module (4 tests), the scheduler, settlement operations, migrations and upgrade paths.
+- The CP7.2 browser journey passed at `bd2cbda`.
+- `ruff check` and `ruff format --check`: clean.
+
+**Time handling.** Every CP7.3 test derives its dates from the database clock (rounds opened relative to `now`, waits with `wait_until` on the database clock, previews taken only after every synthetic observation lies in the past); nothing depends on the calendar date or weekday.
+
+**Limitation (unchanged).** The tick and lifecycle tests satisfy the computer timing rule with the runner's window check (the scheduler has no time override). The rule itself is covered by the CP7.1 timing and boundary tests.
+

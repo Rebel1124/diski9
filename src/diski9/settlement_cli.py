@@ -928,8 +928,9 @@ def _opponents(args, engine) -> int:
     rep, rows, counts = co.round_status(engine, rid)
     print(f"{rep.stream} {rep.round_code}: computer entries "
           f"{'due now' if rep.reason is None else rep.reason}")  # fmt: skip
-    print(f"  entries: {counts.total} ({counts.humans} participants, "
-          f"{counts.computers} computer)")  # fmt: skip
+    print(f"  entries: {counts.total} ({counts.humans} "
+          f"{'human' if counts.humans == 1 else 'humans'}, {counts.computers} "
+          f"{'computer' if counts.computers == 1 else 'computers'})")  # fmt: skip
     for r in rows:
         when = _fmt(r.entered_at) if r.entered_at else "not entered"
         last = f" (last attempt: {r.last_outcome})" if r.last_outcome else ""
