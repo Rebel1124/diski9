@@ -118,43 +118,62 @@ def build_tts(creds: config.Credentials):
     )
 
 
-# Conversational LLM. LiveKit's OpenAI plugin (1.9.1) only sets reasoning_effort="none"
-# automatically for model names it knows (up to gpt-5.6-*); gpt-6.2-sol is not on that
-# list, so without an explicit value the API's default reasoning applies: function tools
-# are then rejected on Chat Completions (HTTP 400) and hidden reasoning delays the first
-# token. Lucy therefore always sets the effort explicitly.
+# Conversational LLM: OpenAI Responses API with reasoning "low" (live Test 1b, 3 Dec 2026:
+# warm TTFT about 1.0 s, tool call correct). Observed API behaviour for gpt-6.2-sol:
+# * Chat Completions: function tools are rejected whenever reasoning is on, and
+#   reasoning_effort "none" is rejected (supported: low, medium, high, xhigh), so Chat
+#   Completions cannot carry Lucy's tools with this model at all;
+# * Responses: "none" is rejected; supported efforts are low, medium, high, xhigh, max.
+# LiveKit's plugin does not know gpt-6.2-sol (its automatic effort default covers gpt-5.x
+# only), so Lucy always sets the effort explicitly and validates it before any call.
 CHAT_MODEL = os.environ.get("LUCY_MODEL", "gpt-6.2-sol")
-CHAT_API = os.environ.get("LUCY_CHAT_API", "chat")  # "chat" (Chat Completions) | "responses"
-CHAT_REASONING = os.environ.get("LUCY_CHAT_REASONING", "none")
-REASONING_LEVELS = ("none", "minimal", "low", "medium", "high")
+CHAT_API = os.environ.get("LUCY_CHAT_API", "responses")
+CHAT_REASONING = os.environ.get("LUCY_CHAT_REASONING", "low")
+REASONING_LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+# Verified tool-capable (api -> efforts) per model. Only these combinations may start.
+MODEL_COMPAT = {
+    "gpt-6.2-sol": {"responses": ("low", "medium", "high", "xhigh", "max")},
+}
 
 
-def llm_variant(api: str | None = None, effort: str | None = None) -> tuple[str, str]:
+def llm_variant(
+    api: str | None = None, effort: str | None = None, model: str | None = None
+) -> tuple[str, str]:
     api = api or CHAT_API
     effort = effort or CHAT_REASONING
+    model = model or CHAT_MODEL
     if api not in ("chat", "responses"):
         raise config.ConfigError(f"LUCY_CHAT_API must be 'chat' or 'responses', not {api!r}")
     if effort not in REASONING_LEVELS:
         raise config.ConfigError(f"LUCY_CHAT_REASONING must be one of {REASONING_LEVELS}")
-    if api == "chat" and effort != "none":
-        # Verified live (Test 1b): Chat Completions rejects function tools with reasoning.
+    compat = MODEL_COMPAT.get(model)
+    if compat is None:
         raise config.ConfigError(
-            "Chat Completions supports Lucy's tools only with reasoning 'none'; "
-            "use LUCY_CHAT_API=responses for a higher reasoning effort"
+            f"model {model!r} has no verified tool/reasoning configuration in the spike"
+        )
+    if api not in compat:
+        raise config.ConfigError(
+            f"{model} cannot use Lucy's function tools on the {api!r} API "
+            "(Chat Completions rejects tools with reasoning and rejects effort 'none'); "
+            "use LUCY_CHAT_API=responses"
+        )
+    if effort not in compat[api]:
+        raise config.ConfigError(
+            f"{model} on the {api!r} API supports reasoning {compat[api]}, not {effort!r}"
         )
     return api, effort
 
 
 def build_llm(creds: config.Credentials, api: str | None = None, effort: str | None = None):
     api, effort = llm_variant(api, effort)
+    # Only "responses" can pass validation for gpt-6.2-sol; the Chat Completions branch is
+    # kept for a future model that the compatibility table marks as tool-capable there.
     if api == "chat":
         return openai.LLM(
             model=CHAT_MODEL,
             api_key=creds.get("OPENAI_API_KEY"),
             store=False,
-            # The plugin keeps `store` as an option but does not send it on Chat
-            # Completions (verified by tests/test_llm_config.py); send it explicitly.
-            extra_body={"store": False},
+            extra_body={"store": False},  # the plugin does not send `store` itself
             service_tier="default",
             reasoning_effort=effort,
             max_completion_tokens=budget.LIMITS["max_output_tokens_chat"],

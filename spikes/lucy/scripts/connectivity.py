@@ -47,7 +47,8 @@ CHECKS = (
 class Ctx:
     def __init__(self, creds: config.Credentials, ledger: budget.Ledger, variants=()):
         self.creds, self.ledger = creds, ledger
-        self.variants = list(variants) or ["chat:none"]
+        self.variants = list(variants) or ["responses:low"]
+        self.openai = None
         self.secrets = [creds.get(k) for k in config.REQUIRED if k != "LIVEKIT_URL"]
         self.results: dict[str, dict] = {}
         self.wav: bytes | None = None
@@ -91,9 +92,12 @@ async def check_livekit(c: Ctx) -> dict:
 
 
 def openai_client(c: Ctx):
+    """One shared SDK client per run, closed by run() (no unclosed sessions)."""
     from openai import AsyncOpenAI
 
-    return AsyncOpenAI(api_key=c.creds.get("OPENAI_API_KEY"), max_retries=0, timeout=60)
+    if c.openai is None:
+        c.openai = AsyncOpenAI(api_key=c.creds.get("OPENAI_API_KEY"), max_retries=0, timeout=60)
+    return c.openai
 
 
 async def check_openai_model(c: Ctx) -> dict:
@@ -159,31 +163,36 @@ async def check_lucy_llm(c: Ctx) -> dict:
     from lucy_spike import agent
     from lucy_spike.core import LucyCore
 
-    http_context._new_session_ctx()  # plugins expect a job-style HTTP session
     tools = agent.LucyAgent(LucyCore(), panel=None, metrics=None).tools
     out = {"ok": True, "variants": {}}
-    for variant in c.variants:
-        api, effort = variant.split(":")
-        model = agent.build_llm(c.creds, api, effort)
-        v = {}
-        try:
-            plain = [await _lucy_turn(c, model, tools, LLM_PLAIN) for _ in range(3)]
-            tool = await _lucy_turn(c, model, tools, LLM_TOOL)
-            warm = sorted(t["ttft_s"] for t in plain[1:] if t["ttft_s"] is not None)
-            v = {
-                "ok": all(t["reply_chars"] > 0 for t in plain)
-                and "list_fixtures" in tool["tool_calls"],
-                "ttft_cold_s": plain[0]["ttft_s"],
-                "ttft_warm_s": warm,
-                "tool_turn": {"ttft_s": tool["ttft_s"], "tool_calls": tool["tool_calls"]},
-                "usage_first_turn": plain[0]["usage"],
-            }
-        except Exception as e:  # report per variant, scrubbed
-            v = {"ok": False, "error": f"{type(e).__name__}: {c.scrub(e)}"}
-        finally:
-            await model.aclose()
-        out["variants"][variant] = v
-        out["ok"] = out["ok"] and v["ok"]
+    # plugins expect a job-style HTTP session; open() closes it on exit, success or failure
+    async with http_context.open():
+        for variant in c.variants:
+            api, effort = variant.split(":")
+            model = None
+            v = {}
+            try:
+                model = agent.build_llm(c.creds, api, effort)
+                plain = [await _lucy_turn(c, model, tools, LLM_PLAIN) for _ in range(3)]
+                tool = await _lucy_turn(c, model, tools, LLM_TOOL)
+                warm = sorted(t["ttft_s"] for t in plain[1:] if t["ttft_s"] is not None)
+                v = {
+                    "ok": all(t["reply_chars"] > 0 for t in plain)
+                    and "list_fixtures" in tool["tool_calls"],
+                    "ttft_cold_s": plain[0]["ttft_s"],
+                    "ttft_warm_s": warm,
+                    "tool_turn": {"ttft_s": tool["ttft_s"], "tool_calls": tool["tool_calls"]},
+                    "usage_first_turn": plain[0]["usage"],
+                    "note": "LLM first token only; first audio needs EOU + TTS and is "
+                    "measured end-to-end in the conversation tests",
+                }
+            except Exception as e:  # report per variant, scrubbed
+                v = {"ok": False, "error": f"{type(e).__name__}: {c.scrub(e)}"}
+            finally:
+                if model is not None:
+                    await model.aclose()  # closes the Responses WebSocket
+            out["variants"][variant] = v
+            out["ok"] = out["ok"] and v["ok"]
     return out
 
 
@@ -363,11 +372,22 @@ async def run(only: list[str], variants: list[str] = ()) -> int:
     from lucy_spike import agent
 
     for v in variants:  # validate before any call (e.g. chat:low is refused)
+        if v.count(":") != 1:
+            raise config.ConfigError(f"--variant must be api:effort, not {v!r}")
         agent.llm_variant(*v.split(":"))
     c = Ctx(creds, ledger, variants)
     todo = [x for x in CHECKS if not only or x in only]
     if "deepgram_stt" in todo and "cartesia_tts" not in todo:
         todo.insert(todo.index("deepgram_stt"), "cartesia_tts")
+    try:
+        await _run_checks(c, todo)
+    finally:
+        if c.openai is not None:
+            await c.openai.close()
+    return _report(c, ledger)
+
+
+async def _run_checks(c: Ctx, todo: list[str]) -> None:
     for name in todo:
         fn = globals()[f"check_{name}"]
         try:
@@ -379,6 +399,9 @@ async def run(only: list[str], variants: list[str] = ()) -> int:
         c.results[name] = r
         flag = "PASS" if r.get("ok") else "FAIL"
         print(f"{flag:4s}  {name:16s} {json.dumps({k: v for k, v in r.items() if k != 'ok'})}")
+
+
+def _report(c: Ctx, ledger: budget.Ledger) -> int:
     summary = ledger.summary()
     print(
         "\nLocal spend estimate: ${:.4f} of ${:.2f} stop; Cartesia left ~ {}".format(

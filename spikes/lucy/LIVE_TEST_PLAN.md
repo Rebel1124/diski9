@@ -106,6 +106,8 @@ before sealing. She must decline until the research is sealed.
 
 ## E. Performance and cost (derived from A–D)
 
+Record **cold** (first turn of a session, new connection) and **warm** turns separately. LLM first-token times from the connectivity check (Responses, reasoning `low`: cold 2.98 s, warm about 1.0 s) are one component only; the target is judged on measured first audio.
+
 | Metric | Target | Source |
 |---|---|---|
 | Time to first speech (ordinary turn) | ≈ 2 s or less (median) | `turn.e2e_latency` = EOU delay + LLM TTFT + TTS TTFB; cross-check `first_audio_s` (user stopped speaking until agent speaking) |
