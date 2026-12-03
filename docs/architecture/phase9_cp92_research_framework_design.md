@@ -1368,3 +1368,18 @@ The live comparison and EV tools remain CP9.4. No price feed was added.
 - `tests/backend/conftest.py` resets the new schema and creates `diski9_research`.
 
 **Not executed against production.**
+
+### 20.8 Verification results (CP9.2 closure)
+
+**Cumulative targeted tests at `776c40a`** (local disposable PostgreSQL 16, since removed):
+- 442 passed, 0 skipped;
+- security-related backend files: 120 passed, 1 skipped (needs a real Supabase auth schema; covered in CI);
+- offline spike suite: 391 passed;
+- ruff check and format: clean.
+
+**Authoritative full GitHub CI, run #198** (https://github.com/Rebel1124/diski9/actions/runs/47178367784), commit `776c40a6305f8e443a13bd18e24ba8449208ec06`:
+- Full scope, not documentation-only. Lint, formatting, the competition schema migration from an empty database, the real Supabase Auth server, browser tooling and the full test suite (PostgreSQL, real Supabase Auth, browser) all succeeded.
+- 3,445 collected: 3,444 passed, 0 failed, 1 skipped, 0 errors, no pytest warnings summary.
+- The one skip is `tests/test_cp2b1_fit_v11.py:72`, a pre-existing, hardware-dependent skip (the runner CPU has no AVX512F for the SkylakeX kernel).
+- Test-step runtime 3,601.52 s (1:00:01); the job ran 18:50:47 to 19:51:49 UTC (about 61 minutes) against the 75-minute timeout, which is sufficient with about 14 minutes of headroom.
+- PostgreSQL `ERROR` lines in the container log come from tests that deliberately check refusals and constraint violations; they are not test errors.
