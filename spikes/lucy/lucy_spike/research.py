@@ -23,6 +23,9 @@ from . import budget, framework, leakage
 
 MODEL = os.environ.get("LUCY_MODEL", "gpt-6.2-sol")
 SERVICE_TIER = "default"  # Standard tier
+# Research keeps the model's default reasoning (verified live in Test 1b: Responses API +
+# web_search + strict schema works with it). Set LUCY_RESEARCH_REASONING to compare levels.
+RESEARCH_REASONING = os.environ.get("LUCY_RESEARCH_REASONING", "")
 # "filters" sends filters.blocked_domains (documented, not in SDK types); "flag" only
 # scans citations afterwards. The live test confirms which the API accepts.
 BLOCKED_DOMAINS_MODE = os.environ.get("LUCY_BLOCKED_DOMAINS_MODE", "filters")
@@ -144,7 +147,8 @@ def build_request(extract: dict, *, model: str = MODEL, mode: str = BLOCKED_DOMA
     tool: dict = {"type": "web_search", "search_context_size": "medium"}
     if mode == "filters":
         tool["filters"] = {"blocked_domains": list(leakage.BLOCKED_DOMAINS)}
-    return {
+    extra = {"reasoning": {"effort": RESEARCH_REASONING}} if RESEARCH_REASONING else {}
+    return extra | {
         "model": model,
         "instructions": framework.methodology_text() + "\n\n" + INDEPENDENCE_RULES,
         "input": "Research this fixture. Market-free Diski 9 data:\n"

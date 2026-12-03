@@ -118,13 +118,54 @@ def build_tts(creds: config.Credentials):
     )
 
 
-def build_llm(creds: config.Credentials):
-    return openai.LLM(
-        model=os.environ.get("LUCY_MODEL", "gpt-6.2-sol"),
+# Conversational LLM. LiveKit's OpenAI plugin (1.9.1) only sets reasoning_effort="none"
+# automatically for model names it knows (up to gpt-5.6-*); gpt-6.2-sol is not on that
+# list, so without an explicit value the API's default reasoning applies: function tools
+# are then rejected on Chat Completions (HTTP 400) and hidden reasoning delays the first
+# token. Lucy therefore always sets the effort explicitly.
+CHAT_MODEL = os.environ.get("LUCY_MODEL", "gpt-6.2-sol")
+CHAT_API = os.environ.get("LUCY_CHAT_API", "chat")  # "chat" (Chat Completions) | "responses"
+CHAT_REASONING = os.environ.get("LUCY_CHAT_REASONING", "none")
+REASONING_LEVELS = ("none", "minimal", "low", "medium", "high")
+
+
+def llm_variant(api: str | None = None, effort: str | None = None) -> tuple[str, str]:
+    api = api or CHAT_API
+    effort = effort or CHAT_REASONING
+    if api not in ("chat", "responses"):
+        raise config.ConfigError(f"LUCY_CHAT_API must be 'chat' or 'responses', not {api!r}")
+    if effort not in REASONING_LEVELS:
+        raise config.ConfigError(f"LUCY_CHAT_REASONING must be one of {REASONING_LEVELS}")
+    if api == "chat" and effort != "none":
+        # Verified live (Test 1b): Chat Completions rejects function tools with reasoning.
+        raise config.ConfigError(
+            "Chat Completions supports Lucy's tools only with reasoning 'none'; "
+            "use LUCY_CHAT_API=responses for a higher reasoning effort"
+        )
+    return api, effort
+
+
+def build_llm(creds: config.Credentials, api: str | None = None, effort: str | None = None):
+    api, effort = llm_variant(api, effort)
+    if api == "chat":
+        return openai.LLM(
+            model=CHAT_MODEL,
+            api_key=creds.get("OPENAI_API_KEY"),
+            store=False,
+            # The plugin keeps `store` as an option but does not send it on Chat
+            # Completions (verified by tests/test_llm_config.py); send it explicitly.
+            extra_body={"store": False},
+            service_tier="default",
+            reasoning_effort=effort,
+            max_completion_tokens=budget.LIMITS["max_output_tokens_chat"],
+        )
+    return openai.responses.LLM(
+        model=CHAT_MODEL,
         api_key=creds.get("OPENAI_API_KEY"),
         store=False,
         service_tier="default",
-        max_completion_tokens=budget.LIMITS["max_output_tokens_chat"],
+        reasoning={"effort": effort},
+        max_output_tokens=budget.LIMITS["max_output_tokens_chat"],
     )
 
 

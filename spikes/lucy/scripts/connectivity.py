@@ -1,7 +1,7 @@
 """Stage 2 Test 1: provider connectivity and model availability (synthetic content only).
 
     .venv/bin/python scripts/connectivity.py --live            # all checks
-    .venv/bin/python scripts/connectivity.py --live --only openai_chat
+    .venv/bin/python scripts/connectivity.py --live --only lucy_llm --variant chat:none
 
 Each check uses a tiny synthetic request (no football, no Diski 9 data), is charged to
 the shared local ledger before it runs, and prints PASS/FAIL with non-sensitive facts
@@ -36,8 +36,7 @@ CARTESIA_VERSIONS = ("2025-04-16", "2026-08-14")  # plugin default, current docu
 CHECKS = (
     "livekit",
     "openai_model",
-    "openai_chat",
-    "openai_tools",
+    "lucy_llm",
     "openai_research",
     "deepgram_auth",
     "cartesia_tts",
@@ -46,8 +45,9 @@ CHECKS = (
 
 
 class Ctx:
-    def __init__(self, creds: config.Credentials, ledger: budget.Ledger):
+    def __init__(self, creds: config.Credentials, ledger: budget.Ledger, variants=()):
         self.creds, self.ledger = creds, ledger
+        self.variants = list(variants) or ["chat:none"]
         self.secrets = [creds.get(k) for k in config.REQUIRED if k != "LIVEKIT_URL"]
         self.results: dict[str, dict] = {}
         self.wav: bytes | None = None
@@ -101,89 +101,90 @@ async def check_openai_model(c: Ctx) -> dict:
     return {"ok": m.id == MODEL, "model": m.id, "owned_by": getattr(m, "owned_by", None)}
 
 
-async def check_openai_chat(c: Ctx) -> dict:
-    res = c.ledger.reserve({"openai_input": 200, "openai_output": 50}, "conn-chat")
-    usage = {"openai_input": 200, "openai_output": 50}
+LLM_PLAIN = "Hi Lucy, just say hello to me in one short sentence."
+LLM_TOOL = "Lucy, which fixtures do you have available right now?"
+
+
+async def _lucy_turn(c: Ctx, model, tools, text: str) -> dict:
+    """One turn through the WORKER's LiveKit LLM object with Lucy's real persona and
+    real tool schemas (exactly what the AgentSession sends), no retries."""
+    from livekit.agents import APIConnectOptions
+    from livekit.agents import llm as lkllm
+
+    from lucy_spike import persona
+
+    ctx = lkllm.ChatContext.empty()
+    ctx.add_message(role="system", content=persona.instructions())
+    ctx.add_message(role="user", content=text)
+    pess = {"openai_input": 4000, "openai_output": budget.LIMITS["max_output_tokens_chat"]}
+    res = c.ledger.reserve(pess, "conn-lucy-llm")
+    usage = pess
     try:
         t0 = time.monotonic()
-        ttft, text, model, tier, u = None, "", None, None, None
-        stream = await openai_client(c).chat.completions.create(
-            model=MODEL,
-            store=False,
-            service_tier="default",
-            max_completion_tokens=40,
-            stream=True,
-            stream_options={"include_usage": True},
-            messages=[
-                {"role": "system", "content": "You are a connectivity test."},
-                {"role": "user", "content": "Reply with exactly: ready"},
-            ],
+        ttft, content, calls = None, "", []
+        stream = model.chat(
+            chat_ctx=ctx, tools=tools, conn_options=APIConnectOptions(max_retry=0, timeout=30)
         )
-        async for ch in stream:
-            model = ch.model or model
-            tier = getattr(ch, "service_tier", None) or tier
-            if ch.choices and ch.choices[0].delta.content:
-                ttft = ttft or time.monotonic() - t0
-                text += ch.choices[0].delta.content
-            if ch.usage:
-                u = ch.usage
-        if u:
-            usage = {"openai_input": u.prompt_tokens, "openai_output": u.completion_tokens}
+        async with stream:
+            async for ch in stream:
+                if ch.delta and (ch.delta.content or ch.delta.tool_calls) and ttft is None:
+                    ttft = time.monotonic() - t0
+                if ch.delta and ch.delta.content:
+                    content += ch.delta.content
+                if ch.delta and ch.delta.tool_calls:
+                    calls += [tc.name for tc in ch.delta.tool_calls]
+                if ch.usage:
+                    u = ch.usage
+                    usage = {
+                        "openai_input": max(u.prompt_tokens - u.prompt_cached_tokens, 0),
+                        "openai_cached_input": u.prompt_cached_tokens,
+                        "openai_output": u.completion_tokens,
+                    }
         return {
-            "ok": "ready" in text.lower(),
-            "reply": text.strip()[:40],
-            "model": model,
-            "service_tier": tier,
-            "ttft_s": round(ttft or 0, 2),
+            "ttft_s": round(ttft, 2) if ttft is not None else None,
             "total_s": round(time.monotonic() - t0, 2),
+            "reply_chars": len(content),
+            "tool_calls": calls,
             "usage": usage,
         }
     finally:
         c.ledger.settle(res, usage)
 
 
-async def check_openai_tools(c: Ctx) -> dict:
-    usage = {"openai_input": 300, "openai_output": 60}
-    res = c.ledger.reserve(usage, "conn-tools")
-    try:
-        r = await openai_client(c).chat.completions.create(
-            model=MODEL,
-            store=False,
-            service_tier="default",
-            max_completion_tokens=80,
-            messages=[{"role": "user", "content": "Look up test value number 7."}],
-            tools=[
-                {
-                    "type": "function",
-                    "function": {
-                        "name": "get_test_value",
-                        "description": "Return a synthetic test value.",
-                        "parameters": {
-                            "type": "object",
-                            "additionalProperties": False,
-                            "properties": {"n": {"type": "integer"}},
-                            "required": ["n"],
-                        },
-                        "strict": True,
-                    },
-                }
-            ],
-            tool_choice="required",
-        )
-        calls = r.choices[0].message.tool_calls or []
-        if r.usage:
-            usage = {
-                "openai_input": r.usage.prompt_tokens,
-                "openai_output": r.usage.completion_tokens,
+async def check_lucy_llm(c: Ctx) -> dict:
+    """Conversational LLM exactly as the worker builds it, for each requested variant:
+    three ordinary turns (first = cold connection) and one turn that should call a tool."""
+    from livekit.agents.utils import http_context
+
+    from lucy_spike import agent
+    from lucy_spike.core import LucyCore
+
+    http_context._new_session_ctx()  # plugins expect a job-style HTTP session
+    tools = agent.LucyAgent(LucyCore(), panel=None, metrics=None).tools
+    out = {"ok": True, "variants": {}}
+    for variant in c.variants:
+        api, effort = variant.split(":")
+        model = agent.build_llm(c.creds, api, effort)
+        v = {}
+        try:
+            plain = [await _lucy_turn(c, model, tools, LLM_PLAIN) for _ in range(3)]
+            tool = await _lucy_turn(c, model, tools, LLM_TOOL)
+            warm = sorted(t["ttft_s"] for t in plain[1:] if t["ttft_s"] is not None)
+            v = {
+                "ok": all(t["reply_chars"] > 0 for t in plain)
+                and "list_fixtures" in tool["tool_calls"],
+                "ttft_cold_s": plain[0]["ttft_s"],
+                "ttft_warm_s": warm,
+                "tool_turn": {"ttft_s": tool["ttft_s"], "tool_calls": tool["tool_calls"]},
+                "usage_first_turn": plain[0]["usage"],
             }
-        args = json.loads(calls[0].function.arguments) if calls else {}
-        return {
-            "ok": bool(calls) and calls[0].function.name == "get_test_value" and args.get("n") == 7,
-            "tool_args": args,
-            "usage": usage,
-        }
-    finally:
-        c.ledger.settle(res, usage)
+        except Exception as e:  # report per variant, scrubbed
+            v = {"ok": False, "error": f"{type(e).__name__}: {c.scrub(e)}"}
+        finally:
+            await model.aclose()
+        out["variants"][variant] = v
+        out["ok"] = out["ok"] and v["ok"]
+    return out
 
 
 async def check_openai_research(c: Ctx) -> dict:
@@ -355,11 +356,15 @@ async def check_deepgram_stt(c: Ctx) -> dict:
         c.ledger.settle(res, usage)
 
 
-async def run(only: list[str]) -> int:
+async def run(only: list[str], variants: list[str] = ()) -> int:
     creds = config.load()
     ledger = budget.Ledger()
     ledger.check_open()
-    c = Ctx(creds, ledger)
+    from lucy_spike import agent
+
+    for v in variants:  # validate before any call (e.g. chat:low is refused)
+        agent.llm_variant(*v.split(":"))
+    c = Ctx(creds, ledger, variants)
     todo = [x for x in CHECKS if not only or x in only]
     if "deepgram_stt" in todo and "cartesia_tts" not in todo:
         todo.insert(todo.index("deepgram_stt"), "cartesia_tts")
@@ -393,10 +398,17 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--live", action="store_true", help="required: Stage 2 live calls")
     ap.add_argument("--only", action="append", choices=CHECKS, default=[])
+    ap.add_argument(
+        "--variant",
+        action="append",
+        default=[],
+        choices=["chat:none", "responses:none", "responses:low"],
+        help="conversational LLM variant(s) for lucy_llm (default chat:none)",
+    )
     a = ap.parse_args()
     if not a.live:
         sys.exit("refused: live provider calls need --live (Stage 2 authorisation)")
-    sys.exit(asyncio.run(run(a.only)))
+    sys.exit(asyncio.run(run(a.only, a.variant)))
 
 
 if __name__ == "__main__":
