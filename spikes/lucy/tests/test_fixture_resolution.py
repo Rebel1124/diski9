@@ -154,9 +154,9 @@ def test_agent_flags_research_started_without_resolution(lucy, tmp_path):
         r = await a.find_fixture(None, "Chelsea against Liverpool")
         assert r["fixture_id"] == "1557500" and "1557500" in a.resolved_ids
         a._announce_when_done = lambda op: asyncio.sleep(0)  # keep the test offline and short
-        await a.start_research(None, "1557500")
+        await a.start_research(None, "1557500", "One moment.")
         await lucy.wait()
-        await a.start_research(None, "1550218")  # never resolved by find_fixture
+        await a.start_research(None, "1550218", "One moment.")  # never resolved by find_fixture
         await lucy.wait()
 
     asyncio.run(go())

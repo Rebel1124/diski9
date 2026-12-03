@@ -215,9 +215,9 @@ def test_agent_tracks_context_and_reuse_offline(lucy, tmp_path):
         await a.find_fixture(None, "Chelsea against Liverpool")
         r = await a.find_fixture(None, "Hey Lucy, can you analyse the match for me please?")
         assert r["match"] == "context" and r["fixture_id"] == "1557500"
-        await a.start_research(None, "1557500")
+        await a.start_research(None, "1557500", "One moment.")
         await lucy.wait()
-        again = await a.start_research(None, "1557500")
+        again = await a.start_research(None, "1557500", "One moment.")
         assert again["already_researched"]
 
     asyncio.run(go())
@@ -231,7 +231,7 @@ def test_persona_conversation_and_research_rules():
         "the match",
         "already researched",
         "fresh",
-        "name the fixture",
+        "names the",
         "Don't repeat",
         "agree",
     ):

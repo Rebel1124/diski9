@@ -241,6 +241,19 @@ class LookupSession:
             "failed": self.failed,
         }
 
+    def will_call(self, question: str) -> bool:
+        """True only if ask() would make a NEW paid lookup now (not cached, not refused,
+        within limits). Used to decide whether a spoken acknowledgement is warranted."""
+        try:
+            q = check_question(question)
+        except LookupRefused:
+            return False
+        if normalise(q) in self.cache or self.client is None:
+            return False
+        if self.paid >= MAX_LOOKUPS_PER_SESSION:
+            return False
+        return self.reserved_usd + budget.cost(reservation()) <= LOOKUP_SESSION_USD + 1e-9
+
     async def ask(self, question: str) -> dict:
         q = check_question(question)
         key = normalise(q)

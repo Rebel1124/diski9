@@ -263,7 +263,7 @@ def test_agent_failure_announcement_is_fixed_wording(ledger, tmp_path):
 
         async def go():
             a.resolved_ids.add(FIXTURE_A)
-            await a.start_research(None, FIXTURE_A)
+            await a.start_research(None, FIXTURE_A, "One moment.")
             await asyncio.sleep(0.05)
 
         asyncio.run(go())

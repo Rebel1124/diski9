@@ -125,8 +125,21 @@ def core_limits() -> dict:
     return {"research": _core.MAX_RESEARCH_PER_SESSION, "lookups": lookup.MAX_LOOKUPS_PER_SESSION}
 
 
+# Interruption strategy. Unset = LiveKit's automatic choice, unchanged since Run 1: in
+# `dev` mode that is the ADAPTIVE detector, which streams overlapping user audio to
+# LiveKit's hosted inference service (agent-gateway.livekit.cloud); in Run 3 it timed out
+# (408) and fell back to local VAD. "vad" keeps interruption detection local. Changing
+# the live strategy needs owner approval (P9-T5R3-D2).
+INTERRUPTION_MODE = os.environ.get("LUCY_INTERRUPTION_MODE", "").lower()
+
+
 def turn_handling() -> dict:
-    th: dict = {"turn_detection": MultilingualModel(), "interruption": {"enabled": True}}
+    interruption: dict = {"enabled": True}
+    if INTERRUPTION_MODE in ("vad", "adaptive"):
+        interruption["mode"] = INTERRUPTION_MODE
+    elif INTERRUPTION_MODE:
+        raise config.ConfigError("LUCY_INTERRUPTION_MODE must be 'vad', 'adaptive' or unset")
+    th: dict = {"turn_detection": MultilingualModel(), "interruption": interruption}
     ep = {}
     if ENDPOINTING_MIN:
         ep["min_delay"] = float(ENDPOINTING_MIN)
@@ -269,6 +282,30 @@ def build_llm(creds: config.Credentials, api: str | None = None, effort: str | N
     )
 
 
+def research_done_instructions(op: dict, run_id: str, findings: dict) -> str:
+    """Hand the finished research to the conversation as a discussion opener, not a
+    read-out (Run 3: 'she just tells me the results'). Numbers are not repeated here;
+    the panel shows them and any figure Lucy quotes must come from her tools."""
+    a = findings["assessment"]
+    biggest = max(
+        a.get("categories", []),
+        key=lambda c: abs(c.get("home", 0)) + abs(c.get("away", 0)),
+        default=None,
+    )
+    focus = (
+        f" The adjustment with the most weight is {biggest['key']}."
+        if biggest and (biggest.get("home") or biggest.get("away"))
+        else " No category moved the estimate much."
+    )
+    return (
+        f"Your research on {op['fixture']} has finished (run {run_id}); the details are in "
+        f"the panel. In two or three spoken sentences, give the owner your headline view "
+        f"based on this summary, in your own words: {a['spoken_summary']}{focus} Then "
+        "bring the owner in - for example ask whether they buy that adjustment, or what "
+        "they make of the biggest uncertainty. Don't read out the categories or numbers."
+    )
+
+
 def pronounce(owner: profiles.OwnerProfile, text: str) -> str:
     """Replace the owner's written name with its configured spoken form, if any, in text
     sent to speech synthesis (e.g. a respelling that Cartesia pronounces correctly)."""
@@ -285,6 +322,8 @@ class LucyAgent(Agent):
         self.resolved_ids: set[str] = set()
         self.last_prompt_tokens = 0  # from the latest metered turn (llm_node fallback)
         self.owner = profiles.load_owner()
+        self._generation_spoke = False
+        self._progress_task: asyncio.Task | None = None
 
     async def on_enter(self) -> None:
         self.session.generate_reply(instructions=persona.GREETING_INSTRUCTIONS)
@@ -321,10 +360,14 @@ class LucyAgent(Agent):
         tokens produced (Test 5 run 2 review). Charged conservatively: the last metered
         prompt size and the full output cap."""
         usage_seen = False
+        self._generation_spoke = False
         try:
             async for chunk in Agent.default.llm_node(self, chat_ctx, tools, model_settings):
                 if getattr(chunk, "usage", None) is not None:
                     usage_seen = True
+                delta = getattr(chunk, "delta", None)
+                if delta is not None and (getattr(delta, "content", None) or "").strip():
+                    self._generation_spoke = True  # the model said something itself
                 yield chunk
         finally:
             if not usage_seen and self.ledger is not None:
@@ -338,6 +381,25 @@ class LucyAgent(Agent):
                 )
                 if self.metrics is not None:
                     self.metrics.write("llm_unmetered", prompt_tokens=prompt)
+
+    ACK_MAX_CHARS = 160
+
+    def _acknowledge(self, text: str, kind: str) -> bool:
+        """Say Lucy's own short acknowledgement NOW, before slow external work. LiveKit
+        marks the tool-calling speech done before it awaits the tool, so this speech is
+        played (Talk) or shown (Chat) while the work runs in parallel; nothing waits for
+        it. Skipped when empty or when the model already spoke in this generation."""
+        text = " ".join(str(text or "").split())[: self.ACK_MAX_CHARS]
+        if not text or self._generation_spoke:
+            return False
+        try:
+            self.session.say(text, allow_interruptions=True)
+        except Exception:  # never block the tool on an acknowledgement
+            log.debug("acknowledgement not delivered")
+            return False
+        if self.metrics is not None:
+            self.metrics.write("ack_dispatched", kind=kind)
+        return True
 
     async def _safe(self, fn, *a):
         try:
@@ -380,13 +442,22 @@ class LucyAgent(Agent):
 
     @function_tool
     async def start_research(
-        self, context: RunContext, fixture_id: str, fresh: bool = False
+        self,
+        context: RunContext,
+        fixture_id: str,
+        acknowledgement: str,
+        fresh: bool = False,
     ) -> dict:
         """Start a full structured investigation (web research, five categories) on one
         fixture. Returns immediately; the user is told when the findings are ready. If this
         fixture was already researched in this session the existing sealed findings are
         returned instead; set fresh=true ONLY when the user explicitly asks to redo it, or
-        explicitly agrees to try again after a failed attempt."""
+        explicitly agrees to try again after a failed attempt.
+
+        acknowledgement: one short spoken line in your own words, naming the fixture,
+        said to the owner straight away while the research starts (e.g. a warm, varied
+        "leave that with me" style line). It is spoken only if research actually starts.
+        Don't repeat it afterwards."""
 
         async def notify(msg: str):
             op = self.core.current_operation()
@@ -402,6 +473,7 @@ class LucyAgent(Agent):
             )
             return r
         if r.get("started"):
+            self._acknowledge(acknowledgement, "research")
             self.context_fixture = str(fixture_id)
             # Test 5 integrity check: research must follow a find_fixture resolution
             self.metrics.write(
@@ -420,7 +492,58 @@ class LucyAgent(Agent):
                 }
             )
             asyncio.create_task(self._announce_when_done(op))
+            self._start_progress_updates(op)
+            r = r | {
+                "acknowledged": True,
+                "note": "You have already acknowledged; keep "
+                "the conversation going without repeating it.",
+            }
         return r
+
+    # Spoken progress for long research: at these elapsed seconds, only if the run is
+    # still running and the conversation is quiet; content comes from the real operation
+    # state (stage, searches, elapsed). "" disables. Each update is one short chat turn.
+    PROGRESS_AT_S = tuple(
+        float(x) for x in os.environ.get("LUCY_RESEARCH_PROGRESS_S", "60,120").split(",") if x
+    )
+    QUIET_S = 6.0
+
+    def _start_progress_updates(self, op: dict) -> None:
+        if self.PROGRESS_AT_S:
+            self._progress_task = asyncio.create_task(self._progress_updates(op))
+
+    def progress_instructions(self, op: dict) -> str | None:
+        pub = self.core._public(op)
+        if pub.get("state") != "running":
+            return None
+        stage = {
+            "thinking": "still planning its searches",
+            "searching": f"searching ({pub.get('searches', 0)} searches so far)",
+            "writing": "writing up the findings",
+            "awaiting_final": "finishing the write-up",
+            "parsing": "checking the write-up",
+            "validating": "checking the numbers",
+        }.get(str(pub.get("stage")), "still running")
+        return (
+            f"Give the owner one short, natural progress line about the {op['fixture']} "
+            f"research: it is {stage}, about {int(pub.get('elapsed_s', 0))} seconds in. Say "
+            "nothing about findings (there are none yet), then carry on the conversation."
+        )
+
+    async def _progress_updates(self, op: dict) -> None:
+        t0 = op["_t0"]
+        for at in self.PROGRESS_AT_S:
+            await asyncio.sleep(max(0.0, t0 + at - time.monotonic()))
+            if op["state"] != "running":
+                return
+            quiet = time.monotonic() - getattr(self, "_last_activity", 0.0) >= self.QUIET_S
+            idle = getattr(self.session, "agent_state", "listening") in ("listening", "idle")
+            user_quiet = getattr(self.session, "user_state", "listening") != "speaking"
+            text = self.progress_instructions(op)
+            if text and quiet and idle and user_quiet:
+                self.session.generate_reply(instructions=text)
+                if self.metrics is not None:
+                    self.metrics.write("research_progress_spoken", seconds=float(at))
 
     def _op_public(self, op: dict | None) -> dict | None:
         return self.core._public(op) if op else None
@@ -478,22 +601,23 @@ class LucyAgent(Agent):
                 "operation": self._op_public(op),
             }
         )
-        self.session.generate_reply(
-            instructions=(
-                "Your research on " + op["fixture"] + " has finished (run " + run_id + "). "
-                "Tell the user conversationally, based on this spoken summary, and say the "
-                "details are in the panel: " + f["assessment"]["spoken_summary"]
-            )
-        )
+        self.session.generate_reply(instructions=research_done_instructions(op, run_id, f))
 
     @function_tool
-    async def fact_check(self, context: RunContext, question: str) -> dict:
+    async def fact_check(self, context: RunContext, question: str, acknowledgement: str) -> dict:
         """Targeted fact-check with web search for ONE narrow football question that needs
         current or missing information (current table leader, defending champions, a
         player's goals this season, an injury or suspension, whether a claim is true).
         Returns an answer with sources, dates and a status (verified, conflicting or
         unavailable). Not match research: never starts research and never changes
-        findings. Repeated questions are answered from the session cache at no cost."""
+        findings. Repeated questions are answered from the session cache at no cost.
+
+        acknowledgement: one short line in your own words to say straight away before the
+        check (e.g. a brief, warm "give me a second to check that"), spoken only if a new
+        lookup actually runs (not for cached answers or refusals). Don't repeat it in
+        your answer."""
+        if self.core.lookups.will_call(question):
+            self._acknowledge(acknowledgement, "lookup")
         try:
             r = await self.core.lookups.ask(question)
         except lookup.LookupRefused as e:
@@ -521,7 +645,7 @@ class LucyAgent(Agent):
             cost_usd=r["cost_usd_estimate"],
         )
         await self.panel({"type": "fact_check", "result": r})
-        return {
+        out = {
             k: r[k]
             for k in (
                 "status",
@@ -535,6 +659,11 @@ class LucyAgent(Agent):
             )
             if k in r
         }
+        out["how_to_use"] = (
+            "Answer in your own words with the source and date; if it matters to what you "
+            "are discussing, add your take or ask the owner's."
+        )
+        return out
 
     @function_tool
     async def research_status(self, context: RunContext) -> dict:
@@ -552,6 +681,7 @@ class LucyAgent(Agent):
         """The sealed findings of a completed investigation (also shown in the panel)."""
         r = await self._safe(self.core.findings, run_id)
         if "refused" not in r:
+            self.metrics.write("findings_retrieved", label="get_findings")
             await self.panel({"type": "research_findings", "findings": r})
             a = r["assessment"]
             return {
@@ -569,6 +699,8 @@ class LucyAgent(Agent):
     async def preview(self, context: RunContext, run_id: str) -> dict:
         """Deterministic preview: revised estimated goals, probabilities and fair odds."""
         r = await self._safe(self.core.preview, run_id)
+        if "refused" not in r:
+            self.metrics.write("findings_retrieved", label="preview")
         await self.panel({"type": "preview", "preview": r})
         return r
 
@@ -588,6 +720,8 @@ class LucyAgent(Agent):
     ) -> dict:
         """Compare with the market. Refused until the research run is sealed."""
         r = await self._safe(self.core.market_comparison, run_id, market)
+        if "refused" not in r:
+            self.metrics.write("findings_retrieved", label="market_comparison")
         await self.panel({"type": "market_comparison", "result": r})
         return r
 
@@ -755,6 +889,8 @@ def _attach_metrics(
     @session.on("user_state_changed")
     def _on_user(ev):
         now = time.monotonic()
+        if agent is not None:
+            agent._last_activity = now
         if ev.new_state == "speaking" and session.agent_state == "speaking":
             marks["interrupt_start"] = now
         if ev.old_state == "speaking" and ev.new_state != "speaking":
@@ -763,6 +899,8 @@ def _attach_metrics(
     @session.on("agent_state_changed")
     def _on_agent(ev):
         now = time.monotonic()
+        if agent is not None:
+            agent._last_activity = now
         metrics.write("agent_state", state=ev.new_state, old_state=ev.old_state)
         if ev.new_state == "speaking" and marks["user_stopped"]:
             counts["first_audio"] += 1
@@ -793,6 +931,8 @@ async def entrypoint(ctx: JobContext) -> None:
         keyterms=keyterms,
         label=f"ep={ENDPOINTING_MIN or 'default'}/{ENDPOINTING_MAX or 'default'}",
     )
+    metrics.write("interruption_mode", label=INTERRUPTION_MODE or "auto")
+    privacy_log.attach_notices(metrics)
     # the effective limits of this run, for the record (counts only)
     metrics.write(
         "limits",

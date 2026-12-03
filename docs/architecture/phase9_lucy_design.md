@@ -770,6 +770,93 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
     - **Privacy:** log scrubbing, INFO level, sanitised errors and research diagnostics remain enabled. Provider retention questions (OpenAI, Deepgram, Cartesia) remain OPEN and are listed by the privacy report.
     - **Tests:** 286 offline. Offline prompt tests are not evidence of live personality; the owner judges that in Run 3.
 
+24. **Test 5 Run 3 review and offline remediation (P9-CP91B-T5-R3-REVIEW), Test 5 open:**
+    - **Owner evidence (Run 3, 39 min 3 s, MacBook built-in microphone and speakers):**
+
+      | Area | Owner assessment |
+      |---|---|
+      | Identity | Good: own name, owner's name, pronunciation of Desi, "young lady" |
+      | Personality | Partial on name use, humour, challenge and responsiveness; **poor** on handling and returning affectionate address, "young man" and nicknames |
+      | Interruptions | 5/5 good |
+      | Fixtures | 10/10 clear, 2/2 ambiguous, 1/1 unavailable (all 13 recorded with run3) |
+      | Fact-checks | 6/6 good. Not proactive; some repetition and delays |
+      | Research | Completed: 116.7 s, $0.299003, 7 searches, 1 operation |
+      | Challenge and reuse | 7/8 good |
+      | Chat/Talk | 7/7 good |
+      | Critical finding | "She just tells me the results … it's not a discussion" |
+    - **A1. Metrics crash (confirmed and fixed):**
+      - `metrics_log --run run3` raised `KeyError: 'e2e_latency'` because supported-interface `turn_msg` events only carry the fields LiveKit reported.
+      - Replies with no preceding user speech (typed Chat turns, research announcements, the greeting) have no `e2e_latency`.
+      - All summaries now accept only finite numbers. Missing, null, text and NaN values are counted as *not measured*, never as zero.
+      - The deprecated `turn` and supported `turn_msg` measures are reported side by side, never pooled, and the raw records are untouched.
+      - Run 3 statistics are recoverable by re-running the fixed command on the owner's Mac.
+      - Not recoverable: lookup durations before Run 3 schema fields, LiveKit notices (new), and the time to audible acknowledgement.
+    - **A2. Reuse:**
+      - `research_reused` fires only when `start_research` returns existing findings. In Run 3, Lucy evidently answered the reuse request without calling it.
+      - Whether she used the conversation history or `get_findings` cannot be determined, because `get_findings` was not instrumented. No event is fabricated.
+      - Exactly one research operation is confirmed: one completed run, none left open, one ledger research entry.
+      - `findings_retrieved` events now separate deterministic retrieval from conversational recall.
+    - **A3. Interruptions:**
+      - "Interruptions detected: 0" counts only LiveKit's *adaptive* detector metrics. That detector timed out (408) at 14:02:51 and fell back to local VAD, after which it emits nothing. **0 is not a measured count of interruptions.**
+      - The worker measured 7 VAD-based stops (5 owner-led plus about 2 echo or backchannel events on speakers). The owner's 5/5 is evidence that the VAD fallback worked; the numerical target stays unverified on speakers.
+      - **Privacy finding:** in `dev` mode, unless a mode is set, LiveKit enables the adaptive detector, which sends audio from overlapping speech to LiveKit's hosted inference gateway (`agent-gateway.livekit.cloud`). This processor was not in the privacy inventory.
+      - The adaptive detector may also hold user transcripts while it classifies, a possible cause of "questions requiring repetition" before the fallback. This is a hypothesis.
+      - `LUCY_INTERRUPTION_MODE=vad|adaptive` is added; the default is unchanged pending owner approval.
+      - LiveKit fallback and sync notices are now logged as content-free codes.
+    - **A4. Chat/Talk:** the 14:34:48 warning comes from Chat mode disabling audio output by design. LiveKit then passes text through unsynchronised and re-enables sync when audio returns (verified in code and an offline test). Context, research and interruption handling are unaffected.
+    - **A5. Deprecations:**
+      - The `turn_detector` plugin is to be replaced by `livekit.agents.inference.TurnDetector`. Whether that runs locally or in the cloud must be checked for privacy before migrating.
+      - The Python `dev` CLI is to be replaced by the `lk` CLI (a new tool on the Mac). Production `start` mode disables the adaptive detector by default.
+      - `metrics_collected` migration is held until after the D5 comparison.
+      - No migrations were made.
+    - **A6. Responsiveness:**
+      - Measured causes await the recovered summaries.
+      - Research took 116.7 s with 7 searches, against 90–103 s with 8–10 in Run 2, so search count is not the driver. Provider reasoning and latency are hypotheses.
+      - Speed options (reasoning effort, search context size) stay deferred (D4).
+    - **B. Conversational architecture (code inspection):**
+      - Lucy's personality was about 18 % of a 1,724-word instruction stack.
+      - A *shared* all-assistant style rule capped replies at one to three sentences and said "don't end every reply with a question".
+      - The character text said a casual question gets a casual answer.
+      - Nothing asked her to seek the owner's view or build on it.
+      - Nickname guidance carried several stacked dampeners ("sparingly", "now and then", "most replies need none").
+      - Finished research arrived with an instruction to relay the spoken summary.
+      - Fact-check results came back with no adaptation hint.
+      - The procedural rules were the last thing the model read.
+      - The conversation model is unchanged: reasoning low, 600 output tokens.
+      - The history is LiveKit's full chat context; interruptions truncate to what was spoken; mode switches do not change the instructions.
+      - Whether these causes fully explain the behaviour needs controlled evaluation.
+    - **C. Redesign:**
+      - The shared layer keeps only voice-format and interruption rules.
+      - Lucy gets her own "How you talk" section: direct answers first; a two-way discussion for opinions; varied ways of bringing the owner in; short discussion turns; no invented disagreement; analysis talked through rather than recited.
+      - Nicknames are used the way a friend would, with "young man" as a running joke.
+      - Finished research opens a discussion and fact-check results carry an adaptation hint.
+      - A closing personality reminder sits after the rules.
+      - All safeguards are unchanged.
+    - **Acknowledgement before slow work (owner addendum):**
+      - LiveKit starts tools as the function call streams and marks the speech done before awaiting the tool, so speech dispatched from inside a tool plays while the tool runs (code-verified).
+      - `fact_check` and `start_research` take Lucy's own `acknowledgement` argument, dispatched at once with `session.say` (Chat shows it as text). It is sent only for real new work: not for cached, refused, reused or limit-blocked requests, and not if the model already spoke.
+      - Optional spoken progress at 60 s and 120 s comes from the real operation state, only when the conversation is quiet (`LUCY_RESEARCH_PROGRESS_S`).
+      - There are no scripts and no paid actions for show.
+    - **D. Text-only evaluation:**
+      - `scripts/text_eval.py`, with modes plan, dry-run and run (gated).
+      - 6 synthetic multi-turn scenarios, synthetic owner name, mocked research and canned fact-checks.
+      - Baseline (instructions at `40f75da`, via `git show`) is compared with the proposed instructions.
+      - A human rubric (`eval/RUBRIC.md`).
+      - Estimated about $0.22 per configuration buffered, capped cumulatively at $0.55.
+      - Not run: needs owner approval.
+    - **Budget, Run 3:**
+      - OpenAI: local estimate $0.860 before the buffer vs $0.68 on the dashboard (+$0.180). The six conservative interrupted-reply charges come to $0.194 before the buffer: a plausible explanation, not proof. The buffer is kept.
+      - Deepgram: $0.2363 local vs $0.23916 dashboard (−1.2 % before the buffer).
+      - Cartesia: 11,742 counted vs 11,618 used (+1.07 %, conservative).
+      - LiveKit: 78 vs 80 participant minutes.
+      - Six paid lookups ($0.2756 buffered); the cached repeat and the odds refusal made no paid call, consistent with the ledger.
+      - Cap-relevant spend rose by $1.37, to $8.906; headroom is $1.094. Run 3 ran 39 minutes against 25 planned.
+    - **Region:**
+      - "Brazil" is the `server_info.region` of the LiveKit Cloud server that accepted the worker's connection. LiveKit Cloud routes connections across its global network, so a project setting of EU is not evidence of EU-only processing.
+      - The adaptive gateway's location is also unknown.
+      - The EU claim is downgraded to UNVERIFIED pending the dashboard or LiveKit's documentation. This is not treated as a breach.
+    - **Tests:** 320 offline. Mocked tests prove configuration and mechanics only, not conversational quality.
+
 ### Constraints
 
 - **Isolation:** `spikes/lucy/` with its own `requirements.txt` and virtualenv. No change to `pyproject.toml` or `uv.lock`, and not imported by the app.

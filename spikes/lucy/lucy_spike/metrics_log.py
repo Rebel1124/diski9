@@ -84,6 +84,36 @@ class MetricsLog:
         return rec
 
 
+def _num(v):
+    """A finite number, or None. Missing, null, boolean, text and NaN/inf values are
+    'not measured' and are never treated as zero (Run 3: turn_msg events without
+    e2e_latency crashed the summary)."""
+    if isinstance(v, bool) or not isinstance(v, int | float):
+        return None
+    v = float(v)
+    return v if v == v and v not in (float("inf"), float("-inf")) else None
+
+
+def _values(rows, event, key, **match):
+    return [
+        x
+        for r in rows
+        if r.get("event") == event
+        and all(r.get(k) == val for k, val in match.items())
+        and (x := _num(r.get(key))) is not None
+    ]
+
+
+def _stats(xs, target=None):
+    return {
+        "n": len(xs),
+        "median": statistics.median(xs) if xs else None,
+        "p90": _pct(xs, 0.9),
+        "max": max(xs) if xs else None,
+        "target": target,
+    }
+
+
 def _pct(xs, q):
     xs = sorted(xs)
     return xs[min(len(xs) - 1, int(round(q * (len(xs) - 1))))] if xs else None
@@ -111,10 +141,10 @@ def summarise(path: Path | list[Path], run: str | None = None) -> dict:
         # research durations/costs come from COMPLETED runs only: a failed run's elapsed
         # time is a diagnostic, not a completion time (Test 5 run 2)
         return [
-            r[key]
+            x
             for r in rows
-            if r["event"] == event
-            and r.get(key) is not None
+            if r.get("event") == event
+            and (x := _num(r.get(key))) is not None
             and not (event == "research" and r.get("outcome", "done") != "done")
         ]
 
@@ -191,14 +221,13 @@ def summarise(path: Path | list[Path], run: str | None = None) -> dict:
         ("first_audio", "first_audio_s", "server_first_audio"),
     ):
         for kind in ("cold", "warm"):
-            xs = [r[key] for r in rows if r["event"] == ev_name and r.get("label") == kind]
-            out[f"{name}_{kind}_s"] = {
-                "n": len(xs),
-                "median": statistics.median(xs) if xs else None,
-                "p90": _pct(xs, 0.9),
-                "max": max(xs) if xs else None,
-                "target": 2.0,
-            }
+            xs = _values(rows, ev_name, key, label=kind)
+            out[f"{name}_{kind}_s"] = _stats(xs, 2.0)
+        # events of this kind that carried no usable value (e.g. a typed Chat turn or a
+        # research announcement has no 'user stopped speaking' moment): not measured
+        out[f"{name}_not_measured"] = sum(
+            1 for r in rows if r.get("event") == ev_name and _num(r.get(key)) is None
+        )
     # browser measurements by audio condition and cold/warm (v2 page); older events
     # have neither and are reported as 'unlabelled'
     for ev_name, key, name in (
@@ -207,13 +236,54 @@ def summarise(path: Path | list[Path], run: str | None = None) -> dict:
     ):
         groups: dict[str, list[float]] = {}
         for r in rows:
-            if r["event"] == ev_name:
+            if r.get("event") == ev_name and (x := _num(r.get(key))) is not None:
                 g = f"{r.get('mode', 'unlabelled')}_{r.get('label', 'all')}"
-                groups.setdefault(g, []).append(r[key])
+                groups.setdefault(g, []).append(x)
         out[f"{name}_by_condition"] = {
             g: {"n": len(xs), "median": statistics.median(xs), "p90": _pct(xs, 0.9)}
             for g, xs in sorted(groups.items())
         }
+    # the two per-turn instruments are reported side by side, never pooled: 'turn'
+    # (deprecated metrics_collected: eou + llm ttft + tts ttfb) and 'turn_msg'
+    # (supported ChatMessage.metrics e2e_latency) measure the same turns differently
+    out["latency_instruments"] = {
+        "time_to_first_speech": "deprecated metrics_collected (eou + ttft + ttfb)",
+        "livekit_message_e2e": "supported ChatMessage.metrics e2e_latency",
+        "server_first_audio": "worker: user stopped speaking -> agent speaking",
+        "note": "same turns, different definitions: compare, do not pool",
+    }
+    out["interruptions"] = {
+        "worker_measured": len(_values(rows, "interruption", "stop_s")),
+        "worker_stop_s": _stats(_values(rows, "interruption", "stop_s"), 0.5),
+        "adaptive_detector_events": sum(1 for r in rows if r.get("event") == "interruption_detect"),
+        "fallback_to_vad_notices": sum(
+            1
+            for r in rows
+            if r.get("event") == "lk_notice" and r.get("label") == "interruption_vad_fallback"
+        ),
+        "note": "adaptive_detector_events counts LiveKit's remote adaptive detector only; "
+        "after a fallback to VAD it emits nothing, so 0 does not mean no interruptions",
+    }
+    # targeted fact-checks: paid lookups (verified/conflicting/unavailable), cache reuse
+    # and failures, with the paid lookups' durations (where delays may have come from)
+    lk = [r for r in rows if r.get("event") == "lookup"]
+    paid = [r for r in lk if r.get("outcome") in ("verified", "conflicting", "unavailable")]
+    out["lookups"] = {
+        "paid": len(paid),
+        "reused_from_cache": sum(1 for r in lk if r.get("outcome") == "reused"),
+        "failed": sum(1 for r in lk if r.get("outcome") == "failed"),
+        "by_outcome": {
+            o: sum(1 for r in lk if r.get("outcome") == o)
+            for o in sorted({r.get("outcome") for r in lk if r.get("outcome")})
+        },
+        "seconds": _stats([x for r in paid if (x := _num(r.get("seconds"))) is not None]),
+        "acknowledgements_dispatched": sum(
+            1 for r in rows if r.get("event") == "ack_dispatched" and r.get("kind") == "lookup"
+        ),
+    }
+    out["lk_notices"] = sorted(
+        {r.get("label") for r in rows if r.get("event") == "lk_notice" and r.get("label")}
+    )
     out["understanding"] = understanding_summary(rows)
     out["research_outcomes"] = research_timeline(rows)["outcomes"]
     out["run_filter"] = run or "none (all sessions in the file)"
@@ -387,7 +457,11 @@ def conversation_report(paths: list[Path]) -> list[dict]:
         by.setdefault(r["session"], []).append(r)
     out = []
     for sid, ev in sorted(by.items(), key=lambda kv: min(r["t"] for r in kv[1])):
-        if not any(r["event"] in ("llm", "research", "turn") for r in ev):
+        if not any(
+            r["event"]
+            in ("llm", "research", "turn", "turn_msg", "research_started", "findings_retrieved")
+            for r in ev
+        ):
             continue
         research = [r for r in ev if r["event"] == "research"]
         tts = [r for r in ev if r["event"] == "tts"]
@@ -404,7 +478,12 @@ def conversation_report(paths: list[Path]) -> list[dict]:
                     for r in research
                 ],
                 "research_searches_total": sum(r.get("searches") or 0 for r in research),
+                # research_reused: start_research returned existing sealed findings;
+                # findings_retrieved: get_findings/preview/market tools read a sealed run
+                # (deterministic retrieval). Neither counts answers given from the
+                # conversation history alone, which leave no tool event.
                 "research_reused": sum(1 for r in ev if r["event"] == "research_reused"),
+                "findings_retrieved": sum(1 for r in ev if r["event"] == "findings_retrieved"),
                 "research_started": [
                     r.get("outcome") for r in ev if r["event"] == "research_started"
                 ],
@@ -414,6 +493,12 @@ def conversation_report(paths: list[Path]) -> list[dict]:
                     for r in ev
                     if r["event"] == "interruption_detect"
                 ),
+                "interruptions_detected_source": "LiveKit adaptive detector only (0 after "
+                "a fallback to VAD; not a count of interruptions)",
+                "lk_notices": sorted(
+                    {r.get("label") for r in ev if r["event"] == "lk_notice"} - {None}
+                ),
+                "run": sorted({r.get("run") for r in ev if r.get("run")}),
                 "tts_segments_reported": len(tts),
                 "tts_chars_reported_by_livekit": sum(r.get("characters_count") or 0 for r in tts),
                 "tts_chars_sent_counted": sum(

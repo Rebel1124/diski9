@@ -15,6 +15,7 @@ the content fields stay scrubbed. Nothing is written to disk by this module.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import re
@@ -86,3 +87,43 @@ def install() -> None:
 
 def installed() -> bool:
     return bool(getattr(logging.Logger.callHandlers, "_lucy_scrub", False))
+
+
+# LiveKit log messages worth keeping as content-free metrics notices (message prefix ->
+# fixed code). Only the code is written; never the message, its arguments or extras.
+NOTICE_CODES = {
+    "adaptive interruption disabled due to unrecoverable error": "interruption_vad_fallback",
+    "TranscriptSynchronizer audio output was detached": "transcript_sync_paused_audio_off",
+    "metrics_collected is deprecated": "deprecated_metrics_collected",
+    "adaptive interruption is disabled by default in production": "adaptive_off_production",
+    "failed to create AdaptiveInterruptionDetector": "adaptive_unavailable",
+}
+
+
+class NoticeHandler(logging.Handler):
+    def __init__(self, metrics) -> None:
+        super().__init__(level=logging.INFO)
+        self.metrics = metrics
+
+    def emit(self, record: logging.LogRecord) -> None:
+        msg = record.msg if isinstance(record.msg, str) else ""
+        for prefix, code in NOTICE_CODES.items():
+            if msg.startswith(prefix):
+                with contextlib.suppress(Exception):  # never break logging
+                    self.metrics.write("lk_notice", label=code)
+                return
+
+
+_notice_handler: NoticeHandler | None = None
+
+
+def attach_notices(metrics) -> NoticeHandler:
+    """Write a fixed code to the timing log when LiveKit logs one of NOTICE_CODES.
+    Re-attaching (a new session in the same process) points it at the new log."""
+    global _notice_handler
+    lk = logging.getLogger("livekit.agents")
+    if _notice_handler is None:
+        _notice_handler = NoticeHandler(metrics)
+        lk.addHandler(_notice_handler)
+    _notice_handler.metrics = metrics
+    return _notice_handler

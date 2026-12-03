@@ -122,8 +122,20 @@ def livekit_checks() -> None:
     )
     add(
         "OWNER CHECK",
-        "LiveKit project: Agent Observability off, no egress, EU region",
+        "LiveKit project: Agent Observability off, no egress",
         "Cloud dashboard > Settings",
+    )
+    mode = agent.INTERRUPTION_MODE or "auto"
+    add(
+        "CONFIRMED" if mode == "vad" else "OPEN",
+        "LiveKit interruption detection stays local",
+        f"LUCY_INTERRUPTION_MODE={mode}; 'auto' in dev uses LiveKit's hosted adaptive "
+        "detector (agent-gateway.livekit.cloud receives overlapping audio)",
+    )
+    add(
+        "OPEN",
+        "LiveKit data-processing region",
+        "Run 3 worker registered to a 'Brazil' server; EU-only processing is UNVERIFIED",
     )
 
 

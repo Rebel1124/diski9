@@ -145,6 +145,42 @@ Tally each reference as Clear-Resolved, Clear-Wrong, Ambiguous-Clarified or Ambi
 
 **Owner ratings (1–5):** naturalness, accuracy, latency, interruption handling, willingness to disagree, personality and voice fit.
 
+## Test 5 Run 3 results and next steps (review 3 Dec 2026; decision P9-CP91B-T5-R3-REVIEW)
+
+Run 3 was completed by the owner: 39 min 3 s, MacBook built-in microphone and speakers. The evidence is in design §13 finding 24. No further live or paid testing is authorised.
+
+**Recover the Run 3 metrics** (offline, on the Mac, after `git pull`; the old summary crashed on missing values):
+```
+.venv/bin/python -m lucy_spike.metrics_log --run run3
+```
+```
+.venv/bin/python -m lucy_spike.metrics_log research --run run3
+```
+```
+.venv/bin/python -m lucy_spike.metrics_log conversation
+```
+Read these fields:
+- `time_to_first_speech_*` (deprecated measure), `livekit_message_e2e_*` (supported measure) and `server_first_audio_*`, each with n, median, p90, max and cold/warm;
+- `*_not_measured`;
+- `browser_*_by_condition`;
+- `interruptions`;
+- `lookups` (paid, cached, failed, durations);
+- `research_seconds`;
+- `understanding`;
+- `audio_condition_recorded`.
+
+Run 1 and 2 figures for comparison come from the same command without `--run`.
+
+**Proposed next steps, each needing owner approval:**
+1. **Text-only evaluation** (P9-T5R3-D1). Run `scripts/text_eval.py plan` first, then the baseline and proposed runs. Expected about $0.44 buffered, hard cap $0.55. The owner rates the transcripts with `eval/RUBRIC.md`.
+2. **Focused voice evaluation, Run 4** (P9-T5R3-D3). About 15 minutes, no research, at most 2 lookups, `LUCY_INTERRUPTION_MODE=vad` if D2 is approved. It covers:
+   - discussion quality;
+   - forms of address and reciprocal "young man";
+   - acknowledgement timing before a lookup;
+   - interruptions with the actual audio condition recorded.
+
+   Planned only after the text evaluation, within the remaining headroom.
+
 ## Test 5 Run 3 (APPROVED by the owner 3 Dec 2026, conditional on all readiness checks passing; decision P9-CP91B-T5-R3-APPROVE)
 
 **Approved scope:**
