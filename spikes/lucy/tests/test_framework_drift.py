@@ -1,5 +1,9 @@
-"""The mirrored constants must equal src/diski9/app/lab.py exactly (no import of lab.py,
-which loads Dash and the API-Football package)."""
+"""The mirrored constants must equal the application's single source of truth exactly.
+
+Since CP9.2-A (decision D2) that is src/diski9/match_research/framework.py, which
+src/diski9/app/lab.py imports; before it the constants were defined in lab.py itself.
+Only this parse target changed: the spike's mirror (and therefore the accepted
+personality and configuration) is untouched. Parsed with ``ast``, not imported."""
 
 import ast
 
@@ -22,7 +26,7 @@ NAMES = (
 
 
 def lab_constants():
-    tree = ast.parse((REPO / "src/diski9/app/lab.py").read_text())
+    tree = ast.parse((REPO / "src/diski9/match_research/framework.py").read_text())
     out = {}
     for node in tree.body:
         if isinstance(node, ast.Assign) and len(node.targets) == 1:

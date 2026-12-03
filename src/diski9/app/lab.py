@@ -31,6 +31,19 @@ from typing import Any
 from dash import dcc, html
 
 from diski9.api_football.markets import Outcome
+from diski9.match_research.framework import (
+    ADJUST_MAX,
+    CATEGORIES,
+    CATEGORY_GUIDANCE,
+    CATEGORY_KEYS,
+    CATEGORY_MAX,
+    CONTEXT_ADJUST_NOTE,
+    CONTEXT_MAX,
+    FACTORS_CAUTION,
+    FACTORS_NOTE,
+    SIDES,
+    SLIDER_STEP,
+)
 from diski9.odds.value import (
     MarketValue,
     compare,
@@ -67,8 +80,6 @@ from .views import (
     venue_context_block,
 )
 
-ADJUST_MAX = 10.0  # largest estimated-goal value a user can type
-SLIDER_STEP = 0.05
 OUTCOME_KEY = {
     Outcome.HOME: "home",
     Outcome.DRAW: "draw",
@@ -99,89 +110,6 @@ ESTIMATED_GOALS_HELP = (
     "Estimated goals are the model's expected number of goals for each team in this match, "
     "calculated from goals scored and conceded in this season's league matches and the "
     "league's home and away scoring rates. They are not shot-based xG."
-)
-CATEGORIES = [
-    (
-        "squad",
-        "Squad & Availability",
-        ["Injuries", "Suspensions", "Expected starting line-ups", "Transfers and squad changes"],
-    ),
-    (
-        "fitness",
-        "Fitness & Scheduling",
-        ["Fixture congestion", "Rest days", "Travel demands", "Squad rotation"],
-    ),
-    (
-        "tactics",
-        "Tactics & Management",
-        [
-            "Managerial changes",
-            "Tactical changes",
-            "Changes in playing style",
-            "Relevant tactical matchups",
-        ],
-    ),
-    (
-        "conditions",
-        "Match Conditions & Motivation",
-        [
-            "Weather and playing conditions",
-            "Unusual venues or home advantage",
-            "Title or relegation circumstances",
-            "Competition motivation and other match-specific circumstances",
-        ],
-    ),
-]
-CATEGORY_KEYS = tuple(k for k, _, _ in CATEGORIES)
-# Static guidance per factor: what to look at, how it could move each team's estimated
-# goals, and when to leave the adjustment at zero. Written so that it can also frame
-# future assisted research (Phase 7) without asking anyone to type notes.
-CATEGORY_GUIDANCE = {
-    "squad": (
-        "Consider which key players are unavailable or likely to be rested, how important "
-        "they are to the team's attack or defence, and the quality of their replacements. A "
-        "missing first-choice striker may lower that team's estimated goals; an absent central "
-        "defender or goalkeeper may raise the opponent's. Recent transfers matter mainly when "
-        "this season's results do not yet reflect them."
-    ),
-    "fitness": (
-        "Consider how many matches each team has played recently, their rest days and travel, "
-        "and whether heavy rotation is likely. A tired or much-changed side may create fewer "
-        "chances and concede more. Small differences in rest rarely justify more than a small "
-        "adjustment."
-    ),
-    "tactics": (
-        "Consider managerial or tactical changes that this season's results may not yet "
-        "reflect, and how the two styles are likely to interact. A more attacking approach can "
-        "raise both a team's estimated goals and its opponent's; a defensive set-up may lower "
-        "both. A few matches under a new manager are a small sample."
-    ),
-    "conditions": (
-        "Consider weather and pitch conditions, an unusual venue, and what each team is playing "
-        "for. Heavy rain or strong wind often lowers scoring for both sides, and a team with "
-        "little to play for may be less sharp. Motivation is hard to measure, so keep any "
-        "adjustment modest unless the evidence is clear."
-    ),
-}
-CATEGORY_MAX = 2.0  # largest +/- adjustment one category can carry
-FACTORS_NOTE = (
-    "These factors are not included in the statistical model. Adjust only for information the "
-    "model has not already captured, judge each team separately, and leave an adjustment at "
-    "0.00 when the evidence is unclear."
-)
-FACTORS_CAUTION = (
-    "Adjustments are your own estimates, not guaranteed improvements. Related factors can "
-    "overlap with each other and with recent results: avoid counting the same information twice."
-)
-SIDES = ("home", "away")
-CONTEXT_MAX = 1.0  # Section B guardrail: +/- 1 goal (not a validated effect size)
-CONTEXT_ADJUST_NOTE = (
-    "Recent form, league position and head-to-head results are partly reflected in the model's "
-    "estimated goals already. Adjust only if the context suggests something this season's goal "
-    "data misses, such as a recent run that reflects a genuine change rather than an easy or "
-    "difficult set of fixtures. Head-to-head results from earlier seasons often involve "
-    "different squads and managers. Judge each team separately, keep adjustments modest, and "
-    "leave them at 0.00 if the context only confirms what the model shows."
 )
 
 

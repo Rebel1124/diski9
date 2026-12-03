@@ -1,0 +1,173 @@
+"""Research policy: source credibility, freshness and adjustment governance (CP9.2).
+
+Plain, frozen tables with defaults (no configuration framework). ``POLICY_VERSION``
+is a short hash of the tables, so every validated proposal records which policy it
+was judged under.
+
+These are governance rules agreed with the owner (CP9.2 decisions D5 to D8), not
+empirically calibrated football-impact estimates. They gate what evidence may
+support a number; they never suggest a number.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import timedelta
+from decimal import Decimal
+
+from .framework import CATEGORY_KEYS, CONTEXT_KEY
+
+# ---------------------------------------------------------------- source credibility
+# Tier 1: official clubs, leagues, federations and direct statements. Tier 2:
+# established sports journalists and reputable publications. Tier 3: recognised
+# football statistics and information providers. Tier 4: unverified social media, fan
+# sites and rumours. Credibility is judged for the specific claim (CLAIM_TIER).
+PUBLISHER_TYPES = (
+    "official",
+    "specialist_authority",
+    "journalist_publication",
+    "statistics_provider",
+    "unverified_social_fan",
+    "unknown",
+)
+DEFAULT_TIER = {
+    "official": 1,
+    "specialist_authority": 3,  # authoritative only for its own field (CLAIM_TIER)
+    "journalist_publication": 2,
+    "statistics_provider": 3,
+    "unverified_social_fan": 4,
+    "unknown": 4,
+}
+CLAIM_TYPES = (
+    "availability",
+    "fitness_schedule",
+    "managerial",
+    "tactical",
+    "conditions",
+    "weather",
+    "motivation",
+    "results_standings_h2h",
+    "other",
+)
+# Claim-relative authority: (publisher type, claim type) -> effective tier.
+CLAIM_TIER = {
+    ("statistics_provider", "results_standings_h2h"): 1,
+    ("statistics_provider", "fitness_schedule"): 2,  # fixture lists and rest days
+    ("specialist_authority", "weather"): 1,  # e.g. a national weather service
+    ("specialist_authority", "conditions"): 1,  # e.g. a venue operator
+}
+# Domains pinned to Tier 4 whatever the claimed publisher type (forums, rumour mills).
+TIER4_DOMAINS = ("reddit.com",)
+
+
+def default_tier(publisher_type: str, claim_type: str) -> int:
+    return CLAIM_TIER.get((publisher_type, claim_type), DEFAULT_TIER[publisher_type])
+
+
+# -------------------------------------------------------------------- freshness (D7)
+# Preferred windows before the research time. Guidelines, not expiry rules: evidence
+# outside its window may still support an adjustment when its continuing
+# applicability is stated (``applicability_note``); otherwise it is stale.
+FRESHNESS: dict[str, timedelta | None] = {
+    "squad": timedelta(hours=72),
+    "fitness": timedelta(days=14),
+    "tactics": timedelta(days=30),
+    "conditions": timedelta(days=7),
+    CONTEXT_KEY: None,  # latest results and standings; no window
+}
+WEATHER_FRESHNESS = timedelta(hours=72)
+# Fitness & Scheduling looks both ways (owner instruction, 3 Dec 2026): the preceding
+# 14 days (FRESHNESS["fitness"]) and the upcoming 14 days after kickoff. A scheduled
+# fixture further ahead cannot support an adjustment to this match.
+SCHEDULE_LOOKAHEAD = timedelta(days=14)
+# A weather forecast must concern the match day: its event date within this of kickoff.
+WEATHER_KICKOFF_TOLERANCE = timedelta(days=1)
+
+# ------------------------------------------------------------- governance bands (D8)
+# Absolute adjustment (per effect, and per event and team in total) -> band. The
+# category limits (Match Context 1.00, others 2.00) always apply first; the bands
+# never relax them.
+BANDS = (
+    ("small", Decimal("0.25")),
+    ("moderate", Decimal("0.50")),
+    ("substantial", Decimal("1.00")),
+    ("exceptional", Decimal("2.00")),
+)
+BAND_ORDER = tuple(b for b, _ in BANDS)
+CONFIDENCE = ("low", "medium", "high")
+
+# Aggregate plausibility flags (owner review only; never block). They reuse the band
+# edges above rather than adding new numbers.
+AGGREGATE_SUBSTANTIAL = Decimal("0.50")
+AGGREGATE_EXCEPTIONAL = Decimal("1.00")
+OFFSETTING_TOTAL = Decimal("1.00")
+OFFSETTING_NET = Decimal("0.25")
+
+# Text limits: summaries in our own words, never copied article text.
+MAX_CLAIM = 400
+MAX_RATIONALE = 1000
+MAX_NOTE = 600
+MAX_SUMMARY = 2000
+
+# Mechanisms allowed per category (keeps attribution honest).
+MECHANISMS = {
+    CONTEXT_KEY: ("form_trend", "standings_context", "head_to_head"),
+    "squad": ("availability_quality", "lineup_change"),
+    "fitness": ("fatigue_rotation", "schedule_travel"),
+    "tactics": ("managerial_change", "tactical_setup", "style_matchup"),
+    "conditions": ("weather_pitch", "venue", "motivation"),
+}
+assert set(MECHANISMS) == {CONTEXT_KEY, *CATEGORY_KEYS}
+
+ZERO_REASONS = (
+    "insufficient_evidence",
+    "already_reflected",
+    "immaterial",
+    "too_uncertain",
+    "conflicting_evidence",
+    "not_applicable",
+)
+
+
+def band(magnitude: Decimal) -> str | None:
+    """The governance band of an absolute adjustment (None for zero)."""
+    if magnitude == 0:
+        return None
+    for name, upper in BANDS:
+        if magnitude <= upper:
+            return name
+    return "beyond_limits"
+
+
+def at_least(level: str, minimum: str) -> bool:
+    return CONFIDENCE.index(level) >= CONFIDENCE.index(minimum)
+
+
+def _version() -> str:
+    blob = json.dumps(
+        {
+            "tiers": DEFAULT_TIER,
+            "claim_tier": sorted([list(k) + [v] for k, v in CLAIM_TIER.items()]),
+            "tier4": TIER4_DOMAINS,
+            "fresh": {k: v and v.total_seconds() for k, v in FRESHNESS.items()},
+            "weather": WEATHER_FRESHNESS.total_seconds(),
+            "lookahead": SCHEDULE_LOOKAHEAD.total_seconds(),
+            "bands": [[b, str(u)] for b, u in BANDS],
+            "aggregate": [
+                str(x)
+                for x in (
+                    AGGREGATE_SUBSTANTIAL,
+                    AGGREGATE_EXCEPTIONAL,
+                    OFFSETTING_TOTAL,
+                    OFFSETTING_NET,
+                )
+            ],
+            "mechanisms": MECHANISMS,
+        },
+        sort_keys=True,
+    )
+    return hashlib.sha256(blob.encode()).hexdigest()[:16]
+
+
+POLICY_VERSION = _version()

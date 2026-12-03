@@ -1,8 +1,9 @@
 # Phase 9 CP9.2: Football Research Framework (design proposal)
 
-**Status: PROPOSED, awaiting owner approval (3 Dec 2026).** Nothing in this document
-is implemented: no application code, no migration, no paid calls. CP9.3 has not
-started.
+**Status (3 Dec 2026): design ACCEPTED at `aba9362` with the owner's refinements
+(P9-CP92-DESIGN-ACCEPT); CP9.2-A (analytical core) IMPLEMENTED, awaiting owner
+acceptance (P9-CP92A-IMPL, §17).** CP9.2-B, CP9.2-C and CP9.3 have not started. No
+migration, no paid calls.
 
 - Authorisation: P9-CP92-DESIGN-AUTH in [`phase9_decisions.md`](../product/phase9_decisions.md).
 - Parent design record: [`phase9_lucy_design.md`](phase9_lucy_design.md) §6 (framework and baseline states), §11 (privacy) and §12 (CP9.2 acceptance criteria).
@@ -31,6 +32,7 @@ started.
 14. [Implementation sequencing and effort](#14-implementation-sequencing-and-effort)
 15. [Remaining decisions and assumptions](#15-remaining-decisions-and-assumptions)
 16. [Worked examples (synthetic)](#16-worked-examples-synthetic)
+17. [CP9.2-A implementation record](#17-cp92-a-implementation-record)
 
 ---
 
@@ -946,3 +948,53 @@ one decimal place. Values are estimated goals, not shot-based xG.
 - **Output:** evidence and directions only. For example, Squad home `direction: down` with a confirmed striker absence; every value `None`; zero reasons where relevant.
 - No preview, probabilities, estimated goals or EV.
 - **Variant:** any numeric value is **rejected** with `numbers_in_state_c`.
+
+---
+
+## 17. CP9.2-A implementation record
+
+**Scope delivered:** the analytical core only (owner authorisation P9-CP92-DESIGN-ACCEPT).
+- Pure package `src/diski9/match_research/`: standard library plus `diski9.screener.goal_model`.
+- Nothing persisted, no provider calls, no migration.
+
+| Module | Content | Reuse |
+|---|---|---|
+| `framework.py` | The Match Lab categories, factors, guidance, limits, 0.05 increment, 0–10 range and `SIDES`, moved verbatim from `lab.py` (`lab.py` imports them, D2); research keys, limits, labels, evidence classes, exact `on_step` | spike `framework.py` |
+| `policy.py` | Claim-relative tiers, freshness windows (including weather 72 h and the 14-day schedule look-ahead), governance bands, mechanisms, zero reasons, text limits, `POLICY_VERSION` | new (design §4–§7) |
+| `contracts.py` | `Baseline` (State A/B/C; `from_starting_point`; `research_view` allowlist), `ResearchContext`, `Source`, `EvidenceItem`, `Effect`, `CategoryAssessment`, `ResearchProposal`; strict parser | spike `research.py` schema, extended |
+| `validation.py` | The rule pipeline and `Outcome` (five kinds) | spike `validate_adjustments`, extended |
+| `calculation.py` | Deterministic preview: `lab.breakdown` arithmetic and `goal_model.markets` | spike rule "refuse rather than clip" |
+| `methodology.py` | Personality-neutral methodology text per state | spike `methodology_text` and `INDEPENDENCE_RULES` |
+| `leakage.py` | Blocked domains and price-term scan | spike `leakage.py`, unchanged |
+
+**Refinements made during implementation (all simplifications or owner-requested):**
+1. **Event keys on effects are derived** from the cited evidence (no separate field), so an effect cannot claim an event its evidence does not support.
+2. **Independence** uses `Source.derived_from`, the original report a source relays, in place of a free `independent` flag. Sources sharing an origin or a domain count as one line of reporting (D6: syndication and repeated quotes are not corroboration).
+3. **Temporal relevance is computed**, not stated: freshness comes from the dates. Older evidence remains usable with an `applicability_note` (D7).
+4. **Stated credibility tiers:** governance uses the stricter of the stated tier and the policy tier. A stated upgrade is flagged and never relaxes a gate.
+5. **Future event dates** (a scheduled fixture, a match-day forecast) do not make information recent. Only past event dates and publication dates count for freshness and for the cutoff relation. (This was found by the weather test.)
+6. **Combined event magnitude** is the sum of absolute values per event and team (D8). Opposite-signed effects never cancel for governance, and each effect is also checked on its own. A combined event magnitude above 2.00 is rejected (`…:beyond_limits`), because it exceeds the highest approved band. Owner review requested (P9-CP92A-IMPL).
+7. **Fixture schedule** (owner instruction, 3 Dec 2026):
+   - Fitness & Scheduling reviews the preceding 14 days and the upcoming 14 days for both teams.
+   - Evidence may set `scheduled_event` (with the fixture date). An upcoming fixture is then pre-match information, not post-kickoff leakage.
+   - Scheduled fixtures more than 14 days after kickoff cannot support a number.
+   - A fixture list alone never justifies an adjustment (`schedule_alone_insufficient`); evidence of its effect on this match is required.
+   - Effects in Squad, Tactics or Conditions share the fixture's event key, so the double-counting rules apply.
+   - The Match Lab guidance text is unchanged; the instruction lives in the methodology.
+8. **The voice summary is left out of the core contract.** `spoken_summary` belongs to the assistant layer, so the core stays personality-neutral.
+9. **`leakage.py` and the per-state `research_view` arrive in A,** because the State and leakage acceptance criteria need them. The full research projection (form, positions, head-to-head) stays in CP9.2-B.
+
+**Outcome kinds (D4):**
+
+| Kind | Meaning |
+|---|---|
+| `proposal_accepted` | Valid numbers and a preview. The only actionable kind. |
+| `qualitative_accepted` | State C, no numbers. |
+| `proposal_rejected` | Findings retained; rejected values kept for diagnostics only; no preview. |
+| `output_invalid` | Nothing retained. |
+| `research_failed` | `Outcome.failed`; no numbers. |
+
+**Limits stated:**
+- Validation checks evidence structure, credibility, recency, incorporation status and arithmetic. It does not establish that a claim is true or that an adjustment is empirically correct.
+- The double-counting checks enforce declared structure only; owner review remains.
+- The bands are uncalibrated governance.
