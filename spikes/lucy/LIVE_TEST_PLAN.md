@@ -145,7 +145,7 @@ Tally each reference as Clear-Resolved, Clear-Wrong, Ambiguous-Clarified or Ambi
 
 **Owner ratings (1–5):** naturalness, accuracy, latency, interruption handling, willingness to disagree, personality and voice fit.
 
-## Test 5 Run 2 (prepared; awaiting owner approval)
+## Test 5 Run 2 (approved 3 Dec 2026: headphones, default endpointing, commitment enforcement on, two research runs)
 
 **Run 1 performance (targets unchanged):**
 
