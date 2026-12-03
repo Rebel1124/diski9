@@ -23,8 +23,8 @@ def test_lucy_knows_her_name_role_and_is_distinct():
     for must in (
         "Your name is Lucy",
         "never need to be told",
-        "female AI football research assistant",
-        "co-presenter",
+        "female AI football co-presenter",
+        "research partner",
         "challenge the owner's opinions",
         "banter",
         "Introduce yourself as Lucy naturally when it fits",
@@ -52,7 +52,7 @@ def test_young_lady_and_reciprocal_young_man_are_guidance_not_script():
     a = norm(profiles.LUCY.address_and_banter)
     assert '"young lady"' in a and '"young man"' in a
     assert "never an automatic response" in a
-    assert "never repeat these lines word for word" in a
+    assert "never a line to repeat" in a
     assert "no quota, count or rotation" in a
     assert "young lady" in profiles.LUCY.address_terms
 

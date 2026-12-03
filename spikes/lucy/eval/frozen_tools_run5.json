@@ -1,0 +1,244 @@
+[
+ {
+  "description": "Cancel the running investigation.",
+  "name": "cancel_research",
+  "parameters": {
+   "properties": {},
+   "title": "CancelResearchArgs",
+   "type": "object"
+  },
+  "type": "function"
+ },
+ {
+  "description": "Targeted fact-check with web search for ONE narrow football question that needs\ncurrent or missing information (current table leader, defending champions, a\nplayer's goals this season, an injury or suspension, whether a claim is true).\nReturns an answer with sources, dates and a status (verified, conflicting or\nunavailable). Not match research: never starts research and never changes\nfindings. Repeated questions are answered from the session cache at no cost.\n\nacknowledgement: one short line in your own words to say straight away before the\ncheck - in character, often witty or teasing (e.g. \"give me a second, Sir, let's\nsee who's right\"). Always provide it: it fills the pause while the lookup runs.\nSpoken only if a new lookup actually runs (not for cached answers or refusals).\nDon't repeat it in your answer.",
+  "name": "fact_check",
+  "parameters": {
+   "properties": {
+    "acknowledgement": {
+     "title": "Acknowledgement",
+     "type": "string"
+    },
+    "question": {
+     "title": "Question",
+     "type": "string"
+    }
+   },
+   "required": [
+    "question",
+    "acknowledgement"
+   ],
+   "title": "FactCheckArgs",
+   "type": "object"
+  },
+  "type": "function"
+ },
+ {
+  "description": "Resolve the user's own words (a team, both teams, a competition or an id) to one\nstored fixture. Returns resolved (exact or fuzzy), ambiguous (candidates) or\nnot_found. Read-only; call it before start_research.",
+  "name": "find_fixture",
+  "parameters": {
+   "properties": {
+    "query": {
+     "title": "Query",
+     "type": "string"
+    }
+   },
+   "required": [
+    "query"
+   ],
+   "title": "FindFixtureArgs",
+   "type": "object"
+  },
+  "type": "function"
+ },
+ {
+  "description": "Kickoff, competition, starting-point state, rest days and data freshness.",
+  "name": "fixture_facts",
+  "parameters": {
+   "properties": {
+    "fixture_id": {
+     "title": "Fixture Id",
+     "type": "string"
+    }
+   },
+   "required": [
+    "fixture_id"
+   ],
+   "title": "FixtureFactsArgs",
+   "type": "object"
+  },
+  "type": "function"
+ },
+ {
+  "description": "The sealed findings of a completed investigation (also shown in the panel).",
+  "name": "get_findings",
+  "parameters": {
+   "properties": {
+    "run_id": {
+     "title": "Run Id",
+     "type": "string"
+    }
+   },
+   "required": [
+    "run_id"
+   ],
+   "title": "GetFindingsArgs",
+   "type": "object"
+  },
+  "type": "function"
+ },
+ {
+  "description": "List the fixtures available to the spike (static extracts).",
+  "name": "list_fixtures",
+  "parameters": {
+   "properties": {},
+   "title": "ListFixturesArgs",
+   "type": "object"
+  },
+  "type": "function"
+ },
+ {
+  "description": "Compare with the market. Refused until the research run is sealed.",
+  "name": "market_comparison",
+  "parameters": {
+   "properties": {
+    "market": {
+     "default": "1X2",
+     "title": "Market",
+     "type": "string"
+    },
+    "run_id": {
+     "title": "Run Id",
+     "type": "string"
+    }
+   },
+   "required": [
+    "run_id"
+   ],
+   "title": "MarketComparisonArgs",
+   "type": "object"
+  },
+  "type": "function"
+ },
+ {
+  "description": "Deterministic preview: revised estimated goals, probabilities and fair odds.",
+  "name": "preview",
+  "parameters": {
+   "properties": {
+    "run_id": {
+     "title": "Run Id",
+     "type": "string"
+    }
+   },
+   "required": [
+    "run_id"
+   ],
+   "title": "PreviewArgs",
+   "type": "object"
+  },
+  "type": "function"
+ },
+ {
+  "description": "Market-free stored data for a fixture: model estimate, form, positions, H2H.",
+  "name": "research_context",
+  "parameters": {
+   "properties": {
+    "fixture_id": {
+     "title": "Fixture Id",
+     "type": "string"
+    }
+   },
+   "required": [
+    "fixture_id"
+   ],
+   "title": "ResearchContextArgs",
+   "type": "object"
+  },
+  "type": "function"
+ },
+ {
+  "description": "State of the latest investigation (pending, running, completed, failed or\ncancelled), its stage and elapsed time, plus every investigation this session.",
+  "name": "research_status",
+  "parameters": {
+   "properties": {},
+   "title": "ResearchStatusArgs",
+   "type": "object"
+  },
+  "type": "function"
+ },
+ {
+  "description": "Revise one category (context, squad, fitness, tactics or conditions) after the\nuser challenges it. Recorded as a revision; the sealed original is kept.",
+  "name": "revise_adjustment",
+  "parameters": {
+   "properties": {
+    "away": {
+     "title": "Away",
+     "type": "number"
+    },
+    "category": {
+     "title": "Category",
+     "type": "string"
+    },
+    "home": {
+     "title": "Home",
+     "type": "number"
+    },
+    "reason": {
+     "title": "Reason",
+     "type": "string"
+    },
+    "run_id": {
+     "title": "Run Id",
+     "type": "string"
+    }
+   },
+   "required": [
+    "run_id",
+    "category",
+    "home",
+    "away",
+    "reason"
+   ],
+   "title": "ReviseAdjustmentArgs",
+   "type": "object"
+  },
+  "type": "function"
+ },
+ {
+  "description": "Start a full structured investigation (web research, five categories) on one\nfixture. Returns immediately; the user is told when the findings are ready. If this\nfixture was already researched in this session the existing sealed findings are\nreturned instead; set fresh=true ONLY when the user explicitly asks to redo it, or\nexplicitly agrees to try again after a failed attempt.\n\nacknowledgement: one short spoken line in your own words, naming the fixture,\nsaid to the owner straight away while the research starts - in character, often\nwitty or teasing, varied (e.g. a \"leave that with me\" style line with a wink).\nAlways provide it. It is spoken only if research actually starts. Don't repeat\nit afterwards.",
+  "name": "start_research",
+  "parameters": {
+   "properties": {
+    "acknowledgement": {
+     "title": "Acknowledgement",
+     "type": "string"
+    },
+    "fixture_id": {
+     "title": "Fixture Id",
+     "type": "string"
+    },
+    "fresh": {
+     "default": false,
+     "title": "Fresh",
+     "type": "boolean"
+    }
+   },
+   "required": [
+    "fixture_id",
+    "acknowledgement"
+   ],
+   "title": "StartResearchArgs",
+   "type": "object"
+  },
+  "type": "function"
+ },
+ {
+  "description": "Coverage and freshness of the Diski 9 football store.",
+  "name": "store_coverage",
+  "parameters": {
+   "properties": {},
+   "title": "StoreCoverageArgs",
+   "type": "object"
+  },
+  "type": "function"
+ }
+]

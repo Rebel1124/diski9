@@ -1129,6 +1129,50 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
       - The "unchanged 82,532" was the pre-Run 4 estimate recorded with the 14:41 entry, not a stale baseline.
       - The stale-balance hypothesis is therefore **not supported** for Run 4. The stale-balance guard stays as a general safeguard, since the mechanism it closes was real, but it did not cause the Run 4 observation.
 
+32. **Run 5 review; final focused personality refinement; background findings coordination; final owner check proposed (P9-CP91B-RUN5-REVIEW, P9-CP91B-FINAL-CHECK-PROPOSAL). Test 5 and CP9.1(b) open:**
+    - **Run 5 evidence (owner-supplied):**
+      - commit `ad91796`; 383 tests; active `e6a1a9f1beda760d`; preflight passed; privacy report had no FAIL;
+      - session `1e3117a8`, about 7 min 32 s, 33 LLM turns;
+      - one research run completed (103.58 s, 6 searches, $0.267 buffered); two verified fact-checks; findings retrieved once; no unfinished operations;
+      - the owner discussed football with Lucy while research ran.
+
+      The transcript shows better independence, debate, numerical discussion and respect for the owner's final decisions. Factual claims in the transcript are **not** independently verified.
+    - **Acknowledgements:** all three completed their server-side lifecycle. Playout started 2.58 s after dispatch for research (0.58 s over the 2 s target) and 0.59 s for each lookup, and all three appear in the transcript. The owner cannot confidently recall audibility or overlap, so this is recorded as **inconclusive** (neither pass nor fail). Delivery has improved, but audible delivery in every case is not established. Mitigation and instrumentation are retained.
+    - **Not exercised in Run 5:** cache reuse, interruption performance and adjustment revisions (no `adjustment_revised` events). These live checks are **not claimed as passed**; earlier evidence stands separately.
+    - **Latency (exceptions unchanged, CP9.8):**
+      - ordinary turns: browser 6.3405 s (4), server 4.6029 s (5), legacy 2.5631 s (11), supported message e2e 5.4138 s (4);
+      - browser acknowledgements: lookup 5.38 s, research 8.2403 s;
+      - end-of-utterance maximum 0.9137 s; `browser_turn_long` = 0; research above 90 s.
+
+      The supported message e2e maximum of 35.2804 s is unexplained. A plausible but unestablished cause is the message that followed a tool (the lookup or research acknowledgement chain): its e2e runs from the user's turn end and so would include tool time. `metrics_log outliers --run run5` can show the nearby operation start; it is not the owner's audible wait. A LiveKit ping timeout at 18:53:28 was followed by re-registration at 18:53:31; no effect on the conversation is attributed. No hosted-detector notices.
+    - **Budget (owner figures; reconciliation pending the owner's refreshed output).** Dashboards: OpenAI $2.83 (+$0.34), Deepgram $0.86981 (+$0.04451), Cartesia 71,460 (−4,319, exactly the locally counted synthesis input), LiveKit 293 (+15). Run 5 buffered estimate $1.175752; cap-relevant +$0.824837 of $1.80. Position: cash $5, buffered $10.407931, cap-relevant $11.590544, headroom $8.409456. No changes authorised.
+    - **Owner personality feedback.** Definite improvement: sporadic first-name use exactly as wanted; better debate; independent opinions; warmer. Concerns: "love" overused (7 times in the transcript, first name 4 times; no Sir, handsome, young man, darling or sweetheart); not enough teasing she starts herself; affection alone is not personality.
+    - **Prompt review (evidence vs hypothesis).** Evidence from the assembled instructions (16,724 characters):
+      1. The banter section was 12 overlapping bullets with partly conflicting guidance ("reach for them readily" vs "not a habit"; "meet the warmth with a term of your own" vs "no excessive affection").
+      2. The only full-sentence example of a pet name was the owner's line "That's a good point, love".
+      3. The Run 4 change "give a little back - a term of your own" coincided with "love" appearing 7 times in Run 5, against little affection in Run 4.
+      4. Nothing asked Lucy to check her recent replies.
+      5. The opening line framed her as a "research assistant", and the closing reminder did not mention banter.
+
+      **Hypotheses (not established):** the model satisfies "a term of your own" with the cheapest, most familiar term and mirrors the owner's own vocabulary; once used, a term is reinforced by the conversation history.
+    - **Refinement (consolidation, not addition).** The banter section was rewritten as 7 bullets and the instructions shrank to about 15.7k characters.
+      - Humour is framed as moves that arise from the discussion: playful challenges, teasing changes of mind, a witty line when he agrees, callbacks, mock triumph, cheeky reactions to affection, light sarcasm and football humour. She can be entertaining with no term of address.
+      - Meeting his warmth no longer implies a pet name, and she never just echoes his word back.
+      - A varied repertoire (Sir with a wink, handsome, young man, darling, sweetheart, love, invented terms) with an awareness rule: glance at your last few replies and pick a different term; never the same term twice running; no quota, count or rotation.
+      - The pet-name example is removed. Identity and opening line put co-presenter first and research partner second. The closing reminder adds "starts the banter … never the same address twice running".
+      - Wake-word, young lady / young man, playful-concession and limits guidance are kept. The owner's illustrations were used for understanding, not embedded.
+      - **Active identity `4a73b5ea3948cb07`.** Run 5 is recoverable as `e6a1a9f1beda760d` via `Config("run5")` (commit `ad91796` plus `eval/frozen_tools_run5.json`); Run 4 and Lucy Y as before.
+      - Tests confirm the tool schemas and `SHARED_RULES` are byte-identical to Run 5 and the budget limits are unchanged. The Jenkins header default is unchanged.
+    - **Background findings coordination.** In Run 5 the Chelsea–Liverpool findings were announced in the middle of the Pirates–Stellenbosch discussion, because completion immediately triggered a "give your headline view" reply.
+      - **Fix (small):** completion now waits, at most 45 s, for a conversational gap: neither side speaking and a short pause. The instruction then asks Lucy to check the current topic. If it has moved on, she finishes the point and offers the findings ("now or after this?") instead of launching into them.
+      - Findings are already in the panel and in `get_findings`, so availability is unaffected. A `findings_announced` event records the wait (content-free).
+      - **Deferred:** a robust conversation-state model (topic tracking, explicit queued announcements, barge-in policy) belongs to CP9.6 (presenter integration) or CP9.8.
+    - **Final owner check (proposed, not approved).** About 5–10 minutes, natural conversation, personality first, plus one fresh fact-check for acknowledgement audibility; no research.
+      - Limits: 0 research, 1 fact-check, $0.20 fact-check budget, session stop at spend + $1.30.
+      - Cost: expected about $0.65; maximum $1.30 buffered.
+      - Preflight `--run run6`.
+    - **Tests:** 391 offline tests pass and lint is clean. No paid calls were made by Claude.
+
 ### Constraints
 
 - **Isolation:** `spikes/lucy/` with its own `requirements.txt` and virtualenv. No change to `pyproject.toml` or `uv.lock`, and not imported by the app.

@@ -154,7 +154,7 @@ From `~/Desktop/diski9-p9/spikes/lucy`:
 ```
 git pull --ff-only && .venv/bin/python -m pytest -q
 ```
-Expect 383 passed.
+Expect 391 passed.
 ```
 .venv/bin/python scripts/privacy_report.py
 ```

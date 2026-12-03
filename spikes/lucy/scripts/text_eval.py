@@ -66,6 +66,10 @@ FROZEN_TOOLS = SPIKE / "eval" / "frozen_tools_lucy_y.json"
 # The configuration used in Run 4 (Lucy Y + minor refinements, 8b3c6f34fa639dea), kept
 # as the recoverable baseline for the post-Run 4 refinement.
 RUN4_COMMIT = "55261fa"
+# Run 5 configuration (e6a1a9f1beda760d): instructions as at ad91796 with the tool
+# schemas of that time (witty-acknowledgement docstrings), frozen likewise.
+RUN5_COMMIT = "ad91796"
+FROZEN_TOOLS_RUN5 = SPIKE / "eval" / "frozen_tools_run5.json"
 EVAL_CAP_USD = float(os.environ.get("LUCY_TEXT_EVAL_USD", "0.55"))
 BASELINE_ANNOUNCE = (
     "Your research on {fixture} has finished (run {run_id}). Tell the user "
@@ -296,6 +300,9 @@ class Config:
         elif name == "run4":
             self.instructions = commit_instructions(owner_name, RUN4_COMMIT)
             frozen_tools = json.loads(FROZEN_TOOLS.read_text())
+        elif name == "run5":
+            self.instructions = commit_instructions(owner_name, RUN5_COMMIT)
+            frozen_tools = json.loads(FROZEN_TOOLS_RUN5.read_text())
         elif name == "active":
             saved = {k: os.environ.get(k) for k in ("LUCY_OWNER_NAME", "LUCY_OWNER_SPOKEN_AS")}
             _owner_env(owner_name)
@@ -310,7 +317,7 @@ class Config:
         elif name == "baseline":
             self.instructions = baseline_instructions(owner_name)
         else:
-            raise SystemExit("config must be 'baseline', 'proposed', 'run4' or 'active'")
+            raise SystemExit("config must be 'baseline', 'proposed', 'run4', 'run5' or 'active'")
         probe = agent.LucyAgent(core.LucyCore(), panel=None, metrics=None)
         schemas = llm.ToolContext(probe.tools).parse_function_tools("openai.responses", strict=True)
         if name == "baseline":
@@ -665,6 +672,16 @@ ACTIVE_CHANGES = [
     "may concede playfully when overruled, accepting the owner's final decision",
     "acknowledgements always provided before slow work, in character and often witty",
     "more personality, not more words",
+    # after Run 5 (owner: 'love' overused; no Sir/handsome/young man; too little teasing)
+    "banter section consolidated (12 overlapping bullets -> 7); conflicts removed",
+    "humour framed as moves arising from the discussion (challenges, callbacks, mock "
+    "triumph, teasing changes of mind), entertaining without any pet name",
+    "varied repertoire (Sir, handsome, young man, darling, sweetheart, love, invented); "
+    "check recent replies and never reuse a term twice running; no echoing his word",
+    "meeting his warmth no longer implies a pet name (a playful reaction or tease)",
+    "the only full-sentence example of a pet name ('That's a good point, love') removed",
+    "identity and opening line: co-presenter first, research partner second",
+    "closing reminder: starts the banter, never the same address twice running",
 ]
 
 
@@ -673,9 +690,9 @@ def active_record() -> dict:
     return {
         "active_identity": Config("active", SPEC["owner_name"]).identity(),
         "derived_from": {
-            "configuration": "Run 4 configuration (Lucy Y + minor refinements)",
-            "identity": Config("run4", SPEC["owner_name"]).identity(),
-            "commit": RUN4_COMMIT,
+            "configuration": "Run 5 configuration (post-Run 4 playfulness refinement)",
+            "identity": Config("run5", SPEC["owner_name"]).identity(),
+            "commit": RUN5_COMMIT,
         },
         "lineage": {
             "lucy_y_evaluated": {
@@ -685,6 +702,10 @@ def active_record() -> dict:
             "run4": {
                 "identity": Config("run4", SPEC["owner_name"]).identity(),
                 "commit": RUN4_COMMIT,
+            },
+            "run5": {
+                "identity": Config("run5", SPEC["owner_name"]).identity(),
+                "commit": RUN5_COMMIT,
             },
         },
         "changes": ACTIVE_CHANGES,

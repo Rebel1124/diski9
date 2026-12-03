@@ -678,6 +678,7 @@ CONTEXT_EVENTS = {
     "ack_done",
     "agent_state",
     "adjustment_revised",
+    "findings_announced",
 }
 
 

@@ -343,11 +343,16 @@ def research_done_instructions(
     return (
         f"Your research on {op['fixture']} has finished (run {run_id}); the full details "
         f"are in the panel. Summary: {a['spoken_summary']} Key numbers (quote exactly, "
-        f"don't recalculate): {key_numbers(findings, preview)}. In a few spoken "
-        "sentences, give the owner your headline view in your own words and pick out the "
-        "number or adjustment that matters most and why you think it's justified, then "
-        "bring the owner in - for example whether they agree with its size. Don't recite "
-        "every category or number."
+        f"don't recalculate): {key_numbers(findings, preview)}. "
+        f"First look at what you and the owner are talking about right now. If it is "
+        f"still {op['fixture']}, give your headline view in a few spoken sentences in "
+        "your own words, pick out the number or adjustment that matters most and why you "
+        "think it's justified, then bring the owner in - for example whether they agree "
+        "with its size. If the conversation has moved on to something else, don't launch "
+        "into the findings: finish the current point naturally, then in one short line "
+        f"say the {op['fixture']} findings are ready and ask whether he wants them now or "
+        "after this - and pick them up when he says so. Don't recite every category or "
+        "number."
     )
 
 
@@ -688,9 +693,33 @@ class LucyAgent(Agent):
                 "operation": self._op_public(op),
             }
         )
+        # Run 5: findings were announced in the middle of an unrelated discussion. Wait
+        # (bounded) for a natural gap, then open with a transition rather than the
+        # findings themselves when the conversation has moved on.
+        waited = await self._wait_for_gap()
+        if self.metrics is not None:
+            self.metrics.write("findings_announced", seconds=waited)
         self.session.generate_reply(
             instructions=research_done_instructions(op, run_id, f, self.core.preview(run_id))
         )
+
+    ANNOUNCE_MAX_WAIT_S = 45.0
+    ANNOUNCE_POLL_S = 0.5
+
+    def _in_gap(self) -> bool:
+        quiet = time.monotonic() - getattr(self, "_last_activity", 0.0) >= self.QUIET_S / 2
+        idle = getattr(self.session, "agent_state", "listening") in ("listening", "idle")
+        user_quiet = getattr(self.session, "user_state", "listening") != "speaking"
+        return quiet and idle and user_quiet
+
+    async def _wait_for_gap(self) -> float:
+        """Seconds waited (at most ANNOUNCE_MAX_WAIT_S) until neither side is speaking and
+        the conversation has paused briefly. The findings are already in the panel and
+        retrievable with get_findings, so waiting never makes them unavailable."""
+        t0 = time.monotonic()
+        while not self._in_gap() and time.monotonic() - t0 < self.ANNOUNCE_MAX_WAIT_S:
+            await asyncio.sleep(self.ANNOUNCE_POLL_S)
+        return round(time.monotonic() - t0, 2)
 
     @function_tool
     async def fact_check(self, context: RunContext, question: str, acknowledgement: str) -> dict:

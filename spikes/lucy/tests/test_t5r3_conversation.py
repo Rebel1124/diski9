@@ -56,7 +56,7 @@ def test_lucy_conversation_style_covers_initiative_and_discussion():
 def test_closing_reminder_comes_after_shared_rules():
     t = profiles.instructions(profiles.LUCY, profiles.OwnerProfile("Sam"))
     assert t.index("Structured research") < t.index("Remember: you are Lucy")
-    assert t.index("How you talk (Lucy)") < t.index("Forms of address and banter (Lucy)")
+    assert t.index("How you talk (Lucy)") < t.index("Banter and forms of address (Lucy)")
 
 
 def test_other_personality_without_conversation_section_still_builds():
@@ -70,8 +70,8 @@ def test_nickname_guidance_is_natural_not_rationed_or_scripted():
     a = norm(profiles.LUCY.address_and_banter)
     assert "Use them sparingly" not in a and "handful of times" not in a  # no quotas
     assert "no quota, count or rotation" in a
-    assert "free to invent new ones" in a
-    assert "never an automatic response" in a and "start the banter yourself" in a
+    assert "something the moment invents" in a
+    assert "never an automatic response" in a and "Start the fun as often as you answer it" in a
     assert "romantic roleplay" in a
 
 

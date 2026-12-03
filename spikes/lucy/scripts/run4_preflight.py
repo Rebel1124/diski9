@@ -25,6 +25,8 @@ sys.path.insert(0, str(SPIKE))
 PROFILES = {
     "run4": {"research": 2, "lookups": 6, "lookup_usd": 0.60, "session_usd": 3.60},
     "run5": {"research": 1, "lookups": 3, "lookup_usd": 0.50, "session_usd": 1.80},
+    # final owner acceptance check (proposed, not approved): personality + one lookup
+    "run6": {"research": 0, "lookups": 1, "lookup_usd": 0.20, "session_usd": 1.30},
 }
 RUN_LABEL = "run4"
 MAX_RESEARCH = 2
