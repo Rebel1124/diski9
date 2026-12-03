@@ -21,7 +21,8 @@ def test_reconcile_flags_underestimates(tmp_path):
     assert rows["deepgram"]["verdict"].startswith("UNDERESTIMATE")
 
 
-def test_cartesia_dashboard_balance_becomes_baseline(tmp_path):
+def test_cartesia_dashboard_balance_becomes_baseline(tmp_path, monkeypatch):
+    monkeypatch.setattr(budget, "CARTESIA_CREDIT_MARGIN", 1.0)  # exact arithmetic here
     led = budget.Ledger(tmp_path / "u.json", stop_at=10)
     led.set_cartesia_remaining(19_298)
     led.settle(None, {"cartesia_char": 90})

@@ -40,6 +40,7 @@ class LucyCore:
         self.ledger = ledger or budget.Ledger()
         self.client = openai_client
         self.runs = RunStore()
+        self.run_for_fixture: dict[str, str] = {}
         self.results: dict[str, research.ResearchResult] = {}
         self._task: asyncio.Task | None = None
         self._status: dict = {"state": "idle"}
@@ -154,7 +155,71 @@ class LucyCore:
             names.add(acronym)
         return any(f" {n} " in q for n in names)
 
-    def resolve_fixture(self, query: str) -> dict:
+    DEICTIC = {
+        "the match",
+        "this match",
+        "that match",
+        "the game",
+        "this game",
+        "that game",
+        "the fixture",
+        "this fixture",
+        "that fixture",
+        "it",
+        "this one",
+        "that one",
+    }
+
+    def _is_deictic(self, query: str) -> bool:
+        import re
+
+        q = " ".join(self._words(query))
+        stripped = f" {q} "
+        for filler in (
+            "have a look at",
+            "can you",
+            "could you",
+            "please",
+            "for me",
+            "hey",
+            "lucy",
+            "analyse",
+            "analyze",
+            "research",
+            "look at",
+            "do",
+            "now",
+        ):
+            stripped = re.sub(rf"\b{filler}\b", " ", stripped)
+        stripped = " ".join(stripped.split())
+        return stripped in self.DEICTIC or q in self.DEICTIC
+
+    def resolve_fixture(self, query: str, context_fixture_id: str | None = None) -> dict:
+        """See _resolve. A purely contextual reference ('the match', 'this game') resolves
+        to the fixture most recently resolved or researched in this conversation, with
+        match 'context'; without such a fixture it is not resolved."""
+        if self._is_deictic(query):
+            if context_fixture_id and str(context_fixture_id) in self._extracts():
+                e = self.extract(context_fixture_id)
+                return {
+                    "status": "resolved",
+                    "match": "context",
+                    "fixture": self._label(e),
+                    "fixture_id": str(e["fixture"]["id"]),
+                    "state": e["state"],
+                }
+            return {
+                "status": "ambiguous",
+                "query": query[:80],
+                "candidates": [
+                    {"fixture": self._label(x), "fixture_id": str(x["fixture"]["id"])}
+                    for x in self._extracts().values()
+                ],
+                "note": "No fixture has been discussed yet; ask which match.",
+            }
+        return self._resolve(query)
+
+    def _resolve(self, query: str) -> dict:
         """Resolve a natural (possibly misheard) reference to ONE fixture in the spike's
         stored extracts. Read-only; never starts research. Returns
         status 'resolved' (with match 'exact' or 'fuzzy'), 'ambiguous' (candidates) or
@@ -284,7 +349,17 @@ class LucyCore:
     def research_status(self) -> dict:
         return dict(self._status)
 
-    async def start_research(self, fixture_id, notify=None) -> dict:
+    async def start_research(self, fixture_id, notify=None, fresh: bool = False) -> dict:
+        existing = self.run_for_fixture.get(str(fixture_id))
+        if existing and not fresh:
+            # duplicate or follow-up request: reuse the sealed findings, no new web research
+            return {
+                "already_researched": True,
+                "run_id": existing,
+                "fixture": self._label(self.extract(fixture_id)),
+                "note": "Discuss the existing findings; only redo research if the user "
+                "explicitly asks for fresh research.",
+            }
         if self._task and not self._task.done():
             raise ToolError("an investigation is already running (one at a time)")
         if self.client is None:
@@ -316,6 +391,7 @@ class LucyCore:
                     },
                 )
                 self.runs.seal(run.id)  # seal before any market reveal
+                self.run_for_fixture[str(e["fixture"]["id"])] = run.id
                 self.results[run.id] = res
                 self._status = {
                     "state": "done",

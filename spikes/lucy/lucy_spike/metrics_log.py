@@ -279,7 +279,60 @@ def sessions(paths: list[Path]) -> list[dict]:
     return out
 
 
+def conversation_report(paths: list[Path]) -> list[dict]:
+    """Per Lucy session (from stored events only, no content): research runs (seconds,
+    searches, estimated cost, outcome), reuse, interruptions and TTS character counts as
+    LiveKit reported them (these exclude interrupted segments; see Test 5 findings)."""
+    rows: list[dict] = []
+    for p in paths:
+        rows += [json.loads(x) for x in p.read_text().splitlines() if x.strip()]
+    by: dict[str, list[dict]] = {}
+    for r in rows:
+        by.setdefault(r["session"], []).append(r)
+    out = []
+    for sid, ev in sorted(by.items(), key=lambda kv: min(r["t"] for r in kv[1])):
+        if not any(r["event"] in ("llm", "research", "turn") for r in ev):
+            continue
+        research = [r for r in ev if r["event"] == "research"]
+        tts = [r for r in ev if r["event"] == "tts"]
+        out.append(
+            {
+                "session": sid,
+                "start": time.strftime(
+                    "%Y-%m-%d %H:%M:%S", time.localtime(min(r["t"] for r in ev))
+                ),
+                "end": time.strftime("%H:%M:%S", time.localtime(max(r["t"] for r in ev))),
+                "llm_turns": sum(1 for r in ev if r["event"] == "llm"),
+                "research_runs": [
+                    {k: r.get(k) for k in ("outcome", "seconds", "searches", "cost_usd")}
+                    for r in research
+                ],
+                "research_searches_total": sum(r.get("searches") or 0 for r in research),
+                "research_reused": sum(1 for r in ev if r["event"] == "research_reused"),
+                "research_started": [
+                    r.get("outcome") for r in ev if r["event"] == "research_started"
+                ],
+                "interruptions_measured": sum(1 for r in ev if r["event"] == "interruption"),
+                "interruptions_detected": sum(
+                    r.get("num_interruptions") or 0
+                    for r in ev
+                    if r["event"] == "interruption_detect"
+                ),
+                "tts_segments_reported": len(tts),
+                "tts_chars_reported_by_livekit": sum(r.get("characters_count") or 0 for r in tts),
+                "tts_chars_sent_counted": sum(
+                    r.get("chars") or 0 for r in ev if r["event"] == "tts_sent"
+                ),
+            }
+        )
+    return out
+
+
 def main(argv: list[str]) -> None:
+    if argv[:1] == ["conversation"]:
+        files = [Path(a) for a in argv[1:]] or sorted(LOCAL.glob("metrics-*.jsonl"))
+        print(json.dumps(conversation_report(files), indent=2))
+        return
     if argv[:1] == ["understanding"] and len(argv) >= 3:
         print(record_understanding(argv[1], argv[2], " ".join(argv[3:]) or "-"))
         return

@@ -145,6 +145,53 @@ Tally each reference as Clear-Resolved, Clear-Wrong, Ambiguous-Clarified or Ambi
 
 **Owner ratings (1–5):** naturalness, accuracy, latency, interruption handling, willingness to disagree, personality and voice fit.
 
+## Test 5 follow-up (prepared after run 1 review; awaiting owner approval)
+
+**Run 1 (3 Dec 2026):** one Talk session of about 43 minutes. Owner observations and metric summaries were not recorded on the branch; they are to be supplied (see "Before the follow-up"). Run 1 evidence and fixes are recorded in decision P9-CP91B-T5-R1. Test 5 stays **open**; the original thresholds are unchanged.
+
+### Before the follow-up (offline, no cost)
+1. Send the run 1 evidence still on your Mac (stored events only, no content):
+   `python -m lucy_spike.metrics_log`, `python -m lucy_spike.metrics_log conversation`, `python -m lucy_spike.metrics_log sessions`, and your notes on what felt wrong (latency, pauses, interruptions, repetition, length, misheard names, research transitions).
+2. Record the subscription and refresh the ledger:
+   - `python -m lucy_spike.budget record-commitment cartesia-pro 5 monthly 2027-01-03`
+   - `python -m lucy_spike.budget record-vendor livekit-participant-minutes 117`
+   - `python -m lucy_spike.budget report`
+3. Decide on the proposed effective stop (`python -m lucy_spike.budget enforce-commitments on` gives $5.00 for estimated consumption; it is not enabled unless you approve).
+4. In the LiveKit dashboard **Usage**, expand **Agents** and note agent session minutes. Expect 0, because the worker is local.
+
+### Follow-up session (about 15 minutes, one Talk session)
+Use the Test 5 fixture extracts (still kicking off after the session; stored data ends about 7 Dec).
+
+1. **Warm-up (2 min):** greet Lucy and chat; ask one stored-data question and a follow-up. Note how natural it feels, pauses, length and repetition.
+2. **Interruptions:** interrupt her at least 5 times during longer answers.
+3. **Contextual voice request:** talk about Chelsea against Liverpool for a moment, then say **"Hey Lucy, can you analyse the match for me please?"**
+   - Expect: she names the fixture in her acknowledgement and the panel shows progress. Ask for status once; then the findings are spoken.
+4. **Discussion:** challenge one adjustment. Ask a follow-up question; she should answer from the findings without new research.
+5. **Duplicate protection:** say "can you analyse it again?" (not "fresh"). Expect: she reuses the findings and no new research starts. Then say "please redo the research from scratch". This step is optional because it costs one more run.
+6. **Ambiguity:** "what about the Manchester game?" (she asks which) and "Barcelona against Celta" (not available). No research starts on either.
+7. **Typed request:** switch to Chat, type "analyse the Sundowns game", then switch back to Talk for one follow-up. End the session.
+8. Throughout, make at least 10 clear references (team, player or competition names) and tally the understanding outcomes as before.
+
+### Acceptance (unchanged thresholds)
+Test 5 criteria 1–14 (above) apply, plus:
+- 3a: the contextual request starts research on the fixture under discussion, which she names;
+- 5a: a repeat request reuses findings (`research_reused`) with no new searches.
+
+Where a threshold is missed, the shortfall is reported with proposed remediation or an owner-approved exception.
+
+### Estimated incremental cost
+
+| Provider | Expected | Notes |
+|---|---|---|
+| OpenAI | about $0.35–0.60 | 2 research runs plus about 20 turns; optional fresh rerun about +$0.25 |
+| Cartesia | about 3,000–5,000 credits | Pro balance 103,604; now counted as text is sent |
+| Deepgram | about $0.10 | about 15 min streaming, free credit |
+| LiveKit | about 30 participant min | Build plan |
+| Local estimate | about $0.6–1.0 | inside the $10 stop, and inside the proposed $5.00 effective stop (headroom $2.19) |
+
+### After the session
+`python -m lucy_spike.metrics_log`, `... conversation`, `... sessions`, `scripts/privacy_report.py`, then record the OpenAI, Deepgram, Cartesia and LiveKit participant-minute figures and run `python -m lucy_spike.budget reconcile` and `report`. Check that Cartesia now reconciles within the margin.
+
 ## B. Natural conversation (estimated $1.50–3.00 OpenAI and 8,000–12,000 Cartesia credits)
 
 Run the 11-step sequence in one Talk session, using a real extracted fixture:

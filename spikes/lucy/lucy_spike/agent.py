@@ -217,13 +217,34 @@ def build_llm(creds: config.Credentials, api: str | None = None, effort: str | N
 
 
 class LucyAgent(Agent):
-    def __init__(self, core: LucyCore, panel, metrics: MetricsLog):
+    def __init__(self, core: LucyCore, panel, metrics: MetricsLog, ledger=None):
         super().__init__(instructions=persona.instructions())
-        self.core, self.panel, self.metrics = core, panel, metrics
+        self.core, self.panel, self.metrics, self.ledger = core, panel, metrics, ledger
+        self.context_fixture: str | None = None  # last fixture resolved or researched
         self.resolved_ids: set[str] = set()
 
     async def on_enter(self) -> None:
         self.session.generate_reply(instructions=persona.GREETING_INSTRUCTIONS)
+
+    async def tts_node(self, text, model_settings):
+        """Charge Cartesia credits for the text actually sent to synthesis, as it is sent,
+        so interrupted, cancelled and retried speech is counted (conservative)."""
+        counted = 0
+
+        async def counting():
+            nonlocal counted
+            async for chunk in text:
+                counted += len(chunk)
+                yield chunk
+
+        try:
+            async for frame in Agent.default.tts_node(self, counting(), model_settings):
+                yield frame
+        finally:
+            if counted and self.ledger is not None:
+                self.ledger.record({"cartesia_char": counted}, "tts")
+            if counted and self.metrics is not None:
+                self.metrics.write("tts_sent", chars=counted)
 
     async def _safe(self, fn, *a):
         try:
@@ -242,10 +263,11 @@ class LucyAgent(Agent):
         """Resolve the user's own words (a team, both teams, a competition or an id) to one
         stored fixture. Returns resolved (exact or fuzzy), ambiguous (candidates) or
         not_found. Read-only; call it before start_research."""
-        r = self.core.resolve_fixture(query)
+        r = self.core.resolve_fixture(query, context_fixture_id=self.context_fixture)
         self.metrics.write("resolve", outcome=r["status"], label=r.get("match", "") or r["status"])
         if r["status"] == "resolved":
             self.resolved_ids.add(r["fixture_id"])
+            self.context_fixture = r["fixture_id"]
         return r
 
     @function_tool
@@ -264,15 +286,26 @@ class LucyAgent(Agent):
         return self.core.store_coverage()
 
     @function_tool
-    async def start_research(self, context: RunContext, fixture_id: str) -> dict:
+    async def start_research(
+        self, context: RunContext, fixture_id: str, fresh: bool = False
+    ) -> dict:
         """Start a full structured investigation (web research, five categories) on one
-        fixture. Returns immediately; the user is told when the findings are ready."""
+        fixture. Returns immediately; the user is told when the findings are ready. If this
+        fixture was already researched in this session the existing sealed findings are
+        returned instead; set fresh=true ONLY when the user explicitly asks to redo it."""
 
         async def notify(msg: str):
             await self.panel({"type": "research_progress", "progress": msg})
 
-        r = await self._safe(self.core.start_research, fixture_id, notify)
+        r = await self._safe(self.core.start_research, fixture_id, notify, fresh)
+        if r.get("already_researched"):
+            self.metrics.write("research_reused", label=str(fixture_id)[:40])
+            await self.panel(
+                {"type": "research_findings", "findings": self.core.findings(r["run_id"])}
+            )
+            return r
         if r.get("started"):
+            self.context_fixture = str(fixture_id)
             # Test 5 integrity check: research must follow a find_fixture resolution
             self.metrics.write(
                 "research_started",
@@ -474,7 +507,9 @@ def _attach_metrics(
                 characters_count=m.characters_count,
                 audio_duration=m.audio_duration,
             )
-            ledger.record({"cartesia_char": m.characters_count}, "tts")
+            # Not charged here: LiveKit emits streaming TTS metrics only when a segment's
+            # final audio frame arrives, so interrupted or retried speech was never counted
+            # (Test 5 undercount). Cartesia credits are charged in LucyAgent.tts_node.
             turns.setdefault(sid, {})["ttfb"] = m.ttfb
         elif kind == "STTMetrics":
             if m.audio_duration:
@@ -574,7 +609,7 @@ async def entrypoint(ctx: JobContext) -> None:
             max_tool_steps=4,
             user_away_timeout=600,  # voice idle timeout (10 min)
         )
-        agent = LucyAgent(core, panel, metrics)
+        agent = LucyAgent(core, panel, metrics, ledger)
         mode_label = "lucy"
         options = room_io.RoomOptions(
             text_input=True,
@@ -615,7 +650,12 @@ async def entrypoint(ctx: JobContext) -> None:
             metrics.write(
                 "resources", rss_mb=round(rss, 1), cpu_s=round(ru.ru_utime + ru.ru_stime, 1)
             )
-            ledger.record({"livekit_minute": 0.5}, "livekit")
+            # session minutes (room duration) and participant minutes (what LiveKit meters
+            # as WebRTC participant minutes: browser + this locally hosted agent)
+            participants = len(ctx.room.remote_participants) + 1
+            ledger.record(
+                {"livekit_minute": 0.5, "livekit_participant_minute": 0.5 * participants}, "livekit"
+            )
             ledger.refresh()  # pick up usage recorded by other processes
             voice_ok = ledger.voice_allowed()
             if mode == "lucy" and not voice_paused[0] and not voice_ok:

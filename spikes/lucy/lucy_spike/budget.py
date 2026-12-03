@@ -32,6 +32,11 @@ SPIKE_CAP_USD = 15.00
 # Owner-approved local cutoff: $10, leaving a $5 buffer for billing lag. The variable
 # can only LOWER it; values above $10 are ignored.
 STOP_AT_USD = min(float(os.environ.get("LUCY_SPIKE_STOP_USD", "10.00")), 10.00)
+BILLING_BUFFER_USD = 5.00  # headroom between the local stop and the $15 cap
+# Test 5: streamed TTS was undercounted by about 10.8 % (1,230 of about 11,400 credits).
+# Credits are now counted as text is sent to synthesis; a 15 % margin is applied to the
+# remaining-credit estimate until a reconciliation confirms the new counting.
+CARTESIA_CREDIT_MARGIN = float(os.environ.get("LUCY_CARTESIA_MARGIN", "1.15"))
 SAFETY_FACTOR = 1.25  # applied to every estimate
 
 PRICES = {
@@ -47,7 +52,8 @@ PRICES = {
     # Cartesia: 1 credit per character; Pro overage rate used as a $ proxy
     "cartesia_char": 65.00 / 1e6,
     # LiveKit Build: free within allowance; tracked in minutes, priced 0
-    "livekit_minute": 0.0,
+    "livekit_minute": 0.0,  # session (room) minutes
+    "livekit_participant_minute": 0.0,  # WebRTC participant minutes (browser + local agent)
 }
 LIMITS = {
     "web_searches_per_investigation": 12,
@@ -91,7 +97,7 @@ def research_reservation() -> dict:
 class Ledger:
     def __init__(self, path: Path = DEFAULT_LEDGER, stop_at: float = STOP_AT_USD):
         self.path = Path(path)
-        self.stop_at = stop_at
+        self._base_stop = stop_at
         self._lock = threading.Lock()
         self._reserved: dict[str, Reservation] = {}
         self.data = self._load()
@@ -112,6 +118,25 @@ class Ledger:
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.data, indent=2, sort_keys=True))
         os.replace(tmp, self.path)
+
+    @property
+    def commitments_usd(self) -> float:
+        return round(sum(c["usd"] for c in self.data.get("commitments", [])), 2)
+
+    @property
+    def stop_at(self) -> float:
+        """The local stop for estimated resource consumption. When the owner approves
+        enforcement, recurring commitments (e.g. Cartesia Pro) count against the $15 cap
+        and the $5 billing buffer is kept: stop = min(base, cap - commitments - buffer)."""
+        if self.data.get("commitments_enforced"):
+            return round(
+                min(self._base_stop, SPIKE_CAP_USD - self.commitments_usd - BILLING_BUFFER_USD), 2
+            )
+        return self._base_stop
+
+    @stop_at.setter
+    def stop_at(self, value: float) -> None:
+        self._base_stop = value
 
     @property
     def committed(self) -> float:
@@ -205,7 +230,8 @@ class Ledger:
         b = self.data.get("cartesia_baseline")
         if not b:
             return None
-        return int(b["remaining"] - (self.cartesia_used() - b["used_at_baseline"]))
+        used = self.cartesia_used() - b["used_at_baseline"]
+        return int(b["remaining"] - used * CARTESIA_CREDIT_MARGIN)
 
     def voice_allowed(self, chars: int = 0) -> bool:
         rem = self.cartesia_remaining()
@@ -237,6 +263,10 @@ class Ledger:
             "deepgram_minutes": round(q.get("deepgram_second", 0) / 60, 2),
             "openai_web_search_calls": int(q.get("openai_web_search_call", 0)),
             "livekit_minutes": round(q.get("livekit_minute", 0), 1),
+            "livekit_participant_minutes": round(q.get("livekit_participant_minute", 0), 1),
+            "commitments": self.data.get("commitments", []),
+            "effective_stop_usd": self.stop_at,
+            "commitments_enforced": bool(self.data.get("commitments_enforced")),
         }
 
 
@@ -245,7 +275,9 @@ VENDOR_KEYS = {
     "openai-usd": ("usd", "OpenAI project cost to date (Usage page, project Diski9-Lucy)"),
     "deepgram-usd": ("usd", "Deepgram usage cost to date (Console > Usage/Billing)"),
     "cartesia-remaining": ("credits", "Cartesia remaining credits (dashboard)"),
-    "livekit-minutes": ("minutes", "LiveKit WebRTC/participant minutes this month (dashboard)"),
+    "livekit-minutes": ("minutes", "deprecated alias of livekit-participant-minutes"),
+    "livekit-participant-minutes": ("minutes", "LiveKit 'WebRTC participant minutes' (dashboard)"),
+    "livekit-agent-minutes": ("minutes", "LiveKit agent session minutes (cloud-hosted agents)"),
 }
 
 
@@ -268,6 +300,9 @@ def record_vendor(led: Ledger, key: str, value: float) -> None:
         if key == "cartesia-remaining":
             entry["local_estimate_before"] = prev_remaining
         vr[key] = entry
+        # full history: a later figure (e.g. after a plan top-up) never hides an earlier
+        # discrepancy
+        led.data.setdefault("vendor_history", []).append({"key": key, **entry})
         led._save()
     if key == "cartesia-remaining":
         led.set_cartesia_remaining(int(value))
@@ -316,16 +351,111 @@ def reconcile(led: Ledger) -> list[dict]:
                 else "UNDERESTIMATE: Cartesia used more than counted locally"
             )
     rows.append(row)
-    lk = vr.get("livekit-minutes")
-    rows.append(
-        {
-            "provider": "livekit",
-            "unit": "minutes",
-            "local_minutes": round(led.data["quantities"].get("livekit_minute", 0), 1),
-            "dashboard": lk["value"] if lk else None,
-        }
-    )
+    q = led.data["quantities"]
+    session_min = q.get("livekit_minute", 0)
+    part_min = q.get("livekit_participant_minute", 0)
+    # sessions recorded before participant minutes were tracked: 2 participants each
+    # (browser + local agent), verified against the dashboard after Test 5
+    legacy = max(session_min - part_min / 2, 0) if part_min else session_min
+    local_part = round(part_min + 2 * legacy, 1)
+    lk = vr.get("livekit-participant-minutes") or vr.get("livekit-minutes")
+    ag = vr.get("livekit-agent-minutes")
+    row = {
+        "provider": "livekit",
+        "unit": "minutes",
+        "local_session_minutes": round(session_min, 1),
+        "local_participant_minutes": local_part,
+        "dashboard_participant_minutes": lk["value"] if lk else None,
+        "dashboard_agent_minutes": ag["value"] if ag else None,
+        "note": "participant minutes = room minutes x participants (browser + local "
+        "agent); agent session minutes apply only to LiveKit-hosted agents",
+    }
+    if lk:
+        diff = lk["value"] - local_part
+        row["difference_minutes"] = round(diff, 1)
+        row["verdict"] = (
+            "ok: within 10 % of the dashboard"
+            if abs(diff) <= 0.1 * max(lk["value"], 1)
+            else "REVIEW: participant minutes differ by more than 10 %"
+        )
+    rows.append(row)
     return rows
+
+
+def record_commitment(led: Ledger, name: str, usd: float, period: str, renews: str) -> None:
+    """A recurring subscription approved by the owner (cash), kept apart from estimated
+    resource consumption."""
+    with led._lock, led._file_lock():
+        led.data = led._load()
+        cs = [c for c in led.data.setdefault("commitments", []) if c["name"] != name]
+        cs.append(
+            {
+                "name": name,
+                "usd": float(usd),
+                "period": period,
+                "renews": renews,
+                "recorded": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            }
+        )
+        led.data["commitments"] = cs
+        led._save()
+
+
+def set_commitments_enforced(led: Ledger, on: bool) -> None:
+    with led._lock, led._file_lock():
+        led.data = led._load()
+        led.data["commitments_enforced"] = bool(on)
+        led._save()
+
+
+FUNDING = {  # how each provider's usage is paid for during the spike
+    "openai": "prepaid account credit (bought before the spike; not new cash)",
+    "deepgram": "free promotional credit ($200)",
+    "cartesia": "plan credits (Free, then Pro allocation)",
+    "livekit": "Build plan allowance (free)",
+}
+
+
+def report(led: Ledger) -> dict:
+    """Owner budget view: cash, credit consumption, estimates, commitments, remaining."""
+    led.refresh()
+    vr = led.data.get("vendor_reported", {})
+    by = led.data["by_provider"]
+    est = round(led.committed, 6)
+    commitments = led.data.get("commitments", [])
+    cash = round(sum(c["usd"] for c in commitments), 2)
+    return {
+        "actual_cash_expenditure_usd": {
+            "subscriptions": cash,
+            "items": commitments,
+            "note": "provider usage is drawn from prepaid or free credit (below), not new cash",
+        },
+        "credit_consumption_dashboard": {
+            "openai_usd": vr.get("openai-usd", {}).get("value"),
+            "deepgram_usd": vr.get("deepgram-usd", {}).get("value"),
+            "cartesia_remaining_credits": vr.get("cartesia-remaining", {}).get("value"),
+            "livekit_participant_minutes": (
+                vr.get("livekit-participant-minutes") or vr.get("livekit-minutes") or {}
+            ).get("value"),
+            "funding": FUNDING,
+        },
+        "estimated_resource_consumption_usd": {
+            "total": est,
+            "by_provider": by,
+            "note": "local, x1.25 safety factor",
+        },
+        "recurring_commitments": commitments,
+        "spike_budget": {
+            "cap_usd": SPIKE_CAP_USD,
+            "estimate_plus_commitments_usd": round(est + cash, 2),
+            "remaining_under_cap_usd": round(SPIKE_CAP_USD - est - cash, 2),
+            "local_stop_usd_current": led.stop_at,
+            "local_stop_usd_if_commitments_enforced": round(
+                min(led._base_stop, SPIKE_CAP_USD - cash - BILLING_BUFFER_USD), 2
+            ),
+            "commitments_enforced": bool(led.data.get("commitments_enforced")),
+        },
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -338,6 +468,13 @@ def main(argv: list[str] | None = None) -> int:
     elif argv == ["reconcile"]:
         print(json.dumps(reconcile(led), indent=2))
         return 0
+    elif argv == ["report"]:
+        print(json.dumps(report(led), indent=2))
+        return 0
+    elif argv[:1] == ["record-commitment"] and len(argv) == 5:
+        record_commitment(led, argv[1], float(argv[2]), argv[3], argv[4])
+    elif argv[:1] == ["enforce-commitments"] and len(argv) == 2 and argv[1] in ("on", "off"):
+        set_commitments_enforced(led, argv[1] == "on")
     elif argv:
         print(
             "usage: python -m lucy_spike.budget [set-cartesia-remaining <credits> | "

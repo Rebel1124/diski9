@@ -55,7 +55,8 @@ def test_cumulative_across_processes_and_restarts(tmp_path):
         c.reserve({"openai_output": 50_000}, "x")  # 2.5 + 0.625 > 3.0
 
 
-def test_voice_requires_recorded_cartesia_balance(tmp_path):
+def test_voice_requires_recorded_cartesia_balance(tmp_path, monkeypatch):
+    monkeypatch.setattr(budget, "CARTESIA_CREDIT_MARGIN", 1.0)  # exact arithmetic here
     led = budget.Ledger(tmp_path / "u.json", stop_at=10)
     assert led.cartesia_remaining() is None and not led.voice_allowed()
     with pytest.raises(budget.BudgetExceeded, match="not recorded"):

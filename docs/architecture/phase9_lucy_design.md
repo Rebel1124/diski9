@@ -634,6 +634,12 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
 16. **Test 4 run 2 (P9-CP91B-T4-RESULT):** with scorer v2, Nova-3 with keyterms reached 87.93 % (51/58) and Flux 77.59 % (derived), so the 90 % target is **not met**. Nova-3 with keyterms is the provisional preferred speech model. The runtime privacy check now also covers Flux. Conditional closure of Test 4 is proposed, with recognition to be revisited before Phase 9 final acceptance.
 17. **Test 4 conditionally accepted (P9-CP91B-T4-ACCEPT):** recognition **not met, open** (Nova-3 with keyterms 87.93 %). It is repeated no later than CP9.8 with the YouTube microphone at the unchanged 90 % threshold. The provider logs confirm models, keyterms and MIP opt-out for Nova-3 and Flux. **LiveKit metering limitation (non-blocking, revisit before production):** the dashboard shows rooms, participants and sessions (no cloud agents, $0.00) but not exact connection minutes; room durations (about 18 min 42 s) are not billable minutes.
 18. **Test 5 prepared (P9-CP91B-T5-PREP):** the spike resolves spoken and typed fixture references with a read-only lookup, confirming fuzzy matches and asking about ambiguous ones. Research can only follow a resolution, and runs that don't are flagged. Conversational understanding is measured separately from recognition: at least 10 clear references with at least 90 % resolved, at least 2 ambiguous ones all clarified, and zero wrong.
+19. **Test 5 run 1 review (P9-CP91B-T5-R1), Test 5 open:**
+    - Cartesia undercounted streamed speech by 1,230 credits. LiveKit only reports characters for segments whose final audio arrives, so credits are now charged at `tts_node`.
+    - LiveKit participant minutes count both the browser and the local agent (×2 the room minutes).
+    - At least three research requests were made, so researched fixtures are now reused.
+    - "Analyse the match" resolves from conversational context.
+    - Recurring commitments are tracked separately from usage estimates; counting them against the cap (an effective stop of $5) awaits approval.
 
 ### Constraints
 
