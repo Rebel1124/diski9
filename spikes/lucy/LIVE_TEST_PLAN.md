@@ -1,7 +1,6 @@
 # Lucy spike: Stage 2 live test plan
 
-**Status: prepared, not authorised.** No live provider call, live media session or credit use
-happens until the owner explicitly authorises Stage 2.
+**Status (3 Dec 2026): CLOSED.** Test 5 and CP9.1(b) are accepted for technical feasibility (P9-CP91B-CLOSE; design §13 finding 33). This plan is kept as the historical record of Tests 1–5 and Runs 1–6. Its early ground rules ($10 stop, $15 cap) were superseded by the $25 / $20 / $5 limits (P9-CP91B-BUDGET-25). No further paid sessions are authorised.
 
 The owner runs every step locally on the Mac. Claude never sees the credentials. Results are
 recorded in the results table at the end and reported back for review.

@@ -603,6 +603,8 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
 
 ## 13. Feasibility spike (CP9.1(b)) plan
 
+> **Status (3 Dec 2026): Test 5 and CP9.1(b) ACCEPTED for technical feasibility with owner-approved exceptions. Baseline: `a48a1e1`, personality `4a73b5ea3948cb07`, 391 offline tests. Closure record: finding 33 below (P9-CP91B-CLOSE). Not production readiness; deferred items are assigned to CP9.2, CP9.5, CP9.6, CP9.7 and CP9.8.**
+
 **Stage 1 authorised and prepared (3 Dec 2026, P9-CP91B); Stage 2 (live calls) awaits owner authorisation.** Under P9-SEQ, the spike no longer waits for Phase 8 closure. It starts only after the provider accounts and settings have been reviewed and the owner explicitly authorises it. It pauses if it overlaps the CP4B, CP4C or closure activities.
 
 **Stage 1 deliverables** (`spikes/lucy/`, see its `README.md` and `LIVE_TEST_PLAN.md`): credential-file script, isolated virtualenv (LiveKit Agents 1.9.1 with the OpenAI, Deepgram, Cartesia, Silero and turn-detector plugins; `openai` 3.62.2; `livekit-api` 2.0.1; Python 3.12), a transport-independent core with read-only tools, the research operation (Responses API, hosted web search, strict JSON schema, seal before reveal), one LiveKit worker for Chat and Talk, a localhost-only test page, a speech-recognition term test, a conservative local spending guard and offline tests.
@@ -1172,6 +1174,115 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
       - Cost: expected about $0.65; maximum $1.30 buffered.
       - Preflight `--run run6`.
     - **Tests:** 391 offline tests pass and lint is clean. No paid calls were made by Claude.
+
+33. **TEST 5 AND CP9.1(b) ACCEPTED FOR TECHNICAL FEASIBILITY (owner, 3 Dec 2026), with explicitly approved exceptions (P9-CP91B-CLOSE).** This is feasibility acceptance, not production readiness.
+    - **Frozen accepted baseline:**
+      - implementation commit `a48a1e1`;
+      - active personality `4a73b5ea3948cb07` (`eval/ACTIVE.json`);
+      - 391 offline tests.
+
+      Earlier personalities remain reconstructible (`scripts/text_eval.py` `Config`): baseline `6775332c87425a83` (`40f75da`); Lucy Y `3b6921eef83d204d` (`eb29441`); Run 4 `8b3c6f34fa639dea` (`55261fa`); Run 5 `e6a1a9f1beda760d` (`ad91796`). Each is verified at closure. Lucy is the owner's private football co-presenter and research partner (at most a few authorised beta testers). Jenkins remains the separate future public personality on the shared infrastructure. No personality, provider, model or architecture changes were made at closure.
+    - **Run 6 (session `aba1a071`, owner-run):**
+      - **Session:** about 4 min 2 s; 20 LLM calls; 10 TTS segments, 2,172 characters sent.
+      - **Lookup:** one, classified `verified` by the application, 13.18 s, none failed. The classification is **not** independent factual validation.
+      - **Acknowledgement:** dispatch-to-playout 0.62 s, lifecycle `completed`.
+      - **Other:** 0 full research runs; 0 browser waits of 15 s or more; the research limit was enforced (seen in the owner transcript).
+      - **Owner:** personality accepted as the development foundation; the lookup acknowledgement was heard clearly before the result; no awkward overlap; no further dedicated personality testing needed now.
+      - **Lookup acknowledgement audibility: demonstrated** (server-side lifecycle plus explicit owner confirmation). **Full-research acknowledgement audibility remains inconclusive** (Run 5: 2.58 s, over the 2 s target; owner recall uncertain).
+    - **Run 6 latency** (definitions kept separate, never pooled):
+
+      | Metric | Median | Max | n |
+      |---|---:|---:|---:|
+      | Legacy time to first speech | 3.6101 s | 4.8360 s | 8 |
+      | Browser first audio | 6.3401 s | 9.9409 s | 9 |
+      | Server first audio | 4.2435 s | 8.0775 s | 9 |
+      | Supported message E2E | 4.8180 s | 8.6522 s | 7 |
+      | LLM time to first token | 1.53915 s | 4.3195 s | 20 |
+      | TTS time to first byte | 0.5608 s | 0.7677 s | 10 |
+      | End-of-turn delay | 0.6760 s | 3.0011 s | 11 |
+
+      The conversational latency targets remain **unmet**. This is an owner-accepted feasibility exception, **not** a relaxation of production targets; carried to CP9.8. The Run 5 supported-message outlier (35.2804 s) coincided with overlapping research completion, lookup completion and speech scheduling. That is a plausible explanation, not an established cause, and not proof of 35 s of audible silence; the evidence is kept for CP9.8.
+    - **Speech recognition (accepted earlier, not repeated in Run 6):** Deepgram Nova-3, keyterms on, `football-v2`, scorer v2, **55/58 = 94.83 %**, session `b1bb1ff8` (P9-CP91B-T4-ACCEPT).
+    - **Accepted technical configuration** (read from the code at `a48a1e1`):
+      - **Conversation:** OpenAI `gpt-6.2-sol` via the Responses API; reasoning `low`; 600 output tokens; `store=false`; Standard tier (`service_tier="default"`).
+      - **Research:** same model with hosted web search; model-default reasoning; at most 12 tool calls; strict JSON schema; `store=false`; Standard tier; 180 s safety timeout; seal before reveal.
+      - **Fact-check:** 3 searches, 1,500 output tokens, reasoning `low`, 45 s timeout, session cache.
+      - **STT:** Deepgram `nova-3`, `en`, `smart_format`, `mip_opt_out=true`, keyterms `football-v2` (98 terms plus the owner's name, at most 100); endpointing at the LiveKit plugin default.
+      - **TTS:** Cartesia `sonic-3.6`, voice Anele - Bright Presenter `072d954b-8379-4b6b-816a-bb0cd38725f8`, `en`, plugin-default API version; Cartesia Pro.
+      - **Media and orchestration:** LiveKit Cloud (Build plan), worker run locally in `dev` mode; `livekit-agents` 1.9.1 (OpenAI, Deepgram, Cartesia, Silero, turn-detector plugins), `livekit-api` 2.0.1, `openai` 3.62.2, Python 3.12.
+      - **Turn handling (every session, Lucy and term test):** local Silero VAD; interruption mode `vad`; local `MultilingualModel` end-of-turn (no `LIVEKIT_REMOTE_EOT_URL`). `privacy_report.py` FAILs if any session lacks it.
+      - **Pipeline:** modular STT → LLM → TTS, with Chat/Talk in one worker.
+      - **Acknowledgements:** at most 140 characters, not interruptible (`LUCY_ACK_INTERRUPTIBLE=0`), with lifecycle instrumentation (`ack_dispatched`, `ack_playout_started`, `ack_done`); never for cached or refused requests.
+      - **Instructions:** shared analytical rules (`SHARED_RULES`) and separate personalities (`profiles.py`).
+      - **Privacy controls:** `lk.pii` scrubbing; timing-only metrics allowlist; no transcripts or audio stored; recording off.
+      - **Budget controls:** file-locked ledger, ×1.25 safety factor, cap-relevant enforcement, 2,000-credit Cartesia reserve, per-session stops.
+    - **Final reconciliation (accepted; all four verdicts OK):**
+
+      | Provider | Local estimate | Dashboard |
+      |---|---:|---:|
+      | OpenAI, buffered USD | 5.720633 (unbuffered 4.576506) | 2.86 |
+      | Deepgram, buffered USD | 1.093501 (unbuffered 0.874801) | 0.89509 |
+      | Cartesia remaining credits (before baseline update) | 68,962 | 69,290 (difference 328) |
+      | LiveKit participant minutes | 299 (149.5 session minutes; 179 measured + 120 derived) | 302 (difference 3) |
+
+      New Cartesia baseline: 69,290 remaining at 49,155 cumulative credits used. LiveKit hosted-agent minutes were not displayed (not a measured zero). The cumulative ledger and baseline history are kept; nothing was reset.
+    - **Final feasibility expenditure.** These bases are distinct:
+      - **Actual new cash:** $5.00 (Cartesia Pro, $5 a month, renews 3 Jan 2027).
+      - **Prepaid or free credit consumed:** OpenAI prepaid credit $2.86; Deepgram promotional credit $0.89509; Cartesia plan credits; LiveKit Build allowance.
+      - **Estimated resource consumption (×1.25):** $10.807988.
+      - **Enforced basis (cap-relevant):** $11.814134 against cap $25 (remaining $13.19), stop $20 (headroom $8.19), protected buffer $5.
+      - **Run 6 increments:** cap-relevant about $0.22359; estimate about $0.40006; against the $1.30 authorised.
+
+      The ×1.25 safety factor and the buffer are retained. The $50 monthly Lucy budget is unchanged, and unused spike headroom is not authorisation for further paid testing.
+    - **Closure matrix.**
+      - **Accepted and demonstrated live:**
+        - full voice conversation (Talk and Chat in one worker, continuity);
+        - fixture resolution and unavailable-fixture handling;
+        - targeted fact-checks;
+        - full research completed (Runs 4 and 5);
+        - conversation during research;
+        - lookup acknowledgement audibility (Run 6);
+        - STT 55/58;
+        - local turn handling with no hosted-detector notices (Runs 4–6);
+        - personality accepted as the development baseline;
+        - the owner's final decision respected (Run 4, owner-observed);
+        - budget enforcement and four-provider reconciliation.
+      - **Owner-accepted feasibility exceptions (targets unchanged):**
+        - conversational first audio (about 2 s target);
+        - browser interruption (0.5 s; n = 2 in Run 4);
+        - research duration (90 s; cumulative median about 98.6 s);
+        - research acknowledgement at 2.58 s (2 s target), audibility inconclusive.
+      - **Offline-only verification:**
+        - acknowledgement failure outcomes;
+        - gap-aware findings announcement;
+        - `adjustment_revised` instrumentation;
+        - the Cartesia stale-balance guard;
+        - term-mode local turn handling;
+        - the safeguards scenario of the text evaluation (mocked).
+      - **Not exercised live in Runs 5–6:**
+        - cache reuse;
+        - interruption performance;
+        - adjustment revisions;
+        - the revised background-findings announcement (no research in Run 6).
+      - **Deferred, with owner checkpoints:**
+        - **CP9.2 (football research framework):** methodology and evidence requirements; factual accuracy, source quality and temporal relevance; stored data vs current verified information; model independence; no double counting.
+        - **CP9.5 (external research integration):** live cache-reuse verification; research factual accuracy and source validation; failure handling and provenance in the app.
+        - **CP9.6 (Lucy private workspace):** conversation continuity and state; coordinating discussion with completed background operations; findings available without an immediate spoken announcement.
+        - **CP9.7 (Your View integration):** live adjustment revisions and their instrumentation; explicit approval before applying; deterministic probability and edge recalculation; no unauthorised baseline or portfolio changes.
+        - **CP9.8 (production voice integration):** latency optimisation against the original targets; intermittent outliers; interruption and browser validation; research acknowledgement audibility and timing; live verification of the background announcement; research duration; production microphone and acoustics; dynamic vocabulary; LiveKit SDK deprecations and the supported-instrumentation migration.
+      - **Privacy and operational risks** (carried to the operational and security checkpoints, CP9.8 and later):
+        - **Open:** provider retention and data-processing region (the LiveKit "Brazil" server region is unverified for EU processing); observability settings; contractual privacy terms; production security.
+        - **Locally verified:** `store=false`; `mip_opt_out=true`; recording off; no transcripts or audio stored; `lk.pii` scrubbing; local turn handling.
+        - **Not locally verifiable:** zero provider retention and processing region, which remain provider-side assurances still outstanding.
+    - **Safeguards reconfirmed:**
+      - Lucy is private, with limited authorised beta at most; Jenkins is public and separate on shared infrastructure.
+      - No direct or indirect user-initiated API-Football calls (test-guarded); internal data only under the approved access architecture.
+      - Portfolio review read-only.
+      - No automatic application of adjustments.
+      - No automatic upgrades, credit purchases or overages.
+      - No unauthorised paid calls.
+      - main, Phase 8 and the production application untouched.
+    - **Closure checks (offline):** 391 tests pass (unchanged from the baseline; no tests added or removed at closure); ruff check and format clean. `privacy_report.py` shows 13 CONFIRMED, 4 OPEN (provider-side), 5 OWNER CHECK, 2 INFO and 1 FAIL. The FAIL is the credential-file row only, because this container has no credential file; the row passes on the owner's Mac. The configuration freeze and all historical identities were verified; the API-Football guard tests pass. No paid or live calls were made at closure.
 
 ### Constraints
 

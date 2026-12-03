@@ -1,5 +1,7 @@
 # Lucy feasibility spike (Phase 9 CP9.1(b))
 
+> **Status: accepted for technical feasibility (3 Dec 2026, P9-CP91B-CLOSE).** Baseline commit `a48a1e1`, personality `4a73b5ea3948cb07`, 391 offline tests. The accepted configuration, exceptions and deferred work are in `docs/architecture/phase9_lucy_design.md` §13, finding 33. This is not production readiness.
+
 An isolated, throwaway spike that checks whether Lucy is technically feasible: LiveKit Agents
 and LiveKit Cloud for transport, Deepgram for speech-to-text, OpenAI `gpt-6.2-sol` for
 conversation, the OpenAI Responses API with web search for structured research, and Cartesia
