@@ -217,7 +217,9 @@ def test_importing_the_package_loads_no_forbidden_modules():
     code = (
         "import sys\n"
         "import diski9.match_research.validation, diski9.match_research.methodology\n"
-        "import diski9.match_research.calculation\n"
+        "import diski9.match_research.calculation, diski9.match_research.lifecycle\n"
+        "import diski9.match_research.projection, diski9.match_research.schema\n"
+        "import diski9.match_research.provider, diski9.match_research.sealing\n"
         "bad = sorted(m for m in sys.modules if m.split('.')[0] in "
         "{'dash','flask','httpx','requests','openai','livekit','psycopg','sqlalchemy',"
         "'numpy','scipy','deepgram','cartesia'} or m.startswith(("

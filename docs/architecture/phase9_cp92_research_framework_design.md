@@ -1,10 +1,11 @@
 # Phase 9 CP9.2: Football Research Framework (design proposal)
 
-**Status (3 Dec 2026): design ACCEPTED at `aba9362` with the owner's refinements
-(P9-CP92-DESIGN-ACCEPT); CP9.2-A (analytical core) IMPLEMENTED at `7e0d448`, awaiting
-owner acceptance (P9-CP92A-IMPL, §17). Testing strategy revised (§13.1): the full
-application regression is deliberately deferred to one CI run after CP9.2-C.** CP9.2-B, CP9.2-C and CP9.3 have not started. No
-migration, no paid calls.
+**Status (3 Dec 2026):**
+- **Design** ACCEPTED at `aba9362` with the owner's refinements (P9-CP92-DESIGN-ACCEPT).
+- **CP9.2-A** PROVISIONALLY ACCEPTED at `7e0d448` / `08cdb66` (P9-CP92A-PROV-ACCEPT).
+- **CP9.2-B** IMPLEMENTED, awaiting owner acceptance (P9-CP92B-IMPL, §18).
+- **CP9.2-C** detailed design proposed in §19; it needs approval before implementation.
+- **Full application regression** deliberately deferred to one CI run after CP9.2-C (§13.1).
 
 - Authorisation: P9-CP92-DESIGN-AUTH in [`phase9_decisions.md`](../product/phase9_decisions.md).
 - Parent design record: [`phase9_lucy_design.md`](phase9_lucy_design.md) §6 (framework and baseline states), §11 (privacy) and §12 (CP9.2 acceptance criteria).
@@ -34,6 +35,8 @@ migration, no paid calls.
 15. [Remaining decisions and assumptions](#15-remaining-decisions-and-assumptions)
 16. [Worked examples (synthetic)](#16-worked-examples-synthetic)
 17. [CP9.2-A implementation record](#17-cp92-a-implementation-record)
+18. [CP9.2-B implementation record](#18-cp92-b-implementation-record)
+19. [CP9.2-C detailed persistence proposal](#19-cp92-c-detailed-persistence-proposal)
 
 ---
 
@@ -1026,3 +1029,181 @@ one decimal place. Values are estimated goals, not shot-based xG.
 | GitHub CI run #197 | **cancelled deliberately**. Lint, formatting and the empty-database migration step had passed; the test-suite step did not complete. **Not a pass.** |
 | Local full application suite | **stopped deliberately at about 6%**, no failures observed. **Not a pass.** |
 | Full application regression | **deferred** to the authoritative CI run after CP9.2-C |
+
+---
+
+## 18. CP9.2-B implementation record
+
+**Owner decisions incorporated (P9-CP92A-PROV-ACCEPT):**
+1. **Combined event magnitude rule retained.** A single underlying event whose combined absolute magnitude for one team exceeds 2.00 is **rejected**. It is a per-event, per-team governance restriction, not an aggregate cap. Category limits, individual effect validation, combined absolute validation, non-cancellation of opposing effects and aggregate warnings across independent events are all preserved. It may be revisited after real-world validation; no relaxation is authorised.
+2. **Rejected runs are sealed for audit.** Record integrity (`Run.sealed`) is distinct from analytical validity (`Run.actionable`). Every terminal record is sealed: succeeded, rejected, failed and cancelled. Only a succeeded State A/B run with an accepted numerical proposal is actionable.
+
+**New modules (pure; standard library plus the goal model):**
+
+| Module | Content | Reuse |
+|---|---|---|
+| `projection.py` | Market-free research input: fixture and kickoff, baseline view and provenance, information cutoff, stored-data freshness, form, positions, head-to-head, previous and upcoming 14-day schedules *as known at the research time* (later-recorded entries dropped; reschedulings resolved to the version known then); `fingerprint` (SHA-256); `assert_market_free` | spike `projection_for_research` and `input_digest` |
+| `schema.py` | Strict output schema per state, generated from the parser's own field lists and enums (one contract definition); State C values `null` with no effects | spike `SCHEMA` |
+| `sealing.py` | Canonical JSON (two-place decimals, UTC timestamps, sorted keys); `digest`; revision `chain` | spike `seal.canonical_hash` |
+| `provider.py` | `ResearchProvider` protocol, `ProviderRequest`/`ProviderResult`, `ProviderFailure` (stage and reason code only), `FakeProvider` | spike `STAGES`, `REASON_TEXT`, `reason_text` |
+| `lifecycle.py` | `ResearchService`, `Run`, `Revision`, `InMemoryRepository` (enforces the future database's immutability), seal and verify, market reveal, revisions and decisions, current proposal | spike `seal.Run`/`RunStore`, extended |
+
+**Validator additions (fixture-schedule temporal safeguards):**
+- Evidence first published after the analysis cutoff (the research time) is excluded (`published_after_analysis_cutoff`), whatever it describes, including a newly announced or rescheduled fixture.
+- A scheduled fixture can support a number only with a dated source published at or before the research time (`schedule_not_known_at_research`).
+- The existing rules stay: the 14-day look-ahead, and that a fixture list alone is insufficient.
+
+**Sealed fields** (`lifecycle.SEALED_FIELDS`):
+- schema version, run id, user, assistant, origin;
+- fixture id, kickoff, research time;
+- baseline (state, source, label, estimated goals, stamp, cutoff, fit quality);
+- **input fingerprint**, methodology version, **policy version**, **provider and model metadata**;
+- status and **outcome kind**, **validation reasons and flags**, excluded evidence, **validated findings**;
+- the accepted **proposal**, or the non-actionable rejected-proposal diagnostic;
+- failure diagnostics (stage and reason code);
+- **timing** and **usage**.
+
+**Not sealed:**
+- `revealed_at`: set once, after the seal;
+- revisions: each has its own hash chain anchored on the run seal;
+- revision decisions: set once.
+
+The research input is bound by its fingerprint. Raw provider responses, article text and transcripts are never stored.
+
+**Lifecycle:**
+- `running` leads to exactly one of `succeeded`, `rejected`, `failed` or `cancelled`. A repeated completion, failure or cancellation is refused, and the record is unchanged.
+- Provider failures and unusable output are `failed`, with no findings or numbers. There is one provider call and no retries.
+- **Market reveal** is State A only, after a sealed, accepted proposal, once. It never changes the sealed record. State B and C runs never get a market comparison.
+- **Revisions:**
+  - each carries the full ten values and passes the same validator (at the revision time, pre-match);
+  - each is hash-chained from the run seal and labelled `revised_after_reveal` when made after the reveal;
+  - a revision of a rejected, failed or cancelled run, or before the seal, is refused, and an invalid revision is refused and not stored.
+- **Approval:** only the run's own user decides, once. The current proposal is the latest approved revision, otherwise the original. **Approval never applies anything** (no apply operation exists; CP9.7).
+
+**Verification at CP9.2-B (targeted; full suite deferred per §13.1):**
+
+| Check | Result |
+|---|---|
+| ruff check and format | clean (670 files) |
+| `tests/test_match_research_*` (A and B) | **169 passed** (116 from A, 53 new) |
+| Cumulative targeted set (research, Match Lab, State A/B/C, Your View) | **282 passed, 21 skipped** (PostgreSQL) |
+| `backend/test_backend_your_view` on a disposable PostgreSQL 16 cluster (since removed) | **22 passed** |
+| Dependency isolation and API-Football guards | passed (the import check covers every new module; no API-Football reference) |
+| Offline spike suite | **391 passed** |
+| Full application regression | **deferred** to the CI run after CP9.2-C |
+
+**Limitations:**
+- A seal proves integrity, not truth or correctness.
+- Revision decisions are outside the hash (set-once enforcement; the database trigger comes in CP9.2-C).
+- The in-memory store is for offline tests only.
+- The research-input builder takes typed facts; assembling them from the football store is CP9.4.
+- The real provider adapter is CP9.5.
+
+---
+
+## 19. CP9.2-C detailed persistence proposal (for approval)
+
+This updates §11 with the CP9.2-B decisions. Nothing here is implemented until approved.
+
+**Migration head:** `app_0012` on this branch and on Phase 8 (`80e3144`, unchanged). The proposal is **`app_0013_match_research`**, re-verified against both lines immediately before implementation.
+
+### 19.1 Tables (schema `match_research`)
+
+**`runs`**
+- **Identity:** `id uuid PK`; `user_id uuid NOT NULL → app.users`; `assistant text CHECK IN ('lucy')`; `origin text CHECK IN ('button','text','voice')`.
+- **Fixture and timing:** `fixture_id bigint NOT NULL`; `kickoff_at timestamptz NOT NULL`; `as_of timestamptz NOT NULL CHECK (as_of < kickoff_at)`.
+- **Baseline:** `baseline_state char(1) CHECK IN ('A','B','C')`; `baseline jsonb NOT NULL` (no odds).
+- **Input:** `research_input jsonb NOT NULL` (market-free, verified by tests); `input_fingerprint char(64) NOT NULL`.
+- **Versions and provider:** `methodology_version char(16)`; `policy_version char(16)`; `provider jsonb NOT NULL` (no credentials).
+- **Status:** `status text CHECK IN ('running','succeeded','rejected','failed','cancelled')`; `outcome_kind text CHECK IN (the five kinds)`.
+- **Sealed record:** `record jsonb`; `record_hash char(64)`.
+- **Times:** `requested_at`, `completed_at`, `revealed_at timestamptz`; `created_at timestamptz DEFAULT now()` (the retention clock).
+- **Checks:**
+  - `(status = 'running') = (record IS NULL) = (record_hash IS NULL) = (completed_at IS NULL)`;
+  - `outcome_kind = 'proposal_accepted'` implies `status = 'succeeded'`;
+  - `revealed_at` is null unless `status = 'succeeded' AND outcome_kind = 'proposal_accepted' AND baseline_state = 'A'`.
+
+**`revisions`**
+- **Keys:** `id bigint identity PK`; `run_id uuid NOT NULL → runs`; `seq int` with `UNIQUE (run_id, seq)`.
+- **Content:** `content jsonb NOT NULL` (the sealed revision fields); `previous_hash`, `revision_hash char(64) NOT NULL`; `revised_after_reveal boolean NOT NULL`; `created_at`.
+- **Decision (set once):** `decision text CHECK IN ('approved','declined')`, `decided_by uuid → app.users`, `decided_at`.
+- **Trigger checks:**
+  - insert only for a succeeded run with an accepted proposal;
+  - `seq` = previous + 1;
+  - `previous_hash` = the run seal or the previous revision hash;
+  - `decided_by` = the run's user.
+
+**`usage_ledger`** (insert-only, unchanged from §11.2): counts and estimated costs; `run_id` optional.
+
+**Evidence** stays inside the sealed JSONB (§11.2, D3b).
+
+### 19.2 Constraints, triggers, indexes
+
+**Guard triggers:**
+- `running` to a terminal status once, with every finalisation column set together;
+- terminal rows immutable except `revealed_at` (null to a value, once);
+- revisions insert-only apart from the set-once decision;
+- the ledger insert-only;
+- no TRUNCATE;
+- DELETE only for rows older than 13 months, whoever runs it.
+
+**Indexes:**
+- `runs (user_id, assistant, created_at DESC)`;
+- `runs (user_id, assistant, fixture_id)`;
+- `runs (created_at)`;
+- a partial unique `runs (user_id, assistant, fixture_id) WHERE status = 'running'`;
+- `revisions (run_id, seq)`;
+- `usage_ledger (user_id, at)`, `(at)`, `(run_id)`.
+
+### 19.3 Roles and access control (existing conventions)
+
+- **Roles:** created outside migrations; grants conditional on the role existing. Everything is revoked from `PUBLIC`, `anon` and `authenticated`. Row-level security is enabled, with runtime-role policies; row ownership is enforced by the repository (every query keyed by `user_id` and `assistant`), the existing `app` pattern.
+- **`diski9_app` (web):**
+  - `SELECT` on runs and revisions;
+  - `INSERT` on revisions (a user's own revision);
+  - `UPDATE (decision, decided_by, decided_at)` on revisions;
+  - `UPDATE (revealed_at)` on runs.
+- **`diski9_research` (worker; created at deployment under the Phase 6 approvals):**
+  - `INSERT` on runs, revisions (assistant-proposed) and the ledger;
+  - `UPDATE` of the finalisation columns on runs (guarded);
+  - `SELECT`;
+  - no privileges in `app` beyond the CP9.4 read views.
+- **No runtime role has DELETE.**
+
+### 19.4 Repository
+
+`diski9.backend.repositories.match_research` implements the CP9.2-B `Repository` protocol over PostgreSQL. `ResearchService` is unchanged. The sealed proposal is reloaded with the strict parser (round trip tested in CP9.2-B). The same lifecycle tests run against both the in-memory and the PostgreSQL repositories.
+
+### 19.5 Retention and purge (testable, not scheduled)
+
+- **Retention:** 13 months for runs, revisions and ledger rows.
+- **Purge function:** `match_research.purge_expired()` is `SECURITY DEFINER`, owned by the migration owner, and executable by no runtime role. It returns the counts deleted.
+- **Operator CLI:** `diski9 research-purge` defaults to a dry run (counts only); `--execute` is required to delete.
+- **No scheduler or Phase 6 change.** Changing the period requires a migration.
+
+### 19.6 Migration strategy
+
+- **Upgrade:** creates the schema, tables, checks, guard functions and triggers, indexes, RLS and policies, conditional grants, and the purge function. No data or seed changes.
+- **Downgrade:** refuses while any row exists; otherwise drops everything.
+- **Tests on a disposable PostgreSQL cluster:**
+  - fresh upgrade, downgrade, refused downgrade with data, repeat upgrade;
+  - each trigger;
+  - privileges per role, browser roles locked out;
+  - purge with back-dated rows, and the retention guard;
+  - ownership isolation, including a non-Lucy assistant path;
+  - the repository round trip.
+
+### 19.7 Decisions requested before CP9.2-C
+
+| # | Decision | Recommendation |
+|---|---|---|
+| C1 | Migration `app_0013_match_research`, number re-verified at start | approve |
+| C2 | Schema name `match_research` | approve (agreed in principle) |
+| C3 | Store the market-free `research_input` JSONB (factual inputs only), so fingerprints verify | approve |
+| C4 | Evidence inside the sealed JSONB; no normalised evidence tables | approve |
+| C5 | Roles `diski9_app` and `diski9_research` as §19.3; ownership in the repository (existing pattern) | approve |
+| C6 | Seal and retain failed and cancelled runs for 13 months like the others (diagnostics only) | approve |
+| C7 | Purge: function plus operator CLI (dry run by default), unscheduled | approve |
+| C8 | Downgrade refuses while data exists | approve |
+
+**Estimate:** 4–6 h, plus the authoritative full GitHub CI run (about 75 minutes) at the end of CP9.2.

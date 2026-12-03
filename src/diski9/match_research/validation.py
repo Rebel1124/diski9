@@ -128,7 +128,11 @@ def _assess(e: EvidenceItem, ctx: ResearchContext, flags: list[Reason]) -> ItemI
     for s in e.sources:
         if s.published_at and s.published_at >= ctx.kickoff_at:
             info.excluded = "post_kickoff"
-        elif s.published_at and (s.published_at > s.retrieved_at or s.published_at > ctx.as_of):
+        elif s.published_at and s.published_at > ctx.as_of:
+            # first available after the analysis cutoff (the research time): never usable,
+            # whatever it describes (a new fixture, a rescheduling, team news)
+            info.excluded = info.excluded or "published_after_analysis_cutoff"
+        elif s.published_at and s.published_at > s.retrieved_at:
             info.excluded = info.excluded or "implausible_date"
         if leakage.blocked(s.url):
             info.excluded = "blocked_domain"
@@ -574,6 +578,18 @@ def _effect_checks(
         if not problems:
             usable.append(i)
     cited = [infos[r] for r in f.evidence_ids]
+    for i in cited:
+        if i.item.scheduled_event and not any(
+            src.published_at and src.published_at <= ctx.as_of for src in i.item.sources
+        ):
+            out.append(
+                Reason(
+                    "schedule_not_known_at_research",
+                    f"{where}:{i.item.id}",
+                    "a scheduled fixture needs a dated source showing it was "
+                    "known before the research began",
+                )
+            )
     if cited and all(i.item.scheduled_event for i in cited):
         out.append(
             Reason(
