@@ -29,7 +29,7 @@ Live provider calls are part of **Stage 2** and need separate owner authorisatio
 | Seal before reveal (State A) | The research input is market-free, built from an allowlist. A run is sealed (SHA-256) before `market_comparison` will open the separate prices file. Revisions are append-only and labelled. |
 | No transcripts or audio stored | `session.start(record=False)` is tested, because LiveKit otherwise defers to the server's recording setting. Deepgram uses `mip_opt_out=True` and OpenAI uses `store=False`. The local log keeps timings and counts only, with an allowlist of fields. |
 | Credentials | Values are only in `~/.config/diski9/lucy-spike.env` (700/600, outside every Git worktree) and are passed to each SDK explicitly. Checks report present or absent, never values. The browser receives only a 10-minute room token. |
-| Spend (US$15 cap) | A local ledger reserves a pessimistic cost before each research call and stops at **$10.00** (`LUCY_SPIKE_STOP_USD`), leaving headroom for vendor billing lag. Estimates include a ×1.25 safety factor. Voice output pauses at 18,000 Cartesia credits (`LUCY_CARTESIA_STOP`) while Chat continues. The OpenAI project hard limit of $15 is the backstop. |
+| Spend (US$15 cap) | One shared, file-locked ledger (worker, scripts, auditions, restarts) reserves a pessimistic cost before each billable call and stops at **$10.00**, leaving a $5 buffer for billing lag (`LUCY_SPIKE_STOP_USD` can only lower it). Estimates include a ×1.25 safety factor. Voice uses your **recorded** Cartesia balance and stops 2,000 credits before it runs out, while Chat continues. The OpenAI project hard limit of $15 is the backstop. |
 | Session limits | 60-minute voice sessions, a 10-minute idle stop, one investigation at a time, at most 12 web searches per investigation, a 120 s research timeout and 1 automatic retry. |
 
 ## Setup (owner, on the Mac)
@@ -66,6 +66,20 @@ Live provider calls are part of **Stage 2** and need separate owner authorisatio
    ```bash
    cd spikes/lucy && .venv/bin/python -m pytest
    ```
+
+## Before any voice test: record your actual Cartesia balance
+
+The ledger never assumes the nominal 20,000 credits. Read the remaining credits in the
+Cartesia dashboard and record them (repeat whenever you check the dashboard). Voice is off,
+and the audition and TTS checks refuse, until a balance is recorded. Voice output stops when
+the estimate falls below a 2,000-credit reserve (`LUCY_CARTESIA_RESERVE`).
+
+```bash
+cd spikes/lucy && .venv/bin/python -m lucy_spike.budget set-cartesia-remaining <credits>
+```
+
+The ledger (`local/usage.json`) is shared by the worker, the token server and every script.
+It is file-locked and cumulative across restarts. Delete it only to start a new month's count.
 
 ## Fixture extracts
 
@@ -110,6 +124,7 @@ Then open http://localhost:8765 in Chrome and use a headset.
 | Terminal-only text chat (no browser, no LiveKit room) | `.venv/bin/python -m lucy_spike.agent console --text` |
 | Usage so far | `.venv/bin/python -m lucy_spike.budget` |
 | Measurement summary | `.venv/bin/python -m lucy_spike.metrics_log` |
+| Provider connectivity (Test 1) | `.venv/bin/python scripts/connectivity.py --live` |
 | Cartesia voice audition | `scripts/voice_audition.py` (`list` / `audition`, both need `--live`) |
 
 Do not use the console's `--record` option. It writes a local session report that includes
@@ -120,7 +135,8 @@ the conversation.
 ```
 spikes/lucy/
   requirements.in / requirements.txt   pinned, universal lock (uv pip compile)
-  scripts/        init_env.sh, setup_venv.sh, extract_fixtures.py, voice_audition.py
+  scripts/        init_env.sh, setup_venv.sh, extract_fixtures.py, connectivity.py,
+                  voice_audition.py
   lucy_spike/     config, budget, framework, markets, leakage, seal, research, core,
                   persona, terms, metrics_log, agent (LiveKit worker), token_server
   client/         index.html, app.js, vendor/livekit-client.umd.js (2.26.2, SHA-256 in README)

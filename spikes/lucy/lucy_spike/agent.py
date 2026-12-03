@@ -50,6 +50,29 @@ from .core import LucyCore, ToolError
 from .metrics_log import MetricsLog
 
 log = logging.getLogger("lucy-spike")
+
+
+def _watch_deepgram_privacy(metrics: MetricsLog) -> None:
+    """Record, from the URL each Deepgram request actually uses, whether the
+    model-improvement opt-out is present (the key travels in a header, not the URL)."""
+    from livekit.plugins.deepgram import stt as dg_stt
+
+    original = dg_stt._to_deepgram_url
+    if getattr(original, "_lucy_wrapped", False):
+        return
+
+    def wrapped(opts, base_url, *, websocket):
+        url = original(opts, base_url, websocket=websocket)
+        metrics.write(
+            "privacy",
+            label="deepgram mip_opt_out=" + ("true" if "mip_opt_out=true" in url else "MISSING"),
+        )
+        return url
+
+    wrapped._lucy_wrapped = True
+    dg_stt._to_deepgram_url = wrapped
+
+
 AGENT_NAME = "lucy-spike"
 PANEL_TOPIC = "lucy.panel"  # JSON for the research panel (not spoken)
 MAX_SESSION_S = 60 * 60
@@ -380,6 +403,7 @@ async def entrypoint(ctx: JobContext) -> None:
     keyterms = bool(meta.get("keyterms", True))
     sid = uuid.uuid4().hex[:8]
     metrics = MetricsLog(sid)
+    _watch_deepgram_privacy(metrics)
     ledger = budget.Ledger()
     ledger.check_open()
     await ctx.connect()
@@ -428,6 +452,8 @@ async def entrypoint(ctx: JobContext) -> None:
 
     async def set_mode(data: rtc.RpcInvocationData) -> str:
         audio = json.loads(data.payload).get("audio", True)
+        if audio and mode == "lucy" and not ledger.voice_allowed():
+            return json.dumps({"audio": False, "reason": "Cartesia credit reserve reached"})
         session.input.set_audio_enabled(audio)
         session.output.set_audio_enabled(audio)
         metrics.write("mode", mode="talk" if audio else "chat")
@@ -447,12 +473,17 @@ async def entrypoint(ctx: JobContext) -> None:
                 "resources", rss_mb=round(rss, 1), cpu_s=round(ru.ru_utime + ru.ru_stime, 1)
             )
             ledger.record({"livekit_minute": 0.5}, "livekit")
-            ledger.data = ledger._load()  # pick up usage recorded by other processes
-            if mode == "lucy" and not voice_paused[0] and not ledger.voice_allowed():
+            ledger.refresh()  # pick up usage recorded by other processes
+            voice_ok = ledger.voice_allowed()
+            if mode == "lucy" and not voice_paused[0] and not voice_ok:
                 voice_paused[0] = True
                 session.output.set_audio_enabled(False)
-                await panel({"type": "session_end",
-                             "reason": "voice paused: Cartesia credits nearly used; Chat continues"})
+                await panel(
+                    {
+                        "type": "session_end",
+                        "reason": "voice paused: Cartesia credits nearly used; Chat continues",
+                    }
+                )
             if time.monotonic() - start > MAX_SESSION_S or ledger.headroom() <= 0:
                 reason = "time limit" if ledger.headroom() > 0 else "spending limit"
                 await panel({"type": "session_end", "reason": reason})
@@ -466,6 +497,15 @@ async def entrypoint(ctx: JobContext) -> None:
             ctx.shutdown(reason="idle timeout")
 
     await session.start(agent, room=ctx.room, room_options=options, record=False)
+    if mode == "lucy" and not ledger.voice_allowed():
+        voice_paused[0] = True
+        session.output.set_audio_enabled(False)
+        await panel(
+            {
+                "type": "session_end",
+                "reason": "voice off: record the Cartesia balance or reserve reached; Chat works",
+            }
+        )
     task = asyncio.create_task(guard())
 
     async def _stop() -> None:

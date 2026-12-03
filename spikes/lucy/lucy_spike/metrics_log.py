@@ -87,6 +87,9 @@ def summarise(path: Path) -> dict:
         ("llm_ttft_s", "llm", "ttft", None),
         ("tts_ttfb_s", "tts", "ttfb", None),
         ("eou_delay_s", "eou", "end_of_utterance_delay", None),
+        ("browser_first_audio_s", "browser_turn", "first_audio_s", 2.0),
+        ("browser_interruption_stop_s", "browser_interruption", "stop_s", 0.5),
+        ("server_first_audio_s", "first_audio", "first_audio_s", 2.0),
         ("research_seconds", "research", "seconds", 90.0),
         ("research_cost_usd", "research", "cost_usd", 0.60),
     ]:
@@ -98,6 +101,15 @@ def summarise(path: Path) -> dict:
             "max": max(xs) if xs else None,
             "target": target,
         }
+    for kt in (False, True):
+        h = [r["hit"] for r in rows if r["event"] == "term" and r.get("keyterms") is kt]
+        out[f"term_accuracy_keyterms_{'on' if kt else 'off'}"] = {
+            "n": len(h),
+            "rate": (sum(h) / len(h)) if h else None,
+            "target": 0.90,
+        }
+    privacy = sorted({r.get("label") for r in rows if r["event"] == "privacy"})
+    out["deepgram_privacy_flags_seen"] = privacy
     hits = col("term", "hit")
     out["term_accuracy"] = {
         "n": len(hits),

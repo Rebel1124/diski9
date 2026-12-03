@@ -174,3 +174,60 @@ def test_flux_option(monkeypatch):
     monkeypatch.setattr(agent, "STT_MODEL", "flux-general-en")
     stt = agent.build_stt(DummyCreds(), keyterms=True)
     assert type(stt).__name__ == "STTv2" and stt._opts.mip_opt_out is True
+
+
+def test_deepgram_opt_out_verified_from_actual_url(tmp_path):
+    from livekit.plugins.deepgram import stt as dg_stt
+
+    original = dg_stt._to_deepgram_url
+    log = metrics_log.MetricsLog("s", tmp_path / "m.jsonl")
+    try:
+        agent._watch_deepgram_privacy(log)
+        url = dg_stt._to_deepgram_url(
+            {"model": "nova-3", "mip_opt_out": True},
+            "wss://api.deepgram.com/v1/listen",
+            websocket=True,
+        )
+        assert "mip_opt_out=true" in url
+        dg_stt._to_deepgram_url(
+            {"model": "nova-3", "mip_opt_out": False},
+            "wss://api.deepgram.com/v1/listen",
+            websocket=True,
+        )
+    finally:
+        dg_stt._to_deepgram_url = original
+    labels = [json.loads(x)["label"] for x in (tmp_path / "m.jsonl").read_text().splitlines()]
+    assert labels == ["deepgram mip_opt_out=true", "deepgram mip_opt_out=MISSING"]
+
+
+def test_browser_metrics_validation(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        token_server, "_browser_log", metrics_log.MetricsLog("b", tmp_path / "m.jsonl")
+    )
+    assert token_server.record_browser_metric({"event": "browser_turn", "first_audio_s": 1.4})
+    assert token_server.record_browser_metric({"event": "browser_interruption", "stop_s": 0.3})
+    assert not token_server.record_browser_metric({"event": "browser_turn", "first_audio_s": "x"})
+    assert not token_server.record_browser_metric({"event": "transcript", "text": "hello"})
+    assert not token_server.record_browser_metric({"event": "browser_turn", "first_audio_s": 999})
+    s = metrics_log.summarise(tmp_path / "m.jsonl")
+    assert s["browser_first_audio_s"]["median"] == 1.4
+    assert s["browser_interruption_stop_s"]["median"] == 0.3
+
+
+def test_connectivity_script_refuses_without_live_and_scrubs():
+    import subprocess
+    import sys
+
+    out = subprocess.run(
+        [sys.executable, str(SPIKE / "scripts/connectivity.py")], capture_output=True, text=True
+    )
+    assert out.returncode != 0 and "--live" in out.stderr
+    sys.path.insert(0, str(SPIKE / "scripts"))
+    import connectivity
+
+    class C:
+        def get(self, k):
+            return f"secret-{k}"
+
+    ctx = connectivity.Ctx(C(), None)
+    assert "secret-OPENAI_API_KEY" not in ctx.scrub("bad key secret-OPENAI_API_KEY here")

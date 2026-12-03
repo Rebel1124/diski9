@@ -20,6 +20,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import budget, config
+from .metrics_log import MetricsLog
 
 HOST, PORT = "127.0.0.1", 8765
 CLIENT = Path(__file__).resolve().parents[1] / "client"
@@ -33,6 +34,21 @@ STATIC = {
     ),
 }
 TOKEN_TTL = timedelta(minutes=10)
+# Browser-side timings accepted from the local page (numbers only).
+BROWSER_EVENTS = {"browser_turn": "first_audio_s", "browser_interruption": "stop_s"}
+_browser_log: MetricsLog | None = None
+
+
+def record_browser_metric(payload: dict) -> bool:
+    global _browser_log
+    event = payload.get("event")
+    field = BROWSER_EVENTS.get(event)
+    value = payload.get(field) if field else None
+    if not field or not isinstance(value, (int, float)) or not 0 <= value < 60:
+        return False
+    _browser_log = _browser_log or MetricsLog("browser")
+    _browser_log.write(event, **{field: float(value)})
+    return True
 
 
 def make_token(creds: config.Credentials, mode: str, keyterms: bool) -> dict:
@@ -105,6 +121,13 @@ class Handler(BaseHTTPRequestHandler):
         if not self._local():
             return self._send(403, b"forbidden", "text/plain")
         u = urlparse(self.path)
+        if u.path == "/metrics":
+            n = min(int(self.headers.get("Content-Length") or 0), 1024)
+            try:
+                ok = record_browser_metric(json.loads(self.rfile.read(n) or b"{}"))
+            except (ValueError, TypeError):
+                ok = False
+            return self._send(204 if ok else 400, b"", "text/plain")
         if u.path != "/token":
             return self._send(404, b"not found", "text/plain")
         q = parse_qs(u.query)

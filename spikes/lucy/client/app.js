@@ -14,7 +14,7 @@ function addMsg(who, text, cls = "") {
 function panel(html) { $("panel").innerHTML = html; $("panel").scrollTop = 0; }
 async function usage() {
   try { const u = await (await fetch("/usage")).json();
-    $("usage").textContent = `Local estimate: $${u.committed_usd_estimate.toFixed(2)} of $${u.local_stop_usd.toFixed(2)} stop ($${u.spike_cap_usd} cap) · Cartesia credits used ${u.cartesia_free_credits_used} · Deepgram ${u.deepgram_minutes} min · searches ${u.openai_web_search_calls}`;
+    $("usage").textContent = `Local estimate: $${u.committed_usd_estimate.toFixed(2)} of $${u.local_stop_usd.toFixed(2)} stop ($${u.spike_cap_usd} cap) · Cartesia left ≈ ${u.cartesia_remaining_estimate ?? "not recorded"} · Deepgram ${u.deepgram_minutes} min · searches ${u.openai_web_search_calls}`;
   } catch (e) { /* ignore */ }
 }
 
@@ -108,6 +108,7 @@ async function setMode(audio) {
 function setConnected(on) {
   for (const id of ["toggle", "mute", "end", "chat", "send"]) $(id).disabled = !on;
   $("connect").disabled = on;
+  if (!on && typeof LAT !== "undefined") { LAT.mic = null; LAT.agent = null; }
   if (on) { $("toggle").textContent = audioOn ? "Switch to Chat" : "Switch to Talk"; $("mute").disabled = !audioOn; }
 }
 $("connect").onclick = () => start().catch((e) => { status(`Error: ${e.message}`); $("connect").disabled = false; });
@@ -120,3 +121,53 @@ $("chatform").onsubmit = async (e) => {
   await room.localParticipant.sendText(t, { topic: "lk.chat" });
 };
 usage();
+
+/* Browser-side latency (what you actually hear): energy detection on the local mic and
+   on Lucy's received audio. Numbers only are sent to the local server (/metrics).
+   Use a headset: speaker echo into the mic would confuse the detector. */
+const LAT = { thr: 0.02, userSpeaking: false, userQuietSince: null, userStoppedAt: null,
+  agentAudible: false, agentQuietSince: null, interruptAt: null, ctx: null, mic: null, agent: null };
+function rms(an, buf) { an.getFloatTimeDomainData(buf); let s = 0; for (const v of buf) s += v * v; return Math.sqrt(s / buf.length); }
+function analyser(track) {
+  LAT.ctx = LAT.ctx || new AudioContext();
+  const src = LAT.ctx.createMediaStreamSource(new MediaStream([track]));
+  const an = LAT.ctx.createAnalyser(); an.fftSize = 1024; src.connect(an);
+  return { an, buf: new Float32Array(an.fftSize) };
+}
+function sendMetric(body) { fetch("/metrics", { method: "POST", body: JSON.stringify(body) }).catch(() => {}); }
+function latencyTick() {
+  const now = performance.now();
+  if (LAT.mic && audioOn) {
+    const loud = rms(LAT.mic.an, LAT.mic.buf) > LAT.thr;
+    if (loud) {
+      if (!LAT.userSpeaking && LAT.agentAudible) LAT.interruptAt = now;
+      LAT.userSpeaking = true; LAT.userQuietSince = null; LAT.userStoppedAt = null;
+    } else if (LAT.userSpeaking) {
+      LAT.userQuietSince = LAT.userQuietSince ?? now;
+      if (now - LAT.userQuietSince > 400) { LAT.userSpeaking = false; LAT.userStoppedAt = LAT.userQuietSince; }
+    }
+  }
+  if (LAT.agent) {
+    const loud = rms(LAT.agent.an, LAT.agent.buf) > LAT.thr / 2;
+    if (loud && !LAT.agentAudible) {
+      LAT.agentAudible = true; LAT.agentQuietSince = null;
+      if (LAT.userStoppedAt) { sendMetric({ event: "browser_turn", first_audio_s: (now - LAT.userStoppedAt) / 1000 }); LAT.userStoppedAt = null; }
+    } else if (!loud && LAT.agentAudible) {
+      LAT.agentQuietSince = LAT.agentQuietSince ?? now;
+      if (now - LAT.agentQuietSince > 250) {
+        LAT.agentAudible = false;
+        if (LAT.interruptAt) { sendMetric({ event: "browser_interruption", stop_s: (LAT.agentQuietSince - LAT.interruptAt) / 1000 }); LAT.interruptAt = null; }
+      }
+    } else if (loud) LAT.agentQuietSince = null;
+  }
+}
+setInterval(latencyTick, 20);
+function attachLatency() {
+  if (!room) return;
+  const pub = room.localParticipant.getTrackPublication(LK.Track.Source.Microphone);
+  if (pub?.track && !LAT.mic) LAT.mic = analyser(pub.track.mediaStreamTrack);
+  for (const p of room.remoteParticipants.values()) for (const t of p.audioTrackPublications.values())
+    if (t.track && !LAT.agent) LAT.agent = analyser(t.track.mediaStreamTrack);
+  LAT.ctx?.resume();
+}
+setInterval(attachLatency, 1000);

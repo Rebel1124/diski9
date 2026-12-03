@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 import wave
 from pathlib import Path
@@ -23,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from lucy_spike import budget, config  # noqa: E402
 
 BASE = "https://api.cartesia.ai"
-API_VERSION = "2025-04-16"  # same as the LiveKit plugin; the live test checks 2026-08-14
+API_VERSION = os.environ.get("LUCY_CARTESIA_API_VERSION", "") or "2025-04-16"  # plugin default
 MODEL = "sonic-3.6"
 LINE = (
     "Hi, I'm Lucy. Chelsea's home form is patchy, but Liverpool travel well, so I'd lean "
@@ -78,6 +79,7 @@ async def audition(creds, voice_ids: list[str]) -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     async with aiohttp.ClientSession() as s:
         for vid in voice_ids:
+            ledger.require_voice(len(LINE))  # actual recorded balance minus reserve
             res = ledger.reserve({"cartesia_char": len(LINE)}, "audition")
             body = {
                 "model_id": MODEL,

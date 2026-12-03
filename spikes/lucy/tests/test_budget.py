@@ -16,7 +16,7 @@ def test_settle_persists_counts_only(tmp_path):
     led.settle(None, {"cartesia_char": 1000, "deepgram_second": 600})
     again = budget.Ledger(p, stop_at=10)
     s = again.summary()
-    assert s["cartesia_free_credits_used"] == 1000 and s["deepgram_minutes"] == 10
+    assert s["cartesia_credits_used_locally"] == 1000 and s["deepgram_minutes"] == 10
     assert set(again.data) == {"committed_usd", "by_provider", "quantities", "events", "created"}
 
 
@@ -33,10 +33,47 @@ def test_check_open(tmp_path):
         led.check_open()
 
 
-def test_voice_pauses_before_cartesia_free_allowance(tmp_path):
+def test_stop_cannot_be_raised_above_10(monkeypatch):
+    import importlib
+
+    monkeypatch.setenv("LUCY_SPIKE_STOP_USD", "14")
+    assert importlib.reload(budget).STOP_AT_USD == 10.0
+    monkeypatch.setenv("LUCY_SPIKE_STOP_USD", "6")
+    assert importlib.reload(budget).STOP_AT_USD == 6.0
+    monkeypatch.delenv("LUCY_SPIKE_STOP_USD")
+    importlib.reload(budget)
+
+
+def test_cumulative_across_processes_and_restarts(tmp_path):
+    p = tmp_path / "u.json"
+    a, b = budget.Ledger(p, stop_at=10), budget.Ledger(p, stop_at=10)  # e.g. worker + script
+    a.settle(None, {"openai_output": 100_000})  # $1.25 with safety factor
+    b.settle(None, {"openai_output": 100_000})  # b had a stale view; must not overwrite a
+    assert budget.Ledger(p, stop_at=10).committed == pytest.approx(2.5)
+    c = budget.Ledger(p, stop_at=3.0)
+    with pytest.raises(budget.BudgetExceeded):
+        c.reserve({"openai_output": 50_000}, "x")  # 2.5 + 0.625 > 3.0
+
+
+def test_voice_requires_recorded_cartesia_balance(tmp_path):
     led = budget.Ledger(tmp_path / "u.json", stop_at=10)
-    assert budget.LIMITS["cartesia_voice_stop"] < budget.LIMITS["cartesia_chars_monthly_free"]
-    led.settle(None, {"cartesia_char": budget.LIMITS["cartesia_voice_stop"] - 1})
-    assert led.voice_allowed()
-    led.settle(None, {"cartesia_char": 1})
-    assert not led.voice_allowed()
+    assert led.cartesia_remaining() is None and not led.voice_allowed()
+    with pytest.raises(budget.BudgetExceeded, match="not recorded"):
+        led.require_voice()
+    led.settle(None, {"cartesia_char": 500})  # used before the balance was recorded
+    led.set_cartesia_remaining(5000)
+    assert led.cartesia_remaining() == 5000
+    led.settle(None, {"cartesia_char": 2900})
+    assert led.cartesia_remaining() == 2100 and led.voice_allowed()
+    assert not led.voice_allowed(chars=200)  # would cross the 2,000 reserve
+    with pytest.raises(budget.BudgetExceeded, match="reserve"):
+        led.require_voice(200)
+    assert budget.Ledger(tmp_path / "u.json").cartesia_remaining() == 2100  # persisted
+
+
+def test_budget_cli(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(budget, "DEFAULT_LEDGER", tmp_path / "u.json")
+    monkeypatch.setattr(budget.Ledger.__init__, "__defaults__", (tmp_path / "u.json", 10.0))
+    assert budget.main(["set-cartesia-remaining", "18,450"]) == 0
+    assert '"cartesia_remaining_estimate": 18450' in capsys.readouterr().out
+    assert budget.main(["bogus"]) == 2
