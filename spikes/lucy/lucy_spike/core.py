@@ -50,7 +50,13 @@ class LucyCore:
         terms = (
             profiles.active_personality().address_terms if address_terms is None else address_terms
         )
-        self.address_words = {w for t in terms for w in self._words(t) if w != "my"}
+        # phrases as word tuples, longest first ("young lady", "my dear", "love"...)
+        phrases = {tuple(w for w in self._words(t)) for t in terms}
+        phrases |= {ph[1:] for ph in phrases if len(ph) > 1 and ph[0] == "my"}
+        self.address_phrases = sorted(
+            (ph for ph in phrases if ph and ph != ("my",)), key=len, reverse=True
+        )
+        self.address_words = {w for ph in self.address_phrases for w in ph}
         self.fixtures_dir = Path(fixtures_dir or DEFAULT_FIXTURES)
         self.markets_dir = Path(markets_dir or DEFAULT_MARKETS)
         self.ledger = ledger or budget.Ledger()
@@ -189,15 +195,58 @@ class LucyCore:
         "that one",
     }
 
+    def _protected_sequences(self) -> set[tuple[str, ...]]:
+        """Word sequences of stored team and competition names: never stripped."""
+        out: set[tuple[str, ...]] = set()
+        for e in self._extracts().values():
+            f = e["fixture"]
+            for name in (f.get("home", ""), f.get("away", ""), f.get("competition", "")):
+                w = self._words(name)
+                for a in range(len(w)):
+                    for b in range(a + 1, len(w) + 1):
+                        out.add(tuple(w[a:b]))
+        return out
+
     def _strip_address(self, query: str) -> str:
+        """Remove forms of address ('young lady', 'my dear', 'love'...) as whole phrases,
+        context-sensitively: a phrase that is part of a stored team or competition name
+        in this position (e.g. 'Young Boys') is kept, and only the address words
+        themselves are removed (plus a directly preceding 'my')."""
         words = self._words(query)
-        out = []
-        for w in words:
-            if w in self.address_words:
+        protected = self._protected_sequences()
+        longest = max((len(x) for x in protected), default=1)
+        out: list[str] = []
+        i = 0
+        while i < len(words):
+            # keep a stored name that starts here, whole
+            kept = next(
+                (
+                    n
+                    for n in range(min(longest, len(words) - i), 0, -1)
+                    if tuple(words[i : i + n]) in protected
+                    and not (n == 1 and (words[i],) in self.address_phrases)
+                ),
+                0,
+            )
+            hit = next(
+                (
+                    ph
+                    for ph in self.address_phrases
+                    if tuple(words[i : i + len(ph)]) == ph and len(ph) >= kept
+                ),
+                None,
+            )
+            if hit is not None and kept <= len(hit) and tuple(hit) not in protected:
                 if out and out[-1] == "my":
                     out.pop()
+                i += len(hit)
                 continue
-            out.append(w)
+            if kept:
+                out.extend(words[i : i + kept])
+                i += kept
+                continue
+            out.append(words[i])
+            i += 1
         return " ".join(out)
 
     def _is_deictic(self, query: str) -> bool:

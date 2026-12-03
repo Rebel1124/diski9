@@ -100,13 +100,15 @@ Independence rules (State A):
   tactics, conditions, motivation and context the statistical model does not capture.
 - The starting estimated goals come from the Diski 9 Goal Model; adjust only for what it
   cannot know. 0.00 is the right answer when evidence is unclear or already reflected.
-- No double counting, not a blanket ban: results, form and league positions up to the
-  baseline's information_cutoff are already in the model, so never count them again.
-  Genuinely new, relevant, verified information AFTER the cutoff (for example results
-  since then) may justify an adjustment within the normal limits, but new information
-  does not automatically warrant one. When you adjust for it, the rationale must say
-  why it is incremental (after the cutoff, not already reflected) and why it is
-  material; set baseline_already_reflects accordingly.
+- No double counting, not a blanket ban. Governing rule: never count again
+  information already reflected in the baseline. Results, form and league positions up
+  to the baseline's information_cutoff are in the model. The cutoff is evidence of what
+  is incremental, not proof: earlier information may still be missing from the model,
+  and later information may already be reflected. Genuinely new, relevant, verified
+  information (for example results AFTER the cutoff) may justify an adjustment within
+  the normal limits, but new information does not automatically warrant one. When you
+  adjust for it, the rationale must say why it is incremental (not already reflected)
+  and why it is material; set baseline_already_reflects accordingly.
 - Use only information published before kickoff. Cite every factual claim.
 - spoken_summary: two or three short conversational sentences for speech, no numbers
   beyond one decimal place, no URLs.

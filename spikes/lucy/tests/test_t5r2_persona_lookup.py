@@ -22,6 +22,7 @@ def test_shared_rules_are_identical_for_any_personality():
     jenkins = profiles.Personality(
         key="jenkins",
         name="Jenkins",
+        identity="Identity (Jenkins)\n- Your name is Jenkins.\n",
         character="Character (Jenkins)\n- Measured, dry, formal.\n",
         address_and_banter="Address (Jenkins)\n- Formal; no nicknames.\n",
         greeting="Greet formally.",

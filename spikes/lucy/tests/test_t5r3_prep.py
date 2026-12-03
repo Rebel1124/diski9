@@ -23,12 +23,17 @@ def test_research_input_carries_baseline_information_cutoff():
     assert '"information_cutoff"' in req["input"]
 
 
+def norm(t: str) -> str:
+    return " ".join(t.split())
+
+
 def test_research_rules_prevent_double_counting_without_blanket_ban():
-    r = research.INDEPENDENCE_RULES
+    r = norm(research.INDEPENDENCE_RULES)
     for must in (
         "No double counting, not a blanket ban",
         "information_cutoff",
-        "never count them again",
+        "never count again information already reflected in the baseline",
+        "The cutoff is evidence of what is incremental, not proof",
         "AFTER the cutoff",
         "does not automatically warrant",
         "incremental",
@@ -39,7 +44,7 @@ def test_research_rules_prevent_double_counting_without_blanket_ban():
 
 
 def test_conversation_rules_match_principle_and_baseline_types():
-    s = profiles.SHARED_RULES
+    s = norm(profiles.SHARED_RULES)
     assert "they are not grounds for an adjustment" not in s  # the old blanket wording
     for must in (
         "No double counting, not a blanket ban",
@@ -48,6 +53,8 @@ def test_conversation_rules_match_principle_and_baseline_types():
         "does not automatically warrant",
         "normal limits and increments",
         "never changes research, probabilities or",
+        "information already reflected in the selected baseline is never counted again",
+        "The cutoff is evidence about what is incremental, not proof",
     ):
         assert must in s, must
 

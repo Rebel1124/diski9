@@ -119,6 +119,12 @@ ENDPOINTING_MIN = os.environ.get("LUCY_ENDPOINTING_MIN_S", "")
 ENDPOINTING_MAX = os.environ.get("LUCY_ENDPOINTING_MAX_S", "")
 
 
+def core_limits() -> dict:
+    from . import core as _core
+
+    return {"research": _core.MAX_RESEARCH_PER_SESSION, "lookups": lookup.MAX_LOOKUPS_PER_SESSION}
+
+
 def turn_handling() -> dict:
     th: dict = {"turn_detection": MultilingualModel(), "interruption": {"enabled": True}}
     ep = {}
@@ -786,6 +792,14 @@ async def entrypoint(ctx: JobContext) -> None:
         stt=STT_MODEL[:40],
         keyterms=keyterms,
         label=f"ep={ENDPOINTING_MIN or 'default'}/{ENDPOINTING_MAX or 'default'}",
+    )
+    # the effective limits of this run, for the record (counts only)
+    metrics.write(
+        "limits",
+        label=(
+            f"r{core_limits()['research']}/l{core_limits()['lookups']}"
+            f"/t{int(budget.LIMITS['research_timeout_s'])}"
+        ),
     )
     ledger = budget.Ledger()
     ledger.check_open()

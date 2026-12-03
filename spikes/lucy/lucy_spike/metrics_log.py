@@ -8,6 +8,8 @@ usage counts. ``summarise()`` turns a log into the Stage 2 results table.
 from __future__ import annotations
 
 import json
+import os
+import re
 import statistics
 import time
 from pathlib import Path
@@ -52,7 +54,13 @@ ALLOWED_KEYS = {
     "kind",
     "chars",
     "reasoning_tokens",
+    "run",
 }
+# Run label (e.g. LUCY_RUN_LABEL=run3) stamped on every record written by the worker, the
+# token server (browser timings) and the CLI, so a run's metrics can be summarised on
+# their own instead of with the day's earlier sessions (Run 3 preparation).
+RUN_LABEL = re.sub(r"[^a-z0-9_-]", "", os.environ.get("LUCY_RUN_LABEL", "").lower())[:40]
+AUDIO_CONDITIONS = ("headset", "speakers", "external_mic", "other")
 
 
 class MetricsLog:
@@ -63,6 +71,8 @@ class MetricsLog:
 
     def write(self, event: str, **fields) -> dict:
         rec = {"event": event, "t": round(time.time(), 3), "session": self.session}
+        if RUN_LABEL:
+            rec["run"] = RUN_LABEL
         for k, v in fields.items():
             if k not in ALLOWED_KEYS:
                 raise KeyError(f"metrics field {k!r} is not on the timing-only allowlist")
@@ -79,8 +89,23 @@ def _pct(xs, q):
     return xs[min(len(xs) - 1, int(round(q * (len(xs) - 1))))] if xs else None
 
 
-def summarise(path: Path) -> dict:
-    rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+def load_rows(paths: list[Path], run: str | None = None) -> list[dict]:
+    rows = [json.loads(x) for p in paths for x in p.read_text().splitlines() if x.strip()]
+    if run:
+        rows = [r for r in rows if r.get("run") == run]
+    return rows
+
+
+def record_audio_condition(condition: str, path: Path | None = None) -> dict:
+    """Owner-recorded audio condition actually used for the run (never assumed)."""
+    if condition not in AUDIO_CONDITIONS:
+        raise ValueError(f"condition must be one of {AUDIO_CONDITIONS}")
+    return MetricsLog("owner", path).write("audio_condition", label=condition)
+
+
+def summarise(path: Path | list[Path], run: str | None = None) -> dict:
+    paths = path if isinstance(path, list) else [path]
+    rows = load_rows(paths, run)
 
     def col(event, key):
         # research durations/costs come from COMPLETED runs only: a failed run's elapsed
@@ -191,6 +216,10 @@ def summarise(path: Path) -> dict:
         }
     out["understanding"] = understanding_summary(rows)
     out["research_outcomes"] = research_timeline(rows)["outcomes"]
+    out["run_filter"] = run or "none (all sessions in the file)"
+    out["audio_condition_recorded"] = (
+        sorted({r.get("label") for r in rows if r["event"] == "audio_condition"}) or "not recorded"
+    )
     hits = [r["hit"] for r in rows if r["event"] == "term" and r.get("sv", "v1") == "v2"]
     out["term_accuracy"] = {
         "n": len(hits),
@@ -395,7 +424,18 @@ def conversation_report(paths: list[Path]) -> list[dict]:
     return out
 
 
+def _pop_run(argv: list[str]) -> tuple[list[str], str | None]:
+    if "--run" in argv:
+        i = argv.index("--run")
+        return argv[:i] + argv[i + 2 :], argv[i + 1] if i + 1 < len(argv) else None
+    return argv, None
+
+
 def main(argv: list[str]) -> None:
+    argv, run = _pop_run(list(argv))
+    if argv[:1] == ["audio"] and len(argv) == 2:
+        print(record_audio_condition(argv[1]))
+        return
     if argv[:1] == ["conversation"]:
         files = [Path(a) for a in argv[1:]] or sorted(LOCAL.glob("metrics-*.jsonl"))
         print(json.dumps(conversation_report(files), indent=2))
@@ -405,15 +445,17 @@ def main(argv: list[str]) -> None:
         return
     if argv[:1] == ["research"]:
         files = [Path(a) for a in argv[1:]] or sorted(LOCAL.glob("metrics-*.jsonl"))
-        rows = [json.loads(x) for f in files for x in f.read_text().splitlines() if x.strip()]
-        print(json.dumps(research_timeline(rows), indent=2))
+        print(json.dumps(research_timeline(load_rows(files, run)), indent=2))
         return
     if argv[:1] == ["sessions"]:
         files = [Path(a) for a in argv[1:]] or sorted(LOCAL.glob("metrics-*.jsonl"))
         print(json.dumps(sessions(files), indent=2))
         return
+    if run and not argv:  # a run may span files (days): read them all, then filter
+        print(json.dumps(summarise(sorted(LOCAL.glob("metrics-*.jsonl")), run), indent=2))
+        return
     p = Path(argv[0]) if argv else max(LOCAL.glob("metrics-*.jsonl"))
-    print(json.dumps(summarise(p), indent=2))
+    print(json.dumps(summarise(p, run), indent=2))
 
 
 if __name__ == "__main__":

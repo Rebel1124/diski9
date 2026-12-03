@@ -738,6 +738,38 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
       - Fact-checks never modify research, probabilities or selections; any revision stays a proposal for approval.
     - **Understanding recorder:** gains an `unavailable` kind, reported separately and never counted as ambiguous.
 
+23. **Run 3 conditional approval and final personality refinements (P9-CP91B-T5-R3-APPROVE), Test 5 open:**
+    - The offline remediation at `b0372e0` is accepted, subject to local verification.
+    - **Run 3 approved, conditional on readiness checks:**
+      - at most one paid research run (contextual voice research on Chelsea–Liverpool);
+      - at most 6 paid lookups and $0.60 of buffered lookup spend;
+      - reuse with no paid searches, and Chat/Talk continuity;
+      - about 25 minutes;
+      - at least $2.25 headroom;
+      - $10 stop, $15 cap, 2,000-credit reserve and 180 s timeout;
+      - expected $1.00–1.30, worst case about $2.17.
+      - The targets are unchanged.
+    - **Section B, governing principle:** avoid double counting information already reflected in the selected baseline. The baseline information cutoff is *evidence* of whether information is incremental, not proof: earlier information may still be missing from the baseline, and later information may already be reflected. The approved methodology, limits and approval controls are unchanged. No implementation conflict was found; only the spike's conversational and research instruction text changed.
+    - **Identity:** Lucy's personality gains an explicit identity layer.
+      - She knows her name from the start.
+      - She is a female AI football research assistant and co-presenter, whose role covers research, analysis, challenge and banter.
+      - She is the owner's private assistant.
+      - She introduces herself naturally when it fits.
+      - She is a distinct character from any other assistant.
+      - The owner's name (Desi, D-E-S-I) still comes only from the local owner profile.
+      - The three layers (shared rules, personality, owner profile) are unchanged. Nothing owner-specific is in the shared layer, and a second personality inherits none of Lucy's identity or banter.
+    - **Forms of address:**
+      - "young lady" is added to the recognised terms (with "Lucy", "love", "sweetheart", "my dear", "darling" and "dear").
+      - Removal is now phrase-based and context-sensitive: a term is removed only as a whole phrase, together with a directly preceding "my", and never when it is part of a stored team or competition name at that position ("Young Boys", "Lady Bay Rovers", "Dear Valley" are kept).
+      - Offline tests cover endearments as address, entities kept and contextual requests.
+    - **Reciprocal banter:**
+      - Lucy may occasionally answer "young lady" with "young man", and uses varied nicknames of her own (examples include young man, handsome, professor, Mr Expert, football genius and boss).
+      - The owner's example exchanges are captured as tone guidance, explicitly not to be repeated verbatim.
+      - There is no rotation or script.
+    - **Measurement:** `LUCY_RUN_LABEL` stamps every metrics record, and `metrics_log --run run3` summarises a run on its own. `metrics_log audio <condition>` records the condition actually used, and the worker logs its effective limits. Existing measurement interfaces are unchanged. Instrumentation is not counted as performance.
+    - **Privacy:** log scrubbing, INFO level, sanitised errors and research diagnostics remain enabled. Provider retention questions (OpenAI, Deepgram, Cartesia) remain OPEN and are listed by the privacy report.
+    - **Tests:** 286 offline. Offline prompt tests are not evidence of live personality; the owner judges that in Run 3.
+
 ### Constraints
 
 - **Isolation:** `spikes/lucy/` with its own `requirements.txt` and virtualenv. No change to `pyproject.toml` or `uv.lock`, and not imported by the app.
