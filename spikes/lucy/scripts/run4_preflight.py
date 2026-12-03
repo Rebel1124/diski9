@@ -212,7 +212,7 @@ def main() -> int:
     for status, name, detail in rows:
         print(f"{status:<5} {name:<48} {detail}")
     blockers = [r for r in rows if r[0] == "FAIL"]
-    print("\nPREFLIGHT " + ("FAILED: stop, do not start Run 4" if blockers else "PASSED"))
+    print("\nPREFLIGHT " + ("FAILED: stop, do not start the session" if blockers else "PASSED"))
     return 1 if blockers else 0
 
 
