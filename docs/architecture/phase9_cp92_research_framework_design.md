@@ -1,8 +1,9 @@
 # Phase 9 CP9.2: Football Research Framework (design proposal)
 
 **Status (3 Dec 2026): design ACCEPTED at `aba9362` with the owner's refinements
-(P9-CP92-DESIGN-ACCEPT); CP9.2-A (analytical core) IMPLEMENTED, awaiting owner
-acceptance (P9-CP92A-IMPL, §17).** CP9.2-B, CP9.2-C and CP9.3 have not started. No
+(P9-CP92-DESIGN-ACCEPT); CP9.2-A (analytical core) IMPLEMENTED at `7e0d448`, awaiting
+owner acceptance (P9-CP92A-IMPL, §17). Testing strategy revised (§13.1): the full
+application regression is deliberately deferred to one CI run after CP9.2-C.** CP9.2-B, CP9.2-C and CP9.3 have not started. No
 migration, no paid calls.
 
 - Authorisation: P9-CP92-DESIGN-AUTH in [`phase9_decisions.md`](../product/phase9_decisions.md).
@@ -790,6 +791,19 @@ Everything runs offline: no network, no provider, no paid calls. The test layers
 The CP9.2 criteria in the parent record (§12.1) are all included. Its "combined goals
 outside 0–10" criterion becomes "rejected", consistent with "no silent clamping".
 
+### 13.1 Revised regression strategy (owner, 3 Dec 2026; P9-CP92-TEST-STRATEGY)
+
+- **After each sub-stage (A, B, C):**
+  - cumulative targeted regression: every `test_match_research_*` file, plus the application tests that touch changed code (Match Lab, Your View, State A/B/C);
+  - ruff lint and format;
+  - dependency-isolation and API-Football guard checks;
+  - the complete offline spike suite.
+- **CP9.2-C adds:** migration (upgrade, downgrade, refusal), persistence, access-control and database-security tests on a disposable PostgreSQL cluster.
+- **Commits:** a separate commit and acceptance record per sub-stage; intermediate commits use `[skip ci]`.
+- **Final gate:** **one authoritative full GitHub CI run after CP9.2-C**, before final CP9.2 acceptance. The acceptance criteria above are not waived or reduced.
+- **Provisional acceptance:** sub-stage acceptance is provisional until that run passes.
+- **Superseded runs for `7e0d448`:** CI run #197 and a local full run were started before the change and cancelled or stopped deliberately. They are **not** passes (§17).
+
 ---
 
 ## 14. Implementation sequencing and effort
@@ -998,3 +1012,17 @@ one decimal place. Values are estimated goals, not shot-based xG.
 - Validation checks evidence structure, credibility, recency, incorporation status and arithmetic. It does not establish that a claim is true or that an adjustment is empirically correct.
 - The double-counting checks enforce declared structure only; owner review remains.
 - The bands are uncalibrated governance.
+
+**Verification of CP9.2-A at `7e0d448` (targeted; full suite deferred per §13.1):**
+
+| Check | Result |
+|---|---|
+| `ruff check .` and `ruff format --check .` | clean (663 files) |
+| `tests/test_match_research_*` (framework, examples, validation, schedule) | **116 passed** |
+| Cumulative targeted run: research tests, `test_match_lab`, `test_phase8_cp2b1`, `test_phase8_r3_edges`, `backend/test_backend_your_view` | **229 passed, 21 skipped** (the skips need PostgreSQL) |
+| `backend/test_backend_your_view` on a disposable PostgreSQL 16 cluster (since removed) | **22 passed** |
+| Dependency isolation and API-Football guards (package import scan, subprocess module check, spike `test_no_api_football`) | passed |
+| Offline spike suite (drift test repointed) | **391 passed** |
+| GitHub CI run #197 | **cancelled deliberately**. Lint, formatting and the empty-database migration step had passed; the test-suite step did not complete. **Not a pass.** |
+| Local full application suite | **stopped deliberately at about 6%**, no failures observed. **Not a pass.** |
+| Full application regression | **deferred** to the authoritative CI run after CP9.2-C |

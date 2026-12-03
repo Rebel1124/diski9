@@ -599,6 +599,7 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
 
 - **Fakes, not providers.** Scripted fake LLM and search responses, recorded fixtures and deterministic golden fixtures. No network in CI.
 - **Manual live tests.** Live evaluations carry a `live` marker, are excluded by default and are run manually with owner approval.
+- **CP9.2 regression strategy (owner, 3 Dec 2026, P9-CP92-TEST-STRATEGY).** CP9.2-A, B and C each run cumulative targeted regression, lint, formatting, dependency-isolation and API-Football guard checks, and the complete offline spike suite. CP9.2-C adds migration, persistence, access-control and database-security tests. Intermediate commits use `[skip ci]`. **One authoritative full GitHub CI run follows CP9.2-C**, before final CP9.2 acceptance. The final criteria are not waived or reduced. Sub-stage acceptance is provisional until that run passes.
 - **CI budget.** CI currently uses about 55 of 75 minutes. The Lucy test addition targets under 3 minutes, with no voice browser journeys; voice relies on the owner's checklists.
 
 ## 13. Feasibility spike (CP9.1(b)) plan
