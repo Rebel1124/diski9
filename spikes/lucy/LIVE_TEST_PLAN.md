@@ -221,7 +221,7 @@ No provider calls. The owner reads dashboards; the spike compares them with the 
 | Cartesia `sonic-3.6` and API version | HTTP 200 with `2025-04-16` (3.39 s, 3.7 s audio) and `2026-08-14` (1.54 s, 3.8 s audio); non-streaming, not time to first audio; plugin version unchanged | Test 1c | Yes |
 | Time to first speech (median / p90) | | | |
 | Interruption response (median / p90) | | | |
-| Term accuracy OFF / ON (/ Flux) | Pending Test 4 | | |
+| Term accuracy OFF / ON (/ Flux) | **Run 1 (3 Dec 2026, Nova-3, MacBook built-in mic, owner had sinus congestion):** OFF 40/58 (68.97 %), ON 48/58 (82.76 %), +13.79 pp. ON misses: Bayern, Ligue 1, Mamelodi Sundowns, Serie A, Stamford Bridge, league position, odds, over two point five, squad rotation, wing-backs. Privacy flags: only `deepgram mip_opt_out=true`. Run 1 is kept as recorded; the offline review found scorer defects (fragment advance, number/compound normalisation, lowercase terms not sent as keyterms), so it understates recognition | Test 4 run 1 | Below 90 %; under review |
 | Investigation time (median / max) | | | |
 | Cost per investigation (median / max) | | | |
 | Total spend by provider | After Test 1: $0.0846 local estimate (OpenAI $0.0769, Cartesia $0.0073, Deepgram $0.0004); Cartesia 19,298 → about 19,208 credits; LiveKit 0 min | Ledger; dashboards reconciled in Test 2 | Within limits |
