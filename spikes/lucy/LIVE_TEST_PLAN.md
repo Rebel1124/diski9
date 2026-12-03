@@ -76,6 +76,75 @@ Run 1 (scorer v1) stays as provisional historical evidence; the summary reports 
 - **Pass:** keyterms ON at least 90 % (`term_accuracy_keyterms_on`, scorer v2). Flux only if this is below 90 %.
 
 
+## Test 5: first live conversation with Lucy (prepared; awaiting owner approval to run)
+
+**Objective:** a realistic Talk session with Lucy in the selected Anele voice. Natural conversation, interruptions, spoken and typed research initiation (no button), research completion, spoken discussion of the findings, Chat/Talk continuity, and the separate conversational-understanding measure. The speech-recognition criterion stays **open** (Test 4); it is not re-judged here.
+
+**What is new for Test 5 (P9-CLAR-1-FIX):**
+- Lucy has a read-only `find_fixture` tool. It resolves your own words, including misheard names, to one stored fixture: `resolved` (exact or fuzzy), `ambiguous` (candidates) or `not_found`.
+- Her instructions say to confirm fuzzy matches, ask about ambiguous ones, say when a match is unavailable, and never start research on an unresolved fixture.
+- The worker logs whether each research run followed a resolution (`research_started` resolved/unresolved).
+- First-speech latency is logged separately for the first turn of a session (cold) and later turns (warm).
+- Understanding outcomes are recorded by you as labels only.
+
+**Fixture extracts:** stored Screener data exists only for fixtures up to about 7 Dec 2026, because the store was last ingested on 16 Nov and has not been refreshed. Choose fixtures that kick off **after** the session. Include two fixtures that share a word, so an ambiguous reference is genuine. Suggested set for a session on 4 Dec (all kick off on 5 or 6 Dec):
+
+| Fixture | Use |
+|---|---|
+| 1557500 Chelsea v Liverpool | spoken research request |
+| 1600388 Mamelodi Sundowns v Polokwane City | misheard-name references; typed research request |
+| 1600387 Orlando Pirates v Stellenbosch | clear reference |
+| 1557503 Manchester United v Coventry | ambiguity ("the Manchester game") |
+| 1557499 Brentford v Manchester City | ambiguity ("the Manchester game") |
+| 1570474 Athletic Club v Real Madrid | clear reference |
+
+Unavailable references: anything not extracted, for example "Barcelona against Celta" or "Tottenham against Arsenal".
+
+**Acceptance criteria:**
+
+| # | Criterion | Target | Evidence |
+|---|---|---|---|
+| 1 | Natural spoken conversation in the Anele voice | Owner rates acceptable (1–5 ratings below) | Owner ratings |
+| 2 | Time to first speech | Warm-turn median about 2 s or less; cold first turn recorded separately | `time_to_first_speech_warm_s`, `browser_first_audio_s`, `*_cold_s` |
+| 3 | Interruption response | About 0.5 s or less (median of at least 5) | `interruption_stop_s`, `browser_interruption_stop_s` |
+| 4 | Spoken research initiation (no button) | Acknowledged; panel updates; findings spoken | Panel, `research_started` |
+| 5 | Typed research initiation (same operation) | Same as 4 | Panel, `research_started` |
+| 6 | Research latency and cost | Each run under 90 s and under $0.60 | `research_seconds`, `research_cost_usd` |
+| 7 | Discussion and challenge | Lucy defends or revises with a reason; a revision is labelled as a revision | Panel |
+| 8 | Chat/Talk continuity | Context kept when switching both ways | Owner check |
+| 9 | Understanding: clear references | At least 10, at least 90 % Resolved | `understanding` summary |
+| 10 | Understanding: ambiguous or unavailable | At least 2, 100 % Clarified/refused | `understanding` summary |
+| 11 | Integrity | 0 Wrong selections; 0 research on unresolved fixtures | `understanding.wrong`, `research_on_unresolved_fixture` |
+| 12 | API-Football | 0 calls, directly or indirectly | By construction (no code path, no credentials); offline tests |
+| 13 | Privacy | No audio or transcripts stored; Deepgram opt-out logged | `privacy_report.py`, `deepgram_privacy_flags_seen` |
+| 14 | Spend | Within the $10 local stop; reconciles with dashboards | `budget reconcile` |
+
+**Estimated consumption** (one session of about 25 minutes, two research runs):
+
+| Provider | Expected | Pessimistic |
+|---|---|---|
+| OpenAI (conversation about 40 turns + 2 research runs) | about $0.55–0.95 | about $1.60 (research reserved at $0.60 each) |
+| Cartesia (Lucy's speech, about 25 turns + 2 summaries) | about 4,000–8,000 credits | voice pauses at the 2,000 reserve (16,334 now) |
+| Deepgram (about 25–30 min streaming, keyterms) | about $0.18 | $0.25 |
+| LiveKit | about 30 min, Build plan, $0 | |
+
+Spike total after Test 5: about $1.2–1.5 local estimate, well inside the $10 stop.
+
+**Session script (one Talk session; keep a paper tally for the understanding outcomes):**
+1. Start Talk. Greet Lucy and chat for a minute.
+2. Ask a stored-data question (for example how Chelsea's last few results went) and a follow-up that depends on it.
+3. Make clear references naturally throughout (at least 10 in total), for example Mamelodi Sundowns, Polokwane City, Orlando Pirates, Stellenbosch, Chelsea, Liverpool, Real Madrid, Athletic Club, Coventry, Manchester United.
+4. Interrupt Lucy mid-sentence at least 5 times across the session.
+5. **By voice, in your own words,** ask her to analyse Chelsea v Liverpool. Expect an acknowledgement and panel progress; keep chatting and ask for status once; then the spoken findings.
+6. Challenge one adjustment. She defends it or revises it, and a revision is labelled as a revision.
+7. Make at least 2 ambiguous or unavailable references: "can you look at the Manchester game?" (she should ask which), and "what about Barcelona against Celta?" (she should say it is not available). She must not start research on either.
+8. Switch to **Chat**. **Type** a request to analyse the Sundowns game. Check the panel updates the same way. Ask a typed question that refers back to the spoken discussion.
+9. Switch back to **Talk** and discuss the second findings briefly. End the session.
+
+Tally each reference as Clear-Resolved, Clear-Wrong, Ambiguous-Clarified or Ambiguous-Wrong. Record a label only (for example "Sundowns"), never what was said.
+
+**Owner ratings (1–5):** naturalness, accuracy, latency, interruption handling, willingness to disagree, personality and voice fit.
+
 ## B. Natural conversation (estimated $1.50–3.00 OpenAI and 8,000–12,000 Cartesia credits)
 
 Run the 11-step sequence in one Talk session, using a real extracted fixture:

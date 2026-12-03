@@ -49,6 +49,7 @@ ALLOWED_KEYS = {
     "sv",
     "completed",
     "stt",
+    "kind",
     "chars",
 }
 
@@ -149,6 +150,21 @@ def summarise(path: Path) -> dict:
                         }
     privacy = sorted({r.get("label") for r in rows if r["event"] == "privacy"})
     out["deepgram_privacy_flags_seen"] = privacy
+    # cold (first turn of a session) and warm turns separately
+    for ev_name, key, name in (
+        ("turn", "e2e_latency", "time_to_first_speech"),
+        ("first_audio", "first_audio_s", "server_first_audio"),
+    ):
+        for kind in ("cold", "warm"):
+            xs = [r[key] for r in rows if r["event"] == ev_name and r.get("label") == kind]
+            out[f"{name}_{kind}_s"] = {
+                "n": len(xs),
+                "median": statistics.median(xs) if xs else None,
+                "p90": _pct(xs, 0.9),
+                "max": max(xs) if xs else None,
+                "target": 2.0,
+            }
+    out["understanding"] = understanding_summary(rows)
     hits = [r["hit"] for r in rows if r["event"] == "term" and r.get("sv", "v1") == "v2"]
     out["term_accuracy"] = {
         "n": len(hits),
@@ -156,6 +172,50 @@ def summarise(path: Path) -> dict:
         "target": 0.90,
     }
     return out
+
+
+UNDERSTANDING_KINDS = {"clear": ("resolved", "wrong"), "ambiguous": ("clarified", "wrong")}
+
+
+def understanding_summary(rows: list[dict]) -> dict:
+    """Test 5 conversational-understanding measure (owner-recorded outcomes only)."""
+    ev = [r for r in rows if r["event"] == "understanding"]
+    clear = [r for r in ev if r.get("kind") == "clear"]
+    amb = [r for r in ev if r.get("kind") == "ambiguous"]
+    resolved = sum(1 for r in clear if r.get("outcome") == "resolved")
+    clarified = sum(1 for r in amb if r.get("outcome") == "clarified")
+    wrong = sum(1 for r in ev if r.get("outcome") == "wrong")
+    research_unresolved = sum(1 for r in rows if r["event"] == "research_unresolved")
+    rate = resolved / len(clear) if clear else None
+    passed = (
+        len(clear) >= 10
+        and rate is not None
+        and rate >= 0.9
+        and len(amb) >= 2
+        and clarified == len(amb)
+        and wrong == 0
+        and research_unresolved == 0
+    )
+    return {
+        "clear": len(clear),
+        "clear_resolved": resolved,
+        "clear_rate": rate,
+        "ambiguous": len(amb),
+        "ambiguous_clarified": clarified,
+        "wrong": wrong,
+        "research_on_unresolved_fixture": research_unresolved,
+        "pass": passed,
+        "criteria": ">=10 clear with >=90% resolved; >=2 ambiguous all clarified; "
+        "0 wrong; 0 research on unresolved fixtures",
+    }
+
+
+def record_understanding(kind: str, outcome: str, label: str, path: Path | None = None) -> dict:
+    if kind not in UNDERSTANDING_KINDS or outcome not in UNDERSTANDING_KINDS[kind]:
+        raise ValueError(f"kind/outcome must be one of {UNDERSTANDING_KINDS}")
+    return MetricsLog("understanding", path).write(
+        "understanding", kind=kind, outcome=outcome, label=label[:40]
+    )
 
 
 def _label_phrase_index() -> dict[str, int]:
@@ -220,6 +280,9 @@ def sessions(paths: list[Path]) -> list[dict]:
 
 
 def main(argv: list[str]) -> None:
+    if argv[:1] == ["understanding"] and len(argv) >= 3:
+        print(record_understanding(argv[1], argv[2], " ".join(argv[3:]) or "-"))
+        return
     if argv[:1] == ["sessions"]:
         files = [Path(a) for a in argv[1:]] or sorted(LOCAL.glob("metrics-*.jsonl"))
         print(json.dumps(sessions(files), indent=2))

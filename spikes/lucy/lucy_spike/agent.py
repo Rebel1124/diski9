@@ -220,6 +220,7 @@ class LucyAgent(Agent):
     def __init__(self, core: LucyCore, panel, metrics: MetricsLog):
         super().__init__(instructions=persona.instructions())
         self.core, self.panel, self.metrics = core, panel, metrics
+        self.resolved_ids: set[str] = set()
 
     async def on_enter(self) -> None:
         self.session.generate_reply(instructions=persona.GREETING_INSTRUCTIONS)
@@ -235,6 +236,17 @@ class LucyAgent(Agent):
     async def list_fixtures(self, context: RunContext) -> dict:
         """List the fixtures available to the spike (static extracts)."""
         return {"fixtures": self.core.list_fixtures()}
+
+    @function_tool
+    async def find_fixture(self, context: RunContext, query: str) -> dict:
+        """Resolve the user's own words (a team, both teams, a competition or an id) to one
+        stored fixture. Returns resolved (exact or fuzzy), ambiguous (candidates) or
+        not_found. Read-only; call it before start_research."""
+        r = self.core.resolve_fixture(query)
+        self.metrics.write("resolve", outcome=r["status"], label=r.get("match", "") or r["status"])
+        if r["status"] == "resolved":
+            self.resolved_ids.add(r["fixture_id"])
+        return r
 
     @function_tool
     async def fixture_facts(self, context: RunContext, fixture_id: str) -> dict:
@@ -261,6 +273,13 @@ class LucyAgent(Agent):
 
         r = await self._safe(self.core.start_research, fixture_id, notify)
         if r.get("started"):
+            # Test 5 integrity check: research must follow a find_fixture resolution
+            self.metrics.write(
+                "research_started",
+                outcome="resolved" if str(fixture_id) in self.resolved_ids else "unresolved",
+            )
+            if str(fixture_id) not in self.resolved_ids:
+                self.metrics.write("research_unresolved", label=str(fixture_id)[:40])
             asyncio.create_task(self._announce_when_done())
         return r
 
@@ -423,6 +442,7 @@ def _attach_metrics(
 ) -> None:
     turns: dict[str, dict] = {}
     marks = {"user_stopped": None, "interrupt_start": None}
+    counts = {"turn": 0, "first_audio": 0}  # first of each per session = cold
 
     @session.on("metrics_collected")
     def _on_metrics(ev):
@@ -478,7 +498,12 @@ def _attach_metrics(
         t = turns.get(sid) or {}
         if sid and {"eou", "ttft", "ttfb"} <= set(t) and not t.get("logged"):
             t["logged"] = True
-            metrics.write("turn", e2e_latency=t["eou"] + t["ttft"] + t["ttfb"])
+            counts["turn"] += 1
+            metrics.write(
+                "turn",
+                e2e_latency=t["eou"] + t["ttft"] + t["ttfb"],
+                label="cold" if counts["turn"] == 1 else "warm",
+            )
 
     @session.on("user_state_changed")
     def _on_user(ev):
@@ -493,7 +518,12 @@ def _attach_metrics(
         now = time.monotonic()
         metrics.write("agent_state", state=ev.new_state, old_state=ev.old_state)
         if ev.new_state == "speaking" and marks["user_stopped"]:
-            metrics.write("first_audio", first_audio_s=now - marks["user_stopped"])
+            counts["first_audio"] += 1
+            metrics.write(
+                "first_audio",
+                first_audio_s=now - marks["user_stopped"],
+                label="cold" if counts["first_audio"] == 1 else "warm",
+            )
             marks["user_stopped"] = None
         if ev.old_state == "speaking" and marks["interrupt_start"]:
             metrics.write("interruption", stop_s=now - marks["interrupt_start"])

@@ -124,6 +124,8 @@ Then open http://localhost:8765 in Chrome and use a headset.
 | Terminal-only text chat (no browser, no LiveKit room) | `.venv/bin/python -m lucy_spike.agent console --text` |
 | Usage so far | `.venv/bin/python -m lucy_spike.budget` |
 | Measurement summary | `.venv/bin/python -m lucy_spike.metrics_log` |
+| Per-session breakdown | `.venv/bin/python -m lucy_spike.metrics_log sessions` |
+| Record an understanding outcome (Test 5) | `.venv/bin/python -m lucy_spike.metrics_log understanding <clear\|ambiguous> <resolved\|clarified\|wrong> <short label>` |
 | Provider connectivity (Test 1) | `.venv/bin/python scripts/connectivity.py --live` |
 | Cartesia voice audition (Test 3) | `scripts/voice_audition.py` (`text`, `list --live`, `estimate`, `generate --live`, `play --blind`, `reveal`, `select`, `cleanup`) |
 

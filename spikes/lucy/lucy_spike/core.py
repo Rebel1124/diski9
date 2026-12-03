@@ -78,6 +78,148 @@ class LucyCore:
             raise ToolError("several fixtures match: " + "; ".join(self._label(h) for h in hits))
         return hits[0]
 
+    # ------------------------------------------------------------- resolution
+    FUZZY_MIN = 0.8  # name similarity needed to count a misheard team name as a mention
+
+    @staticmethod
+    def _words(text: str) -> list[str]:
+        import re
+        import unicodedata
+
+        t = unicodedata.normalize("NFKD", text.lower())
+        t = "".join(c for c in t if not unicodedata.combining(c))
+        return re.findall(r"[a-z0-9]+", t)
+
+    GENERIC = {
+        "fc",
+        "afc",
+        "the",
+        "as",
+        "sc",
+        "united",
+        "city",
+        "town",
+        "rovers",
+        "athletic",
+        "sporting",
+        "real",
+        "saint",
+        "club",
+        "county",
+        "wanderers",
+        "albion",
+        "utd",
+    }
+
+    def _team_score(self, team: str, q_words: list[str], unique: set[str]) -> float:
+        """1.0 when the team's full name, or a distinctive word that belongs to no other
+        stored team (e.g. 'Sundowns', 'Liverpool'), is in the query; otherwise the best
+        fuzzy similarity against query word spans of the same length."""
+        from difflib import SequenceMatcher
+
+        t_words = [w for w in self._words(team) if w not in {"fc", "afc", "the", "as", "sc"}]
+        if not t_words:
+            return 0.0
+        n = len(t_words)
+        joined_q = f" {' '.join(q_words)} "
+        if f" {' '.join(t_words)} " in joined_q:
+            return 1.0
+        if any(w in q_words for w in t_words if w in unique and w not in self.GENERIC):
+            return 1.0
+        if any(w in q_words for w in t_words if w not in self.GENERIC and len(w) > 3):
+            return 0.9  # shared word ('Manchester'): a mention, but never decisive alone
+        target = " ".join(t_words)
+        best = 0.0
+        for k in {n, max(1, n - 1)}:
+            for i in range(len(q_words) - k + 1):
+                best = max(
+                    best, SequenceMatcher(None, target, " ".join(q_words[i : i + k])).ratio()
+                )
+        return round(best, 3)
+
+    COMPETITION_ALIASES = {
+        "premier league": {"epl"},
+        "premier soccer league": {"psl", "betway premiership", "dstv premiership"},
+        "1st division": {"motsepe foundation championship", "first division"},
+    }
+
+    def _competition_mentioned(self, competition: str, q_words: list[str]) -> bool:
+        words = self._words(competition)
+        if not words:
+            return False
+        q = f" {' '.join(q_words)} "
+        names = {" ".join(words)} | self.COMPETITION_ALIASES.get(" ".join(words), set())
+        acronym = "".join(w[0] for w in words)
+        if len(acronym) >= 3:
+            names.add(acronym)
+        return any(f" {n} " in q for n in names)
+
+    def resolve_fixture(self, query: str) -> dict:
+        """Resolve a natural (possibly misheard) reference to ONE fixture in the spike's
+        stored extracts. Read-only; never starts research. Returns
+        status 'resolved' (with match 'exact' or 'fuzzy'), 'ambiguous' (candidates) or
+        'not_found' (available fixtures). Lucy must confirm fuzzy matches and ask about
+        ambiguous ones before any research (P9-CLAR-1)."""
+        extracts = list(self._extracts().values())
+        q = query.strip()
+        for e in extracts:
+            if q == str(e["fixture"]["id"]):
+                return {
+                    "status": "resolved",
+                    "match": "exact",
+                    "fixture": self._label(e),
+                    "fixture_id": str(e["fixture"]["id"]),
+                    "state": e["state"],
+                }
+        q_words = self._words(q)
+        counts: dict[str, int] = {}
+        for e in extracts:
+            for side in ("home", "away"):
+                for w in set(self._words(e["fixture"][side])):
+                    counts[w] = counts.get(w, 0) + 1
+        unique = {w for w, c in counts.items() if c == 1}
+        scored = []
+        for e in extracts:
+            f = e["fixture"]
+            teams = [
+                self._team_score(f["home"], q_words, unique),
+                self._team_score(f["away"], q_words, unique),
+            ]
+            comp = 1.0 if self._competition_mentioned(f.get("competition") or "", q_words) else 0.0
+            hits = [x for x in teams if x >= self.FUZZY_MIN]
+            if hits or comp:
+                scored.append((len(hits), sum(hits), comp, min(hits) if hits else 0.0, e))
+        if not scored:
+            return {
+                "status": "not_found",
+                "query": q[:80],
+                "available": [self._label(e) for e in extracts],
+            }
+        scored.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
+        top = scored[0]
+        rivals = [
+            x for x in scored[1:] if (x[0], x[2]) == (top[0], top[2]) and abs(x[1] - top[1]) < 0.15
+        ]
+        if rivals or (top[0] == 0 and len(scored) > 1) or (top[0] == 1 and top[3] == 0.9):
+            cands = [top] + rivals if rivals else scored
+            return {
+                "status": "ambiguous",
+                "query": q[:80],
+                "candidates": [
+                    {"fixture": self._label(x[4]), "fixture_id": str(x[4]["fixture"]["id"])}
+                    for x in cands
+                ],
+            }
+        e = top[4]
+        return {
+            "status": "resolved",
+            "match": "exact" if top[3] in (0.0, 1.0) else "fuzzy",
+            "teams_matched": top[0],
+            "fixture": self._label(e),
+            "fixture_id": str(e["fixture"]["id"]),
+            "state": e["state"],
+        }
+
     @staticmethod
     def _label(e: dict) -> str:
         f = e["fixture"]
