@@ -1123,6 +1123,11 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
 
       CP9.1(b) stays open until the owner reviews the final evidence; CP9.2 and CP9.3 are not started.
     - **Tests:** 383 offline tests pass and lint is clean. No paid calls were made by Claude.
+    - **Correction to finding 30 (Cartesia).** The owner's ledger history shows **no** re-entry of an un-refreshed balance after Run 4:
+      - The entries were 103,604 (12:22), 96,036 (13:31), 96,036 again at 13:56 (no usage counted in between), and 84,418 (14:41:25; local estimate before it 82,532; baseline used 33,791).
+      - After Run 4 the estimate fell correctly to 74,214: 84,418 − (42,664 − 33,791) × 1.15.
+      - The "unchanged 82,532" was the pre-Run 4 estimate recorded with the 14:41 entry, not a stale baseline.
+      - The stale-balance hypothesis is therefore **not supported** for Run 4. The stale-balance guard stays as a general safeguard, since the mechanism it closes was real, but it did not cause the Run 4 observation.
 
 ### Constraints
 
