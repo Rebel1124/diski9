@@ -307,7 +307,8 @@ def test_browser_detector_has_echo_guard_and_labels():
 def test_endpointing_defaults_unchanged_unless_configured(monkeypatch):
     monkeypatch.setattr(agent, "MultilingualModel", lambda: "turn-detector")  # needs a job
     th = agent.turn_handling()
-    assert "endpointing" not in th and th["interruption"] == {"enabled": True}
+    assert "endpointing" not in th
+    assert th["interruption"] == {"enabled": True, "mode": "vad"}  # P9-T5R3-D2
     monkeypatch.setattr(agent, "ENDPOINTING_MIN", "0.4")
     monkeypatch.setattr(agent, "ENDPOINTING_MAX", "2.0")
     assert agent.turn_handling()["endpointing"] == {"min_delay": 0.4, "max_delay": 2.0}

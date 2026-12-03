@@ -119,10 +119,31 @@ def _pct(xs, q):
     return xs[min(len(xs) - 1, int(round(q * (len(xs) - 1))))] if xs else None
 
 
-def load_rows(paths: list[Path], run: str | None = None) -> list[dict]:
+def load_rows(
+    paths: list[Path], run: str | None = None, sessions: list[str] | None = None
+) -> list[dict]:
+    """Rows from the given files, optionally limited to a run label or to session ids.
+    A session filter (for runs recorded before run labels existed, e.g. Runs 1 and 2)
+    keeps that session's rows, the browser timings recorded during the session's time
+    span (the browser log has its own session id) and owner-recorded understanding rows
+    inside that span. Rows are never modified."""
     rows = [json.loads(x) for p in paths for x in p.read_text().splitlines() if x.strip()]
     if run:
         rows = [r for r in rows if r.get("run") == run]
+    if sessions:
+        wanted = set(sessions)
+        spans = []
+        for sid in wanted:
+            ts = [r["t"] for r in rows if r.get("session") == sid and "t" in r]
+            if ts:
+                spans.append((min(ts) - 5.0, max(ts) + 5.0))
+        shared = {"browser", "understanding", "owner"}
+        rows = [
+            r
+            for r in rows
+            if r.get("session") in wanted
+            or (r.get("session") in shared and any(a <= r.get("t", -1) <= b for a, b in spans))
+        ]
     return rows
 
 
@@ -133,9 +154,11 @@ def record_audio_condition(condition: str, path: Path | None = None) -> dict:
     return MetricsLog("owner", path).write("audio_condition", label=condition)
 
 
-def summarise(path: Path | list[Path], run: str | None = None) -> dict:
+def summarise(
+    path: Path | list[Path], run: str | None = None, sessions: list[str] | None = None
+) -> dict:
     paths = path if isinstance(path, list) else [path]
-    rows = load_rows(paths, run)
+    rows = load_rows(paths, run, sessions)
 
     def col(event, key):
         # research durations/costs come from COMPLETED runs only: a failed run's elapsed
@@ -287,10 +310,24 @@ def summarise(path: Path | list[Path], run: str | None = None) -> dict:
     out["understanding"] = understanding_summary(rows)
     out["research_outcomes"] = research_timeline(rows)["outcomes"]
     out["run_filter"] = run or "none (all sessions in the file)"
+    out["session_filter"] = sessions or "none"
+    # the audio condition from two independent sources, never merged: the owner's own
+    # record (metrics_log audio) and the condition the browser page was set to
+    out["audio_condition_browser_reported"] = (
+        sorted(
+            {r.get("mode") for r in rows if str(r.get("event", "")).startswith("browser_")} - {None}
+        )
+        or "not reported"
+    )
     out["audio_condition_recorded"] = (
         sorted({r.get("label") for r in rows if r["event"] == "audio_condition"}) or "not recorded"
     )
     hits = [r["hit"] for r in rows if r["event"] == "term" and r.get("sv", "v1") == "v2"]
+    out["term_accuracy_note"] = (
+        "term_accuracy pools every model and keyterm setting and is NOT used for "
+        "acceptance; use the per-model rows (term_accuracy_<model>_keyterms_on/off). "
+        "Selected configuration: Nova-3 keyterms on, 51/58 = 87.93 % (target 90 %, not met)."
+    )
     out["term_accuracy"] = {
         "n": len(hits),
         "rate": (sum(hits) / len(hits)) if hits else None,
@@ -509,6 +546,98 @@ def conversation_report(paths: list[Path]) -> list[dict]:
     return out
 
 
+OUTLIER_SERIES = (
+    ("eou", "end_of_utterance_delay", "end-of-turn delay"),
+    ("turn", "e2e_latency", "legacy first speech"),
+    ("first_audio", "first_audio_s", "server first audio"),
+    ("turn_msg", "e2e_latency", "supported message e2e"),
+    ("llm", "ttft", "LLM time to first token"),
+    ("interruption", "stop_s", "worker interruption stop"),
+    ("browser_turn", "first_audio_s", "browser first audio"),
+    ("browser_interruption", "stop_s", "browser interruption stop"),
+)
+CONTEXT_EVENTS = {
+    "lookup",
+    "research_started",
+    "research",
+    "research_progress_spoken",
+    "ack_dispatched",
+    "lk_notice",
+    "mode",
+    "interruption",
+    "findings_retrieved",
+    "research_reused",
+}
+
+
+def outliers(rows: list[dict], top: int = 3, before_s: float = 60.0, after_s: float = 10.0):
+    """The largest values of each latency series with their time, session and the
+    surrounding events (names and fixed labels only, never content), plus groups of
+    extremes that fall within 15 s of each other (probably the same conversational
+    event). Evidence for investigation, not a diagnosis."""
+    rows = sorted(rows, key=lambda r: r.get("t", 0))
+    found = []
+    for ev, key, name in OUTLIER_SERIES:
+        vals = [
+            (x, r) for r in rows if r.get("event") == ev and (x := _num(r.get(key))) is not None
+        ]
+        for x, r in sorted(vals, key=lambda v: v[0], reverse=True)[:top]:
+            t = r.get("t", 0)
+            near = [
+                {
+                    "dt_s": round(o["t"] - t, 1),
+                    "event": o["event"],
+                    **{k: o[k] for k in ("label", "outcome", "kind", "mode", "state") if k in o},
+                }
+                for o in rows
+                if o.get("event") in CONTEXT_EVENTS and t - before_s <= o.get("t", 0) <= t + after_s
+            ]
+            states = [
+                o.get("state")
+                for o in rows
+                if o.get("event") == "agent_state" and t - 15 <= o.get("t", 0) <= t
+            ]
+            found.append(
+                {
+                    "series": name,
+                    "value_s": round(x, 4),
+                    "at": time.strftime("%H:%M:%S", time.localtime(t)),
+                    "t": t,
+                    "session": r.get("session"),
+                    "label": r.get("label"),
+                    "agent_states_prev_15s": states[-6:],
+                    "nearby_events": near[-12:],
+                }
+            )
+    found.sort(key=lambda f: f["t"])
+    groups, cur = [], []
+    for f in found:
+        if cur and f["t"] - cur[-1]["t"] > 15:
+            groups.append(cur)
+            cur = []
+        cur.append(f)
+    if cur:
+        groups.append(cur)
+    return {
+        "outliers": found,
+        "co_occurring_groups": [
+            {"at": g[0]["at"], "series": [(f["series"], f["value_s"]) for f in g]}
+            for g in groups
+            if len({f["series"] for f in g}) > 1
+        ],
+        "note": "events within 15 s are grouped as possibly the same conversational event; "
+        "nearby events show what else happened; neither proves a cause",
+    }
+
+
+def _pop_sessions(argv: list[str]) -> tuple[list[str], list[str] | None]:
+    if "--session" in argv:
+        i = argv.index("--session")
+        val = argv[i + 1] if i + 1 < len(argv) else ""
+        return argv[:i] + argv[i + 2 :], [x for x in val.split(",") if x]
+    return argv, None
+
+
 def _pop_run(argv: list[str]) -> tuple[list[str], str | None]:
     if "--run" in argv:
         i = argv.index("--run")
@@ -518,6 +647,11 @@ def _pop_run(argv: list[str]) -> tuple[list[str], str | None]:
 
 def main(argv: list[str]) -> None:
     argv, run = _pop_run(list(argv))
+    argv, sess = _pop_sessions(argv)
+    if argv[:1] == ["outliers"]:
+        files = [Path(a) for a in argv[1:]] or sorted(LOCAL.glob("metrics-*.jsonl"))
+        print(json.dumps(outliers(load_rows(files, run, sess)), indent=2))
+        return
     if argv[:1] == ["audio"] and len(argv) == 2:
         print(record_audio_condition(argv[1]))
         return
@@ -536,11 +670,12 @@ def main(argv: list[str]) -> None:
         files = [Path(a) for a in argv[1:]] or sorted(LOCAL.glob("metrics-*.jsonl"))
         print(json.dumps(sessions(files), indent=2))
         return
-    if run and not argv:  # a run may span files (days): read them all, then filter
-        print(json.dumps(summarise(sorted(LOCAL.glob("metrics-*.jsonl")), run), indent=2))
+    if (run or sess) and not argv:  # a run may span files (days): read all, then filter
+        files = sorted(LOCAL.glob("metrics-*.jsonl"))
+        print(json.dumps(summarise(files, run, sess), indent=2))
         return
     p = Path(argv[0]) if argv else max(LOCAL.glob("metrics-*.jsonl"))
-    print(json.dumps(summarise(p, run), indent=2))
+    print(json.dumps(summarise(p, run, sess), indent=2))
 
 
 if __name__ == "__main__":

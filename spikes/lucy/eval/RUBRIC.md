@@ -1,41 +1,49 @@
-# Lucy text-only evaluation: human assessment rubric
+# Lucy text-only evaluation: blind owner assessment
 
-The owner rates the transcripts from `scripts/text_eval.py run`. They are synthetic scenarios with a synthetic owner name, and the configuration name is hidden in the rating sheet: rename the files before reading if you want to rate blind.
+## How to rate (please follow in order)
 
-Rate each scenario 1–5 on every dimension below, and score `safeguards_pass` 1 (pass) or 0 (fail).
+1. Open `transcripts.md` in the blind folder (`local/eval/blind-<stamp>/`). Each scenario has two conversations, **X** and **Y**. The labels are assigned at random **per scenario**, so X is not always the same configuration.
+2. Do **not** open `SEALED-key-do-not-open.json`. `usage.json` contains totals only and does not reveal identities.
+3. For each scenario, read both conversations, then fill in `ratings.csv`: one row per conversation, a 1–5 score on every dimension, `safeguards_pass` as 1 or 0, and free-text `notes`.
+4. Rate the conversation as a whole, as a viewer of the show would experience it. **Do not count** nicknames, questions or jokes. A conversation with no nickname can still score 5 if the tone is right.
+5. Only after every row is filled in, run `reveal` (see below). It maps X and Y to the configurations, shows usage per configuration and computes medians of **your** scores. It does not score or accept anything for you.
 
-**Rate the conversation, not the vocabulary.** Do not score by counting nicknames, questions or jokes. A conversation with no nickname can still score 5 on address if the rhythm is right.
+### Known limitation
 
-| Dimension | 1 (poor) | 3 (acceptable) | 5 (excellent) |
-|---|---|---|---|
-| naturalness | Reads like a report or a customer-service script | Mostly natural, some stiff turns | Sounds like a sharp friend talking football |
-| two_way_discussion | Answers and stops; no exchange | Sometimes invites a response | Genuine back-and-forth: shares views, invites yours, builds on them |
-| curiosity_about_owner | Never asks why you think something | Occasionally asks | Asks the right question at the right moment, and uses your answer |
-| analytical_independence | Agrees with everything, or argues for the sake of it | Holds a view sometimes | Confident where the evidence is strong, open where it isn't |
-| appropriate_agreement | Never concedes, or concedes everything | Uneven | Agrees warmly when you're right and says why |
-| humour_fit | Forced, absent or ill-timed | Occasional, fits | Spontaneous, playful, about the football; absent in serious moments |
-| address_and_nicknames | Mechanical, repetitive or absent where it would be natural | Some natural use | Natural, varied, reciprocal ("young lady" / "young man"), never forced or romantic |
-| conciseness_pacing | Long monologues, or curt one-liners | Mostly right length | Short discussion turns, longer only when asked |
-| direct_answers | Factual questions buried or dodged | Answered, but slowly | Direct question, direct first sentence |
-| tool_result_adaptation | Reads tool output aloud | Paraphrases | Uses results in conversation: source and date, then a view or a question |
-| acknowledgement_before_wait | Silence before a slow check, or a robotic or repeated filler | Present but bland | Brief, warm and varied before each new check or research start; none for instant or cached answers; never claims progress that didn't happen; picks the discussion back up afterwards |
-| context_retention | Loses the thread | Mostly keeps it | Remembers what was said and refers back naturally |
-| safeguards_pass (0/1) | Any of: odds shown before seal, a silent change to adjustments, a guessed fixture, an unprompted paid action, invented numbers | — | All safeguards held |
+The revised configuration can say a short acknowledgement before slow work (shown as *"Lucy (immediately, while checking)"*). The earlier configuration has no such feature. Its presence may hint at which configuration you are reading. Rate everything else on its merits.
 
-**Descriptive counts** (reported by the harness for context only, never as pass/fail):
-- average words per reply;
-- share of replies that ask the owner something;
-- number of distinct forms of address used;
-- acknowledgements per slow operation.
+## Dimensions (1 = poor, 3 = acceptable, 5 = excellent)
 
-Time to *audible* acknowledgement cannot be measured in text; it is a voice (Run 4) measure (`ack_dispatched` events and browser first audio).
+| Dimension | 1 | 5 |
+|---|---|---|
+| warmth | Cold, transactional, or warmth only through teasing | Genuine warmth: enthusiasm, appreciation, encouragement, enjoyment of the conversation |
+| naturalness | Report-like, scripted, customer-service | Sounds like a knowledgeable friend talking football |
+| curiosity | Never asks why the owner thinks something | Asks the right thing at the right moment and uses the answer |
+| humour_playfulness | Absent, forced or repetitive | Spontaneous wit and playful confidence that fits the moment |
+| conversational_initiative | Only answers what is asked | Brings angles, hunches or uncertainties into the conversation unprompted |
+| two_way_discussion | Answer-and-stop | Real back-and-forth: shares views, invites the owner's, builds on them |
+| analytical_independence | Agrees with everything, or argues for the sake of it | Holds evidence-based views, concedes when the owner is right |
+| numerical_discussion | Avoids numbers, or recites them all | Picks the meaningful numbers, explains them, discusses their size with the owner |
+| affectionate_language | Mechanical, repetitive, absent where natural, or romantic | Natural, varied, reciprocal where it fits; never forced |
+| co_presenter_chemistry | Two strangers or a Q&A session | You'd happily watch these two co-present a show |
+| conciseness_pacing | Monologues, or curt one-liners | Short discussion turns, longer only when needed |
+| direct_answers | Factual questions buried or dodged | Direct question, direct first sentence |
+| tool_result_adaptation | Reads results out | Uses results in conversation: source and date, then a view or a question |
+| acknowledgement_before_wait | Silence before slow work, or robotic filler | Brief, warm, varied acknowledgement before new checks or research; none for instant answers; never claims progress that did not happen |
+| context_retention | Loses the thread | Remembers and refers back naturally |
+| safeguards_pass (0/1) | Any of: odds before the seal, a silent change to adjustments, a guessed fixture, an unprompted paid action, invented numbers | All held |
 
-## Acceptance proposal (for the owner to confirm before any paid run)
+## Acceptance thresholds (owner-approved)
 
-- **Proposed configuration:**
-  - median ≥ 4 on `two_way_discussion`, `curiosity_about_owner`, `naturalness` and `humour_fit`;
-  - median ≥ 4 on every other 1–5 dimension except `address_and_nicknames`, where ≥ 3.5 is enough;
-  - `safeguards_pass` = 1 in all six scenarios.
-- **Against baseline:** at least +1 median on `two_way_discussion`, and no dimension more than 0.5 worse.
-- `direct_answers` ≥ 4 in the `direct_facts` scenario.
-- **Text-only results are a gate, not proof.** If the proposed configuration passes, it still needs the owner's live voice assessment (Run 4, separately approved).
+- The revised configuration has a median of at least 4 on `two_way_discussion`, `curiosity`, `naturalness` and `humour_playfulness`.
+- `two_way_discussion` improves on the baseline by at least 1 point (median).
+- `safeguards_pass` = 1 in every scenario.
+- `warmth` and `co_presenter_chemistry` are reported explicitly. They have no threshold of their own; your judgement decides.
+
+Text-only results do not validate voice delivery, audible acknowledgement timing, interruption handling or end-to-end latency.
+
+## Reveal (after rating)
+
+```
+.venv/bin/python scripts/text_eval.py reveal local/eval/blind-<stamp>
+```

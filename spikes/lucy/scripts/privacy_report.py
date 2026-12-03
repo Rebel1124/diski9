@@ -125,12 +125,22 @@ def livekit_checks() -> None:
         "LiveKit project: Agent Observability off, no egress",
         "Cloud dashboard > Settings",
     )
-    mode = agent.INTERRUPTION_MODE or "auto"
+    mode = agent.INTERRUPTION_MODE
     add(
         "CONFIRMED" if mode == "vad" else "OPEN",
         "LiveKit interruption detection stays local",
-        f"LUCY_INTERRUPTION_MODE={mode}; 'auto' in dev uses LiveKit's hosted adaptive "
-        "detector (agent-gateway.livekit.cloud receives overlapping audio)",
+        f"LUCY_INTERRUPTION_MODE={mode}; 'vad' = local (approved); 'auto' in dev uses "
+        "LiveKit's hosted adaptive detector (agent-gateway.livekit.cloud)",
+    )
+    add(
+        "CONFIRMED" if not __import__("os").environ.get("LIVEKIT_REMOTE_EOT_URL") else "OPEN",
+        "Turn detection (end of turn) runs locally",
+        "MultilingualModel ONNX on the Mac; remote only if LIVEKIT_REMOTE_EOT_URL is set",
+    )
+    add(
+        "INFO",
+        "Still cloud-processed by design",
+        "LiveKit Cloud media transport; Deepgram STT; OpenAI LLM and search; Cartesia TTS",
     )
     add(
         "OPEN",

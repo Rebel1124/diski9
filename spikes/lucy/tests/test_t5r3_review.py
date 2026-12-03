@@ -188,15 +188,35 @@ def test_livekit_notices_become_fixed_codes_without_content(tmp_path):
     assert "408" not in json.dumps(rows) and "user words" not in json.dumps(rows)
 
 
-def test_interruption_mode_default_unchanged_and_options(monkeypatch):
+def test_interruption_mode_vad_is_default_and_options(monkeypatch):
     monkeypatch.setattr(agent, "MultilingualModel", lambda: "eou")
-    monkeypatch.setattr(agent, "INTERRUPTION_MODE", "")
-    assert agent.turn_handling()["interruption"] == {"enabled": True}  # auto, as Run 3
-    monkeypatch.setattr(agent, "INTERRUPTION_MODE", "vad")
+    assert agent.INTERRUPTION_MODE == "vad"  # owner-approved P9-T5R3-D2
     assert agent.turn_handling()["interruption"] == {"enabled": True, "mode": "vad"}
+    monkeypatch.setattr(agent, "INTERRUPTION_MODE", "auto")
+    assert agent.turn_handling()["interruption"] == {"enabled": True}  # LiveKit's choice
     monkeypatch.setattr(agent, "INTERRUPTION_MODE", "remote")
     with pytest.raises(agent.config.ConfigError):
         agent.turn_handling()
+
+
+def test_vad_mode_never_creates_the_remote_adaptive_detector(monkeypatch):
+    """LiveKit's own resolver returns no detector when the session mode is 'vad', so the
+    hosted inference gateway is never contacted for interruptions."""
+    import inspect
+
+    from livekit.agents.voice import agent_activity
+
+    src = inspect.getsource(agent_activity.AgentActivity)
+    start = src.index('self._session.interruption_detection == "vad"')
+    window = src[start : start + 200]
+    assert "return None" in window
+    assert src.index('interruption_detection == "vad"') < src.index(
+        "inference.AdaptiveInterruptionDetector()"
+    )
+    # and our session passes mode 'vad' through turn_handling -> AgentSession
+    from livekit.agents.voice import agent_session
+
+    assert 'interruption.get("mode", NOT_GIVEN)' in inspect.getsource(agent_session)
 
 
 # ------------------------------------------------------------ A4 Chat/Talk sync
@@ -248,3 +268,72 @@ def test_lookup_summary_counts_paid_cached_and_durations(tmp_path):
     lk = metrics_log.summarise(p)["lookups"]
     assert lk["paid"] == 2 and lk["reused_from_cache"] == 1 and lk["failed"] == 1
     assert lk["seconds"]["median"] == 8.0 and lk["acknowledgements_dispatched"] == 1
+
+
+# ------------------------------------------------------------ Run 3 acceptance refinements
+def test_audio_condition_reported_from_both_sources_without_merging(tmp_path):
+    p = tmp_path / "m.jsonl"
+    write(p, run3_shaped_rows())
+    s = metrics_log.summarise(p, run="run3")
+    assert s["audio_condition_browser_reported"] == ["speakers"]
+    assert s["audio_condition_recorded"] == "not recorded"  # owner never recorded it
+
+
+def test_pooled_stt_accuracy_marked_not_for_acceptance(tmp_path):
+    p = tmp_path / "m.jsonl"
+    write(
+        p,
+        [
+            {
+                "event": "term",
+                "t": 1,
+                "session": "s",
+                "hit": True,
+                "keyterms": True,
+                "sv": "v2",
+                "stt": "nova-3",
+            }
+        ],
+    )
+    s = metrics_log.summarise(p)
+    assert "NOT used for acceptance" in s["term_accuracy_note"]
+    assert "87.93" in s["term_accuracy_note"]
+
+
+def test_session_filter_isolates_historical_runs_with_browser_window(tmp_path):
+    p = tmp_path / "m.jsonl"
+    rows = [
+        {"event": "turn", "t": 100, "session": "r1", "label": "warm", "e2e_latency": 2.0},
+        {"event": "turn", "t": 200, "session": "r1", "label": "warm", "e2e_latency": 3.0},
+        {"event": "browser_turn", "t": 150, "session": "browser", "first_audio_s": 4.0},
+        {"event": "turn", "t": 900, "session": "r2", "label": "warm", "e2e_latency": 9.0},
+        {"event": "browser_turn", "t": 950, "session": "browser", "first_audio_s": 7.0},
+        {"event": "agent_state", "t": 1000, "session": "r2", "state": "listening"},
+        {"event": "browser_turn", "t": 3000, "session": "browser", "first_audio_s": 1.0},
+    ]
+    write(p, rows)
+    s1 = metrics_log.summarise(p, sessions=["r1"])
+    assert s1["time_to_first_speech_warm_s"]["n"] == 2
+    assert s1["browser_first_audio_by_condition"]["unlabelled_all"]["n"] == 1
+    s2 = metrics_log.summarise(p, sessions=["r2"])
+    assert s2["time_to_first_speech_warm_s"]["median"] == 9.0
+    assert s2["browser_first_audio_by_condition"]["unlabelled_all"]["median"] == 7.0
+
+
+def test_outliers_report_context_and_co_occurrence(tmp_path):
+    t = 5000.0
+    rows = [
+        {"event": "lk_notice", "t": t - 30, "session": "r3", "label": "interruption_vad_fallback"},
+        {"event": "agent_state", "t": t - 10, "session": "r3", "state": "speaking"},
+        {"event": "eou", "t": t, "session": "r3", "end_of_utterance_delay": 42.8181},
+        {"event": "llm", "t": t + 6, "session": "r3", "ttft": 5.958},
+        {"event": "turn", "t": t + 6.3, "session": "r3", "label": "warm", "e2e_latency": 49.0976},
+        {"event": "eou", "t": t + 300, "session": "r3", "end_of_utterance_delay": 0.7},
+    ]
+    o = metrics_log.outliers(rows, top=1)
+    eou = next(x for x in o["outliers"] if x["series"] == "end-of-turn delay")
+    assert eou["value_s"] == 42.8181
+    assert any(n["event"] == "lk_notice" for n in eou["nearby_events"])
+    assert "speaking" in eou["agent_states_prev_15s"]
+    g = o["co_occurring_groups"][0]["series"]
+    assert ("end-of-turn delay", 42.8181) in g and ("legacy first speech", 49.0976) in g

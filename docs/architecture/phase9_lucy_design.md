@@ -857,6 +857,67 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
       - The EU claim is downgraded to UNVERIFIED pending the dashboard or LiveKit's documentation. This is not treated as a breach.
     - **Tests:** 320 offline. Mocked tests prove configuration and mechanics only, not conversational quality.
 
+25. **Run 3 remediation accepted; controlled text-only evaluation prepared (P9-CP91B-T5-R3-ACCEPT), Test 5 open:**
+    - **Acceptance.** The owner accepted the offline remediation at `4cdff20`. This is not acceptance of the personality, not closure of any performance or privacy requirement, and not closure of Test 5.
+    - **Personality refinements before the freeze:**
+      - **Warmth:** enthusiasm, curiosity, appreciation, encouragement, playful confidence and exploring angles together, independent of teasing or nicknames, and never flattery or automatic agreement.
+      - **Active participant:** Lucy brings angles, surprises and hunches into the conversation unprompted.
+      - **Nicknames:** no quotas or counts. She may invent her own. "Young man" is a recurring reply, never an automatic one, and she can start the banter herself.
+      - **Numbers:** numerical discussion is required. She picks the meaningful numbers, explains them and discusses their size; she does not recite the report. The research announcement now carries the key deterministic numbers (largest adjustment; estimated goals and probabilities before and after the adjustments) with the instruction to quote them exactly.
+      - **Unchanged:** acknowledgements, the direct-answer rule and the pacing rules.
+    - **D2: local VAD is now the default (`LUCY_INTERRUPTION_MODE=vad`).** LiveKit's own resolver returns no adaptive detector when the session mode is "vad", so the hosted gateway is not contacted for interruptions (code inspection plus offline test).
+      - The end-of-turn detector is local ONNX; it would only be remote if `LIVEKIT_REMOTE_EOT_URL` were set, which the spike never does.
+      - Still cloud-processed by design: LiveKit media transport, Deepgram STT, OpenAI LLM and search, Cartesia TTS.
+      - The privacy report rows were updated accordingly. Not verified live.
+    - **Recovered Run 3 metrics (owner).** Worker interruption stops: n = 7, median 0.45, p90 0.90, max 8.54 s. Browser interruption stops: n = 3, median 1.68 s. Owner rating: 5/5 good.
+
+      | Measure | n | Median | p90 | Max |
+      |---|---:|---:|---:|---:|
+      | Legacy first speech | 55 | 2.83 | 5.34 | 49.10 |
+      | Server first audio | 56 | 3.15 | 12.53 | 50.74 |
+      | Browser first audio | 51 | 4.90 | 8.00 | 14.56 |
+      | LLM TTFT | 92 | 1.61 | 4.18 | 5.96 |
+      | TTS TTFB | 57 | 0.59 | 0.65 | 1.00 |
+      | End-of-turn | 61 | 0.72 | 0.90 | 42.82 |
+      | Supported e2e (warm) | 52 | 3.64 | 7.90 | 51.43 |
+
+      Six supported e2e values were not available. Fact-checks: 6 paid lookups (5 verified, 1 unavailable, 0 failed), median 9.69 s, max 11.48 s.
+    - **Outlier analysis (offline):**
+      - By definition, legacy first speech = end-of-turn + LLM TTFT + TTS TTFB. Its maximum (49.10) ≈ 42.82 (end-of-turn max) + 5.96 (TTFT max) + about 0.3 (TTS), which strongly suggests one conversational turn. Server first audio (50.74) and supported e2e (51.43) were plausibly that same turn too; this is not proven.
+      - The 8.54 s worker interruption: the measure runs from the user starting to speak during Lucy's speech to Lucy leaving "speaking". If LiveKit treated that speech as not an interruption (too short, a backchannel, or a resumed false interruption), the value is the rest of Lucy's utterance, not a stop latency. This is a hypothesis.
+      - The cause of the 42.8 s end-of-turn is not established. Candidates: the adaptive detector holding transcripts before its 14:02:51 fallback (code-supported possibility), a delayed STT final, or the agent being busy. It may relate to the questions that had to be repeated.
+      - `metrics_log outliers --run run3` now lists each extreme with its time, nearby events (lookups, research, LiveKit notices, mode changes) and preceding agent states, and groups extremes within 15 s. It needs the owner's log.
+    - **Corrections:**
+      1. A cache hit for the repeated PSL question is **not established**. The summary records 0 cache reuses, so Lucy may have answered from the conversation history; "answered from the cache" was wrong.
+      2. The six paid lookup records are confirmed. Their mapping to specific questions was an inference.
+      3. The 94.0, 90.0 and 103.2 s successful research runs were in **Run 1**, not Run 2. Run 2's single research run timed out at 120 s.
+      4. Run 3 audio was MacBook built-in microphone and speakers. The owner did not record it (`audio_condition_recorded: not recorded`); the browser reports "speakers". Both sources are now shown separately and never merged.
+    - **Reporting refinements:**
+      - Pooled speech-recognition accuracy is marked "not for acceptance". The per-model rows stand; the selected configuration is Nova-3 with keyterms, 51/58 = 87.93 %, which does not meet 90 %.
+      - A `--session` filter isolates historical runs, including browser timings within each session's span: Run 1 = session 0fe805e4, Run 2 = session 88c14d52.
+      - Missing values stay missing, and no record is modified.
+    - **Controlled evaluation (D1 approved, prepared, not yet run):**
+      - The paid step needs the OpenAI key, which by design exists only in the owner's local credential file. Claude Code must never request it, so the paid run is owner-executed (as with all paid tests) with a single command.
+      - **Parity with the voice worker:**
+        - instructions from the worker's own `persona.instructions()`, with the owner injected through the real `LUCY_OWNER_NAME` mechanism (synthetic "Sam"), sent as the leading system message;
+        - tool schemas from LiveKit's `ToolContext.parse_function_tools("openai.responses", strict=True)` over the real `LucyAgent`;
+        - tool calls executed on the real agent, with results passed back as `str(output)`;
+        - acknowledgements captured from `session.say`, and announcements from `generate_reply`, injected as a one-off system message;
+        - the same model, reasoning effort, output cap, `store=false` and tool-step limit.
+      - **Unavoidable differences:**
+        - typed, perfect transcripts (no STT, VAD, end-of-turn or interruptions);
+        - fixed owner lines;
+        - full input resent on every call (LiveKit uses `previous_response_id` over WebSocket);
+        - research and fact-check results mocked and instant, so no conversation while research runs and no progress updates;
+        - canned lookups;
+        - no audio, timing or Chat/Talk switching.
+      - **Baseline:** the 40f75da instructions, its tool descriptions and parameters (no acknowledgement), its announcement wording and result shapes.
+      - **Frozen identities:** baseline `6775332c87425a83`, proposed `3b6921eef83d204d`, scenarios `90b5b372dbfd035b` (eval/FROZEN.json). A test fails if the code drifts.
+      - **Blind pack:** X/Y labels randomised per scenario; per-configuration files kept outside the blind folder; a sealed key with a SHA-256 commitment; `reveal` summarises only the owner's scores.
+      - **Preflight passed offline:** model gpt-6.2-sol, reasoning low, 600 tokens, baseline readable, configuration frozen, synthetic owner, tools generated by LiveKit, dry run of both configurations, ledger headroom, expected cost, and the full regression suite.
+      - **Cost:** expected $0.47 buffered (one numerical-discussion turn was added to the analysis scenario; the owner's estimate was about $0.44), hard cumulative cap $0.55, enforced per call. Scenarios run in alternating configuration pairs, so a cap stop leaves only complete pairs in the blind material.
+    - **Tests:** 334 offline tests pass and lint is clean. No paid provider calls were made.
+
 ### Constraints
 
 - **Isolation:** `spikes/lucy/` with its own `requirements.txt` and virtualenv. No change to `pyproject.toml` or `uv.lock`, and not imported by the app.

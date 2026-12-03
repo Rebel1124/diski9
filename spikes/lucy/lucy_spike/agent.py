@@ -125,20 +125,20 @@ def core_limits() -> dict:
     return {"research": _core.MAX_RESEARCH_PER_SESSION, "lookups": lookup.MAX_LOOKUPS_PER_SESSION}
 
 
-# Interruption strategy. Unset = LiveKit's automatic choice, unchanged since Run 1: in
-# `dev` mode that is the ADAPTIVE detector, which streams overlapping user audio to
-# LiveKit's hosted inference service (agent-gateway.livekit.cloud); in Run 3 it timed out
-# (408) and fell back to local VAD. "vad" keeps interruption detection local. Changing
-# the live strategy needs owner approval (P9-T5R3-D2).
-INTERRUPTION_MODE = os.environ.get("LUCY_INTERRUPTION_MODE", "").lower()
+# Interruption strategy: local VAD (owner-approved P9-T5R3-D2). LiveKit's automatic
+# choice in `dev` mode is the ADAPTIVE detector, which sends overlapping user audio to
+# LiveKit's hosted inference service (agent-gateway.livekit.cloud); in Run 3 it timed
+# out (408) and fell back to VAD. With "vad", LiveKit never creates that detector. "auto"
+# restores LiveKit's choice; "adaptive" forces the remote detector (neither approved).
+INTERRUPTION_MODE = os.environ.get("LUCY_INTERRUPTION_MODE", "vad").lower()
 
 
 def turn_handling() -> dict:
     interruption: dict = {"enabled": True}
     if INTERRUPTION_MODE in ("vad", "adaptive"):
         interruption["mode"] = INTERRUPTION_MODE
-    elif INTERRUPTION_MODE:
-        raise config.ConfigError("LUCY_INTERRUPTION_MODE must be 'vad', 'adaptive' or unset")
+    elif INTERRUPTION_MODE != "auto":
+        raise config.ConfigError("LUCY_INTERRUPTION_MODE must be 'vad', 'adaptive' or 'auto'")
     th: dict = {"turn_detection": MultilingualModel(), "interruption": interruption}
     ep = {}
     if ENDPOINTING_MIN:
@@ -282,27 +282,58 @@ def build_llm(creds: config.Credentials, api: str | None = None, effort: str | N
     )
 
 
-def research_done_instructions(op: dict, run_id: str, findings: dict) -> str:
-    """Hand the finished research to the conversation as a discussion opener, not a
-    read-out (Run 3: 'she just tells me the results'). Numbers are not repeated here;
-    the panel shows them and any figure Lucy quotes must come from her tools."""
+def _pct(x) -> str:
+    return f"{round(float(x) * 100)}%"
+
+
+def key_numbers(findings: dict, preview: dict | None) -> str:
+    """The deterministic numbers worth discussing, exactly as the tools computed them:
+    the adjustment with the most weight and, when a preview is available, estimated
+    goals and outcome probabilities before and after the adjustments."""
     a = findings["assessment"]
-    biggest = max(
-        a.get("categories", []),
-        key=lambda c: abs(c.get("home", 0)) + abs(c.get("away", 0)),
-        default=None,
-    )
-    focus = (
-        f" The adjustment with the most weight is {biggest['key']}."
-        if biggest and (biggest.get("home") or biggest.get("away"))
-        else " No category moved the estimate much."
-    )
+    cats = a.get("categories", [])
+    biggest = max(cats, key=lambda c: abs(c.get("home", 0)) + abs(c.get("away", 0)), default=None)
+    parts = []
+    if biggest and (biggest.get("home") or biggest.get("away")):
+        parts.append(
+            f"largest adjustment: {biggest['key']} (home {biggest.get('home', 0):+.2f}, "
+            f"away {biggest.get('away', 0):+.2f} goals)"
+        )
+    else:
+        parts.append("no category moved the estimate much")
+    if preview and not preview.get("refused"):
+        eg = preview.get("estimated_goals") or {}
+        st, fi = eg.get("start") or {}, eg.get("final") or {}
+        if st and fi:
+            parts.append(
+                f"estimated goals home {st.get('home')} to {fi.get('home')}, away "
+                f"{st.get('away')} to {fi.get('away')}"
+            )
+        start, rev = preview.get("start") or {}, preview.get("revised") or {}
+        outs = [k for k in ("home", "draw", "away") if k in start and k in rev]
+        if outs:
+            parts.append(
+                "probabilities "
+                + ", ".join(f"{k} {_pct(start[k])} to {_pct(rev[k])}" for k in outs)
+            )
+    return "; ".join(parts)
+
+
+def research_done_instructions(
+    op: dict, run_id: str, findings: dict, preview: dict | None = None
+) -> str:
+    """Hand the finished research to the conversation as a discussion opener, not a
+    read-out (Run 3: 'she just tells me the results'). The key numbers are included,
+    exactly as computed, so Lucy can discuss them without reciting the report."""
+    a = findings["assessment"]
     return (
-        f"Your research on {op['fixture']} has finished (run {run_id}); the details are in "
-        f"the panel. In two or three spoken sentences, give the owner your headline view "
-        f"based on this summary, in your own words: {a['spoken_summary']}{focus} Then "
-        "bring the owner in - for example ask whether they buy that adjustment, or what "
-        "they make of the biggest uncertainty. Don't read out the categories or numbers."
+        f"Your research on {op['fixture']} has finished (run {run_id}); the full details "
+        f"are in the panel. Summary: {a['spoken_summary']} Key numbers (quote exactly, "
+        f"don't recalculate): {key_numbers(findings, preview)}. In a few spoken "
+        "sentences, give the owner your headline view in your own words and pick out the "
+        "number or adjustment that matters most and why you think it's justified, then "
+        "bring the owner in - for example whether they agree with its size. Don't recite "
+        "every category or number."
     )
 
 
@@ -601,7 +632,9 @@ class LucyAgent(Agent):
                 "operation": self._op_public(op),
             }
         )
-        self.session.generate_reply(instructions=research_done_instructions(op, run_id, f))
+        self.session.generate_reply(
+            instructions=research_done_instructions(op, run_id, f, self.core.preview(run_id))
+        )
 
     @function_tool
     async def fact_check(self, context: RunContext, question: str, acknowledgement: str) -> dict:
@@ -931,7 +964,7 @@ async def entrypoint(ctx: JobContext) -> None:
         keyterms=keyterms,
         label=f"ep={ENDPOINTING_MIN or 'default'}/{ENDPOINTING_MAX or 'default'}",
     )
-    metrics.write("interruption_mode", label=INTERRUPTION_MODE or "auto")
+    metrics.write("interruption_mode", label=INTERRUPTION_MODE)
     privacy_log.attach_notices(metrics)
     # the effective limits of this run, for the record (counts only)
     metrics.write(

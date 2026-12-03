@@ -131,8 +131,9 @@ Then open http://localhost:8765 in Chrome and use a headset.
 | Owner profile | `.venv/bin/python -m lucy_spike.profiles show` / `set-owner <name> [--spoken-as <respelling>]` |
 | Keep a run's metrics separate | `export LUCY_RUN_LABEL=run3` before the worker, the token server and the post-session commands; then `metrics_log --run run3` and `metrics_log research --run run3` |
 | Record the audio condition actually used | `.venv/bin/python -m lucy_spike.metrics_log audio <headset\|speakers\|external_mic\|other>` |
-| Text-only conversation evaluation (cost plan / offline dry run) | `.venv/bin/python scripts/text_eval.py plan` / `dry-run` (paid `run` needs owner approval, `--live --owner-approved`; see `eval/RUBRIC.md`) |
-| Interruption strategy | `LUCY_INTERRUPTION_MODE=vad` keeps interruption detection local; unset = LiveKit's automatic choice (adaptive in `dev`, which uses LiveKit's hosted inference) |
+| Text-only conversation evaluation | `scripts/text_eval.py preflight` / `plan` / `dry-run` (no calls); `run-blind --live --owner-approved` (paid, owner-run; blind X/Y pack); `reveal <folder>` after rating; see `eval/RUBRIC.md` |
+| Interruption strategy | Local VAD by default (`LUCY_INTERRUPTION_MODE=vad`, owner-approved); `auto` = LiveKit's choice (adaptive in `dev`, hosted inference) |
+| Latency outliers with context / isolated historical sessions | `metrics_log outliers --run run3`; `metrics_log --session <id>` |
 | Research timeline (start, end, outcome, stage, reason; timings only) | `.venv/bin/python -m lucy_spike.metrics_log research` |
 | Record an understanding outcome (Test 5) | `.venv/bin/python -m lucy_spike.metrics_log understanding <clear\|ambiguous> <resolved\|clarified\|wrong> <short label>` |
 | Provider connectivity (Test 1) | `.venv/bin/python scripts/connectivity.py --live` |

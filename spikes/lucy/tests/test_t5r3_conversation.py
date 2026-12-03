@@ -43,7 +43,10 @@ def test_lucy_conversation_style_covers_initiative_and_discussion():
         "two or three spoken sentences",
         "Never invent a disagreement",
         "never hold back a direct answer",
-        "don't recite the numbers",
+        "Don't recite the whole report",
+        "pick the numbers that matter",
+        "whether the owner agrees with the magnitude",
+        "never your own arithmetic",
         "what evidence would change your mind",
         "nothing changes without the owner's explicit approval",
     ):
@@ -65,13 +68,29 @@ def test_other_personality_without_conversation_section_still_builds():
 
 def test_nickname_guidance_is_natural_not_rationed_or_scripted():
     a = norm(profiles.LUCY.address_and_banter)
-    assert "Use them sparingly" not in a  # stacked dampener removed
-    assert "handful of times in a conversation" in a and "never fall into a pattern" in a
-    assert 'you often answer in kind with "young man"' in a
+    assert "Use them sparingly" not in a and "handful of times" not in a  # no quotas
+    assert "no quota, count or rotation" in a
+    assert "free to invent new ones" in a
+    assert "never an automatic response" in a and "start the banter yourself" in a
     assert "romantic roleplay" in a
 
 
-def test_research_announcement_opens_a_discussion_without_numbers():
+def test_warmth_is_independent_of_teasing_and_never_flattery():
+    c = norm(profiles.LUCY.character)
+    for must in (
+        "Genuinely warm",
+        "enthusiasm for the game",
+        "curious about what the owner thinks and why",
+        "appreciate a sharp argument",
+        "you encourage",
+        "Warmth does not depend on teasing, nicknames or disagreeing",
+        "An active participant",
+        "Warmth never means automatic agreement or flattery",
+    ):
+        assert must in c, must
+
+
+def test_research_announcement_discusses_key_numbers_exactly_as_computed():
     f = {
         "assessment": {
             "spoken_summary": "Chelsea edge it, but Liverpool's absences matter.",
@@ -81,11 +100,24 @@ def test_research_announcement_opens_a_discussion_without_numbers():
             ],
         }
     }
-    text = agent.research_done_instructions({"fixture": "Chelsea v Liverpool"}, "r1", f)
-    assert "headline view" in text and "bring the owner in" in text
-    assert "Don't read out the categories or numbers" in text
-    assert "most weight is squad" in text
-    assert "0.2" not in text and "-0.2" not in text
+    preview = {
+        "estimated_goals": {
+            "start": {"home": 1.5, "away": 1.2},
+            "final": {"home": 1.55, "away": 1.0},
+        },
+        "start": {"home": 0.45, "draw": 0.27, "away": 0.28},
+        "revised": {"home": 0.5, "draw": 0.26, "away": 0.24},
+    }
+    text = agent.research_done_instructions({"fixture": "Chelsea v Liverpool"}, "r1", f, preview)
+    assert "largest adjustment: squad (home +0.00, away -0.20 goals)" in text
+    assert "estimated goals home 1.5 to 1.55, away 1.2 to 1.0" in text
+    assert "home 45% to 50%" in text and "away 28% to 24%" in text
+    assert "quote exactly, don't recalculate" in text
+    assert "whether they agree with its size" in text and "bring the owner in" in text
+    assert "Don't recite every category or number" in text
+    assert "Don't read out the categories or numbers" not in text  # numbers are allowed
+    # without a preview, the adjustment still comes through
+    assert "largest adjustment: squad" in agent.research_done_instructions({"fixture": "X"}, "r", f)
 
 
 def test_fact_check_result_carries_adaptation_hint():

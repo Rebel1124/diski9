@@ -51,9 +51,9 @@ def test_identity_and_owner_preferences_not_in_shared_layer():
 def test_young_lady_and_reciprocal_young_man_are_guidance_not_script():
     a = norm(profiles.LUCY.address_and_banter)
     assert '"young lady"' in a and '"young man"' in a
-    assert "not every single time" in a
+    assert "never an automatic response" in a
     assert "never repeat these lines word for word" in a
-    assert "never fall into a pattern or rotation" in a
+    assert "no quota, count or rotation" in a
     assert "young lady" in profiles.LUCY.address_terms
 
 

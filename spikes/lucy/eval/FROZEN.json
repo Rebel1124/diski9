@@ -1,0 +1,9 @@
+{
+  "baseline_commit": "40f75da",
+  "baseline_identity": "6775332c87425a83",
+  "proposed_identity": "3b6921eef83d204d",
+  "scenarios_sha256": "90b5b372dbfd035b",
+  "model": "gpt-6.2-sol",
+  "reasoning": "low",
+  "max_output_tokens": 600
+}

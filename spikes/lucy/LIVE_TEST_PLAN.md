@@ -145,6 +145,66 @@ Tally each reference as Clear-Resolved, Clear-Wrong, Ambiguous-Clarified or Ambi
 
 **Owner ratings (1–5):** naturalness, accuracy, latency, interruption handling, willingness to disagree, personality and voice fit.
 
+## Controlled text-only personality evaluation (D1 approved; owner-run)
+
+**What it is:** one paid comparison of the baseline (40f75da) and the revised conversational configuration.
+- Conversation model only.
+- Six synthetic scenarios, with mocked research and canned fact-checks.
+- No web search, no research, no Deepgram, Cartesia or LiveKit, no retries.
+- Expected about $0.47 buffered. The hard cumulative cap of $0.55 is enforced per call, and the $10 local stop still applies.
+
+**Why you run it:** the OpenAI key is only in your local credential file. I must never ask for it.
+
+1. **Update and verify.** Expect the evaluation-preparation commit, then 334 passed.
+   ```
+   cd ~/Desktop/diski9-p9 && git pull --ff-only && git log --oneline -1
+   ```
+   ```
+   cd ~/Desktop/diski9-p9/spikes/lucy && .venv/bin/python -m pytest -q
+   ```
+2. **Preflight** (no calls).
+   ```
+   .venv/bin/python scripts/text_eval.py preflight
+   ```
+   Every line must read PASS, including ledger headroom (about $1.09 ≥ $0.55) and "configuration frozen and unchanged". If any line fails, stop and send me the output.
+3. **Cost plan** (no calls).
+   ```
+   .venv/bin/python scripts/text_eval.py plan
+   ```
+   Expect identities `6775332c87425a83` / `3b6921eef83d204d`, `expected_total_usd_buffered` about 0.47 and `harness_cap_usd_buffered` 0.55.
+4. **The paid run** (about 5–10 minutes).
+   ```
+   .venv/bin/python scripts/text_eval.py run-blind --live --owner-approved
+   ```
+   It re-runs the preflight and stops before any call if a check fails. At the end it prints the blind folder, total calls, measured cost and buffered charge, and whether the cap stopped it.
+5. **Rate blind:** follow `eval/RUBRIC.md`. Open `transcripts.md` in the printed folder, fill in `ratings.csv`, and do not open the sealed key.
+6. **Reveal** after rating.
+   ```
+   .venv/bin/python scripts/text_eval.py reveal local/eval/blind-<stamp>
+   ```
+7. **Budget.**
+   ```
+   .venv/bin/python -m lucy_spike.budget report
+   ```
+   Note `by_label.text-eval` and `headroom_to_local_stop_usd`. Then send me the reveal output, the run's printed summary and your notes.
+
+**Optional offline diagnostics** (no calls; they help the outlier investigation):
+```
+.venv/bin/python -m lucy_spike.metrics_log outliers --run run3
+```
+```
+.venv/bin/python -m lucy_spike.metrics_log --session 0fe805e4
+```
+```
+.venv/bin/python -m lucy_spike.metrics_log --session 88c14d52
+```
+The first gives the context of the 42.8 s end-of-turn, 49–51 s first-speech and 8.5 s interruption extremes. The second and third isolate Run 1 and Run 2 respectively.
+
+To add your own record of Run 3's audio condition, run the command below. It is dated today; the browser-reported "speakers" is already shown separately.
+```
+LUCY_RUN_LABEL=run3 .venv/bin/python -m lucy_spike.metrics_log audio speakers
+```
+
 ## Test 5 Run 3 results and next steps (review 3 Dec 2026; decision P9-CP91B-T5-R3-REVIEW)
 
 Run 3 was completed by the owner: 39 min 3 s, MacBook built-in microphone and speakers. The evidence is in design §13 finding 24. No further live or paid testing is authorised.
