@@ -40,17 +40,32 @@ recorded in the results table at the end and reported back for review.
 | A7 | Privacy check | LiveKit dashboard: no egress or recording. Agent Observability stays off. Deepgram usage shows the requests, and `mip_opt_out` is in the request (worker debug log, query string only, no audio). OpenAI logs show no stored responses (`store=false`) |
 | A8 | Metering | Note the LiveKit dashboard minutes: are they WebRTC participant minutes or agent session minutes? Note the Deepgram and Cartesia usage pages against the local ledger |
 
-## C. Speech recognition (estimated ≤ $0.10 of Deepgram free credit, 0 Cartesia credits)
+## Test 4: Deepgram speech recognition (prepared)
 
-| # | Step |
+**Objective:** measure how well Deepgram Nova-3 (`en`, streaming, `mip_opt_out=true`) recognises the owner's South African English and Diski 9 / football terminology through the real path (browser → LiveKit Cloud → local worker → Deepgram), with and without keyterm prompting. It is also the first live LiveKit room session, so it checks the room and token flow and how a local worker is metered.
+
+**What runs:** the worker in `terms` mode: speech-to-text only, with no LLM and no text-to-speech, so **no OpenAI or Cartesia use**. The page shows each of the 28 phrases (58 target terms) in turn. The worker scores each finished phrase, joining fragments if you pause mid-sentence, and the page shows what was heard. Only hit/miss per term is logged (`local/metrics-*.jsonl`); transcripts appear on the page only.
+
+**Acceptance criteria:**
+1. Keyterms **ON**: at least **90 %** of target terms recognised (target from the agreed plan).
+2. Keyterms OFF is measured for comparison; it is reported, not judged against the target.
+3. A `privacy` event `deepgram mip_opt_out=true` is logged for every STT connection, with none showing `MISSING`.
+4. LiveKit room and token flow works, with no agent-side errors; dashboard minutes are recorded so local-worker metering can be described (LiveKit metering is still open after Test 2).
+5. Spend reconciles: the Deepgram dashboard is at or below the local estimate; OpenAI and Cartesia unchanged.
+6. If ON is below 90 %, the optional Flux run (`LUCY_STT_MODEL=flux-general-en`) is done and the better model is recommended. Persistent misses on proper names are listed for the conversation tests.
+
+**Estimated consumption:** streaming STT is billed for the whole time the microphone streams, not just speech. Two runs of about 5–6 minutes give about 12 minutes:
+
+| Item | Estimate |
 |---|---|
-| C1 | Page mode **Term test, keyterms OFF**. Read all 28 phrases (58 target terms) naturally, in your normal accent. |
-| C2 | Page mode **Term test, keyterms ON**. Read the same phrases again. |
-| C3 | `python -m lucy_spike.metrics_log` gives hit rates. Compare OFF and ON against the **90 %** target. |
-| C4 | Only if ON is below 90 %: set `LUCY_STT_MODEL=flux-general-en`, restart the worker and repeat C2 (Flux costs $0.0065/min). |
+| Nova-3 (both runs) | about 12 × $0.0048 = $0.06 |
+| Keyterm add-on (ON run) | about 6 × $0.0013 = $0.01 |
+| Optional Flux run (6 min) | about $0.04 |
+| Total | under $0.10, all from the Deepgram free credit |
+| OpenAI, Cartesia | 0 |
+| LiveKit | about 15–30 participant minutes (owner + agent), within the free 5,000 |
 
-Nova-3 has no `en-ZA` model, so the spike uses `en`. Your accent is tested as-is. Only hit or
-miss per term is stored, and transcripts appear in the page only.
+**Not measured here:** latency, Lucy's voice and conversation (Tests 5–6).
 
 ## B. Natural conversation (estimated $1.50–3.00 OpenAI and 8,000–12,000 Cartesia credits)
 
@@ -137,7 +152,15 @@ Lucy speaking, so the B session needs Lucy to stay concise. If the credits run o
 plan blocks further speech without any charge, and Chat continues. An earlier upgrade to Pro
 ($5) is the owner's decision.
 
-## Test 3: voice audition (prepared; owner selects the voice)
+## Test 3: voice audition (accepted 3 Dec 2026; decision P9-CP91B-T3-ACCEPT)
+
+**Result:** the owner listened to six candidates and chose **Anele – Bright Presenter** (South African English, `072d954b-8379-4b6b-816a-bb0cd38725f8`, `sonic-3.6`). This was an owner-led qualitative choice; no numerical scores are recorded. The sample was 28.3 s of audio, generated in 2.51 s (a standalone, non-streaming time, **not** conversational latency). Credits: 6 × 479 = 2,874, and the dashboard showed 19,208 → 16,334, matching the local count exactly. The voice listing used no observable credits. Audio was deleted; the selection, scores file and voice metadata were kept.
+
+**Usability finding (minor, not a blocker):** `play --blind` reshuffles the order on every run, which made repeat comparisons hard; the owner played the WAV files directly in a fixed order instead. No tooling change is needed now.
+
+**Qualification:** Anele is the initial voice for feasibility testing. Final production acceptance depends on live conversation tests (pronunciation, responsiveness, presenter suitability).
+
+### Procedure used
 
 **Goal:** a natural, warm, intelligent, confident female voice for long football conversations and YouTube presenting: conversational, not robotic or newsreader. Stock Cartesia voices only; no cloning, no plan change.
 
@@ -197,10 +220,11 @@ No provider calls. The owner reads dashboards; the spike compares them with the 
 | Cartesia `sonic-3.6` and API version | HTTP 200 with `2025-04-16` (3.39 s, 3.7 s audio) and `2026-08-14` (1.54 s, 3.8 s audio); non-streaming, not time to first audio; plugin version unchanged | Test 1c | Yes |
 | Time to first speech (median / p90) | | | |
 | Interruption response (median / p90) | | | |
-| Term accuracy OFF / ON (/ Flux) | | | |
+| Term accuracy OFF / ON (/ Flux) | Pending Test 4 | | |
 | Investigation time (median / max) | | | |
 | Cost per investigation (median / max) | | | |
 | Total spend by provider | After Test 1: $0.0846 local estimate (OpenAI $0.0769, Cartesia $0.0073, Deepgram $0.0004); Cartesia 19,298 → about 19,208 credits; LiveKit 0 min | Ledger; dashboards reconciled in Test 2 | Within limits |
 | Worker RSS / CPU | | | |
+| Initial voice (Test 3) | Anele – Bright Presenter, South African English, owner-led qualitative choice | Test 3 | Yes (feasibility only) |
 | Owner ratings | | | |
 | Failures and limitations | | | |

@@ -80,3 +80,46 @@ def score(transcript: str, targets: list[str]) -> list[tuple[str, bool]]:
 
 def term_count() -> int:
     return sum(len(ts) for _, ts in PHRASES)
+
+
+class TermScorer:
+    """Scores spoken test phrases in order. A phrase can arrive split over several user
+    turns (a pause mid-sentence ends a turn); fragments are joined until the text has at
+    least MIN_WORD_SHARE of the phrase's words, or MAX_FRAGMENTS turns, then scored."""
+
+    MIN_WORD_SHARE = 0.6
+    MAX_FRAGMENTS = 3
+
+    def __init__(self, phrases=PHRASES):
+        self.phrases = list(phrases)
+        self.i = 0
+        self._buf: list[str] = []
+
+    @property
+    def done(self) -> bool:
+        return self.i >= len(self.phrases)
+
+    @property
+    def current(self) -> str | None:
+        return None if self.done else self.phrases[self.i][0]
+
+    def feed(self, text: str) -> dict | None:
+        """Add one final user turn; return a result dict when the phrase is scored."""
+        if self.done or not text.strip():
+            return None
+        self._buf.append(text.strip())
+        phrase, targets = self.phrases[self.i]
+        heard = " ".join(self._buf)
+        enough = len(norm(heard).split()) >= self.MIN_WORD_SHARE * len(norm(phrase).split())
+        if not enough and len(self._buf) < self.MAX_FRAGMENTS:
+            return None
+        result = {
+            "index": self.i,
+            "phrase": phrase,
+            "heard": heard,
+            "fragments": len(self._buf),
+            "results": score(heard, targets),
+        }
+        self.i += 1
+        self._buf = []
+        return result

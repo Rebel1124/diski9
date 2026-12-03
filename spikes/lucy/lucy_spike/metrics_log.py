@@ -108,6 +108,13 @@ def summarise(path: Path) -> dict:
             "rate": (sum(h) / len(h)) if h else None,
             "target": 0.90,
         }
+        out[f"term_misses_keyterms_{'on' if kt else 'off'}"] = sorted(
+            {
+                r.get("label")
+                for r in rows
+                if r["event"] == "term" and r.get("keyterms") is kt and not r["hit"]
+            }
+        )
     privacy = sorted({r.get("label") for r in rows if r["event"] == "privacy"})
     out["deepgram_privacy_flags_seen"] = privacy
     hits = col("term", "hit")

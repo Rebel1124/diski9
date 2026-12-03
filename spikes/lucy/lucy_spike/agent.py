@@ -340,50 +340,36 @@ class LucyAgent(Agent):
 
 
 class TermTestAgent(Agent):
-    """STT-only: scores each final transcript against the current test phrase."""
+    """STT-only: scores final transcripts against the current test phrase (no replies)."""
 
     def __init__(self, metrics: MetricsLog, panel, keyterms: bool):
         super().__init__(instructions="(speech recognition test - no replies)")
-        self.metrics, self.panel, self.keyterms, self.i = metrics, panel, keyterms, 0
+        self.metrics, self.panel, self.keyterms = metrics, panel, keyterms
+        self.scorer = terms.TermScorer()
 
-    async def on_enter(self) -> None:
-        await self.panel(
-            {
-                "type": "term_prompt",
-                "index": 0,
-                "phrase": terms.PHRASES[0][0],
-                "total": len(terms.PHRASES),
-            }
-        )
-
-    async def on_user_turn_completed(self, turn_ctx, new_message) -> None:
-        text = new_message.text_content or ""
-        if self.i < len(terms.PHRASES):
-            phrase, targets = terms.PHRASES[self.i]
-            results = terms.score(text, targets)
-            for term, hit in results:
-                self.metrics.write("term", hit=hit, keyterms=self.keyterms, label=term[:40])
+    async def _prompt(self) -> None:
+        if self.scorer.done:
+            await self.panel({"type": "term_done"})
+        else:
             await self.panel(
                 {
-                    "type": "term_result",
-                    "index": self.i,
-                    "phrase": phrase,
-                    "heard": text,
-                    "results": results,
+                    "type": "term_prompt",
+                    "index": self.scorer.i,
+                    "phrase": self.scorer.current,
+                    "total": len(terms.PHRASES),
                 }
             )
-            self.i += 1
-            if self.i < len(terms.PHRASES):
-                await self.panel(
-                    {
-                        "type": "term_prompt",
-                        "index": self.i,
-                        "phrase": terms.PHRASES[self.i][0],
-                        "total": len(terms.PHRASES),
-                    }
-                )
-            else:
-                await self.panel({"type": "term_done"})
+
+    async def on_enter(self) -> None:
+        await self._prompt()
+
+    async def on_user_turn_completed(self, turn_ctx, new_message) -> None:
+        result = self.scorer.feed(new_message.text_content or "")
+        if result:
+            for term, hit in result["results"]:
+                self.metrics.write("term", hit=hit, keyterms=self.keyterms, label=term[:40])
+            await self.panel({"type": "term_result", **result})
+            await self._prompt()
         raise StopResponse()
 
 

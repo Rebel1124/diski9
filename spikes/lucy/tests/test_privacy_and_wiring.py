@@ -231,3 +231,42 @@ def test_connectivity_script_refuses_without_live_and_scrubs():
 
     ctx = connectivity.Ctx(C(), None)
     assert "secret-OPENAI_API_KEY" not in ctx.scrub("bad key secret-OPENAI_API_KEY here")
+
+
+def test_term_scorer_joins_fragments_and_advances():
+    phrases = [
+        (
+            "Mamelodi Sundowns host Kaizer Chiefs on Saturday.",
+            ["Mamelodi Sundowns", "Kaizer Chiefs"],
+        ),
+        ("Their xG was well below the league average.", ["xG"]),
+    ]
+    s = terms.TermScorer(phrases)
+    assert s.feed("Mamelodi Sundowns") is None  # fragment: too few words yet
+    r = s.feed("host Kaizer Chiefs on Saturday")
+    assert r["fragments"] == 2 and r["results"] == [
+        ("Mamelodi Sundowns", True),
+        ("Kaizer Chiefs", True),
+    ]
+    assert s.current.startswith("Their xG")
+    r = s.feed("their x g was well below the league average")
+    assert r["results"] == [("xG", True)] and s.done
+    assert s.feed("anything") is None
+
+
+def test_term_scorer_caps_fragments():
+    s = terms.TermScorer([("one two three four five six seven eight nine ten", ["seven"])])
+    assert s.feed("one") is None and s.feed("two") is None
+    r = s.feed("three")  # third fragment forces scoring
+    assert r["fragments"] == 3 and r["results"] == [("seven", False)]
+
+
+def test_term_misses_summary(tmp_path):
+    log = metrics_log.MetricsLog("s", tmp_path / "m.jsonl")
+    log.write("term", hit=False, keyterms=False, label="Teboho Mokoena")
+    log.write("term", hit=True, keyterms=True, label="Teboho Mokoena")
+    log.write("privacy", label="deepgram mip_opt_out=true")
+    s = metrics_log.summarise(tmp_path / "m.jsonl")
+    assert s["term_misses_keyterms_off"] == ["Teboho Mokoena"]
+    assert s["term_misses_keyterms_on"] == []
+    assert s["deepgram_privacy_flags_seen"] == ["deepgram mip_opt_out=true"]
