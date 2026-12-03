@@ -53,8 +53,8 @@ def test_scenarios_synthetic_multi_turn_and_cover_the_brief():
         assert must in focus, must
 
 
-def test_proposed_uses_the_worker_instruction_assembly_and_owner_mechanism():
-    cfg = te.Config("proposed", "Sam")
+def test_active_uses_the_worker_instruction_assembly_and_owner_mechanism():
+    cfg = te.Config("active", "Sam")
     assert cfg.instructions == persona.instructions()  # the worker's own call
     assert "You are talking with Sam" in cfg.instructions
     assert "Desi" not in cfg.instructions

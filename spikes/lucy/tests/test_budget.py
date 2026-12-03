@@ -41,15 +41,38 @@ def test_check_open(tmp_path):
         led.check_open()
 
 
-def test_stop_cannot_be_raised_above_10(monkeypatch):
+def test_revised_limits_25_cap_20_stop_5_buffer():
+    assert budget.SPIKE_CAP_USD == 25.0
+    assert budget.STOP_CEILING_USD == 20.0 and budget.BILLING_BUFFER_USD == 5.0
+    assert budget.STOP_AT_USD == 20.0  # default stop is the ceiling
+    assert budget.STOP_CEILING_USD + budget.BILLING_BUFFER_USD == budget.SPIKE_CAP_USD
+    assert budget.SAFETY_FACTOR == 1.25  # usage safety factor retained
+
+
+def test_stop_cannot_be_raised_above_20(monkeypatch):
     import importlib
 
-    monkeypatch.setenv("LUCY_SPIKE_STOP_USD", "14")
-    assert importlib.reload(budget).STOP_AT_USD == 10.0
+    monkeypatch.setenv("LUCY_SPIKE_STOP_USD", "24")
+    assert importlib.reload(budget).STOP_AT_USD == 20.0
     monkeypatch.setenv("LUCY_SPIKE_STOP_USD", "6")
     assert importlib.reload(budget).STOP_AT_USD == 6.0
     monkeypatch.delenv("LUCY_SPIKE_STOP_USD")
     importlib.reload(budget)
+
+
+def test_revision_keeps_history_and_enforces_new_stop(tmp_path):
+    """Historical spend is kept (no reset); headroom is measured against $20."""
+    path = tmp_path / "u.json"
+    old = budget.Ledger(path, stop_at=10.0)
+    old.settle(None, {"openai_output": 100_000}, label="text-eval")
+    spent = old.committed
+    new = budget.Ledger(path)  # default stop after the revision
+    assert new.committed == spent and new.data["by_label"]["text-eval"]["n"] == 1
+    assert new.stop_at == 20.0
+    assert new.summary()["headroom_usd"] == round(20.0 - new.basis_usd(), 2)
+    over = budget.Ledger(path, stop_at=spent + 0.001)
+    with pytest.raises(budget.BudgetExceeded):
+        over.reserve({"openai_output": 100_000}, "research")
 
 
 def test_cumulative_across_processes_and_restarts(tmp_path):

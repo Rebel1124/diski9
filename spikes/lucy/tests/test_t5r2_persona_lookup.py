@@ -93,8 +93,8 @@ def test_owner_block_with_name(tmp_path):
     o = profiles.OwnerProfile(display_name="Desi")
     b = o.block()
     assert "You are talking with Desi (spelled D-E-S-I)" in b
-    assert "never ask them to introduce themselves" in b and "sparingly" in b
-    assert "never in consecutive" in b
+    assert "never ask them to introduce themselves" in b and "naturally" in b
+    assert "not in consecutive replies as a habit" in b and "Not in every reply" in b
     full = profiles.instructions(profiles.LUCY, o)
     assert full.count("Desi") >= 2
 

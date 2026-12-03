@@ -102,7 +102,7 @@ def test_report_separates_cash_credit_estimate_and_commitments(tmp_path):
     non_cartesia = sum(v for k, v in by.items() if k != "cartesia")
     # Cartesia credits are paid by the subscription: counted once (as the $5), not twice
     assert sb["cap_relevant_usd"] == round(5.0 + non_cartesia, 6)
-    assert sb["remaining_under_cap_usd"] == round(15 - 5.0 - non_cartesia, 2)
+    assert sb["remaining_under_cap_usd"] == round(25 - 5.0 - non_cartesia, 2)
     assert sb["all_variable_estimates_usd"] == round(led.committed, 6)
     assert sb["commitments_enforced"] is False and sb["stop_basis"] == "all_variable_estimates"
 

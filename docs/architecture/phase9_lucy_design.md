@@ -939,6 +939,34 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
     - **Budget.** Cap-relevant spend $8.905629 + $0.123291 = $9.028920 expected; headroom $0.971080 (to be reconciled against the local ledger, label `text-eval`). No increase.
     - **Tests:** 342 offline pass; lint clean. No additional paid calls; the frozen configurations are unchanged.
 
+27. **Personality accepted; minor refinements; budget revised; Test 4 retest and Run 4 prepared (P9-CP91B-T5-PERSONALITY-ACCEPT, P9-CP91B-BUDGET-25, P9-CP91B-T4-RETEST-PREP, P9-CP91B-RUN4-PREP). Test 5 and CP9.1(b) open:**
+    - **Personality.** The owner marginally preferred Lucy Y, the revised configuration (`3b6921eef83d204d`), over Lucy X, the baseline (`6775332c87425a83`, Run 3, `40f75da`). Both were enjoyable and both used endearing terms well. Y showed more curiosity and handled analytical pauses better; X had slightly better chemistry.
+      - Y is accepted as the preferred personality, subject to the objective safeguards and live voice validation.
+      - The frozen identities are unchanged: Y is now rebuilt from commit `eb29441` (`text_eval.EVALUATED_COMMIT`).
+      - The active configuration is recorded separately in `eval/ACTIVE.json` (`8b3c6f34fa639dea`). Its refinements: an occasional playful "Sir", which is not a habit and not deference; "young man" and "handsome" kept as favourites alongside invented terms; and the owner's first name used slightly more often, but not in every reply and not in consecutive replies as a habit. There are no quotas or rotations.
+      - Automated safeguards passed for both Lucys with no untraceable numbers. Three checks need reading: odds before the seal, adjustments without agreement, and Barcelona v Celta. `eval_regroup.py excerpts` prints the minimal verbatim exchanges for them. The mocked evaluation does not establish real research integrity, live sources, acknowledgement timing, interruptions or latency.
+    - **Budget.** Hard cap $25, local stop $20 and protected buffer $5 (`STOP_CEILING_USD`; an environment value can only lower the stop). History and reservations are kept, the ledger is not reset, and the ×1.25 safety factor and 2,000-credit Cartesia reserve are unchanged. Headroom is about $10.97. The $0.000008 difference between the earlier estimate ($9.028920) and the ledger ($9.028912) is rounding of the two inputs, so no record was changed.
+    - **Test 4 retest (prepared).**
+      - The per-term misses from Run 2 are only in the owner's local metrics. `metrics_log sessions` now lists `misses` per session. Run 1's misses (scorer v1) were largely scorer defects: phrases advanced early, and equivalent forms were rejected.
+      - Candidate factors, not established: (1) the keyterm list was exactly the test targets, including common words; (2) LiveKit's Deepgram endpointing default of 25 ms splits phrases into several finals, so multi-word names lose context; (3) the built-in microphone and the owner's congestion during Run 1; (4) the general `en` language setting.
+      - **Change:** production keyterm list `football-v2`. It is the benchmark targets (kept for comparability) plus 40 proper nouns and domain phrases. It has 98 terms, under Deepgram's 100-term limit, and leaves out boosts on single everyday words. It was designed by category, without the Run 2 miss list.
+      - Endpointing and language are unchanged; they will be revisited only if the retest diagnostics point to them.
+      - **New measurements:** content-free miss diagnosis (`partial`/`absent`), final fragments per phrase and the longest gap between them, and the keyterm list on every record. Accuracy is reported per keyterm list, so it is never pooled with Run 2.
+      - **Supplementary set:** 11 phrases with 27 terms, split into keyterm and uncovered terms. Its events are separate (`term_supp`) and never enter the benchmark or its 90 % acceptance.
+      - The benchmark, scorer v2 and the threshold are unchanged.
+    - **Latency (offline).** For the Run 3 14:20 cluster, each outlier's time minus its value points back to roughly the same instant, about 14:20:01–05:
+      - end-of-turn 37.8073 s → about 14:20:04;
+      - end-of-turn 42.8181 s → about 14:20:01;
+      - server first audio 47.9754 s → about 14:20:05;
+      - legacy 49.0976 s → about 14:20:05.
+
+      That is one user turn whose roughly 40 s delay sits between the end of speech and the turn commit. The LLM (5.45 s) and speech synthesis came after it. The second end-of-turn record pointing at an earlier origin than the first suggests the same turn was committed twice or re-measured.
+      - Hypotheses, none established: a delayed final transcript; the turn held while a tool or earlier speech completed (a fact-check can run up to 45 s, and the 14:19:13 maximum was near a verified lookup); VAD state; metric attribution.
+      - The adaptive-detector fallback, about 18 minutes earlier, is not supported as the direct cause.
+      - **Instrumentation for Run 4:** `user_state`, `stt_final` and `lookup_started` events (no text, no length). Outliers now give the implied origin, the origin spread for user-turn series, and when nearby operations began. A `timeline` command shows the events in a time window.
+    - **Run 4 (prepared).** One natural 20–30 minute conversation with local VAD. Proposed limits: 2 research runs, 6 fact-checks, $0.60 for fact-checks. Expected about $1.6, conservative maximum about $3.6.
+    - **Tests:** 362 offline tests pass and lint is clean. No paid calls were made. The main application, main branch and Phase 8 are untouched.
+
 ### Constraints
 
 - **Isolation:** `spikes/lucy/` with its own `requirements.txt` and virtualenv. No change to `pyproject.toml` or `uv.lock`, and not imported by the app.

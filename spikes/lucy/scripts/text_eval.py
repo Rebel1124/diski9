@@ -53,8 +53,13 @@ sys.path.insert(0, str(SPIKE))
 
 SCENARIOS = SPIKE / "eval" / "scenarios.json"
 FROZEN = SPIKE / "eval" / "FROZEN.json"
+ACTIVE = SPIKE / "eval" / "ACTIVE.json"
 OUT = SPIKE / "local" / "eval"
 BASELINE_COMMIT = "40f75da"
+# The revised configuration evaluated as Lucy Y (identity 3b6921eef83d204d) is pinned to
+# the commit that held it, so later refinements to the live personality ("active") never
+# change the frozen evaluation record.
+EVALUATED_COMMIT = "eb29441"
 EVAL_CAP_USD = float(os.environ.get("LUCY_TEXT_EVAL_USD", "0.55"))
 BASELINE_ANNOUNCE = (
     "Your research on {fixture} has finished (run {run_id}). Tell the user "
@@ -101,9 +106,9 @@ MAX_TOOL_STEPS = 4  # as the worker's AgentSession(max_tool_steps=4)
 
 
 # ---------------------------------------------------------------- baseline (40f75da)
-def _git_show(path: str) -> str:
+def _git_show(path: str, commit: str = BASELINE_COMMIT) -> str:
     return subprocess.run(
-        ["git", "show", f"{BASELINE_COMMIT}:spikes/lucy/{path}"],
+        ["git", "show", f"{commit}:spikes/lucy/{path}"],
         cwd=SPIKE,
         capture_output=True,
         text=True,
@@ -111,12 +116,19 @@ def _git_show(path: str) -> str:
     ).stdout
 
 
-def baseline_instructions(owner_name: str) -> str:
-    mod = ModuleType("baseline_profiles")
-    sys.modules["baseline_profiles"] = mod
+def commit_instructions(owner_name: str, commit: str) -> str:
+    """Lucy's instructions exactly as profiles.py built them at ``commit``."""
+    name = f"profiles_at_{commit}"
+    mod = ModuleType(name)
+    sys.modules[name] = mod
     mod.__file__ = str(SPIKE / "lucy_spike" / "profiles.py")
-    exec(compile(_git_show("lucy_spike/profiles.py"), "profiles@40f75da", "exec"), mod.__dict__)  # noqa: S102
+    src = _git_show("lucy_spike/profiles.py", commit)
+    exec(compile(src, f"profiles@{commit}", "exec"), mod.__dict__)  # noqa: S102
     return mod.instructions(mod.LUCY, mod.OwnerProfile(owner_name))
+
+
+def baseline_instructions(owner_name: str) -> str:
+    return commit_instructions(owner_name, BASELINE_COMMIT)
 
 
 def baseline_tool_docs() -> dict[str, tuple[str, list[str]]]:
@@ -265,16 +277,29 @@ class CapturingSession:
 # ---------------------------------------------------------------- one configuration
 class Config:
     """'baseline' (40f75da instructions, tool descriptions and announcement; no
-    acknowledgement parameter) or 'proposed' (the current code)."""
+    acknowledgement parameter), 'proposed' (the revised configuration evaluated as
+    Lucy Y: instructions as at EVALUATED_COMMIT, current tools) or 'active' (the
+    current code, the worker's own call)."""
 
     def __init__(self, name: str, owner_name: str):
         self.name = name
         if name == "proposed":
-            self.instructions = persona.instructions()  # the worker's own call
+            self.instructions = commit_instructions(owner_name, EVALUATED_COMMIT)
+        elif name == "active":
+            saved = {k: os.environ.get(k) for k in ("LUCY_OWNER_NAME", "LUCY_OWNER_SPOKEN_AS")}
+            _owner_env(owner_name)
+            try:
+                self.instructions = persona.instructions()  # the worker's own call
+            finally:
+                for k, v in saved.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
         elif name == "baseline":
             self.instructions = baseline_instructions(owner_name)
         else:
-            raise SystemExit("config must be 'baseline' or 'proposed'")
+            raise SystemExit("config must be 'baseline', 'proposed' or 'active'")
         probe = agent.LucyAgent(core.LucyCore(), panel=None, metrics=None)
         schemas = llm.ToolContext(probe.tools).parse_function_tools("openai.responses", strict=True)
         if name == "baseline":
@@ -615,6 +640,28 @@ def freeze_record() -> dict:
     }
 
 
+ACTIVE_CHANGES = [
+    "occasional playfully respectful 'Sir' (not a habit, not deference)",
+    "'young man' and 'handsome' kept as natural favourites, alongside invented terms",
+    "owner's first name used slightly more often: natural moments, not every reply, "
+    "not consecutive replies as a habit",
+]
+
+
+def active_record() -> dict:
+    """The live personality, recorded separately from the frozen evaluation."""
+    return {
+        "active_identity": Config("active", SPEC["owner_name"]).identity(),
+        "derived_from": {
+            "configuration": "revised (evaluated as Lucy Y; owner preferred, 3 Dec 2026)",
+            "identity": Config("proposed", SPEC["owner_name"]).identity(),
+            "commit": EVALUATED_COMMIT,
+        },
+        "changes": ACTIVE_CHANGES,
+        "identity_basis": "instructions (synthetic owner 'Sam') + tool schemas, sha256[:16]",
+    }
+
+
 def preflight(run_tests: bool = True) -> list[tuple[str, bool, str]]:
     checks = []
 
@@ -812,7 +859,8 @@ def reveal(run_dir: Path) -> dict:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument(
-        "mode", choices=["preflight", "plan", "freeze", "dry-run", "run-blind", "reveal"]
+        "mode",
+        choices=["preflight", "plan", "freeze", "active", "dry-run", "run-blind", "reveal"],
     )
     ap.add_argument("path", nargs="?")
     ap.add_argument("--live", action="store_true")
@@ -825,6 +873,10 @@ def main(argv: list[str] | None = None) -> int:
     if a.mode == "freeze":
         FROZEN.write_text(json.dumps(freeze_record(), indent=2) + "\n")
         print(FROZEN.read_text())
+        return 0
+    if a.mode == "active":
+        ACTIVE.write_text(json.dumps(active_record(), indent=2) + "\n")
+        print(ACTIVE.read_text())
         return 0
     if a.mode == "preflight":
         checks = preflight(run_tests=not a.skip_tests)

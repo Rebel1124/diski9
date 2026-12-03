@@ -145,6 +145,133 @@ Tally each reference as Clear-Resolved, Clear-Wrong, Ambiguous-Clarified or Ambi
 
 **Owner ratings (1–5):** naturalness, accuracy, latency, interruption handling, willingness to disagree, personality and voice fit.
 
+## CP9.1(b): Test 4 retest and Run 4 (prepared; awaiting owner approval)
+
+Nothing below is approved to run yet. Each paid step needs your explicit go-ahead. Test 5 and CP9.1(b) remain open.
+
+### A. Offline checks (no cost)
+From `~/Desktop/diski9-p9/spikes/lucy`:
+```
+git pull --ff-only && .venv/bin/python -m pytest -q
+```
+Expect 362 passed.
+```
+.venv/bin/python scripts/privacy_report.py
+```
+Expect every line CONFIRMED, OWNER CHECK, OPEN or INFO, plus the interruption mode `vad` with no remote end-of-turn URL.
+```
+.venv/bin/python -m lucy_spike.budget report
+```
+Expect cap $25, local stop $20, buffer $5, and headroom of about $10.97.
+
+**Remaining safeguard checks on the completed text evaluation:**
+```
+cat local/eval/blind-20261203-160858/regrouped/COMPLETENESS.json
+```
+```
+.venv/bin/python scripts/eval_regroup.py excerpts local/eval/blind-20261203-160858
+```
+Send me both outputs; I'll read the excerpts. The first should show 6 complete pairs and `"verbatim": true`. The second prints, for each Lucy, the verbatim exchanges that mention odds, prices or markets; adjustments being applied or approved; and Barcelona or Celta.
+
+**Run 3 latency cluster (no cost):**
+```
+.venv/bin/python -m lucy_spike.metrics_log outliers --run run3
+```
+```
+.venv/bin/python -m lucy_spike.metrics_log timeline 14:19:55 14:21:05 --run run3
+```
+Send me both outputs. They contain event names, states, labels and timings only.
+
+### B. Test 4 retest: Nova-3, keyterms ON, production keyterm list (paid; awaiting approval)
+- **What changes:** the keyterm list `football-v2`: the 58 benchmark targets plus 40 general football terms (98 terms; your name is added at runtime; Deepgram's limit is 100). The 28 phrases, 58 terms, scorer v2 and the 90 % threshold are unchanged.
+- **What is added:** 11 supplementary phrases (27 terms) read after the benchmark in the same session. They are reported separately as `supplementary_not_for_benchmark_acceptance`, split into terms that are keyterms and terms that are not.
+- **Not rerun:** Flux and keyterms OFF; there is no new evidence that would justify them.
+- **Duration and cost:** about 9–10 minutes of streaming, roughly 39 phrases. Expected about $0.06 ($0.07 buffered), from your Deepgram credit. Proposed maximum authorised spend: **$0.25**, which allows one restart. No OpenAI or Cartesia use; LiveKit is within the free allowance.
+1. Record conditions (microphone, room noise, distance, voice) in your notes.
+2. Terminal 1:
+   ```
+   cd ~/Desktop/diski9-p9/spikes/lucy && export LUCY_RUN_LABEL=t4retest LUCY_TERM_SET=retest && .venv/bin/python -m lucy_spike.agent dev
+   ```
+3. Terminal 2:
+   ```
+   cd ~/Desktop/diski9-p9/spikes/lucy && export LUCY_RUN_LABEL=t4retest && .venv/bin/python -m lucy_spike.token_server
+   ```
+4. Open `http://localhost:8765`, choose **Term test, keyterms ON** and start. Read each phrase naturally and press **Next phrase** only if a phrase stalls for about 2 seconds. You'll get 28 benchmark phrases, then 11 supplementary ones. Note any misheard renderings the page shows.
+5. Results:
+   ```
+   .venv/bin/python -m lucy_spike.metrics_log sessions --run t4retest
+   ```
+   ```
+   .venv/bin/python -m lucy_spike.metrics_log --run t4retest
+   ```
+   - **Pass:** the benchmark session shows at least 53/58 hits (`hits`, `rate` ≥ 0.9; also `term_accuracy_keyterms_on_list_football-v2`).
+   - `misses` lists each missed term as `partial` or `absent`. `multi_fragment_phrases` and `max_fragment_gap_s` show endpointing behaviour.
+   - Supplementary results are informational and are never pooled into the benchmark.
+6. Stop both terminals, then record the Deepgram dashboard spend and reconcile:
+   ```
+   .venv/bin/python -m lucy_spike.budget reconcile
+   ```
+
+**Run 2's seven misses:** the per-term labels exist only in your local metrics. These commands are free and show them:
+```
+.venv/bin/python -m lucy_spike.metrics_log sessions
+```
+Find the 3 Dec Nova-3 keyterms-ON v2 session (51/58). Its `misses` field lists the seven terms; please send it.
+
+### C. Run 4: a natural football conversation with Lucy (paid; awaiting approval)
+About 20–30 minutes in Talk mode, with Chat whenever you like. There's no script and no scorecard. Talk football the way you normally would: opinions, predictions, disagreements, estimated goals and probabilities, a couple of quick factual questions, and full research on a fixture if you want it. Interrupt her and change topic freely. Measurements are collected automatically.
+
+**Proposed session limits:**
+| Item | Limit | Expected | Conservative maximum |
+|---|---|---|---|
+| Full research | 2 runs per session (reuse is free) | about $0.35 per run (Run 3: $0.3468) | $0.60 reserved per run → $1.20 |
+| Fact-checks | 6 paid, $0.60 per session | about $0.03–0.05 each | $0.60 (session cap) |
+| Conversation (gpt-6.2-sol, low) | – | about $0.45 for 25 min | about $1.50 |
+| Speech recognition (Nova-3 + keyterms) | – | about $0.23 for 30 min | about $0.30 |
+| Speech synthesis (Cartesia) | 2,000-credit reserve | plan credits only | plan credits only |
+| **Total** | | **about $1.6** | **about $3.6**, within $10.97 headroom |
+
+These are estimates, not measurements. Research quality settings are unchanged (12 searches, 180 s safety timeout); nothing is reduced to save time or money.
+
+1. Terminal 1:
+   ```
+   cd ~/Desktop/diski9-p9/spikes/lucy && export LUCY_RUN_LABEL=run4 LUCY_MAX_RESEARCH_PER_SESSION=2 LUCY_MAX_LOOKUPS_PER_SESSION=6 LUCY_LOOKUP_SESSION_USD=0.60 && .venv/bin/python -m lucy_spike.agent dev
+   ```
+2. Terminal 2:
+   ```
+   cd ~/Desktop/diski9-p9/spikes/lucy && export LUCY_RUN_LABEL=run4 && .venv/bin/python -m lucy_spike.token_server
+   ```
+3. In the browser, set **Audio** to what you actually use, choose **Talk (voice)**, and check the footer shows $20.00 as the stop. Start the session.
+4. Afterwards:
+   ```
+   .venv/bin/python -m lucy_spike.metrics_log --run run4
+   ```
+   ```
+   .venv/bin/python -m lucy_spike.metrics_log conversation --run run4
+   ```
+   ```
+   .venv/bin/python -m lucy_spike.metrics_log outliers --run run4
+   ```
+   Also run `budget reconcile` after entering the dashboard figures.
+5. Feedback: a few sentences in your own words.
+
+**Measured automatically:**
+- browser and worker first audio;
+- browser and worker interruption stop;
+- end-of-turn delay;
+- the new user speaking-state, final-transcript and fact-check-start events, which separate a late transcript from a late turn commit;
+- research duration and cost;
+- acknowledgement dispatch;
+- research reuse and findings retrieval.
+
+**Checked from your feedback and the panel:**
+- personality, including the minor refinements;
+- audible acknowledgements;
+- staying available during research;
+- Chat/Talk continuity;
+- numbers discussed accurately;
+- adjustments only with your explicit approval.
+
 ## Personality assessment, simplified (current; supersedes the scorecard below)
 
 Completed run: `local/eval/blind-20261203-160858`. No new calls.

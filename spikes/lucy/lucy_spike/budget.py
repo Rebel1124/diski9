@@ -1,4 +1,4 @@
-"""Conservative local spending guard for the spike (US$15 aggregate cap).
+"""Conservative local spending guard for the spike (US$25 aggregate cap).
 
 Vendor dashboards lag, so the spike keeps its own ledger of ESTIMATED cost and stops
 well before the cap:
@@ -28,11 +28,18 @@ import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
-SPIKE_CAP_USD = 15.00
-# Owner-approved local cutoff: $10, leaving a $5 buffer for billing lag. The variable
-# can only LOWER it; values above $10 are ignored.
-STOP_AT_USD = min(float(os.environ.get("LUCY_SPIKE_STOP_USD", "10.00")), 10.00)
-BILLING_BUFFER_USD = 5.00  # headroom between the local stop and the $15 cap
+# Owner-authorised revision (P9-CP91B-BUDGET-25, 3 Dec 2026): hard spike cap $25, local
+# operational stop $20, protected billing buffer $5 (was $15 / $10 / $5). Historical
+# spend and reservations are kept; the ledger is never reset. The extra headroom is not
+# an authorisation for unrestricted paid testing: each paid run still needs approval.
+SPIKE_CAP_USD = 25.00
+STOP_CEILING_USD = 20.00
+# The variable can only LOWER the stop; values above the ceiling are ignored.
+STOP_AT_USD = min(
+    float(os.environ.get("LUCY_SPIKE_STOP_USD", str(STOP_CEILING_USD))), STOP_CEILING_USD
+)
+BILLING_BUFFER_USD = 5.00  # protected headroom between the local stop and the cap
+assert STOP_CEILING_USD + BILLING_BUFFER_USD <= SPIKE_CAP_USD
 # Test 5: streamed TTS was undercounted by about 10.8 % (1,230 of about 11,400 credits).
 # Credits are now counted as text is sent to synthesis; a 15 % margin is applied to the
 # remaining-credit estimate until a reconciliation confirms the new counting.

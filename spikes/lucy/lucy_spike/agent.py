@@ -172,6 +172,14 @@ def _warm_openai_types() -> None:
 server = AgentServer(setup_fnc=_prewarm, log_level=privacy_log.DEFAULT_LEVEL)
 
 
+# Keyterm list: "football-v2" (production vocabulary, default) or "benchmark-v1" (the
+# historical Test 4 list, kept only to reproduce runs 1-2).
+KEYTERM_LIST = os.environ.get("LUCY_KEYTERM_LIST", terms.KEYTERM_LIST)
+# Test 4 phrase set: "benchmark" (28 phrases, 58 terms) or "retest" (benchmark, then the
+# separately reported supplementary phrases, in one session).
+TERM_SET = os.environ.get("LUCY_TERM_SET", "benchmark")
+
+
 def stt_keyterms(keyterms: bool, owner: profiles.OwnerProfile | None = None) -> list[str]:
     """Football keyterms plus the owner's configured name (recognition of short
     names that a general model may render as another word)."""
@@ -179,7 +187,9 @@ def stt_keyterms(keyterms: bool, owner: profiles.OwnerProfile | None = None) -> 
         return []
     owner = owner if owner is not None else profiles.load_owner()
     extra = [owner.display_name] if owner.display_name and owner.keyterm else []
-    return sorted(set(terms.KEYTERMS) | set(extra))
+    base = terms.BENCHMARK_KEYTERMS if KEYTERM_LIST == "benchmark-v1" else terms.KEYTERMS
+    out = sorted(set(base) | set(extra))
+    return out[: terms.KEYTERM_LIMIT]
 
 
 def build_stt(creds: config.Credentials, *, keyterms: bool):
@@ -651,6 +661,8 @@ class LucyAgent(Agent):
         your answer."""
         if self.core.lookups.will_call(question):
             self._acknowledge(acknowledgement, "lookup")
+            if self.metrics:
+                self.metrics.write("lookup_started")
         try:
             r = await self.core.lookups.ask(question)
         except lookup.LookupRefused as e:
@@ -766,7 +778,9 @@ class TermTestAgent(Agent):
     def __init__(self, metrics: MetricsLog, panel, keyterms: bool):
         super().__init__(instructions="(speech recognition test - no replies)")
         self.metrics, self.panel, self.keyterms = metrics, panel, keyterms
-        self.scorer = terms.TermScorer()
+        self.retest = TERM_SET == "retest"
+        self.scorer = terms.TermScorer(terms.retest_phrases() if self.retest else terms.PHRASES)
+        self.coverage = terms.supplementary_coverage()
 
     async def _prompt(self) -> None:
         if self.scorer.done:
@@ -777,21 +791,31 @@ class TermTestAgent(Agent):
                     "type": "term_prompt",
                     "index": self.scorer.i,
                     "phrase": self.scorer.current,
-                    "total": len(terms.PHRASES),
+                    "total": len(self.scorer.phrases),
                 }
             )
 
     async def _record(self, result: dict) -> None:
+        # benchmark terms stay "term" events; supplementary terms are "term_supp" so they
+        # can never be pooled into the 58-term benchmark or its 90 % acceptance
+        supp = result["index"] >= len(terms.PHRASES)
+        ktl = KEYTERM_LIST[:40] if self.keyterms else "none"
         for term, hit in result["results"]:
+            extra = {"cov": self.coverage.get(term[:40], "?")} if supp else {}
+            if not hit:
+                extra["miss"] = result["misses"].get(term, "absent")
             self.metrics.write(
-                "term",
+                "term_supp" if supp else "term",
                 hit=hit,
                 keyterms=self.keyterms,
                 label=term[:40],
                 sv=terms.SCORER_VERSION,
                 stt=STT_MODEL[:40],
+                ktl=ktl,
+                **extra,
             )
         # one completion record per PHRASE (v2 run-2 events carried it per term)
+        gap = result.get("max_gap_s")
         self.metrics.write(
             "phrase",
             label=str(result["index"]),
@@ -799,6 +823,10 @@ class TermTestAgent(Agent):
             sv=terms.SCORER_VERSION,
             stt=STT_MODEL[:40],
             completed=result["completed_by"],
+            fragments=result["fragments"],
+            set="supplementary" if supp else "benchmark",
+            ktl=ktl,
+            **({"gap_s": float(gap)} if gap is not None else {}),
         )
         await self.panel({"type": "term_result", **result})
         await self._prompt()
@@ -807,7 +835,7 @@ class TermTestAgent(Agent):
         await self._prompt()
 
     async def on_user_turn_completed(self, turn_ctx, new_message) -> None:
-        result = self.scorer.feed(new_message.text_content or "")
+        result = self.scorer.feed(new_message.text_content or "", now=time.monotonic())
         if result:
             await self._record(result)
         raise StopResponse()
@@ -924,10 +952,19 @@ def _attach_metrics(
         now = time.monotonic()
         if agent is not None:
             agent._last_activity = now
+        # Run 4: when the user started / stopped speaking (VAD), for end-of-turn analysis
+        metrics.write("user_state", state=ev.new_state, old_state=ev.old_state)
         if ev.new_state == "speaking" and session.agent_state == "speaking":
             marks["interrupt_start"] = now
         if ev.old_state == "speaking" and ev.new_state != "speaking":
             marks["user_stopped"] = now
+
+    @session.on("user_input_transcribed")
+    def _on_transcript(ev):
+        # Run 4: arrival time of each FINAL transcript (no text, no length), so a delayed
+        # final can be told apart from a delayed turn commit
+        if getattr(ev, "is_final", False):
+            metrics.write("stt_final")
 
     @session.on("agent_state_changed")
     def _on_agent(ev):

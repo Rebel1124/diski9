@@ -162,3 +162,18 @@ def test_objective_checks_report_per_lucy_without_identities(blind):
 def test_allowed_numbers_include_tool_values():
     nums = rg.allowed_numbers()
     assert {"1.52", "1.08", "0.15", "1.37"} <= nums  # stored estimate and adjustment
+
+
+def test_excerpts_for_manual_checks_are_verbatim_and_identity_free(blind):
+    rg.regroup(blind)
+    ex = rg.excerpts(blind)
+    assert set(ex) == {"Lucy X", "Lucy Y", "how_to_read"}
+    blob = json.dumps(ex).lower()
+    for leak in ("baseline", "proposed", "6775332c", "3b6921ee"):
+        assert leak not in blob
+    for lbl in ("Lucy X", "Lucy Y"):
+        assert set(ex[lbl]) == set(rg.MANUAL_CHECKS)
+        text = (blind / "regrouped" / f"Lucy_{lbl[-1]}.md").read_text()
+        for items in ex[lbl].values():
+            for e in items:
+                assert e["lucy"].split("\n")[0] in text  # copied, not rewritten

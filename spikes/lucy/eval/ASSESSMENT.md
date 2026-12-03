@@ -62,3 +62,13 @@ The simplification applies only to subjective personality. A preferred Lucy is *
   - natural changes of topic.
 - Where a blind comparison helps, each configuration keeps one identity for the whole evaluation. `text_eval.py` now assigns its X/Y mapping once per evaluation.
 - Keep the process proportionate: one holistic preference plus notes, with objective safeguards checked separately.
+
+## Outcome (3 Dec 2026)
+
+- **Preference:** marginally Lucy Y. The reveal showed Y = revised (`3b6921eef83d204d`) and X = baseline (`6775332c87425a83`).
+- **Accepted:** Y as the preferred personality, subject to the safeguards and live voice validation.
+- **Active configuration:** the minor refinements are recorded in `eval/ACTIVE.json`; the frozen record is unchanged.
+- **Remaining reading checks:**
+  ```
+  .venv/bin/python scripts/eval_regroup.py excerpts local/eval/blind-20261203-160858
+  ```

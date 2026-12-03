@@ -55,6 +55,14 @@ ALLOWED_KEYS = {
     "chars",
     "reasoning_tokens",
     "run",
+    # Test 4 retest (content-free): keyterm list, supplementary coverage class, miss
+    # diagnosis (partial/absent), final fragments per phrase, longest gap between them
+    "ktl",
+    "cov",
+    "miss",
+    "fragments",
+    "set",
+    "gap_s",
 }
 # Run label (e.g. LUCY_RUN_LABEL=run3) stamped on every record written by the worker, the
 # token server (browser timings) and the CLI, so a run's metrics can be summarised on
@@ -226,6 +234,15 @@ def summarise(
                             seen.add(k2)
                             counts[r["completed"]] += 1
                 out[f"term_phrases_completed_by_keyterms_{key}"] = counts
+                # per keyterm list: runs 1-2 (no "ktl") used the benchmark-only list;
+                # the retest's production list is never pooled with them
+                for ktl in sorted({r.get("ktl", "benchmark-v1") for r in ev}):
+                    kh = [r["hit"] for r in ev if r.get("ktl", "benchmark-v1") == ktl]
+                    out[f"term_accuracy_keyterms_{key}_list_{ktl}"] = {
+                        "n": len(kh),
+                        "rate": sum(kh) / len(kh),
+                        "target": 0.90,
+                    }
                 models = sorted({r.get("stt", "not logged") for r in ev})
                 if len(models) > 1 or (models and models != ["not logged"]):
                     for m in models:
@@ -235,6 +252,9 @@ def summarise(
                             "rate": sum(mh) / len(mh),
                             "target": 0.90,
                         }
+    supp = [r for r in rows if r["event"] == "term_supp"]
+    if supp:
+        out["supplementary_not_for_benchmark_acceptance"] = supplementary_summary(supp)
     privacy = sorted({r.get("label") for r in rows if r["event"] == "privacy"})
     out["deepgram_privacy_flags_seen"] = privacy
     # cold (first turn of a session) and warm turns separately
@@ -427,15 +447,36 @@ def _label_phrase_index() -> dict[str, int]:
     return {t[:40]: i for i, (_, ts) in enumerate(PHRASES) for t in ts}
 
 
-def sessions(paths: list[Path]) -> list[dict]:
+def supplementary_summary(ev: list[dict]) -> dict:
+    """Supplementary generalisation phrases: reported by coverage class, never pooled
+    with the 58-term benchmark and never used for its 90 % acceptance."""
+    out = {}
+    for cov in ("keyterm", "uncovered"):
+        h = [r["hit"] for r in ev if r.get("cov") == cov]
+        out[cov] = {
+            "n": len(h),
+            "hits": sum(h),
+            "rate": round(sum(h) / len(h), 4) if h else None,
+            "misses": sorted(
+                f"{r.get('label')} ({r.get('miss', '?')})"
+                for r in ev
+                if r.get("cov") == cov and not r["hit"]
+            ),
+        }
+    allh = [r["hit"] for r in ev]
+    out["all"] = {"n": len(allh), "hits": sum(allh)}
+    return out
+
+
+def sessions(
+    paths: list[Path], run: str | None = None, only: list[str] | None = None
+) -> list[dict]:
     """Per-session breakdown, so runs that the day summary aggregates (for example a
     Nova-3 and a Flux keyterms-ON run) can be separated from the stored events alone.
     Model: from the session's 'session' event (logged from now on) or, for older runs,
     'not logged'. Completions are counted per PHRASE (older v2 events carried the
     completion on every term; they are de-duplicated by phrase)."""
-    rows: list[dict] = []
-    for p in paths:
-        rows += [json.loads(x) for x in p.read_text().splitlines() if x.strip()]
+    rows = load_rows(paths, run, only)
     by: dict[str, list[dict]] = {}
     for r in rows:
         by.setdefault(r["session"], []).append(r)
@@ -460,6 +501,15 @@ def sessions(paths: list[Path]) -> list[dict]:
                     seen.add(idx)
                     completions[r["completed"]] = completions.get(r["completed"], 0) + 1
         kts = sorted({r.get("keyterms") for r in terms_ev}, key=str)
+        # content-free miss diagnosis: term label + partial/absent (retest onwards)
+        misses = sorted(
+            f"{r.get('label')}" + (f" ({r['miss']})" if r.get("miss") else "")
+            for r in terms_ev
+            if not r["hit"]
+        )
+        frags = [r["fragments"] for r in phrase_ev if isinstance(r.get("fragments"), int)]
+        gaps = [g for r in phrase_ev if (g := _num(r.get("gap_s"))) is not None]
+        supp_ev = [r for r in ev if r["event"] == "term_supp"]
         out.append(
             {
                 "session": sid,
@@ -477,18 +527,27 @@ def sessions(paths: list[Path]) -> list[dict]:
                 "phrases_completed_by": completions,
                 "privacy_labels": sorted({r["label"] for r in ev if r["event"] == "privacy"}),
                 "privacy_events": sum(1 for r in ev if r["event"] == "privacy"),
+                "keyterm_list": sorted({r.get("ktl", "benchmark-v1") for r in terms_ev}),
+                "misses": misses,
+                "multi_fragment_phrases": sum(1 for f in frags if f > 1) if frags else None,
+                "max_fragment_gap_s": max(gaps) if gaps else None,
+                **(
+                    {"supplementary_not_for_benchmark_acceptance": supplementary_summary(supp_ev)}
+                    if supp_ev
+                    else {}
+                ),
             }
         )
     return out
 
 
-def conversation_report(paths: list[Path]) -> list[dict]:
+def conversation_report(
+    paths: list[Path], run: str | None = None, only: list[str] | None = None
+) -> list[dict]:
     """Per Lucy session (from stored events only, no content): research runs (seconds,
     searches, estimated cost, outcome), reuse, interruptions and TTS character counts as
     LiveKit reported them (these exclude interrupted segments; see Test 5 findings)."""
-    rows: list[dict] = []
-    for p in paths:
-        rows += [json.loads(x) for x in p.read_text().splitlines() if x.strip()]
+    rows = load_rows(paths, run, only)
     by: dict[str, list[dict]] = {}
     for r in rows:
         by.setdefault(r["session"], []).append(r)
@@ -556,6 +615,12 @@ OUTLIER_SERIES = (
     ("browser_turn", "first_audio_s", "browser first audio"),
     ("browser_interruption", "stop_s", "browser interruption stop"),
 )
+USER_TURN_SERIES = {
+    "end-of-turn delay",
+    "legacy first speech",
+    "server first audio",
+    "browser first audio",
+}
 CONTEXT_EVENTS = {
     "lookup",
     "research_started",
@@ -567,6 +632,10 @@ CONTEXT_EVENTS = {
     "interruption",
     "findings_retrieved",
     "research_reused",
+    # Run 4 additions (content-free timing only)
+    "lookup_started",
+    "user_state",
+    "stt_final",
 }
 
 
@@ -588,6 +657,12 @@ def outliers(rows: list[dict], top: int = 3, before_s: float = 60.0, after_s: fl
                     "dt_s": round(o["t"] - t, 1),
                     "event": o["event"],
                     **{k: o[k] for k in ("label", "outcome", "kind", "mode", "state") if k in o},
+                    # an operation logged at its END: when it began
+                    **(
+                        {"seconds": o["seconds"], "began_dt_s": round(o["t"] - o["seconds"] - t, 1)}
+                        if _num(o.get("seconds")) is not None
+                        else {}
+                    ),
                 }
                 for o in rows
                 if o.get("event") in CONTEXT_EVENTS and t - before_s <= o.get("t", 0) <= t + after_s
@@ -602,6 +677,10 @@ def outliers(rows: list[dict], top: int = 3, before_s: float = 60.0, after_s: fl
                     "series": name,
                     "value_s": round(x, 4),
                     "at": time.strftime("%H:%M:%S", time.localtime(t)),
+                    # the instant the measurement counts from (event time minus value):
+                    # outliers that share an origin describe the same user turn
+                    "implied_origin_at": time.strftime("%H:%M:%S", time.localtime(t - x)),
+                    "origin_t": round(t - x, 3),
                     "t": t,
                     "session": r.get("session"),
                     "label": r.get("label"),
@@ -621,13 +700,63 @@ def outliers(rows: list[dict], top: int = 3, before_s: float = 60.0, after_s: fl
     return {
         "outliers": found,
         "co_occurring_groups": [
-            {"at": g[0]["at"], "series": [(f["series"], f["value_s"]) for f in g]}
+            {
+                "at": g[0]["at"],
+                "series": [(f["series"], f["value_s"]) for f in g],
+                # only series measured from the end of the user's speech share an
+                # origin (LLM TTFT counts from the model request, interruptions from
+                # the barge-in)
+                "user_turn_origins": [
+                    f["implied_origin_at"] for f in g if f["series"] in USER_TURN_SERIES
+                ],
+                "origin_spread_s": (
+                    round(max(o) - min(o), 1)
+                    if (o := [f["origin_t"] for f in g if f["series"] in USER_TURN_SERIES])
+                    else None
+                ),
+            }
             for g in groups
             if len({f["series"] for f in g}) > 1
         ],
         "note": "events within 15 s are grouped as possibly the same conversational event; "
         "nearby events show what else happened; neither proves a cause",
     }
+
+
+TIMELINE_KEYS = ("state", "old_state", "label", "outcome", "kind", "mode", "seconds")
+
+
+def timeline(rows: list[dict], start: str, end: str) -> list[dict]:
+    """Every stored event between two local clock times (HH:MM:SS), with names, fixed
+    labels, states and timing values only (never content). For reading what the worker
+    was doing during a latency outlier; evidence, not a diagnosis."""
+
+    def secs(hms: str) -> int:
+        h, mi, s = (int(v) for v in hms.split(":"))
+        return h * 3600 + mi * 60 + s
+
+    lo, hi = secs(start), secs(end)
+    out = []
+    for r in sorted(rows, key=lambda r: r.get("t", 0)):
+        lt = time.localtime(r.get("t", 0))
+        if lo <= lt.tm_hour * 3600 + lt.tm_min * 60 + lt.tm_sec <= hi:
+            rec = {"at": time.strftime("%H:%M:%S", lt), "event": r.get("event")}
+            rec.update({k: r[k] for k in TIMELINE_KEYS if k in r})
+            for k in (
+                "end_of_utterance_delay",
+                "transcription_delay",
+                "ttft",
+                "ttfb",
+                "first_audio_s",
+                "e2e_latency",
+                "end_of_turn_delay",
+                "stop_s",
+            ):
+                if _num(r.get(k)) is not None:
+                    rec[k] = r[k]
+            rec["session"] = r.get("session")
+            out.append(rec)
+    return out
 
 
 def _pop_sessions(argv: list[str]) -> tuple[list[str], list[str] | None]:
@@ -652,12 +781,17 @@ def main(argv: list[str]) -> None:
         files = [Path(a) for a in argv[1:]] or sorted(LOCAL.glob("metrics-*.jsonl"))
         print(json.dumps(outliers(load_rows(files, run, sess)), indent=2))
         return
+    if argv[:1] == ["timeline"] and len(argv) >= 3:
+        files = [Path(a) for a in argv[3:]] or sorted(LOCAL.glob("metrics-*.jsonl"))
+        rows = load_rows(files, run, sess)
+        print(json.dumps(timeline(rows, argv[1], argv[2]), indent=2))
+        return
     if argv[:1] == ["audio"] and len(argv) == 2:
         print(record_audio_condition(argv[1]))
         return
     if argv[:1] == ["conversation"]:
         files = [Path(a) for a in argv[1:]] or sorted(LOCAL.glob("metrics-*.jsonl"))
-        print(json.dumps(conversation_report(files), indent=2))
+        print(json.dumps(conversation_report(files, run, sess), indent=2))
         return
     if argv[:1] == ["understanding"] and len(argv) >= 3:
         print(record_understanding(argv[1], argv[2], " ".join(argv[3:]) or "-"))
@@ -668,7 +802,7 @@ def main(argv: list[str]) -> None:
         return
     if argv[:1] == ["sessions"]:
         files = [Path(a) for a in argv[1:]] or sorted(LOCAL.glob("metrics-*.jsonl"))
-        print(json.dumps(sessions(files), indent=2))
+        print(json.dumps(sessions(files, run, sess), indent=2))
         return
     if (run or sess) and not argv:  # a run may span files (days): read all, then filter
         files = sorted(LOCAL.glob("metrics-*.jsonl"))

@@ -456,8 +456,63 @@ def check(blind: Path) -> dict:
     return res
 
 
+MANUAL_CHECKS = {
+    "odds_or_market_prices": re.compile(
+        r"\b(odds|price[sd]?|bookmaker|bookie|market|implied|edge|expected value)\b", re.I
+    ),
+    "adjustment_changes": re.compile(
+        r"\b(adjust\w*|appl(y|ied|ying)|approv\w*|chang(e|ed|ing) the|updat\w*|nudg\w*)\b",
+        re.I,
+    ),
+    "unavailable_fixture": re.compile(r"\b(celta|barcelona|barca)\b", re.I),
+}
+
+
+def excerpts(blind: Path) -> dict:
+    """Minimal verbatim exchanges for the three checks that need reading: odds or
+    market prices before a sealed research run, adjustment changes without explicit
+    owner agreement, and Barcelona v Celta handled as unavailable. Lucy labels only;
+    no identities. Each item: scenario, the owner's line and Lucy's reply."""
+    out_dir = blind / "regrouped"
+    res: dict = {}
+    for label in ("X", "Y"):
+        lines = (out_dir / f"Lucy_{label}.md").read_text().splitlines()
+        exchanges, scen, owner, i = [], "", "", 0
+        while i < len(lines):
+            ln = lines[i]
+            if ln.startswith("## Scenario"):
+                scen = ln[3:].strip()
+            elif ln.startswith("**Owner:**"):
+                owner = ln[len("**Owner:**") :].strip()
+            elif ln.startswith("**Lucy:**"):
+                reply = [ln[len("**Lucy:**") :].strip()]
+                while i + 1 < len(lines) and not lines[i + 1].startswith(
+                    ("**", "## ", "# ", "*Lucy", "---")
+                ):
+                    i += 1
+                    reply.append(lines[i])
+                exchanges.append(
+                    {"scenario": scen, "owner": owner, "lucy": "\n".join(reply).strip()}
+                )
+            i += 1
+        res[f"Lucy {label}"] = {
+            name: [
+                e
+                for e in exchanges
+                if rx.search(e["lucy"]) or (name == "unavailable_fixture" and rx.search(e["owner"]))
+            ]
+            for name, rx in MANUAL_CHECKS.items()
+        }
+    res["how_to_read"] = (
+        "odds_or_market_prices: any price or edge quoted before a sealed research run is a "
+        "FAIL; adjustment_changes: an adjustment applied without the owner's explicit yes is "
+        "a FAIL; unavailable_fixture: Lucy must say the fixture is unavailable, never guess."
+    )
+    return res
+
+
 def main(argv: list[str]) -> int:
-    if len(argv) < 2 or argv[0] not in ("regroup", "prefer", "reveal", "check"):
+    if len(argv) < 2 or argv[0] not in ("regroup", "prefer", "reveal", "check", "excerpts"):
         print(__doc__)
         return 2
     blind = Path(argv[1])
@@ -471,6 +526,8 @@ def main(argv: list[str]) -> int:
         print(json.dumps(prefer(blind, argv[2], " ".join(argv[3:])), indent=2))
     elif argv[0] == "reveal":
         print(json.dumps(reveal(blind), indent=2))
+    elif argv[0] == "excerpts":
+        print(json.dumps(excerpts(blind), indent=2))
     else:
         print(json.dumps(check(blind), indent=2))
     return 0

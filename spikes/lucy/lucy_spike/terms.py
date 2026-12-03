@@ -16,6 +16,8 @@ that phrase after normalisation. Version 2 (owner-approved corrections after Tes
 * Identical consecutive final turns are counted once. Only final user turns are fed in;
   interim transcripts never reach the scorer.
 * Every target term is sent as a keyterm (lower-case football terms included).
+* Retest (CP9.1(b)): the production keyterm list ``football-v2`` (benchmark targets plus
+  general football vocabulary) and a separately reported supplementary phrase set.
 
 Only hit/miss per term is stored; transcripts are not persisted.
 """
@@ -77,7 +79,121 @@ PHRASES = [
     ),
 ]
 
-KEYTERMS = sorted({t for _, ts in PHRASES for t in ts} | {"Diski 9", "xG", "PSL"})
+# Historical keyterm list (Test 4 runs 1-2): exactly the benchmark targets.
+BENCHMARK_KEYTERMS = sorted({t for _, ts in PHRASES for t in ts} | {"Diski 9", "xG", "PSL"})
+
+# Production football vocabulary (keyterm list "football-v2", CP9.1(b) Test 4 retest).
+# Built by category for real conversations, not from the benchmark misses (the per-term
+# Run 2 misses were not available when it was written). Principles, following
+# Deepgram's keyterm guidance: proper nouns and domain phrases the general model is
+# likely to miss; written as they should appear in a formatted transcript; at most 100
+# terms per request (the owner's name is added at runtime, so 99 here at most). The
+# benchmark targets are kept so the retest stays comparable with Run 2.
+_FOOTBALL_ADDITIONS = {
+    # South African clubs and competitions beyond the benchmark
+    "AmaZulu",
+    "Golden Arrows",
+    "SuperSport United",
+    "Sekhukhune United",
+    "Polokwane City",
+    "TS Galaxy",
+    "Cape Town City",
+    "Richards Bay",
+    "Nedbank Cup",
+    "Carling Knockout",
+    "MTN8",
+    "CAF Champions League",
+    "AFCON",
+    # European clubs and competitions Lucy will discuss
+    "Real Madrid",
+    "Atlético Madrid",
+    "Barcelona",
+    "Celta Vigo",
+    "Manchester City",
+    "Manchester United",
+    "Arsenal",
+    "Tottenham",
+    "Newcastle",
+    "Aston Villa",
+    "Juventus",
+    "AC Milan",
+    "Napoli",
+    "Borussia Dortmund",
+    "Bayer Leverkusen",
+    "Marseille",
+    "PSG",
+    "Champions League",
+    "Europa League",
+    "Premier League",
+    "La Liga",
+    # analysis and market vocabulary (single everyday words such as "edge" or "Inter"
+    # are left out: a boost on a common word risks false substitutions)
+    "set piece",
+    "goal difference",
+    "draw no bet",
+    "Asian handicap",
+    "over 2.5",
+    "under 2.5",
+}
+FOOTBALL_KEYTERMS = sorted(set(BENCHMARK_KEYTERMS) | _FOOTBALL_ADDITIONS)
+KEYTERM_LIST = "football-v2"
+KEYTERM_LIMIT = 100  # Deepgram: at most 100 keyterms per request
+KEYTERMS = FOOTBALL_KEYTERMS
+
+# Supplementary generalisation phrases (retest only; reported separately, never pooled
+# with the 58-term benchmark and not part of its 90 % acceptance). "keyterm" terms are in
+# the production list but not in the benchmark; "uncovered" terms are in neither, to show
+# how recognition generalises to vocabulary that was never prompted.
+SUPPLEMENTARY = [
+    (
+        "Golden Arrows drew with AmaZulu at Kings Park.",
+        [("Golden Arrows", "keyterm"), ("AmaZulu", "keyterm"), ("Kings Park", "uncovered")],
+    ),
+    (
+        "SuperSport United and Sekhukhune United meet on Sunday.",
+        [("SuperSport United", "keyterm"), ("Sekhukhune United", "keyterm")],
+    ),
+    (
+        "Real Madrid against Atlético Madrid at the Bernabéu.",
+        [("Real Madrid", "keyterm"), ("Atletico Madrid", "keyterm"), ("Bernabeu", "uncovered")],
+    ),
+    (
+        "Borussia Dortmund pressed high against Bayer Leverkusen.",
+        [("Borussia Dortmund", "keyterm"), ("Bayer Leverkusen", "keyterm")],
+    ),
+    (
+        "Relebohile Mofokeng scored from a set piece.",
+        [("Relebohile Mofokeng", "uncovered"), ("set piece", "keyterm")],
+    ),
+    (
+        "Their goal difference and shots on target both improved.",
+        [("goal difference", "keyterm"), ("shots on target", "uncovered")],
+    ),
+    (
+        "Kvaratskhelia and Lamine Yamal started on the bench.",
+        [("Kvaratskhelia", "uncovered"), ("Lamine Yamal", "uncovered")],
+    ),
+    (
+        "The Nedbank Cup quarter-final is at Moses Mabhida Stadium.",
+        [
+            ("Nedbank Cup", "keyterm"),
+            ("quarter-final", "uncovered"),
+            ("Moses Mabhida", "uncovered"),
+        ],
+    ),
+    (
+        "Is there value in draw no bet or the Asian handicap?",
+        [("draw no bet", "keyterm"), ("Asian handicap", "keyterm")],
+    ),
+    (
+        "Napoli conceded on the counter-attack in the Champions League.",
+        [("Napoli", "keyterm"), ("counter-attack", "uncovered"), ("Champions League", "keyterm")],
+    ),
+    (
+        "Polokwane City and TS Galaxy are fighting relegation.",
+        [("Polokwane City", "keyterm"), ("TS Galaxy", "keyterm"), ("relegation", "uncovered")],
+    ),
+]
 
 _UNITS = {
     w: i
@@ -218,6 +334,24 @@ def score(transcript: str, targets: list[str]) -> list[tuple[str, bool]]:
     return [(term, _match(heard, tokens(term))) for term in targets]
 
 
+def miss_kind(transcript: str, term: str) -> str:
+    """Content-free diagnosis of a missed term: 'partial' when some of the term's content
+    words were heard (a misrecognised part, or a split across turns), 'absent' when none
+    were (substituted, dropped or never finalised)."""
+    heard = set(tokens(transcript))
+    words = [t for t in tokens(term) if t not in _STOP] or tokens(term)
+    return "partial" if any(w in heard for w in words) else "absent"
+
+
+def retest_phrases() -> list[tuple[str, list[str]]]:
+    """Benchmark (28 phrases, 58 terms) followed by the supplementary set."""
+    return list(PHRASES) + [(p, [t for t, _ in ts]) for p, ts in SUPPLEMENTARY]
+
+
+def supplementary_coverage() -> dict[str, str]:
+    return {t[:40]: c for _, ts in SUPPLEMENTARY for t, c in ts}
+
+
 def term_count() -> int:
     return sum(len(ts) for _, ts in PHRASES)
 
@@ -248,6 +382,7 @@ class TermScorer:
         self.phrases = list(phrases)
         self.i = 0
         self._buf: list[str] = []
+        self._times: list[float] = []
         self._closing_until: float | None = None
 
     @property
@@ -272,19 +407,28 @@ class TermScorer:
             "fragments": len(self._buf),
             "completed_by": how,
             "results": score(heard, targets),
+            # longest silence between final fragments of this phrase (endpointing
+            # evidence); None when the phrase arrived as one final turn or untimed
+            "max_gap_s": max(
+                (b - a for a, b in zip(self._times, self._times[1:], strict=False)), default=None
+            ),
         }
+        result["misses"] = {t: miss_kind(heard, t) for t, hit in result["results"] if not hit}
         self.i += 1
         self._buf = []
+        self._times = []
         self._closing_until = None
         return result
 
-    def feed(self, text: str) -> dict | None:
+    def feed(self, text: str, now: float | None = None) -> dict | None:
         """Add one FINAL user turn; return a result when the phrase completes."""
         if self.done or not text.strip():
             return None
         if self._buf and norm(text) == norm(self._buf[-1]):
             return None  # repeated identical final turn
         self._buf.append(text.strip())
+        if now is not None:
+            self._times.append(now)
         if self.closing:
             return None  # late words during the Next grace period stay with this phrase
         phrase, targets = self.phrases[self.i]
