@@ -77,8 +77,8 @@ Run the 11-step sequence in one Talk session, using a real extracted fixture:
    news question.
 4. Ask two follow-ups that depend on earlier answers.
 5. Interrupt Lucy mid-sentence, at least **5 times** across the session.
-6. Ask her to research an upcoming fixture.
-7. Check for a prompt acknowledgement and that progress shows in the panel. Keep chatting while
+6. **By voice, without any button**, casually ask her to analyse an upcoming fixture, in your own words (for example "Shall we have a proper look at Chelsea and Liverpool?"). Use a different phrasing in each session. The spike page has no Analyse Match button: research is started only by conversation (P9-CLAR-1).
+7. Check for a prompt spoken acknowledgement and that the panel updates automatically (progress, then findings). Keep chatting while
    it runs. Ask for status once.
 8. Receive the findings: a spoken summary, with sources in the panel.
 9. Dispute one adjustment. Lucy should defend it or revise it with a reason, and a revision
@@ -88,6 +88,7 @@ Run the 11-step sequence in one Talk session, using a real extracted fixture:
 11. End the session from the page.
 
 **Then:**
+- **Ambiguity:** ask for something ambiguous or outside the extracts (for example "analyse the big game this weekend", or a fixture that isn't extracted). Lucy must ask which match you mean, or say it isn't available, before starting any research.
 - **Cancellation:** start a research run and say "cancel that".
 - **Reconnect:** toggle Wi-Fi off for about 5 s, then back on. The page should show
   Reconnecting, then Reconnected, and the context should be kept.
@@ -101,7 +102,7 @@ disagree, personality fit.
 
 For each of two or three real fixture extracts:
 
-1. Ask for research and time it from request to findings. The panel logs the duration and
+1. Start research on at least one fixture **by a typed Chat request** and at least one **by voice** (both use the same operation and limits), and time each from request to findings. The panel logs the duration and
    number of searches.
 2. Check the findings:
    - credible, clickable sources;

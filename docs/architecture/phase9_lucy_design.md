@@ -305,8 +305,25 @@ There is also an overlap note across categories. Pre-kickoff timing applies thro
 | Type | Behaviour |
 |---|---|
 | Quick question | Conversational; may use one tool or web lookup; no proposal and no run record |
-| Full match research | Analyse Match, or the equivalent request; the standard five-category run; creates a sealed run |
+| Full match research | Analyse Match, a text request or a natural voice request (equivalent, section 6.6); the standard five-category run; creates a sealed run |
 | Portfolio review | Read-only; uses existing research runs and stored data; at most one-line lookups unless the owner explicitly starts a full investigation on one fixture; never batch research, optimisation, selection or submission |
+
+### 6.6 Research initiation (owner clarification P9-CLAR-1, 3 Dec 2026)
+
+Structured match research can be started in three **equivalent** ways:
+
+1. clicking **Analyse Match**;
+2. asking Lucy in a **text** conversation (Chat);
+3. asking Lucy **naturally by voice** during an active Talk session.
+
+Requirements:
+- **One operation.** All three call the same structured research operation, with the same methodology, evidence requirements, State A/B/C gate, seal before reveal, budget and usage limits, and safeguards. The button is never required. For YouTube the owner may chat first and then casually ask Lucy to analyse the match.
+- **Natural language.** Lucy recognises natural variations ("Can you have a look at Chelsea–Liverpool?", "Let's dig into Saturday's game"); no fixed command phrase.
+- **Ambiguity.** If the fixture is ambiguous or not in the research universe, Lucy asks a short clarifying question before starting; she never guesses.
+- **Same feedback.** The research panel updates automatically (acknowledgement, progress, findings) whichever way research was started, and Lucy can then discuss the findings in Chat or Talk.
+- **Saving.** Proposals are never saved by conversation. Saving adjustments to Your View still needs the explicit confirmation in the application (section 8, D-9).
+
+This clarifies the existing scope; it does not add an implementation authorisation.
 
 ## 7. Internal tools: essential and optional
 
@@ -506,7 +523,7 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
 | Interruption | speech stops within about 0.5 s |
 | Football terminology | at least 90% of a 30-term list (clubs, players, analytical terms) transcribed correctly with keyterms, owner's South African accent |
 | Research | a run completes in at most 90 s and costs at most US$0.60 |
-| Conversation | the conversational sequence (section 13) is rated acceptable by the owner |
+| Conversation | the conversational sequence (section 13) is rated acceptable by the owner, including a natural conversation followed by a **spoken** research request (no button), research completion and spoken discussion of the findings (section 6.6) |
 | Platform | text-only mode works; the model's availability, structured outputs and tool use are confirmed |
 | Spend | total under US$15; no production data; no API-Football requests |
 
@@ -536,6 +553,8 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
 - the app builds and the full suite passes **without** the `lucy` extra installed;
 - conversation survives tab navigation;
 - State C: button hidden and refused on the server;
+- research started by the Analyse Match button, a text request and a voice request runs the same operation with the same limits, and the research panel updates in all three cases (section 6.6);
+- natural variations of the request are recognised; an ambiguous fixture produces a clarifying question, not a guess;
 - citations clickable;
 - "Lucy unavailable" isolation.
 
@@ -548,7 +567,7 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
 - ML-01 browser check;
 - **9.7-A:** the State B value rule with the worked example (+7.1 pp, +10.29%), no model column in State B, the unadjusted-view rule, the European case, terminology consistent with Training Ground.
 
-**9.8:** the owner's rehearsal checklist (accent, names, interruptions, latency medians), visible transcripts, shared Chat and Talk context, reconnect and fallback.
+**9.8:** the owner's rehearsal checklist (accent, names, interruptions, latency medians), visible transcripts, shared Chat and Talk context, reconnect and fallback, and a voice-initiated research request mid-conversation without the button (section 6.6).
 
 **9.9:**
 - every voice command maps only to an allowlisted presentation tool;
