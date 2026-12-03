@@ -240,13 +240,109 @@ class Ledger:
         }
 
 
+VENDOR_KEYS = {
+    # key: (unit, description)
+    "openai-usd": ("usd", "OpenAI project cost to date (Usage page, project Diski9-Lucy)"),
+    "deepgram-usd": ("usd", "Deepgram usage cost to date (Console > Usage/Billing)"),
+    "cartesia-remaining": ("credits", "Cartesia remaining credits (dashboard)"),
+    "livekit-minutes": ("minutes", "LiveKit WebRTC/participant minutes this month (dashboard)"),
+}
+
+
+def record_vendor(led: Ledger, key: str, value: float) -> None:
+    """Store a figure read from a provider dashboard. A Cartesia balance also becomes the
+    new baseline, so the actual balance always overrides the local estimate."""
+    if key not in VENDOR_KEYS:
+        raise ValueError(f"unknown vendor key {key!r}; use one of {sorted(VENDOR_KEYS)}")
+    if value < 0:
+        raise ValueError("value must be >= 0")
+    prev_remaining = led.cartesia_remaining()
+    with led._lock, led._file_lock():
+        led.data = led._load()
+        vr = led.data.setdefault("vendor_reported", {})
+        entry = {
+            "value": value,
+            "unit": VENDOR_KEYS[key][0],
+            "recorded": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        }
+        if key == "cartesia-remaining":
+            entry["local_estimate_before"] = prev_remaining
+        vr[key] = entry
+        led._save()
+    if key == "cartesia-remaining":
+        led.set_cartesia_remaining(int(value))
+
+
+def reconcile(led: Ledger) -> list[dict]:
+    """Local estimates (raw list-price and with the safety factor) against dashboards.
+    A provider is flagged when the dashboard exceeds the safety-factored estimate."""
+    led.refresh()
+    vr = led.data.get("vendor_reported", {})
+    by = led.data["by_provider"]
+    rows = []
+    for prov, key in (("openai", "openai-usd"), ("deepgram", "deepgram-usd")):
+        local = float(by.get(prov, 0.0))
+        v = vr.get(key)
+        row = {
+            "provider": prov,
+            "unit": "usd",
+            "local_with_factor": round(local, 6),
+            "local_list_price": round(local / SAFETY_FACTOR, 6),
+            "dashboard": v["value"] if v else None,
+        }
+        if v:
+            row["verdict"] = (
+                "ok: estimate covers dashboard"
+                if v["value"] <= local + 1e-9
+                else "UNDERESTIMATE: review the price table"
+            )
+        rows.append(row)
+    c = vr.get("cartesia-remaining")
+    row = {
+        "provider": "cartesia",
+        "unit": "credits",
+        "local_used_total": led.cartesia_used(),
+        "dashboard_remaining": None,
+    }
+    if c:
+        row["dashboard_remaining"] = c["value"]
+        est = c.get("local_estimate_before")
+        if est is not None:
+            row["local_estimate_remaining"] = est
+            row["difference_credits"] = int(c["value"] - est)
+            row["verdict"] = (
+                "ok: dashboard at or above estimate"
+                if c["value"] >= est
+                else "UNDERESTIMATE: Cartesia used more than counted locally"
+            )
+    rows.append(row)
+    lk = vr.get("livekit-minutes")
+    rows.append(
+        {
+            "provider": "livekit",
+            "unit": "minutes",
+            "local_minutes": round(led.data["quantities"].get("livekit_minute", 0), 1),
+            "dashboard": lk["value"] if lk else None,
+        }
+    )
+    return rows
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     led = Ledger()
     if argv[:1] == ["set-cartesia-remaining"] and len(argv) == 2:
         led.set_cartesia_remaining(int(argv[1].replace(",", "")))
+    elif argv[:1] == ["record-vendor"] and len(argv) == 3:
+        record_vendor(led, argv[1], float(argv[2].replace(",", "")))
+    elif argv == ["reconcile"]:
+        print(json.dumps(reconcile(led), indent=2))
+        return 0
     elif argv:
-        print("usage: python -m lucy_spike.budget [set-cartesia-remaining <credits>]")
+        print(
+            "usage: python -m lucy_spike.budget [set-cartesia-remaining <credits> | "
+            "record-vendor <" + "|".join(VENDOR_KEYS) + "> <value> | reconcile]"
+        )
         return 2
     print(json.dumps(led.summary(), indent=2))
     return 0

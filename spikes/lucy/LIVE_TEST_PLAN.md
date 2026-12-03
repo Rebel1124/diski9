@@ -149,22 +149,35 @@ plan blocks further speech without any charge, and Chat continues. An earlier up
 4. We listen together and score warmth, clarity, naturalness, character fit and accent. Set
    `LUCY_VOICE_ID` for session B. Delete the WAVs afterwards.
 
-## Results (to be completed in Stage 2)
+## Conversational LLM (Test 1b, accepted)
+
+Default: `gpt-6.2-sol`, Responses API, reasoning `low`, `store=false`, Standard tier. Chat Completions (any effort) and Responses `none`/`minimal` are refused before any call (the API rejects them for this model with tools). First token, LLM only: cold 2.98–3.78 s, warm 0.95–1.35 s, tool turn 1.07–1.19 s, correct `list_fixtures` call. The ~2 s first-audio target is **not yet verified**; it is judged end-to-end in Tests 5–6, cold and warm separately. Alternative conversational models are only considered if those tests show unacceptable latency.
+
+## Test 2: privacy and usage verification (prepared)
+
+No provider calls. The owner reads dashboards; the spike compares them with the local ledger.
+
+1. Offline privacy report: `.venv/bin/python scripts/privacy_report.py` → every line CONFIRMED, OWNER CHECK, OPEN or INFO; no FAIL.
+2. Dashboard checks (OWNER CHECK lines): OpenAI project data controls, hard limit and Logs; Deepgram usage and request details; Cartesia privacy setting, balance and any generation history; LiveKit settings and sessions.
+3. Reconciliation: record each dashboard figure with `python -m lucy_spike.budget record-vendor <key> <value>`, then `python -m lucy_spike.budget reconcile`. Pass: no provider flagged UNDERESTIMATE (the local estimate includes a ×1.25 factor). A Cartesia dashboard balance becomes the new baseline.
+4. Record OPEN vendor questions (retention) for the owner's decision; they do not block Test 3.
+
+## Results
 
 | Item | Result | Evidence | Pass? |
 |---|---|---|---|
-| Model identifier and access | | | |
-| Responses API + web_search + strict JSON schema | | | |
-| `blocked_domains` accepted? | | | |
+| Model identifier and access | `gpt-6.2-sol` available; no organisation verification needed | Test 1a | Yes |
+| Responses API + web_search + strict JSON schema | Works together; Canberra, 1 search, 6.4 s | Test 1b | Yes |
+| `blocked_domains` accepted? | Yes (`filters.blocked_domains`) | Test 1b | Yes |
 | LiveKit self-hosted metering | | | |
-| Deepgram `mip_opt_out` confirmed | | | |
-| Cartesia `sonic-3.6` and API version | | | |
+| Deepgram `mip_opt_out` confirmed | In the live request query; Nova-3 confidence 0.983 on synthetic audio | Test 1c | Yes (request); worker per-request check in Test 5 |
+| Cartesia `sonic-3.6` and API version | HTTP 200 with `2025-04-16` (3.39 s, 3.7 s audio) and `2026-08-14` (1.54 s, 3.8 s audio); non-streaming, not time to first audio; plugin version unchanged | Test 1c | Yes |
 | Time to first speech (median / p90) | | | |
 | Interruption response (median / p90) | | | |
 | Term accuracy OFF / ON (/ Flux) | | | |
 | Investigation time (median / max) | | | |
 | Cost per investigation (median / max) | | | |
-| Total spend by provider | | | |
+| Total spend by provider | After Test 1: $0.0846 local estimate (OpenAI $0.0769, Cartesia $0.0073, Deepgram $0.0004); Cartesia 19,298 → about 19,208 credits; LiveKit 0 min | Ledger; dashboards reconciled in Test 2 | Within limits |
 | Worker RSS / CPU | | | |
 | Owner ratings | | | |
 | Failures and limitations | | | |
