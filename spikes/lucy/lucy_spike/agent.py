@@ -53,25 +53,39 @@ from .metrics_log import MetricsLog
 log = logging.getLogger("lucy-spike")
 
 
+_PRIVACY_LOG: dict = {"metrics": None}
+
+
+def privacy_label(opts: dict, url: str) -> str:
+    """'dg <model> mip_opt_out=true|MISSING' (at most 40 characters, no content)."""
+    model = str(opts.get("model", "?"))[:20]
+    return f"dg {model} mip_opt_out=" + ("true" if "mip_opt_out=true" in url else "MISSING")
+
+
 def _watch_deepgram_privacy(metrics: MetricsLog) -> None:
     """Record, from the URL each Deepgram request actually uses, whether the
-    model-improvement opt-out is present (the key travels in a header, not the URL)."""
+    model-improvement opt-out is present (the key travels in a header, not the URL).
+    Covers both Nova-3 (stt.STT) and Flux (stt_v2.STTv2): each module holds its own
+    reference to the URL builder, so both are wrapped. The current session's log is
+    looked up at call time, so a reused process never writes to an old session."""
     from livekit.plugins.deepgram import stt as dg_stt
+    from livekit.plugins.deepgram import stt_v2 as dg_stt_v2
 
-    original = dg_stt._to_deepgram_url
-    if getattr(original, "_lucy_wrapped", False):
-        return
+    _PRIVACY_LOG["metrics"] = metrics
+    for module in (dg_stt, dg_stt_v2):
+        original = module._to_deepgram_url
+        if getattr(original, "_lucy_wrapped", False):
+            continue
 
-    def wrapped(opts, base_url, *, websocket):
-        url = original(opts, base_url, websocket=websocket)
-        metrics.write(
-            "privacy",
-            label="deepgram mip_opt_out=" + ("true" if "mip_opt_out=true" in url else "MISSING"),
-        )
-        return url
+        def wrapped(opts, base_url, *, websocket, _original=original):
+            url = _original(opts, base_url, websocket=websocket)
+            log = _PRIVACY_LOG["metrics"]
+            if log is not None:
+                log.write("privacy", label=privacy_label(opts, url))
+            return url
 
-    wrapped._lucy_wrapped = True
-    dg_stt._to_deepgram_url = wrapped
+        wrapped._lucy_wrapped = True
+        module._to_deepgram_url = wrapped
 
 
 AGENT_NAME = "lucy-spike"
@@ -369,8 +383,17 @@ class TermTestAgent(Agent):
                 keyterms=self.keyterms,
                 label=term[:40],
                 sv=terms.SCORER_VERSION,
-                completed=result["completed_by"],
+                stt=STT_MODEL[:40],
             )
+        # one completion record per PHRASE (v2 run-2 events carried it per term)
+        self.metrics.write(
+            "phrase",
+            label=str(result["index"]),
+            keyterms=self.keyterms,
+            sv=terms.SCORER_VERSION,
+            stt=STT_MODEL[:40],
+            completed=result["completed_by"],
+        )
         await self.panel({"type": "term_result", **result})
         await self._prompt()
 
@@ -486,6 +509,7 @@ async def entrypoint(ctx: JobContext) -> None:
     sid = uuid.uuid4().hex[:8]
     metrics = MetricsLog(sid)
     _watch_deepgram_privacy(metrics)
+    metrics.write("session", mode=mode, stt=STT_MODEL[:40], keyterms=keyterms)
     ledger = budget.Ledger()
     ledger.check_open()
     await ctx.connect()

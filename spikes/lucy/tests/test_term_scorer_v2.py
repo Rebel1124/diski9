@@ -157,18 +157,136 @@ def test_every_target_term_is_sent_as_a_keyterm():
 
 
 # ---------------------------------------------------------------- versioning
+def _write_session(
+    log_path,
+    sid,
+    keyterms,
+    hits_target,
+    sv="v2",
+    completed="anchor",
+    stt=None,
+    privacy=None,
+    t0=1000.0,
+):
+    """Write one term-test session in the historical (run 2) event shape."""
+    import json as _json
+
+    rows, n = [], 0
+    if privacy:
+        rows.append({"event": "privacy", "t": t0, "session": sid, "label": privacy})
+    for i, (_, ts) in enumerate(terms.PHRASES):
+        for term in ts:
+            ev = {
+                "event": "term",
+                "t": t0 + i,
+                "session": sid,
+                "hit": n < hits_target,
+                "keyterms": keyterms,
+                "label": term[:40],
+            }
+            if sv:
+                ev["sv"] = sv
+                ev["completed"] = completed
+            if stt:
+                ev["stt"] = stt
+            rows.append(ev)
+            n += 1
+    with open(log_path, "a") as f:
+        for r in rows:
+            f.write(_json.dumps(r) + "\n")
+
+
 def test_run1_v1_results_kept_separate_from_v2(tmp_path):
-    log = metrics_log.MetricsLog("s", tmp_path / "m.jsonl")
-    for hit in [True] * 48 + [False] * 10:  # run 1 shape: no "sv" field
-        log.write("term", hit=hit, keyterms=True, label="t")
-    for hit in [True] * 55 + [False] * 3:
-        log.write("term", hit=hit, keyterms=True, label="t", sv="v2", completed="anchor")
-    s = metrics_log.summarise(tmp_path / "m.jsonl")
+    p = tmp_path / "m.jsonl"
+    _write_session(p, "run1on", True, 48, sv=None)
+    _write_session(p, "nova_on", True, 51, t0=2000)
+    s = metrics_log.summarise(p)
     assert s["term_v1_accuracy_keyterms_on"]["n"] == 58
     assert round(s["term_v1_accuracy_keyterms_on"]["rate"], 4) == 0.8276
     assert s["term_accuracy_keyterms_on"]["n"] == 58
-    assert round(s["term_accuracy_keyterms_on"]["rate"], 4) == round(55 / 58, 4)
-    assert s["term_completed_by_keyterms_on"]["anchor"] == 58
+    assert round(s["term_accuracy_keyterms_on"]["rate"], 4) == round(51 / 58, 4)
+    # counted per PHRASE (28), not per term (58)
+    assert s["term_phrases_completed_by_keyterms_on"] == {"anchor": 28, "length": 0, "manual": 0}
+
+
+def test_labels_map_to_unique_phrases():
+    labels = [t[:40] for _, ts in terms.PHRASES for t in ts]
+    assert len(labels) == len(set(labels)) == 58
+
+
+def test_sessions_separate_nova_and_flux_from_stored_events(tmp_path):
+    """Reproduces the reported aggregate (96/116 keyterms ON) and splits it per session
+    without another live run; Flux sessions show no privacy events under the old watcher."""
+    p = tmp_path / "metrics-20261203.jsonl"
+    _write_session(p, "nova_off", False, 44, privacy="deepgram mip_opt_out=true", t0=1000)
+    _write_session(p, "nova_on", True, 51, privacy="deepgram mip_opt_out=true", t0=2000)
+    _write_session(p, "flux_on", True, 45, t0=3000)
+    s = metrics_log.summarise(p)
+    agg = s["term_accuracy_keyterms_on"]
+    assert agg["n"] == 116 and round(agg["rate"], 4) == 0.8276
+    rows = {r["session"]: r for r in metrics_log.sessions([p])}
+    assert [rows[k]["hits"] for k in ("nova_off", "nova_on", "flux_on")] == [44, 51, 45]
+    assert rows["flux_on"]["rate"] == round(45 / 58, 4)
+    assert rows["flux_on"]["privacy_events"] == 0 and rows["nova_on"]["privacy_events"] == 1
+    assert rows["nova_on"]["stt_model"] == "not logged"
+    assert rows["nova_on"]["phrases_completed_by"] == {"anchor": 28}
+
+
+def test_new_events_attribute_model_and_phrase_completions(tmp_path):
+    import json as _json
+
+    p = tmp_path / "m.jsonl"
+    rows = [
+        {
+            "event": "session",
+            "t": 1,
+            "session": "a",
+            "mode": "terms",
+            "stt": "flux-general-en",
+            "keyterms": True,
+        }
+    ]
+    rows += [
+        {
+            "event": "term",
+            "t": 2,
+            "session": "a",
+            "hit": True,
+            "keyterms": True,
+            "label": "Lucy",
+            "sv": "v2",
+            "stt": "flux-general-en",
+        },
+        {
+            "event": "phrase",
+            "t": 2,
+            "session": "a",
+            "label": "0",
+            "keyterms": True,
+            "sv": "v2",
+            "stt": "flux-general-en",
+            "completed": "manual",
+        },
+    ]
+    rows += [
+        {
+            "event": "term",
+            "t": 3,
+            "session": "b",
+            "hit": False,
+            "keyterms": True,
+            "label": "Lucy",
+            "sv": "v2",
+            "stt": "nova-3",
+        }
+    ]
+    p.write_text("\n".join(_json.dumps(r) for r in rows) + "\n")
+    s = metrics_log.summarise(p)
+    assert s["term_accuracy_flux-general-en_keyterms_on"]["rate"] == 1.0
+    assert s["term_accuracy_nova-3_keyterms_on"]["rate"] == 0.0
+    sess = {r["session"]: r for r in metrics_log.sessions([p])}
+    assert sess["a"]["stt_model"] == "flux-general-en"
+    assert sess["a"]["phrases_completed_by"] == {"manual": 1}
 
 
 def test_run1_record_preserved_in_plan():

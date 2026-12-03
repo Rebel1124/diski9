@@ -238,6 +238,9 @@ No provider calls. The owner reads dashboards; the spike compares them with the 
 | Time to first speech (median / p90) | | | |
 | Interruption response (median / p90) | | | |
 | Term accuracy OFF / ON (/ Flux) | **Run 1 (3 Dec 2026, Nova-3, MacBook built-in mic, owner had sinus congestion):** OFF 40/58 (68.97 %), ON 48/58 (82.76 %), +13.79 pp. ON misses: Bayern, Ligue 1, Mamelodi Sundowns, Serie A, Stamford Bridge, league position, odds, over two point five, squad rotation, wing-backs. Privacy flags: only `deepgram mip_opt_out=true`. Run 1 is kept as recorded; the offline review found scorer defects (fragment advance, number/compound normalisation, lowercase terms not sent as keyterms), so it understates recognition | Test 4 run 1 | Below 90 %; under review |
+| Term accuracy, run 2 (scorer v2, 3 Dec 2026, owner-reported) | Nova-3 OFF 44/58 (75.86 %); **Nova-3 ON 51/58 (87.93 %)**; Flux ON 45/58 (77.59 %, derived from the day aggregate of 96/116 minus Nova-3 ON; check per session with `metrics_log sessions`) | Test 4 run 2 | **90 % not met**: Nova-3 ON is 2 terms short of the required 53/58 |
+| Preferred STT model | **Nova-3 with keyterms, provisional**, subject to per-session verification | Test 4 run 2 | Provisional |
+| Flux privacy (runtime) | The runtime opt-out check did not cover Flux (it uses a separate client module); Flux was configured with `mip_opt_out=true` (offline test) and its client sends it, but it was not logged live. Check covered for both models from now on | Offline review | To confirm via the Deepgram request details |
 | Investigation time (median / max) | | | |
 | Cost per investigation (median / max) | | | |
 | Total spend by provider | After Test 1: $0.0846 local estimate (OpenAI $0.0769, Cartesia $0.0073, Deepgram $0.0004); Cartesia 19,298 → about 19,208 credits; LiveKit 0 min | Ledger; dashboards reconciled in Test 2 | Within limits |

@@ -176,10 +176,11 @@ def test_flux_option(monkeypatch):
     assert type(stt).__name__ == "STTv2" and stt._opts.mip_opt_out is True
 
 
-def test_deepgram_opt_out_verified_from_actual_url(tmp_path):
+def test_deepgram_opt_out_verified_from_actual_url_nova_and_flux(tmp_path):
     from livekit.plugins.deepgram import stt as dg_stt
+    from livekit.plugins.deepgram import stt_v2 as dg_stt_v2
 
-    original = dg_stt._to_deepgram_url
+    originals = (dg_stt._to_deepgram_url, dg_stt_v2._to_deepgram_url)
     log = metrics_log.MetricsLog("s", tmp_path / "m.jsonl")
     try:
         agent._watch_deepgram_privacy(log)
@@ -194,10 +195,21 @@ def test_deepgram_opt_out_verified_from_actual_url(tmp_path):
             "wss://api.deepgram.com/v1/listen",
             websocket=True,
         )
+        # Flux uses its own module-level reference (missed before this fix)
+        dg_stt_v2._to_deepgram_url(
+            {"model": "flux-general-en", "mip_opt_out": True},
+            "wss://api.deepgram.com/v2/listen",
+            websocket=True,
+        )
     finally:
-        dg_stt._to_deepgram_url = original
+        dg_stt._to_deepgram_url, dg_stt_v2._to_deepgram_url = originals
     labels = [json.loads(x)["label"] for x in (tmp_path / "m.jsonl").read_text().splitlines()]
-    assert labels == ["deepgram mip_opt_out=true", "deepgram mip_opt_out=MISSING"]
+    assert labels == [
+        "dg nova-3 mip_opt_out=true",
+        "dg nova-3 mip_opt_out=MISSING",
+        "dg flux-general-en mip_opt_out=true",
+    ]
+    assert all(len(x) <= 40 for x in labels)
 
 
 def test_browser_metrics_validation(tmp_path, monkeypatch):
@@ -237,10 +249,10 @@ def test_term_misses_summary(tmp_path):
     log = metrics_log.MetricsLog("s", tmp_path / "m.jsonl")
     log.write("term", hit=False, keyterms=False, label="Teboho Mokoena")
     log.write("term", hit=True, keyterms=True, label="Teboho Mokoena")
-    log.write("privacy", label="deepgram mip_opt_out=true")
+    log.write("privacy", label="dg nova-3 mip_opt_out=true")
     s = metrics_log.summarise(tmp_path / "m.jsonl")
     # events without a scorer version are v1 (Test 4 run 1) and reported separately
     assert s["term_v1_misses_keyterms_off"] == ["Teboho Mokoena"]
     assert s["term_v1_misses_keyterms_on"] == []
     assert s["term_accuracy_keyterms_on"]["n"] == 0
-    assert s["deepgram_privacy_flags_seen"] == ["deepgram mip_opt_out=true"]
+    assert s["deepgram_privacy_flags_seen"] == ["dg nova-3 mip_opt_out=true"]

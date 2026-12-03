@@ -48,6 +48,7 @@ ALLOWED_KEYS = {
     "label",
     "sv",
     "completed",
+    "stt",
     "chars",
 }
 
@@ -123,10 +124,29 @@ def summarise(path: Path) -> dict:
                 {r.get("label") for r in ev if not r["hit"]}
             )
             if sv == "v2":
-                out[f"term_completed_by_keyterms_{key}"] = {
-                    c: sum(1 for r in ev if r.get("completed") == c)
-                    for c in ("anchor", "length", "manual")
-                }
+                # per PHRASE: 'phrase' events, else de-duplicated older per-term records
+                ph = [r for r in rows if r["event"] == "phrase" and r.get("keyterms") is kt]
+                counts = {c: 0 for c in ("anchor", "length", "manual")}
+                if ph:
+                    for r in ph:
+                        counts[r["completed"]] = counts.get(r["completed"], 0) + 1
+                else:
+                    pidx, seen = _label_phrase_index(), set()
+                    for r in ev:
+                        k2 = (r["session"], pidx.get(r.get("label")))
+                        if r.get("completed") and k2[1] is not None and k2 not in seen:
+                            seen.add(k2)
+                            counts[r["completed"]] += 1
+                out[f"term_phrases_completed_by_keyterms_{key}"] = counts
+                models = sorted({r.get("stt", "not logged") for r in ev})
+                if len(models) > 1 or (models and models != ["not logged"]):
+                    for m in models:
+                        mh = [r["hit"] for r in ev if r.get("stt", "not logged") == m]
+                        out[f"term_accuracy_{m}_keyterms_{key}"] = {
+                            "n": len(mh),
+                            "rate": sum(mh) / len(mh),
+                            "target": 0.90,
+                        }
     privacy = sorted({r.get("label") for r in rows if r["event"] == "privacy"})
     out["deepgram_privacy_flags_seen"] = privacy
     hits = [r["hit"] for r in rows if r["event"] == "term" and r.get("sv", "v1") == "v2"]
@@ -138,8 +158,77 @@ def summarise(path: Path) -> dict:
     return out
 
 
+def _label_phrase_index() -> dict[str, int]:
+    from .terms import PHRASES
+
+    return {t[:40]: i for i, (_, ts) in enumerate(PHRASES) for t in ts}
+
+
+def sessions(paths: list[Path]) -> list[dict]:
+    """Per-session breakdown, so runs that the day summary aggregates (for example a
+    Nova-3 and a Flux keyterms-ON run) can be separated from the stored events alone.
+    Model: from the session's 'session' event (logged from now on) or, for older runs,
+    'not logged'. Completions are counted per PHRASE (older v2 events carried the
+    completion on every term; they are de-duplicated by phrase)."""
+    rows: list[dict] = []
+    for p in paths:
+        rows += [json.loads(x) for x in p.read_text().splitlines() if x.strip()]
+    by: dict[str, list[dict]] = {}
+    for r in rows:
+        by.setdefault(r["session"], []).append(r)
+    phrase_of = _label_phrase_index()
+    out = []
+    for sid, ev in sorted(by.items(), key=lambda kv: min(r["t"] for r in kv[1])):
+        terms_ev = [r for r in ev if r["event"] == "term"]
+        if not terms_ev:
+            continue
+        sess = next((r for r in ev if r["event"] == "session"), {})
+        hits = sum(1 for r in terms_ev if r["hit"])
+        completions: dict[str, int] = {}
+        phrase_ev = [r for r in ev if r["event"] == "phrase"]
+        if phrase_ev:
+            for r in phrase_ev:
+                completions[r["completed"]] = completions.get(r["completed"], 0) + 1
+        else:
+            seen = set()
+            for r in terms_ev:
+                idx = phrase_of.get(r.get("label"))
+                if r.get("completed") and idx is not None and idx not in seen:
+                    seen.add(idx)
+                    completions[r["completed"]] = completions.get(r["completed"], 0) + 1
+        kts = sorted({r.get("keyterms") for r in terms_ev}, key=str)
+        out.append(
+            {
+                "session": sid,
+                "start": time.strftime(
+                    "%Y-%m-%d %H:%M:%S", time.localtime(min(r["t"] for r in ev))
+                ),
+                "end": time.strftime("%H:%M:%S", time.localtime(max(r["t"] for r in ev))),
+                "stt_model": sess.get("stt")
+                or next((r["stt"] for r in terms_ev if r.get("stt")), "not logged"),
+                "keyterms": kts[0] if len(kts) == 1 else kts,
+                "scorer": sorted({r.get("sv", "v1") for r in terms_ev}),
+                "terms": len(terms_ev),
+                "hits": hits,
+                "rate": round(hits / len(terms_ev), 4),
+                "phrases_completed_by": completions,
+                "privacy_labels": sorted({r["label"] for r in ev if r["event"] == "privacy"}),
+                "privacy_events": sum(1 for r in ev if r["event"] == "privacy"),
+            }
+        )
+    return out
+
+
+def main(argv: list[str]) -> None:
+    if argv[:1] == ["sessions"]:
+        files = [Path(a) for a in argv[1:]] or sorted(LOCAL.glob("metrics-*.jsonl"))
+        print(json.dumps(sessions(files), indent=2))
+        return
+    p = Path(argv[0]) if argv else max(LOCAL.glob("metrics-*.jsonl"))
+    print(json.dumps(summarise(p), indent=2))
+
+
 if __name__ == "__main__":
     import sys
 
-    p = Path(sys.argv[1]) if len(sys.argv) > 1 else max(LOCAL.glob("metrics-*.jsonl"))
-    print(json.dumps(summarise(p), indent=2))
+    main(sys.argv[1:])
