@@ -1,0 +1,18 @@
+{
+  "fixture_id": 900001,
+  "source": "SYNTHETIC prices for offline tests",
+  "captured_at": "2026-12-03",
+  "1X2": {
+    "home": 2.05,
+    "draw": 3.4,
+    "away": 3.9
+  },
+  "BTTS": {
+    "btts_yes": 1.85,
+    "btts_no": 1.95
+  },
+  "OU25": {
+    "over": 2.0,
+    "under": 1.8
+  }
+}

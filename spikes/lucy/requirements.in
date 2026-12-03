@@ -1,0 +1,7 @@
+# Lucy feasibility spike (CP9.1(b)) - isolated from the application's pyproject.toml/uv.lock.
+# Versions verified on PyPI on 3 Dec 2026. Python 3.12 recommended (3.10-3.14 supported).
+livekit-agents[openai,deepgram,cartesia,silero,turn-detector]==1.9.1
+livekit-api==2.0.1
+openai==3.62.2
+python-dotenv==1.2.1
+pytest==9.0.1

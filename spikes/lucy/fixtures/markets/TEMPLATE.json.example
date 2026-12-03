@@ -1,0 +1,18 @@
+{
+  "fixture_id": "<fixture id>",
+  "source": "owner-entered consensus reference prices",
+  "captured_at": "<YYYY-MM-DD HH:MM, before kickoff>",
+  "1X2": {
+    "home": 0,
+    "draw": 0,
+    "away": 0
+  },
+  "BTTS": {
+    "btts_yes": 0,
+    "btts_no": 0
+  },
+  "OU25": {
+    "over": 0,
+    "under": 0
+  }
+}

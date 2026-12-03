@@ -1,0 +1,6 @@
+# Spike-local ruff settings: inherit the repository rules, relax line length in tests.
+extend = "../../pyproject.toml"
+
+[lint.per-file-ignores]
+"tests/**" = ["E501"]
+"lucy_spike/terms.py" = ["E501"]

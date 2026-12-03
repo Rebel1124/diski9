@@ -1,0 +1,488 @@
+"""Lucy spike worker: one LiveKit AgentSession for Chat (text) and Talk (voice).
+
+Run locally (outbound connection to LiveKit Cloud only, no inbound port):
+
+    .venv/bin/python -m lucy_spike.agent dev      # serve rooms created by the local client
+    .venv/bin/python -m lucy_spike.agent console --text   # terminal text chat (no LiveKit room)
+
+Credentials are read from ~/.config/diski9/lucy-spike.env (lucy_spike.config) and passed
+to each plugin explicitly; the process environment is not modified.
+
+Modes (from the dispatch metadata set by the local token server):
+* ``lucy``  - conversation + research tools.
+* ``terms`` - speech-recognition test: STT only, no LLM reply and no TTS (no Cartesia
+  credits); scores hits per target term (test C), with or without keyterm prompting.
+
+Privacy: ``record=False`` (no audio, transcript, trace or log upload); Deepgram
+``mip_opt_out=True``; OpenAI ``store=False``; nothing but timing/usage counts is written
+locally (lucy_spike.metrics_log).
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import resource
+import time
+import uuid
+
+from livekit import rtc
+from livekit.agents import (
+    Agent,
+    AgentServer,
+    AgentSession,
+    JobContext,
+    JobProcess,
+    RunContext,
+    StopResponse,
+    cli,
+    function_tool,
+)
+from livekit.agents.voice import room_io
+from livekit.plugins import cartesia, deepgram, openai, silero
+from livekit.plugins.turn_detector.multilingual import MultilingualModel
+from openai import AsyncOpenAI
+
+from . import budget, config, persona, terms
+from .core import LucyCore, ToolError
+from .metrics_log import MetricsLog
+
+log = logging.getLogger("lucy-spike")
+AGENT_NAME = "lucy-spike"
+PANEL_TOPIC = "lucy.panel"  # JSON for the research panel (not spoken)
+MAX_SESSION_S = 60 * 60
+VOICE = os.environ.get("LUCY_VOICE_ID", "")  # chosen at the audition; empty = plugin default
+CARTESIA_MODEL = os.environ.get("LUCY_TTS_MODEL", "sonic-3.6")
+CARTESIA_API_VERSION = os.environ.get("LUCY_CARTESIA_API_VERSION", "")  # empty = plugin default
+STT_MODEL = os.environ.get("LUCY_STT_MODEL", "nova-3")  # or "flux-general-en"
+
+
+def _prewarm(proc: JobProcess) -> None:
+    proc.userdata["vad"] = silero.VAD.load()
+
+
+server = AgentServer(setup_fnc=_prewarm)
+
+
+def build_stt(creds: config.Credentials, *, keyterms: bool):
+    kt = terms.KEYTERMS if keyterms else []
+    if STT_MODEL.startswith("flux"):
+        return deepgram.STTv2(
+            model=STT_MODEL,
+            keyterm=kt or None,
+            mip_opt_out=True,
+            api_key=creds.get("DEEPGRAM_API_KEY"),
+        )
+    kwargs = {"keyterm": kt} if kt else {}
+    return deepgram.STT(
+        model=STT_MODEL,
+        language="en",
+        smart_format=True,
+        mip_opt_out=True,
+        api_key=creds.get("DEEPGRAM_API_KEY"),
+        **kwargs,
+    )
+
+
+def build_tts(creds: config.Credentials):
+    kwargs = {"voice": VOICE} if VOICE else {}
+    if CARTESIA_API_VERSION:
+        kwargs["api_version"] = CARTESIA_API_VERSION
+    return cartesia.TTS(
+        model=CARTESIA_MODEL, language="en", api_key=creds.get("CARTESIA_API_KEY"), **kwargs
+    )
+
+
+def build_llm(creds: config.Credentials):
+    return openai.LLM(
+        model=os.environ.get("LUCY_MODEL", "gpt-6.2-sol"),
+        api_key=creds.get("OPENAI_API_KEY"),
+        store=False,
+        service_tier="default",
+        max_completion_tokens=budget.LIMITS["max_output_tokens_chat"],
+    )
+
+
+class LucyAgent(Agent):
+    def __init__(self, core: LucyCore, panel, metrics: MetricsLog):
+        super().__init__(instructions=persona.instructions())
+        self.core, self.panel, self.metrics = core, panel, metrics
+
+    async def on_enter(self) -> None:
+        self.session.generate_reply(instructions=persona.GREETING_INSTRUCTIONS)
+
+    async def _safe(self, fn, *a):
+        try:
+            r = fn(*a)
+            return await r if asyncio.iscoroutine(r) else r
+        except (ToolError, budget.BudgetExceeded) as e:
+            return {"refused": str(e)}
+
+    @function_tool
+    async def list_fixtures(self, context: RunContext) -> dict:
+        """List the fixtures available to the spike (static extracts)."""
+        return {"fixtures": self.core.list_fixtures()}
+
+    @function_tool
+    async def fixture_facts(self, context: RunContext, fixture_id: str) -> dict:
+        """Kickoff, competition, starting-point state, rest days and data freshness."""
+        return await self._safe(self.core.fixture_facts, fixture_id)
+
+    @function_tool
+    async def research_context(self, context: RunContext, fixture_id: str) -> dict:
+        """Market-free stored data for a fixture: model estimate, form, positions, H2H."""
+        return await self._safe(self.core.research_context, fixture_id)
+
+    @function_tool
+    async def store_coverage(self, context: RunContext) -> dict:
+        """Coverage and freshness of the Diski 9 football store."""
+        return self.core.store_coverage()
+
+    @function_tool
+    async def start_research(self, context: RunContext, fixture_id: str) -> dict:
+        """Start a full structured investigation (web research, five categories) on one
+        fixture. Returns immediately; the user is told when the findings are ready."""
+
+        async def notify(msg: str):
+            await self.panel({"type": "research_progress", "progress": msg})
+
+        r = await self._safe(self.core.start_research, fixture_id, notify)
+        if r.get("started"):
+            asyncio.create_task(self._announce_when_done())
+        return r
+
+    async def _announce_when_done(self) -> None:
+        try:
+            run_id = await self.core.wait()
+        except asyncio.CancelledError:
+            await self.panel({"type": "research_cancelled"})
+            return
+        except Exception as e:
+            st = self.core.research_status()
+            self.metrics.write("research", outcome="failed")
+            await self.panel({"type": "research_failed", "status": st})
+            self.session.generate_reply(
+                instructions=f"Tell the user briefly that the research failed: {e}"
+            )
+            return
+        f = self.core.findings(run_id)
+        res = self.core.results[run_id]
+        self.metrics.write(
+            "research",
+            seconds=res.seconds,
+            searches=res.searches,
+            cost_usd=res.cost_usd,
+            outcome="done",
+        )
+        await self.panel(
+            {"type": "research_findings", "findings": f, "preview": self.core.preview(run_id)}
+        )
+        self.session.generate_reply(
+            instructions=(
+                "Your research has finished (run " + run_id + "). Tell the user conversationally, "
+                "based on this spoken summary, and say the details are in the panel: "
+                + f["assessment"]["spoken_summary"]
+            )
+        )
+
+    @function_tool
+    async def research_status(self, context: RunContext) -> dict:
+        """Progress of the current investigation."""
+        return self.core.research_status()
+
+    @function_tool
+    async def cancel_research(self, context: RunContext) -> dict:
+        """Cancel the running investigation."""
+        return self.core.cancel_research()
+
+    @function_tool
+    async def get_findings(self, context: RunContext, run_id: str) -> dict:
+        """The sealed findings of a completed investigation (also shown in the panel)."""
+        r = await self._safe(self.core.findings, run_id)
+        if "refused" not in r:
+            await self.panel({"type": "research_findings", "findings": r})
+            a = r["assessment"]
+            return {
+                "summary": a["summary"],
+                "categories": [
+                    {k: c[k] for k in ("key", "home", "away", "rationale", "impact_confidence")}
+                    for c in a["categories"]
+                ],
+                "overlap_note": a["overlap_note"],
+                "possible_market_exposure": r["market_exposure_check"]["possible_market_exposure"],
+            }
+        return r
+
+    @function_tool
+    async def preview(self, context: RunContext, run_id: str) -> dict:
+        """Deterministic preview: revised estimated goals, probabilities and fair odds."""
+        r = await self._safe(self.core.preview, run_id)
+        await self.panel({"type": "preview", "preview": r})
+        return r
+
+    @function_tool
+    async def revise_adjustment(
+        self, context: RunContext, run_id: str, category: str, home: float, away: float, reason: str
+    ) -> dict:
+        """Revise one category (context, squad, fitness, tactics or conditions) after the
+        user challenges it. Recorded as a revision; the sealed original is kept."""
+        r = await self._safe(self.core.revise, run_id, category, home, away, reason)
+        await self.panel({"type": "revision", "result": r})
+        return r
+
+    @function_tool
+    async def market_comparison(
+        self, context: RunContext, run_id: str, market: str = "1X2"
+    ) -> dict:
+        """Compare with the market. Refused until the research run is sealed."""
+        r = await self._safe(self.core.market_comparison, run_id, market)
+        await self.panel({"type": "market_comparison", "result": r})
+        return r
+
+
+class TermTestAgent(Agent):
+    """STT-only: scores each final transcript against the current test phrase."""
+
+    def __init__(self, metrics: MetricsLog, panel, keyterms: bool):
+        super().__init__(instructions="(speech recognition test - no replies)")
+        self.metrics, self.panel, self.keyterms, self.i = metrics, panel, keyterms, 0
+
+    async def on_enter(self) -> None:
+        await self.panel(
+            {
+                "type": "term_prompt",
+                "index": 0,
+                "phrase": terms.PHRASES[0][0],
+                "total": len(terms.PHRASES),
+            }
+        )
+
+    async def on_user_turn_completed(self, turn_ctx, new_message) -> None:
+        text = new_message.text_content or ""
+        if self.i < len(terms.PHRASES):
+            phrase, targets = terms.PHRASES[self.i]
+            results = terms.score(text, targets)
+            for term, hit in results:
+                self.metrics.write("term", hit=hit, keyterms=self.keyterms, label=term[:40])
+            await self.panel(
+                {
+                    "type": "term_result",
+                    "index": self.i,
+                    "phrase": phrase,
+                    "heard": text,
+                    "results": results,
+                }
+            )
+            self.i += 1
+            if self.i < len(terms.PHRASES):
+                await self.panel(
+                    {
+                        "type": "term_prompt",
+                        "index": self.i,
+                        "phrase": terms.PHRASES[self.i][0],
+                        "total": len(terms.PHRASES),
+                    }
+                )
+            else:
+                await self.panel({"type": "term_done"})
+        raise StopResponse()
+
+
+def _attach_metrics(
+    session: AgentSession, metrics: MetricsLog, ledger: budget.Ledger, mode: str
+) -> None:
+    turns: dict[str, dict] = {}
+    marks = {"user_stopped": None, "interrupt_start": None}
+
+    @session.on("metrics_collected")
+    def _on_metrics(ev):
+        m = ev.metrics
+        kind = type(m).__name__
+        sid = getattr(m, "speech_id", None)
+        if kind == "LLMMetrics":
+            metrics.write(
+                "llm",
+                ttft=m.ttft,
+                prompt_tokens=m.prompt_tokens,
+                completion_tokens=m.completion_tokens,
+                prompt_cached_tokens=m.prompt_cached_tokens,
+            )
+            cached = m.prompt_cached_tokens or 0
+            ledger.record(
+                {
+                    "openai_input": max(m.prompt_tokens - cached, 0),
+                    "openai_cached_input": cached,
+                    "openai_output": m.completion_tokens,
+                },
+                "chat",
+            )
+            turns.setdefault(sid, {})["ttft"] = m.ttft
+        elif kind == "TTSMetrics":
+            metrics.write(
+                "tts",
+                ttfb=m.ttfb,
+                characters_count=m.characters_count,
+                audio_duration=m.audio_duration,
+            )
+            ledger.record({"cartesia_char": m.characters_count}, "tts")
+            turns.setdefault(sid, {})["ttfb"] = m.ttfb
+        elif kind == "STTMetrics":
+            if m.audio_duration:
+                use = {"deepgram_second": m.audio_duration}
+                if mode == "terms-kt" or mode == "lucy":
+                    use["deepgram_keyterm_second"] = m.audio_duration
+                ledger.record(use, "stt")
+        elif kind == "EOUMetrics":
+            metrics.write(
+                "eou",
+                end_of_utterance_delay=m.end_of_utterance_delay,
+                transcription_delay=m.transcription_delay,
+            )
+            turns.setdefault(sid, {})["eou"] = m.end_of_utterance_delay
+        elif kind == "InterruptionMetrics":
+            metrics.write(
+                "interruption_detect",
+                detection_delay=m.detection_delay,
+                num_interruptions=m.num_interruptions,
+            )
+        t = turns.get(sid) or {}
+        if sid and {"eou", "ttft", "ttfb"} <= set(t) and not t.get("logged"):
+            t["logged"] = True
+            metrics.write("turn", e2e_latency=t["eou"] + t["ttft"] + t["ttfb"])
+
+    @session.on("user_state_changed")
+    def _on_user(ev):
+        now = time.monotonic()
+        if ev.new_state == "speaking" and session.agent_state == "speaking":
+            marks["interrupt_start"] = now
+        if ev.old_state == "speaking" and ev.new_state != "speaking":
+            marks["user_stopped"] = now
+
+    @session.on("agent_state_changed")
+    def _on_agent(ev):
+        now = time.monotonic()
+        metrics.write("agent_state", state=ev.new_state, old_state=ev.old_state)
+        if ev.new_state == "speaking" and marks["user_stopped"]:
+            metrics.write("first_audio", first_audio_s=now - marks["user_stopped"])
+            marks["user_stopped"] = None
+        if ev.old_state == "speaking" and marks["interrupt_start"]:
+            metrics.write("interruption", stop_s=now - marks["interrupt_start"])
+            marks["interrupt_start"] = None
+
+
+@server.rtc_session(agent_name=AGENT_NAME)
+async def entrypoint(ctx: JobContext) -> None:
+    creds = config.load()
+    meta = json.loads(ctx.job.metadata or "{}")
+    mode = meta.get("mode", "lucy")
+    keyterms = bool(meta.get("keyterms", True))
+    sid = uuid.uuid4().hex[:8]
+    metrics = MetricsLog(sid)
+    ledger = budget.Ledger()
+    ledger.check_open()
+    await ctx.connect()
+
+    async def panel(payload: dict) -> None:
+        try:
+            await ctx.room.local_participant.send_text(
+                json.dumps(payload, default=str), topic=PANEL_TOPIC
+            )
+        except Exception:  # console mode has no browser panel
+            log.debug("panel message not delivered")
+
+    if mode == "terms":
+        session = AgentSession(
+            stt=build_stt(creds, keyterms=keyterms), vad=ctx.proc.userdata["vad"]
+        )
+        agent = TermTestAgent(metrics, panel, keyterms)
+        mode_label = "terms-kt" if keyterms else "terms"
+        options = room_io.RoomOptions(audio_output=False, text_output=True)
+    else:
+        oa = AsyncOpenAI(api_key=creds.get("OPENAI_API_KEY"), max_retries=1, timeout=130)
+        core = LucyCore(ledger=ledger, openai_client=oa)
+        session = AgentSession(
+            stt=build_stt(creds, keyterms=keyterms),
+            llm=build_llm(creds),
+            tts=build_tts(creds),
+            vad=ctx.proc.userdata["vad"],
+            turn_handling={
+                "turn_detection": MultilingualModel(),
+                "interruption": {"enabled": True},
+            },
+            max_tool_steps=4,
+            user_away_timeout=600,  # voice idle timeout (10 min)
+        )
+        agent = LucyAgent(core, panel, metrics)
+        mode_label = "lucy"
+        options = room_io.RoomOptions(
+            text_input=True,
+            audio_input=True,
+            audio_output=True,
+            text_output=True,
+            close_on_disconnect=True,
+        )
+
+    _attach_metrics(session, metrics, ledger, mode_label)
+
+    async def set_mode(data: rtc.RpcInvocationData) -> str:
+        audio = json.loads(data.payload).get("audio", True)
+        session.input.set_audio_enabled(audio)
+        session.output.set_audio_enabled(audio)
+        metrics.write("mode", mode="talk" if audio else "chat")
+        return json.dumps({"audio": audio})
+
+    ctx.room.local_participant.register_rpc_method("lucy.set_mode", set_mode)
+
+    voice_paused = [False]
+
+    async def guard() -> None:  # session cap, budget stop, resource sampling
+        start = time.monotonic()
+        while True:
+            await asyncio.sleep(30)
+            ru = resource.getrusage(resource.RUSAGE_SELF)
+            rss = ru.ru_maxrss / (1024 * 1024 if os.uname().sysname == "Darwin" else 1024)
+            metrics.write(
+                "resources", rss_mb=round(rss, 1), cpu_s=round(ru.ru_utime + ru.ru_stime, 1)
+            )
+            ledger.record({"livekit_minute": 0.5}, "livekit")
+            ledger.data = ledger._load()  # pick up usage recorded by other processes
+            if mode == "lucy" and not voice_paused[0] and not ledger.voice_allowed():
+                voice_paused[0] = True
+                session.output.set_audio_enabled(False)
+                await panel({"type": "session_end",
+                             "reason": "voice paused: Cartesia credits nearly used; Chat continues"})
+            if time.monotonic() - start > MAX_SESSION_S or ledger.headroom() <= 0:
+                reason = "time limit" if ledger.headroom() > 0 else "spending limit"
+                await panel({"type": "session_end", "reason": reason})
+                await session.say(f"We've reached the spike's {reason}, so I'll stop here.")
+                ctx.shutdown(reason=reason)
+                return
+
+    @session.on("user_state_changed")
+    def _idle(ev):  # voice idle timeout: user away for user_away_timeout seconds
+        if ev.new_state == "away" and mode == "lucy":
+            ctx.shutdown(reason="idle timeout")
+
+    await session.start(agent, room=ctx.room, room_options=options, record=False)
+    task = asyncio.create_task(guard())
+
+    async def _stop() -> None:
+        task.cancel()
+
+    ctx.add_shutdown_callback(_stop)
+
+
+def main() -> None:
+    creds = config.load()  # refuses on missing values or forbidden credential names
+    server.update_options(
+        ws_url=creds.get("LIVEKIT_URL"),
+        api_key=creds.get("LIVEKIT_API_KEY"),
+        api_secret=creds.get("LIVEKIT_API_SECRET"),
+    )
+    cli.run_app(server)
+
+
+if __name__ == "__main__":
+    main()

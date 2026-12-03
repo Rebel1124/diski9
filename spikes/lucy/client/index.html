@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lucy spike</title>
+<style>
+  :root { --bg:#0f1720; --panel:#17212d; --ink:#e8eef5; --muted:#93a4b8; --accent:#e0719a; --ok:#5cc28a; --warn:#e7b04b; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; flex-wrap:wrap; gap:8px; align-items:center; padding:12px 16px; border-bottom:1px solid #263445; }
+  header h1 { font-size:18px; margin:0 12px 0 0; }
+  button, select { background:#22303f; color:var(--ink); border:1px solid #33465b; border-radius:8px; padding:7px 12px; font:inherit; cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#160b10; font-weight:600; }
+  button:disabled { opacity:.45; cursor:default; }
+  #status { color:var(--muted); margin-left:auto; }
+  main { display:grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap:12px; padding:12px 16px; }
+  @media (max-width: 820px) { main { grid-template-columns: 1fr; } }
+  section { background:var(--panel); border-radius:12px; padding:12px; min-height:200px; }
+  h2 { font-size:14px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin:0 0 8px; }
+  #log { height:52vh; overflow:auto; }
+  .msg { margin:6px 0; } .msg b { color:var(--accent); } .msg.user b { color:#7fb3ff; }
+  .interim { color:var(--muted); font-style:italic; }
+  #chatform { display:flex; gap:8px; margin-top:8px; } #chatform input { flex:1; padding:8px; border-radius:8px; border:1px solid #33465b; background:#0f1720; color:var(--ink); font:inherit; }
+  #panel { height:58vh; overflow:auto; font-size:13px; }
+  table { border-collapse:collapse; width:100%; margin:6px 0; } td, th { border-bottom:1px solid #263445; padding:4px 6px; text-align:left; vertical-align:top; }
+  .tag { display:inline-block; padding:1px 6px; border-radius:6px; background:#263445; font-size:12px; }
+  .hit { color:var(--ok); } .miss { color:#ff8a8a; } .warn { color:var(--warn); }
+  .phrase { font-size:22px; margin:12px 0; }
+  small { color:var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Lucy <small>feasibility spike</small></h1>
+  <select id="mode" aria-label="Session type">
+    <option value="talk">Talk (voice)</option>
+    <option value="chat">Chat (text only)</option>
+    <option value="terms-kt">Term test, keyterms ON</option>
+    <option value="terms">Term test, keyterms OFF</option>
+  </select>
+  <button id="connect" class="primary">Start session</button>
+  <button id="toggle" disabled>Switch to Chat</button>
+  <button id="mute" disabled>Mute mic</button>
+  <button id="end" disabled>End session</button>
+  <span id="status">Not connected</span>
+</header>
+<main>
+  <section>
+    <h2>Conversation <small>(shown live, never saved)</small></h2>
+    <div id="log" aria-live="polite"></div>
+    <form id="chatform"><input id="chat" placeholder="Type to Lucy..." autocomplete="off" disabled><button id="send" disabled>Send</button></form>
+  </section>
+  <section>
+    <h2>Research panel</h2>
+    <div id="panel"><small>Findings, previews, comparisons and term-test prompts appear here.</small></div>
+    <p><small id="usage"></small></p>
+  </section>
+</main>
+<script src="/vendor/livekit-client.umd.js"></script>
+<script src="/app.js"></script>
+</body>
+</html>

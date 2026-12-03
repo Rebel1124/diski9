@@ -1,0 +1,129 @@
+{
+  "extract_version": 1,
+  "synthetic": true,
+  "league_baseline": {
+    "available": true,
+    "btts": 0.5,
+    "over_2_5": 0.5
+  },
+  "head_to_head": [
+    {
+      "date": "2026-03-01",
+      "competition": "Synthetic League",
+      "home": "Synthetic Athletic",
+      "away": "Synthetic United",
+      "score": "1-1"
+    }
+  ],
+  "limited_data": {
+    "form": false,
+    "goals": false,
+    "model": false
+  },
+  "as_of": "2026-12-01T00:00:00+00:00",
+  "freshness": {
+    "latest_result_kickoff": "2026-11-29T15:00:00+00:00",
+    "latest_ingestion": "2026-12-01T00:00:00+00:00",
+    "extracted_at": "2026-12-03T00:00:00+00:00"
+  },
+  "notes": [
+    "SYNTHETIC fixture for offline tests and dry runs. Not real teams or data."
+  ],
+  "fixture": {
+    "id": 900002,
+    "competition_id": 0,
+    "competition": "Synthetic League",
+    "season": 2026,
+    "kickoff": "2026-12-13T15:00:00+00:00",
+    "home": "Synthetic Town",
+    "away": "Synthetic City"
+  },
+  "state": "C",
+  "starting_point": null,
+  "teams": {
+    "home": {
+      "team": "Synthetic Town",
+      "form": {
+        "score": 2.5,
+        "display": "2.50",
+        "sequence": "W-L",
+        "matches": [
+          {
+            "date": "2026-11-29",
+            "opponent": "Synthetic Rovers",
+            "competition": "Synthetic League",
+            "venue": "H",
+            "score": "2-1",
+            "result": "W"
+          }
+        ],
+        "venue_context": null
+      },
+      "goals": {
+        "btts": {
+          "hits": 5,
+          "matches": 10
+        },
+        "over_2_5": {
+          "hits": 5,
+          "matches": 10
+        },
+        "avg_goals_for": 1.5,
+        "avg_goals_against": 1.2,
+        "avg_total_goals": 2.7,
+        "clean_sheets": 3,
+        "failed_to_score": 2,
+        "matches": []
+      },
+      "position": {
+        "position": 6,
+        "p": 14,
+        "pts": 22,
+        "gf": 20,
+        "ga": 17
+      }
+    },
+    "away": {
+      "team": "Synthetic City",
+      "form": {
+        "score": 2.5,
+        "display": "2.50",
+        "sequence": "D-L",
+        "matches": [
+          {
+            "date": "2026-11-29",
+            "opponent": "Synthetic Rovers",
+            "competition": "Synthetic League",
+            "venue": "H",
+            "score": "2-1",
+            "result": "W"
+          }
+        ],
+        "venue_context": null
+      },
+      "goals": {
+        "btts": {
+          "hits": 5,
+          "matches": 10
+        },
+        "over_2_5": {
+          "hits": 5,
+          "matches": 10
+        },
+        "avg_goals_for": 1.5,
+        "avg_goals_against": 1.2,
+        "avg_total_goals": 2.7,
+        "clean_sheets": 3,
+        "failed_to_score": 2,
+        "matches": []
+      },
+      "position": {
+        "position": 6,
+        "p": 14,
+        "pts": 22,
+        "gf": 20,
+        "ga": 17
+      }
+    }
+  }
+}

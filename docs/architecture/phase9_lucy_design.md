@@ -584,7 +584,20 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
 
 ## 13. Feasibility spike (CP9.1(b)) plan
 
-Not yet authorised. Under P9-SEQ, the spike no longer waits for Phase 8 closure. It starts only after the provider accounts and settings have been reviewed and the owner explicitly authorises it. It pauses if it overlaps the CP4B, CP4C or closure activities.
+**Stage 1 authorised and prepared (3 Dec 2026, P9-CP91B); Stage 2 (live calls) awaits owner authorisation.** Under P9-SEQ, the spike no longer waits for Phase 8 closure. It starts only after the provider accounts and settings have been reviewed and the owner explicitly authorises it. It pauses if it overlaps the CP4B, CP4C or closure activities.
+
+**Stage 1 deliverables** (`spikes/lucy/`, see its `README.md` and `LIVE_TEST_PLAN.md`): credential-file script, isolated virtualenv (LiveKit Agents 1.9.1 with the OpenAI, Deepgram, Cartesia, Silero and turn-detector plugins; `openai` 3.62.2; `livekit-api` 2.0.1; Python 3.12), a transport-independent core with read-only tools, the research operation (Responses API, hosted web search, strict JSON schema, seal before reveal), one LiveKit worker for Chat and Talk, a localhost-only test page, a speech-recognition term test, a conservative local spending guard and offline tests.
+
+**Stage 1 findings (verified from package source or official documentation unless marked):**
+1. `diski9.odds.value` imports `diski9.api_football.markets`, and that package's `__init__` loads the API-Football client (httpx, settings). Lucy code therefore cannot import `odds.value` under the A-API rule as it stands. The spike mirrors the three one-line formulas and tests them against the production source. **For CP9.4:** move the market enums out of the `api_football` package (or import them without its `__init__`) so the worker can reuse `odds.value` directly.
+2. `lab.py` imports Dash and `odds.value`, so the worker cannot import the Match Lab constants either. The spike mirrors them with an `ast` drift test. CP9.4 needs a small dependency-free constants module that `lab.py` imports.
+3. LiveKit Agents defers session recording to the server-side setting when `record` is not given, and uploads session reports when recording is on. Lucy must always pass `record=False` (tested).
+4. The newer `livekit.agents.inference.TurnDetector` is a hosted LiveKit Inference service. The spike keeps the local ONNX turn detector (deprecated in 1.9.1, but no extra remote data flow).
+5. Deepgram Nova-3 has no `en-ZA` model. The spike uses `en` with keyterm prompting; Flux (`flux-general-en`) is the fallback.
+6. `filters.blocked_domains` for web search is documented but not in the `openai` SDK types. The spike sends it and falls back to citation flagging if it is rejected **[U, live test A4]**.
+7. Upcoming fixtures in the local store have no stored odds (odds collection ran 15–17 Nov), so post-seal comparisons in the spike use owner-entered reference prices. The store's latest ingestion is 16 Nov 2026.
+8. Cartesia Free's 20,000 credits (about 20–25 minutes of speech) are the tightest spike constraint; voice output pauses locally at 18,000.
+9. LiveKit's agent session minutes apply to agents deployed on LiveKit Cloud; metering of a self-hosted worker is confirmed in the live test **[U]**.
 
 ### Constraints
 

@@ -1,0 +1,130 @@
+# Lucy feasibility spike (Phase 9 CP9.1(b))
+
+An isolated, throwaway spike that checks whether Lucy is technically feasible: LiveKit Agents
+and LiveKit Cloud for transport, Deepgram for speech-to-text, OpenAI `gpt-6.2-sol` for
+conversation, the OpenAI Responses API with web search for structured research, and Cartesia
+for text-to-speech.
+
+- **Not part of the application.** It has its own virtualenv and `requirements.txt`. It does
+  not change `pyproject.toml` or `uv.lock`, and the app never imports it.
+- **Runs locally on the owner's Mac.** The worker connects out to LiveKit Cloud. There is no
+  inbound port, no VPS and no deployment.
+- **Reuses production code only where it is safe.** It imports `goal_model.markets` (standard
+  library only). The Match Lab constants are copied, and a test checks them against `lab.py`.
+  The odds formulas are copied too, and a test checks them against the production source. The
+  reason is that `diski9.odds.value` imports the API-Football package.
+- **Design and decisions:** see
+  [`docs/architecture/phase9_lucy_design.md`](../../docs/architecture/phase9_lucy_design.md)
+  §13 and [`docs/product/phase9_decisions.md`](../../docs/product/phase9_decisions.md).
+
+Live provider calls are part of **Stage 2** and need separate owner authorisation. See
+[`LIVE_TEST_PLAN.md`](LIVE_TEST_PLAN.md).
+
+## Safeguards
+
+| Safeguard | How it is enforced |
+|---|---|
+| No API-Football, directly or indirectly | No import of `diski9.api_football`, the ingestion, jobs, odds or app packages, and no provider host strings in the spike (`tests/test_no_api_football.py`). The worker refuses to start if any API-Football-style or database credential is in the env file or the process environment. |
+| No database writes, no refresh | Fixture extracts are read from the store with SQLite `mode=ro`, using the standard library only. Runtime tools read JSON files only. |
+| Seal before reveal (State A) | The research input is market-free, built from an allowlist. A run is sealed (SHA-256) before `market_comparison` will open the separate prices file. Revisions are append-only and labelled. |
+| No transcripts or audio stored | `session.start(record=False)` is tested, because LiveKit otherwise defers to the server's recording setting. Deepgram uses `mip_opt_out=True` and OpenAI uses `store=False`. The local log keeps timings and counts only, with an allowlist of fields. |
+| Credentials | Values are only in `~/.config/diski9/lucy-spike.env` (700/600, outside every Git worktree) and are passed to each SDK explicitly. Checks report present or absent, never values. The browser receives only a 10-minute room token. |
+| Spend (US$15 cap) | A local ledger reserves a pessimistic cost before each research call and stops at **$10.00** (`LUCY_SPIKE_STOP_USD`), leaving headroom for vendor billing lag. Estimates include a ×1.25 safety factor. Voice output pauses at 18,000 Cartesia credits (`LUCY_CARTESIA_STOP`) while Chat continues. The OpenAI project hard limit of $15 is the backstop. |
+| Session limits | 60-minute voice sessions, a 10-minute idle stop, one investigation at a time, at most 12 web searches per investigation, a 120 s research timeout and 1 automatic retry. |
+
+## Setup (owner, on the Mac)
+
+1. Create the credential file. This makes the directory `700` and the file `600`, never
+   overwrites an existing file, and refuses any location inside a Git worktree:
+
+   ```bash
+   bash spikes/lucy/scripts/init_env.sh
+   ```
+
+2. Open it in a local editor, paste the six values and save. Never paste them into chat:
+
+   ```bash
+   open -e ~/.config/diski9/lucy-spike.env
+   ```
+
+   (Or `nano ~/.config/diski9/lucy-spike.env`.) Do not add any API-Football key or database URL.
+
+3. Create the isolated virtualenv (Python 3.12):
+
+   ```bash
+   bash spikes/lucy/scripts/setup_venv.sh
+   ```
+
+4. Check readiness. This reports present or absent only, never values:
+
+   ```bash
+   cd spikes/lucy && .venv/bin/python -m lucy_spike.config
+   ```
+
+5. Run the offline tests. These need no credentials, make no network calls and cost nothing:
+
+   ```bash
+   cd spikes/lucy && .venv/bin/python -m pytest
+   ```
+
+## Fixture extracts
+
+Write market-free JSON extracts for two or three upcoming fixtures from your local football
+store. This is read-only: no refresh and no API-Football. Files go to `local/fixtures/`, which
+Git ignores:
+
+```bash
+cd spikes/lucy && .venv/bin/python scripts/extract_fixtures.py --db ../../data/diski9.sqlite --list
+```
+
+```bash
+cd spikes/lucy && .venv/bin/python scripts/extract_fixtures.py --db ../../data/diski9.sqlite --fixture 1557500 --fixture 1550218 --fixture 1600385
+```
+
+The store was last ingested on 16 Nov 2026, so form and positions are as of that date, and each
+extract records this freshness. The upcoming fixtures have **no stored odds**. For the
+post-seal market comparison, copy `fixtures/markets/TEMPLATE.json.example` to
+`local/markets/<fixture id>.json` and enter consensus reference prices yourself before kickoff.
+The synthetic fixtures 900001 (State A) and 900002 (State C) are always available for dry runs.
+
+## Running (Stage 2 only, after authorisation)
+
+Terminal 1, the worker:
+
+```bash
+cd spikes/lucy && .venv/bin/python -m lucy_spike.agent dev
+```
+
+Terminal 2, the local test page:
+
+```bash
+cd spikes/lucy && .venv/bin/python -m lucy_spike.token_server
+```
+
+Then open http://localhost:8765 in Chrome and use a headset.
+
+| Item | Behaviour |
+|---|---|
+| Session types | Talk (voice), Chat (text), and the term test with keyterms on or off |
+| Switch between Chat and Talk | Possible during a session; the context is kept because it is one session |
+| Terminal-only text chat (no browser, no LiveKit room) | `.venv/bin/python -m lucy_spike.agent console --text` |
+| Usage so far | `.venv/bin/python -m lucy_spike.budget` |
+| Measurement summary | `.venv/bin/python -m lucy_spike.metrics_log` |
+| Cartesia voice audition | `scripts/voice_audition.py` (`list` / `audition`, both need `--live`) |
+
+Do not use the console's `--record` option. It writes a local session report that includes
+the conversation.
+
+## Layout
+
+```
+spikes/lucy/
+  requirements.in / requirements.txt   pinned, universal lock (uv pip compile)
+  scripts/        init_env.sh, setup_venv.sh, extract_fixtures.py, voice_audition.py
+  lucy_spike/     config, budget, framework, markets, leakage, seal, research, core,
+                  persona, terms, metrics_log, agent (LiveKit worker), token_server
+  client/         index.html, app.js, vendor/livekit-client.umd.js (2.26.2, SHA-256 in README)
+  fixtures/       synthetic fixtures and synthetic market prices for offline tests
+  tests/          offline tests (fake OpenAI client, sockets blocked where relevant)
+  local/          git-ignored: credentials never; extracts, ledger, timing logs, audition WAVs
+```

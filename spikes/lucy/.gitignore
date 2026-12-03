@@ -1,0 +1,7 @@
+# Local, never committed
+.venv/
+local/
+*.env
+.env*
+__pycache__/
+.pytest_cache/
