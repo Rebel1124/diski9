@@ -342,7 +342,7 @@ def test_routing_rules_distinguish_three_interaction_types():
         "C. Full match research",
         "never starts full research",
         "propose a specific revision",
-        "no double counting",
+        "No double counting, not a blanket ban",
         "never present a stored snapshot as current",
     ):
         assert must in r, must

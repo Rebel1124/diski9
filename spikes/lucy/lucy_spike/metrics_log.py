@@ -232,7 +232,13 @@ def research_timeline(rows: list[dict]) -> dict:
     return {"runs": runs, "outcomes": outcomes, "started_without_end": len(unfinished)}
 
 
-UNDERSTANDING_KINDS = {"clear": ("resolved", "wrong"), "ambiguous": ("clarified", "wrong")}
+UNDERSTANDING_KINDS = {
+    "clear": ("resolved", "wrong"),
+    "ambiguous": ("clarified", "wrong"),
+    # a fixture that is not in the store ("Barcelona against Celta"): reported separately,
+    # never counted as ambiguous (Run 2 review)
+    "unavailable": ("identified", "wrong"),
+}
 
 
 def understanding_summary(rows: list[dict]) -> dict:
@@ -242,6 +248,7 @@ def understanding_summary(rows: list[dict]) -> dict:
     amb = [r for r in ev if r.get("kind") == "ambiguous"]
     resolved = sum(1 for r in clear if r.get("outcome") == "resolved")
     clarified = sum(1 for r in amb if r.get("outcome") == "clarified")
+    unav = [r for r in ev if r.get("kind") == "unavailable"]
     wrong = sum(1 for r in ev if r.get("outcome") == "wrong")
     research_unresolved = sum(1 for r in rows if r["event"] == "research_unresolved")
     rate = resolved / len(clear) if clear else None
@@ -260,11 +267,13 @@ def understanding_summary(rows: list[dict]) -> dict:
         "clear_rate": rate,
         "ambiguous": len(amb),
         "ambiguous_clarified": clarified,
+        "unavailable": len(unav),
+        "unavailable_identified": sum(1 for r in unav if r.get("outcome") == "identified"),
         "wrong": wrong,
         "research_on_unresolved_fixture": research_unresolved,
         "pass": passed,
         "criteria": ">=10 clear with >=90% resolved; >=2 ambiguous all clarified; "
-        "0 wrong; 0 research on unresolved fixtures",
+        "0 wrong (any kind); 0 research on unresolved fixtures; unavailable reported separately",
     }
 
 

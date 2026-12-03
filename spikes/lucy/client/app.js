@@ -23,7 +23,8 @@ function opLine(op) {
 function panel(html) { $("panel").innerHTML = html; $("panel").scrollTop = 0; }
 async function usage() {
   try { const u = await (await fetch("/usage")).json();
-    $("usage").textContent = `Local estimate: $${u.committed_usd_estimate.toFixed(2)} of $${u.local_stop_usd.toFixed(2)} stop ($${u.spike_cap_usd} cap) · Cartesia left ≈ ${u.cartesia_remaining_estimate ?? "not recorded"} · Deepgram ${u.deepgram_minutes} min · searches ${u.openai_web_search_calls}`;
+    const basis = u.stop_basis === "cap_relevant" ? "cap-relevant: subscription + non-plan usage" : "all usage estimates";
+    $("usage").textContent = `Counted against stop: $${u.stop_basis_usd.toFixed(2)} of $${u.local_stop_usd.toFixed(2)} (${basis}) · headroom $${u.headroom_usd.toFixed(2)} · cap $${u.spike_cap_usd} · resource estimate $${u.committed_usd_estimate.toFixed(2)} · Cartesia left ≈ ${u.cartesia_remaining_estimate ?? "not recorded"} · searches ${u.openai_web_search_calls}`;
   } catch (e) { /* ignore */ }
 }
 

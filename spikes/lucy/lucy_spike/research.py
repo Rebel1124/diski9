@@ -100,6 +100,13 @@ Independence rules (State A):
   tactics, conditions, motivation and context the statistical model does not capture.
 - The starting estimated goals come from the Diski 9 Goal Model; adjust only for what it
   cannot know. 0.00 is the right answer when evidence is unclear or already reflected.
+- No double counting, not a blanket ban: results, form and league positions up to the
+  baseline's information_cutoff are already in the model, so never count them again.
+  Genuinely new, relevant, verified information AFTER the cutoff (for example results
+  since then) may justify an adjustment within the normal limits, but new information
+  does not automatically warrant one. When you adjust for it, the rationale must say
+  why it is incremental (after the cutoff, not already reflected) and why it is
+  material; set baseline_already_reflects accordingly.
 - Use only information published before kickoff. Cite every factual claim.
 - spoken_summary: two or three short conversational sentences for speech, no numbers
   beyond one decimal place, no URLs.
@@ -237,10 +244,27 @@ class ResearchResult:
     reasoning_tokens: int = 0
 
 
+def baseline_information(extract: dict) -> dict:
+    """What the selected baseline already knows: its source and information cutoff.
+    For the Diski 9 Goal Model (source 'model') the cutoff is the kickoff of the latest
+    stored result used by the model; anything after it is NOT in the baseline. (A
+    market-implied baseline, State B, would instead reflect public information up to its
+    capture time; it is never part of State A research input.)"""
+    sp = extract.get("starting_point") or {}
+    fr = extract.get("freshness") or {}
+    return {
+        "source": sp.get("source"),
+        "information_cutoff": fr.get("latest_result_kickoff"),
+        "cutoff_basis": "kickoff of the latest stored result in the model's data",
+        "store_ingested": fr.get("latest_ingestion"),
+    }
+
+
 def projection_for_research(extract: dict) -> dict:
     """The allowlisted, market-free research input (defence in depth: re-filtered)."""
     sp = extract.get("starting_point") or {}
     return {
+        "baseline_information": baseline_information(extract),
         "fixture": extract.get("fixture"),
         "starting_point": {
             "source": sp.get("source"),

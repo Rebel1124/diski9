@@ -65,7 +65,7 @@ LIMITS = {
     # Hard stop for one investigation. Test 5 run 2: 120 s most probably cut off a run in
     # progress (finding 21), wasting its spend. Cost is bounded by the token and search
     # caps, not by this timeout, so a longer limit wastes less. The < 90 s acceptance
-    # target is unchanged. Proposed 180 s, pending owner confirmation (P9-T5R2-D3);
+    # target is unchanged. 180 s approved by the owner (P9-T5R2-D3, not a latency change);
     # LUCY_RESEARCH_TIMEOUT_S=120 restores the run 2 value.
     "research_timeout_s": float(os.environ.get("LUCY_RESEARCH_TIMEOUT_S", "180")),
     "cartesia_chars_monthly_free": 20_000,
@@ -150,6 +150,10 @@ class Ledger:
         by = self.data["by_provider"]
         variable = sum(v for k, v in by.items() if k not in PLAN_COVERED)
         return round(self.commitments_usd + variable, 6)
+
+    @property
+    def basis_name(self) -> str:
+        return "cap_relevant" if self.enforced else "all_variable_estimates"
 
     def basis_usd(self) -> float:
         """What the local stop is compared with: all variable estimates (default), or
@@ -282,8 +286,12 @@ class Ledger:
     def summary(self) -> dict:
         q = self.data["quantities"]
         return {
-            "committed_usd_estimate": self.committed,
+            # the enforced stop basis (cap-relevant once commitments are enforced) and the
+            # headroom it leaves: what the browser footer shows (Run 2 review)
+            "stop_basis_usd": round(self.basis_usd(), 6),
+            "headroom_usd": round(self.stop_at - self.basis_usd(), 2),
             "local_stop_usd": self.stop_at,
+            "committed_usd_estimate": self.committed,  # resource-consumption estimate
             "spike_cap_usd": SPIKE_CAP_USD,
             "by_provider_usd": self.data["by_provider"],
             "cartesia_credits_used_locally": int(q.get("cartesia_char", 0)),
@@ -294,8 +302,7 @@ class Ledger:
             "livekit_minutes": round(q.get("livekit_minute", 0), 1),
             "livekit": livekit_minutes(q),
             "commitments": self.data.get("commitments", []),
-            "stop_basis": "cap_relevant" if self.enforced else "all_variable_estimates",
-            "stop_basis_usd": round(self.basis_usd(), 6),
+            "stop_basis": self.basis_name,
             "commitments_enforced": self.enforced,
             "by_label": self.data.get("by_label", {}),
         }
@@ -468,6 +475,7 @@ def report(led: Ledger) -> dict:
     vr = led.data.get("vendor_reported", {})
     by = led.data["by_provider"]
     est = round(led.committed, 6)
+    alt = est if led.enforced else led.cap_relevant_usd
     commitments = led.data.get("commitments", [])
     cash = round(sum(c["usd"] for c in commitments), 2)
     return {
@@ -503,11 +511,19 @@ def report(led: Ledger) -> dict:
             "covered by plan credits; Cartesia credits are paid by the "
             "subscription and protected by the credit reserve",
             "remaining_under_cap_usd": round(SPIKE_CAP_USD - led.cap_relevant_usd, 2),
-            "headroom_to_local_stop_if_enforced_usd": round(led.stop_at - led.cap_relevant_usd, 2),
             "all_variable_estimates_usd": est,
-            "headroom_to_local_stop_current_usd": round(led.stop_at - est, 2),
             "commitments_enforced": led.enforced,
-            "stop_basis": "cap_relevant" if led.enforced else "all_variable_estimates",
+            # the ENFORCED basis and headroom (what actually stops the spike); the other
+            # basis is shown only for comparison and is labelled as not enforced
+            "stop_basis": led.basis_name,
+            "stop_basis_usd": round(led.basis_usd(), 6),
+            "headroom_to_local_stop_usd": round(led.stop_at - led.basis_usd(), 2),
+            "not_enforced_comparison": {
+                "basis": "all_variable_estimates" if led.enforced else "cap_relevant",
+                "basis_usd": round(alt, 6),
+                "headroom_usd": round(led.stop_at - alt, 2),
+                "note": "for comparison only; this basis does NOT stop the spike",
+            },
         },
     }
 

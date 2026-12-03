@@ -649,7 +649,7 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
     - Recommended budget basis: subscription cash plus non-plan variable estimates against the $10 stop; it awaits approval.
 
 21. **Test 5 Run 2 review and offline remediation (P9-CP91B-T5-R2-REVIEW), Test 5 open:**
-    - **Research failure, Chelsea–Liverpool. Most probable cause: the 120 s research timeout. Not confirmed.**
+    - **Research failure, Chelsea–Liverpool. Cause: the 120 s research timeout, strongly corroborated (owner's timing log: `elapsed_s` 120.0; see finding 22). Why the provider took longer than 120 s is still unknown.**
       - Evidence: research started at 12:41:46 and was still running at 12:42:22. Status was asked again at 12:43:26 (the reply was not recorded). The failure was announced at 12:43:55. The local timeout would have fired at about 12:43:46, and the announcement follows a failure by a few seconds.
       - Why nothing was visible: the old code passed `str(exception)` to Lucy, and a timeout's string is empty. That explains why there was no reason and no traceback. A failed task produced no other terminal output.
       - Alternatives not excluded:
@@ -692,6 +692,51 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
       - per session: 8 lookups and a $1.00 cap by default (Run 3 proposes 6 and $0.60), with a session cache;
       - odds questions are refused;
       - it never starts research or changes findings.
+
+22. **Run 2 evidence, remediation review and Run 3 preparation (P9-CP91B-T5-R2-EVIDENCE, P9-T5R2-DECISIONS), Test 5 open:**
+    - **Research failure:**
+      - Strongly corroborated as the 120 s timeout: the owner's `metrics_log research` shows session 88c14d52, outcome failed, elapsed 120.0 s, with no runs left open.
+      - The stage and reason fields are null because Run 2 predates the diagnostics.
+      - **Still unknown:** why the provider needed more than 120 s. It could be more searches, longer reasoning or provider latency. The successful runs took 94.0, 90.0 and 103.2 s (8, 10 and 8 searches), so this run was slower than all three.
+      - Run 3 records stage, searches and seconds for every run.
+    - **Accounting of the failed run:**
+      - Under the code at the time, it was charged the full pessimistic reservation: 150,000 input tokens, 6,000 output tokens and 12 web searches, $0.48 before the factor ($0.60 with it). Its actual searches were never reported.
+      - The local search total of 39 is 26 from the three successful runs, plus the 12 reserved, plus 1 from an earlier check.
+    - **OpenAI over-estimate:**
+      - Local, before the factor: $1.5766. Dashboard: $1.09. Difference: $0.4866.
+      - Almost all of the difference ($0.48) is the failed run's pessimistic charge. Within about $0.01, the dashboard is consistent with the timed-out request having been billed little or nothing, or with that cost not yet showing.
+      - Offsetting in the other direction: interrupted chat replies were not counted before the Run 2 remediation.
+      - The conservative treatment and the ×1.25 factor are kept; no reduction.
+    - **Reconciled in Run 2:**
+      - Cartesia: 7,568 credits used vs 7,585 counted locally (+0.22 %, conservative), so the counting at `tts_node` is validated incrementally. The historical 1,230-credit undercount stays recorded.
+      - Deepgram: +$0.12261 vs $0.12071 local before the factor (1.55 %).
+      - LiveKit: 158 = 158 participant minutes; hosted-agent minutes not displayed (not a measured zero).
+    - **Budget:** cash $5.00; resource estimate $4.326; cap-relevant $7.535 (enforced); headroom $2.465; $7.465 under the cap.
+      - The browser footer showed the resource estimate; it now shows the enforced basis and headroom.
+      - The report's `headroom_to_local_stop_current_usd` (5.67) measured the non-enforced basis. It is replaced by `headroom_to_local_stop_usd` on the enforced basis, plus a labelled `not_enforced_comparison`.
+    - **Run 2 audio condition:** MacBook speakers and built-in microphone, not headphones as approved. All latency figures are cumulative over Runs 1 and 2 and are not independent Run 2 measurements.
+    - **Acceptance matrix after Run 2:**
+
+      | Criterion (unchanged) | Evidence | Status |
+      |---|---|---|
+      | Understanding | Owner-observed: clear 10/10; ambiguous 2/2 ("the Manchester game", "the English game"); unavailable 1/1 (Barcelona v Celta); 0 wrong; 0 research on unresolved. No automated counts. | Met on owner observation |
+      | Interruption about 0.5 s | Owner: 4 good, 1 delayed, 0 failed; browser (speakers) n = 2, median 1.34 s | Unverified numerically |
+      | First speech about 2 s | Cumulative: worker 2.74 s (n = 97); server first audio 3.65 s; browser 5.31 s; speakers warm 6.20 s (n = 39) | Not met |
+      | Research < 90 s | 94.0, 90.0, 103.2 s; 1 timeout | Not met |
+      | Research cost < $0.60 | Median $0.3165 (n = 3) | Met |
+      | Reuse | Not reached | Unverified |
+      | Typed full research | Not reached | Deferred (D1) |
+      | Cartesia counting | +0.22 % conservative | Met (incremental) |
+      | Recognition ≥ 90 % | 87.93 % | Not met (CP9.8) |
+      | Failure handling, log privacy, profiles, fact-checks, transcript, footer | Offline only | Unverified live |
+      | Personality qualities | Owner-led only | Unverified live |
+    - **Section B clarification:**
+      - The approved Match Lab methodology (the `lab.py` text mirrored in the spike) already says form, position and head-to-head are *partly* reflected, and allows adjustment for what the data misses.
+      - The Run 2 remediation's conversational rule ("results, form and positions are not grounds for an adjustment") overstated this and is corrected to: no double counting, not a blanket ban.
+      - Information up to the baseline's cutoff is never counted again. For the model baseline, that cutoff is the latest stored result kickoff, now passed to research as `baseline_information`. A market-implied baseline reflects public information up to its capture time.
+      - New, relevant, verified information after the cutoff may justify an adjustment within the unchanged limits and increments, but not automatically. The rationale must say why it is incremental and material.
+      - Fact-checks never modify research, probabilities or selections; any revision stays a proposal for approval.
+    - **Understanding recorder:** gains an `unavailable` kind, reported separately and never counted as ambiguous.
 
 ### Constraints
 
