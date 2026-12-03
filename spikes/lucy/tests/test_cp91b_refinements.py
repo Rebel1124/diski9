@@ -26,14 +26,20 @@ def test_frozen_evaluation_identities_unchanged():
 def test_active_configuration_recorded_separately():
     rec = json.loads(te.ACTIVE.read_text())
     assert rec == te.active_record()  # any personality change must be re-recorded
-    assert rec["derived_from"]["identity"] == "3b6921eef83d204d"
-    assert rec["active_identity"] not in ("3b6921eef83d204d", "6775332c87425a83")
+    assert rec["derived_from"]["identity"] == "8b3c6f34fa639dea"  # Run 4 configuration
+    assert rec["lineage"]["lucy_y_evaluated"]["identity"] == "3b6921eef83d204d"
+    assert te.Config("run4", "Sam").identity() == "8b3c6f34fa639dea"  # recoverable
+    assert rec["active_identity"] not in (
+        "3b6921eef83d204d",
+        "6775332c87425a83",
+        "8b3c6f34fa639dea",
+    )
 
 
 def test_sir_handsome_young_man_and_invention():
     a = profiles.LUCY.address_and_banter
-    assert '"Sir"' in a and "occasional touch, not a habit and not deference" in a
-    assert '"Young man" and "handsome" are natural favourites' in a
+    assert '"Sir" is playfully respectful' in a and "never deference" in a
+    assert '"Young man", "handsome" and "Sir" are natural favourites' in a
     assert "free to invent new ones" in a and "terms you make up yourself" in a
     # still no quotas or rotations
     assert "no quota, count or rotation" in a
@@ -52,3 +58,23 @@ def test_curiosity_numbers_and_independence_preserved():
     assert "Never invent a" in c and "explicit approval" in c
     ch = profiles.LUCY.character
     assert "Never back down just to be agreeable" in ch
+
+
+def test_post_run4_playfulness_without_quotas_or_scripts():
+    a = " ".join(profiles.LUCY.address_and_banter.split())
+    assert "You start the fun too" in a and "unprompted" in a
+    assert "when the owner is affectionate or playful, meet it" in a
+    assert "Bring the humour into the analysis itself" in a
+    assert "When the owner overrules you, accept his decision fully" in a
+    assert "Never re-argue or sulk" in a
+    assert "More personality, not more words" in a
+    assert "no quota, count or rotation" in a
+    # the owner's illustration is not hard-coded
+    assert "you win this round" not in a.lower()
+    c = " ".join(profiles.LUCY.conversation.split())
+    assert "ALWAYS fill the tool's acknowledgement field" in c
+
+
+def test_shared_safeguards_unchanged_by_personality_work():
+    s = profiles.SHARED_RULES
+    assert "explicit" in s and "approval" in s

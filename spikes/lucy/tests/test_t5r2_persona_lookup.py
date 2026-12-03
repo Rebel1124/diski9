@@ -66,7 +66,7 @@ def test_lucy_personality_covers_owner_requirements():
         "no name or wake word",
         "never team names",
         "Don't comment on the term",
-        "most replies need none",
+        "plenty of replies need none",
         "professor",
         "Mr Expert",
         "football genius",

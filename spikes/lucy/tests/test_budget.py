@@ -109,3 +109,19 @@ def test_budget_cli(tmp_path, monkeypatch, capsys):
     assert budget.main(["set-cartesia-remaining", "18,450"]) == 0
     assert '"cartesia_remaining_estimate": 18450' in capsys.readouterr().out
     assert budget.main(["bogus"]) == 2
+
+
+def test_stale_cartesia_balance_does_not_erase_counted_usage(tmp_path):
+    led = budget.Ledger(tmp_path / "u.json")
+    budget.record_vendor(led, "cartesia-remaining", 82532)
+    led.record({"cartesia_char": 5000}, "tts")
+    led.refresh()
+    est = led.cartesia_remaining()
+    assert est < 82532
+    budget.record_vendor(led, "cartesia-remaining", 82532)  # dashboard not refreshed
+    led.refresh()
+    assert led.cartesia_remaining() == est  # counted usage kept
+    assert led.data["vendor_history"][-1]["stale_suspected"] is True
+    budget.record_vendor(led, "cartesia-remaining", 77000)  # refreshed figure
+    led.refresh()
+    assert led.cartesia_remaining() == 77000

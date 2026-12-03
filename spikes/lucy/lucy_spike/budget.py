@@ -334,6 +334,7 @@ def record_vendor(led: Ledger, key: str, value: float) -> None:
     if value < 0:
         raise ValueError("value must be >= 0")
     prev_remaining = led.cartesia_remaining()
+    stale = False
     with led._lock, led._file_lock():
         led.data = led._load()
         vr = led.data.setdefault("vendor_reported", {})
@@ -344,13 +345,29 @@ def record_vendor(led: Ledger, key: str, value: float) -> None:
         }
         if key == "cartesia-remaining":
             entry["local_estimate_before"] = prev_remaining
+            # Run 4 review: re-entering an un-refreshed dashboard balance re-based the
+            # estimate on "used now" and silently dropped the session's counted usage.
+            # The same figure again after new local usage is treated as stale: recorded,
+            # flagged, and NOT used as the new baseline.
+            base = led.data.get("cartesia_baseline") or {}
+            stale = base.get("remaining") == int(value) and led.cartesia_used() > base.get(
+                "used_at_baseline", led.cartesia_used()
+            )
+            entry["stale_suspected"] = stale
         vr[key] = entry
         # full history: a later figure (e.g. after a plan top-up) never hides an earlier
         # discrepancy
         led.data.setdefault("vendor_history", []).append({"key": key, **entry})
         led._save()
-    if key == "cartesia-remaining":
+    if key == "cartesia-remaining" and not stale:
         led.set_cartesia_remaining(int(value))
+    elif stale:
+        print(
+            "Cartesia balance unchanged since the last entry although usage was counted "
+            "since: the dashboard has probably not refreshed. Recorded as stale; the local "
+            "estimate (with its margin) is kept. Re-enter once the dashboard updates.",
+            file=sys.stderr,
+        )
 
 
 def livekit_minutes(q: dict) -> dict:

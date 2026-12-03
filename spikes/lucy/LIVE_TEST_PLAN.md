@@ -154,7 +154,7 @@ From `~/Desktop/diski9-p9/spikes/lucy`:
 ```
 git pull --ff-only && .venv/bin/python -m pytest -q
 ```
-Expect 369 passed.
+Expect 382 passed.
 ```
 .venv/bin/python scripts/privacy_report.py
 ```
@@ -225,7 +225,7 @@ Send me both outputs. They contain event names, states, labels and timings only.
 ```
 Find the 3 Dec Nova-3 keyterms-ON v2 session (51/58). Its `misses` field lists the seven terms; please send it.
 
-### C. Run 4: a natural football conversation with Lucy (APPROVED 3 Dec 2026: one session, maximum $3.60 buffered, subject to preflight)
+### C. Run 4: a natural football conversation with Lucy (COMPLETED 3 Dec 2026; see design finding 30)
 About 20–30 minutes in Talk mode, with Chat whenever you like. There's no script and no scorecard. Talk football the way you normally would: opinions, predictions, disagreements, estimated goals and probabilities, a couple of quick factual questions, and full research on a fixture if you want it. Interrupt her and change topic freely. Measurements are collected automatically.
 
 **Proposed session limits:**
@@ -315,6 +315,62 @@ Use **new terminal windows**, so nothing from the term test (`LUCY_TERM_SET`, th
 - Chat/Talk continuity;
 - numbers discussed accurately;
 - adjustments only with your explicit approval.
+
+### D. After Run 4: offline evidence and a proposed short verification (not approved)
+
+**Offline, free, on your Mac (Run 4 data; send me the outputs):**
+```
+cd ~/Desktop/diski9-p9 && git pull --ff-only && cd spikes/lucy && .venv/bin/python -m pytest -q
+```
+```
+.venv/bin/python -m lucy_spike.metrics_log acks --run run4
+```
+For each acknowledgement it shows whether the worker entered a speaking state before the lookup or research finished. This is server-side evidence only.
+```
+.venv/bin/python -m lucy_spike.metrics_log latency --run run4
+```
+This gives latency per turn type (ordinary, acknowledgement, lookup result, research, multi-step tools) and `browser_turn_long` (zero included).
+```
+.venv/bin/python -c "import json; d=json.load(open('local/usage.json')); print(json.dumps([h for h in d.get('vendor_history', []) if h['key'].startswith(('cartesia','livekit'))][-6:], indent=1)); print(d.get('cartesia_baseline'))"
+```
+This shows when the Cartesia and LiveKit figures were last entered, which explains the unchanged Cartesia estimate.
+
+**Reconciliation, once the dashboards have refreshed** (one value per command):
+```
+.venv/bin/python -m lucy_spike.budget record-vendor openai-usd <OpenAI project cost to date>
+```
+```
+.venv/bin/python -m lucy_spike.budget record-vendor deepgram-usd <Deepgram cost to date>
+```
+```
+.venv/bin/python -m lucy_spike.budget record-vendor cartesia-remaining <Cartesia remaining credits>
+```
+```
+.venv/bin/python -m lucy_spike.budget record-vendor livekit-participant-minutes <WebRTC participant minutes>
+```
+```
+.venv/bin/python -m lucy_spike.budget reconcile
+```
+- An unchanged Cartesia figure after counted usage is now flagged as stale, and the local estimate is kept.
+- Nothing historical is reset.
+
+**Proposed short verification (Run 5; needs your approval):**
+- **Purpose:** confirm that the acknowledgement fix makes the pause before external work audible, and get your quick view of the playfulness refinement. Everything else was exercised in Run 4.
+- **Duration:** about 10 minutes, Talk mode.
+- **Limits:** 1 full research run, 3 paid fact-checks, $0.50 fact-check cap, and a session stop at spend + $1.80.
+- **Cost:** expected about $0.75; conservative maximum $1.80 buffered.
+- **What to do:**
+  - ask 2–3 fresh factual questions that need a lookup;
+  - repeat one of them, which should be cached and get no announcement;
+  - start research on one fixture;
+  - use "love" or "my dear" a couple of times and overrule one suggestion.
+- **Acceptance:**
+  1. Every new lookup and the research start shows `ack_playout_started` within 2 s of dispatch and `ack_done` = `completed`, and you confirm you heard each one.
+  2. No unexplained silence before external work, in your judgement.
+  3. The repeated question is answered without an acknowledgement.
+  4. No `adaptive_detector_created` or `cloud_turn_detector_in_use` notices.
+  5. Spend stays within the session stop.
+  6. Your qualitative view on playfulness, which informs closure but is not a pass/fail gate.
 
 ## Personality assessment, simplified (current; supersedes the scorecard below)
 

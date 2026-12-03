@@ -132,6 +132,9 @@ def core_limits() -> dict:
 # out (408) and fell back to VAD. With "vad", LiveKit never creates that detector. "auto"
 # restores LiveKit's choice; "adaptive" forces the remote detector (neither approved).
 INTERRUPTION_MODE = os.environ.get("LUCY_INTERRUPTION_MODE", "vad").lower()
+# Acknowledgements before slow work are short and not interruptible by default (see
+# LucyAgent._acknowledge); LUCY_ACK_INTERRUPTIBLE=1 restores the Run 4 behaviour.
+ACK_INTERRUPTIBLE = os.environ.get("LUCY_ACK_INTERRUPTIBLE", "0") == "1"
 
 
 def turn_handling() -> dict:
@@ -365,6 +368,7 @@ class LucyAgent(Agent):
         self.last_prompt_tokens = 0  # from the latest metered turn (llm_node fallback)
         self.owner = profiles.load_owner()
         self._generation_spoke = False
+        self._ack: dict | None = None  # the acknowledgement currently in flight
         self._progress_task: asyncio.Task | None = None
 
     async def on_enter(self) -> None:
@@ -424,24 +428,64 @@ class LucyAgent(Agent):
                 if self.metrics is not None:
                     self.metrics.write("llm_unmetered", prompt_tokens=prompt)
 
-    ACK_MAX_CHARS = 160
+    ACK_MAX_CHARS = 140  # a short line: a few seconds of speech at most
 
     def _acknowledge(self, text: str, kind: str) -> bool:
         """Say Lucy's own short acknowledgement NOW, before slow external work. LiveKit
         marks the tool-calling speech done before it awaits the tool, so this speech is
         played (Talk) or shown (Chat) while the work runs in parallel; nothing waits for
-        it. Skipped when empty or when the model already spoke in this generation."""
+        it. Skipped when empty or when the model already spoke in this generation.
+
+        Run 4: three lookup acknowledgements were dispatched but the owner heard silence.
+        Dispatch is not delivery, so the speech handle's lifecycle is now recorded
+        (ack_playout_started, ack_done with its outcome). By default the line is not
+        interruptible (LUCY_ACK_INTERRUPTIBLE=0): an interruptible say() also waits for
+        user silence and is cancelled by any VAD-detected sound before or while it
+        plays, the two paths by which a dispatched acknowledgement can vanish unheard.
+        This is a mitigation; the Run 4 cause is not established."""
         text = " ".join(str(text or "").split())[: self.ACK_MAX_CHARS]
         if not text or self._generation_spoke:
             return False
         try:
-            self.session.say(text, allow_interruptions=True)
+            handle = self.session.say(text, allow_interruptions=ACK_INTERRUPTIBLE)
         except Exception:  # never block the tool on an acknowledgement
             log.debug("acknowledgement not delivered")
+            if self.metrics is not None:
+                self.metrics.write("ack_done", kind=kind, outcome="not_scheduled")
             return False
+        t0 = time.monotonic()
+        self._ack = {"handle": handle, "kind": kind, "t0": t0, "played": False}
         if self.metrics is not None:
             self.metrics.write("ack_dispatched", kind=kind)
+        with contextlib.suppress(Exception):  # instrumentation must never break speech
+            handle.add_done_callback(self._ack_finished)
         return True
+
+    def _ack_playout(self, current) -> None:
+        """Called on every agent 'speaking' transition: is the acknowledgement playing?"""
+        ack = self._ack
+        if ack and not ack["played"] and current is ack["handle"]:
+            ack["played"] = True
+            if self.metrics is not None:
+                self.metrics.write(
+                    "ack_playout_started",
+                    kind=ack["kind"],
+                    seconds=time.monotonic() - ack["t0"],
+                )
+
+    def _ack_finished(self, handle) -> None:
+        ack = self._ack
+        if not ack or ack["handle"] is not handle:
+            return
+        if getattr(handle, "interrupted", False):
+            outcome = "interrupted_after_start" if ack["played"] else "cancelled_before_playout"
+        else:
+            outcome = "completed" if ack["played"] else "done_without_playout"
+        if self.metrics is not None:
+            self.metrics.write(
+                "ack_done", kind=ack["kind"], outcome=outcome, seconds=time.monotonic() - ack["t0"]
+            )
+        self._ack = None
 
     async def _safe(self, fn, *a):
         try:
@@ -497,9 +541,10 @@ class LucyAgent(Agent):
         explicitly agrees to try again after a failed attempt.
 
         acknowledgement: one short spoken line in your own words, naming the fixture,
-        said to the owner straight away while the research starts (e.g. a warm, varied
-        "leave that with me" style line). It is spoken only if research actually starts.
-        Don't repeat it afterwards."""
+        said to the owner straight away while the research starts - in character, often
+        witty or teasing, varied (e.g. a "leave that with me" style line with a wink).
+        Always provide it. It is spoken only if research actually starts. Don't repeat
+        it afterwards."""
 
         async def notify(msg: str):
             op = self.core.current_operation()
@@ -657,9 +702,10 @@ class LucyAgent(Agent):
         findings. Repeated questions are answered from the session cache at no cost.
 
         acknowledgement: one short line in your own words to say straight away before the
-        check (e.g. a brief, warm "give me a second to check that"), spoken only if a new
-        lookup actually runs (not for cached answers or refusals). Don't repeat it in
-        your answer."""
+        check - in character, often witty or teasing (e.g. "give me a second, Sir, let's
+        see who's right"). Always provide it: it fills the pause while the lookup runs.
+        Spoken only if a new lookup actually runs (not for cached answers or refusals).
+        Don't repeat it in your answer."""
         if self.core.lookups.will_call(question):
             self._acknowledge(acknowledgement, "lookup")
             if self.metrics:
@@ -973,6 +1019,9 @@ def _attach_metrics(
         if agent is not None:
             agent._last_activity = now
         metrics.write("agent_state", state=ev.new_state, old_state=ev.old_state)
+        if ev.new_state == "speaking" and hasattr(agent, "_ack_playout"):
+            with contextlib.suppress(Exception):
+                agent._ack_playout(session.current_speech)
         if ev.new_state == "speaking" and marks["user_stopped"]:
             counts["first_audio"] += 1
             metrics.write(

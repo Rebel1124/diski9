@@ -165,7 +165,7 @@ def test_persona_acknowledgement_rules():
 
     c = " ".join(profiles.LUCY.conversation.split())
     s = " ".join(profiles.SHARED_RULES.split())
-    assert "acknowledge it in a few words of your own" in c
+    assert "ALWAYS fill the tool's acknowledgement field" in c
     assert "cached) questions need no acknowledgement" in c
     assert "never invent progress" in c
     assert "Never say research has started, progressed or finished unless research_status" in s

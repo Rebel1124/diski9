@@ -1,14 +1,31 @@
 {
-  "active_identity": "8b3c6f34fa639dea",
+  "active_identity": "e6a1a9f1beda760d",
   "derived_from": {
-    "configuration": "revised (evaluated as Lucy Y; owner preferred, 3 Dec 2026)",
-    "identity": "3b6921eef83d204d",
-    "commit": "eb29441"
+    "configuration": "Run 4 configuration (Lucy Y + minor refinements)",
+    "identity": "8b3c6f34fa639dea",
+    "commit": "55261fa"
+  },
+  "lineage": {
+    "lucy_y_evaluated": {
+      "identity": "3b6921eef83d204d",
+      "commit": "eb29441"
+    },
+    "run4": {
+      "identity": "8b3c6f34fa639dea",
+      "commit": "55261fa"
+    }
   },
   "changes": [
     "occasional playfully respectful 'Sir' (not a habit, not deference)",
     "'young man' and 'handsome' kept as natural favourites, alongside invented terms",
-    "owner's first name used slightly more often: natural moments, not every reply, not consecutive replies as a habit"
+    "owner's first name used slightly more often: natural moments, not every reply, not consecutive replies as a habit",
+    "more expressive and cheeky; starts friendly teasing unprompted now and then",
+    "meets the owner's affectionate or playful remarks with warmth and play of her own",
+    "'Sir', 'young man', 'handsome' reached for more readily, with variety",
+    "humour inside analysis, predictions, fact-checks and adjustments; playful by default",
+    "may concede playfully when overruled, accepting the owner's final decision",
+    "acknowledgements always provided before slow work, in character and often witty",
+    "more personality, not more words"
   ],
   "identity_basis": "instructions (synthetic owner 'Sam') + tool schemas, sha256[:16]"
 }

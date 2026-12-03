@@ -97,3 +97,18 @@ def test_unmeasured_is_not_failed_and_selected_stt_is_derived(tmp_path):
     empty = tmp_path / "e.jsonl"
     empty.write_text(json.dumps({"event": "mode", "t": 1, "session": "s", "mode": "talk"}) + "\n")
     assert "Not measured in these records" in metrics_log.summarise(empty)["term_accuracy_note"]
+
+
+def test_preflight_run5_profile(monkeypatch, tmp_path):
+    _env(monkeypatch, tmp_path, stop_extra=1.80)
+    monkeypatch.setenv("LUCY_RUN_LABEL", "run5")
+    from lucy_spike import core, lookup
+
+    monkeypatch.setattr(core, "MAX_RESEARCH_PER_SESSION", 1)
+    monkeypatch.setattr(lookup, "MAX_LOOKUPS_PER_SESSION", 3)
+    monkeypatch.setattr(lookup, "LOOKUP_SESSION_USD", 0.50)
+    pf = _load("run4_preflight")
+    pf.select("run5")
+    rows = pf.checks()
+    assert not [r for r in rows if r[0] == "FAIL"], rows
+    assert ("PASS", "acknowledgements not interruptible") in [(r[0], r[1]) for r in rows]

@@ -60,6 +60,12 @@ BASELINE_COMMIT = "40f75da"
 # the commit that held it, so later refinements to the live personality ("active") never
 # change the frozen evaluation record.
 EVALUATED_COMMIT = "eb29441"
+# Tool schemas exactly as LiveKit generated them for Lucy Y (identical at eb29441 and
+# 55261fa); later docstring edits must not change the frozen or Run 4 identities.
+FROZEN_TOOLS = SPIKE / "eval" / "frozen_tools_lucy_y.json"
+# The configuration used in Run 4 (Lucy Y + minor refinements, 8b3c6f34fa639dea), kept
+# as the recoverable baseline for the post-Run 4 refinement.
+RUN4_COMMIT = "55261fa"
 EVAL_CAP_USD = float(os.environ.get("LUCY_TEXT_EVAL_USD", "0.55"))
 BASELINE_ANNOUNCE = (
     "Your research on {fixture} has finished (run {run_id}). Tell the user "
@@ -283,8 +289,13 @@ class Config:
 
     def __init__(self, name: str, owner_name: str):
         self.name = name
+        frozen_tools = None
         if name == "proposed":
             self.instructions = commit_instructions(owner_name, EVALUATED_COMMIT)
+            frozen_tools = json.loads(FROZEN_TOOLS.read_text())
+        elif name == "run4":
+            self.instructions = commit_instructions(owner_name, RUN4_COMMIT)
+            frozen_tools = json.loads(FROZEN_TOOLS.read_text())
         elif name == "active":
             saved = {k: os.environ.get(k) for k in ("LUCY_OWNER_NAME", "LUCY_OWNER_SPOKEN_AS")}
             _owner_env(owner_name)
@@ -299,12 +310,12 @@ class Config:
         elif name == "baseline":
             self.instructions = baseline_instructions(owner_name)
         else:
-            raise SystemExit("config must be 'baseline', 'proposed' or 'active'")
+            raise SystemExit("config must be 'baseline', 'proposed', 'run4' or 'active'")
         probe = agent.LucyAgent(core.LucyCore(), panel=None, metrics=None)
         schemas = llm.ToolContext(probe.tools).parse_function_tools("openai.responses", strict=True)
         if name == "baseline":
             schemas = self._baseline_schemas(schemas)
-        self.tools = schemas
+        self.tools = frozen_tools if frozen_tools is not None else schemas
 
     @staticmethod
     def _baseline_schemas(schemas: list) -> list:
@@ -641,10 +652,19 @@ def freeze_record() -> dict:
 
 
 ACTIVE_CHANGES = [
+    # after the blind evaluation (Run 4 configuration, 8b3c6f34fa639dea)
     "occasional playfully respectful 'Sir' (not a habit, not deference)",
     "'young man' and 'handsome' kept as natural favourites, alongside invented terms",
     "owner's first name used slightly more often: natural moments, not every reply, "
     "not consecutive replies as a habit",
+    # after Run 4 (owner feedback: more playful, reciprocate affection, more Sir / young man)
+    "more expressive and cheeky; starts friendly teasing unprompted now and then",
+    "meets the owner's affectionate or playful remarks with warmth and play of her own",
+    "'Sir', 'young man', 'handsome' reached for more readily, with variety",
+    "humour inside analysis, predictions, fact-checks and adjustments; playful by default",
+    "may concede playfully when overruled, accepting the owner's final decision",
+    "acknowledgements always provided before slow work, in character and often witty",
+    "more personality, not more words",
 ]
 
 
@@ -653,9 +673,19 @@ def active_record() -> dict:
     return {
         "active_identity": Config("active", SPEC["owner_name"]).identity(),
         "derived_from": {
-            "configuration": "revised (evaluated as Lucy Y; owner preferred, 3 Dec 2026)",
-            "identity": Config("proposed", SPEC["owner_name"]).identity(),
-            "commit": EVALUATED_COMMIT,
+            "configuration": "Run 4 configuration (Lucy Y + minor refinements)",
+            "identity": Config("run4", SPEC["owner_name"]).identity(),
+            "commit": RUN4_COMMIT,
+        },
+        "lineage": {
+            "lucy_y_evaluated": {
+                "identity": Config("proposed", SPEC["owner_name"]).identity(),
+                "commit": EVALUATED_COMMIT,
+            },
+            "run4": {
+                "identity": Config("run4", SPEC["owner_name"]).identity(),
+                "commit": RUN4_COMMIT,
+            },
         },
         "changes": ACTIVE_CHANGES,
         "identity_basis": "instructions (synthetic owner 'Sam') + tool schemas, sha256[:16]",

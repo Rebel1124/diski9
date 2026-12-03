@@ -67,7 +67,9 @@ def test_tool_schemas_are_generated_by_livekit_from_the_real_agent():
 
     probe = agent.LucyAgent(core.LucyCore(), panel=None, metrics=None)
     expected = llm.ToolContext(probe.tools).parse_function_tools("openai.responses", strict=True)
-    assert te.Config("proposed", "Sam").tools == expected
+    assert te.Config("active", "Sam").tools == expected
+    # the evaluated Lucy Y keeps the tool schemas it was evaluated with (frozen file)
+    assert te.Config("proposed", "Sam").tools == json.loads(te.FROZEN_TOOLS.read_text())
     names = {t["name"] for t in expected}
     assert {"fact_check", "start_research", "find_fixture", "market_comparison"} <= names
 

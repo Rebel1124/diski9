@@ -1032,6 +1032,58 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
       - `scripts/run4_preflight.py` checks the run label, absence of term-test leftovers, model, STT, keyterms, voice, personality identity `8b3c6f34fa639dea`, local interruption and end-of-turn, limits, spike limits, the session stop and the Cartesia reserve. It FAILs on any blocker.
     - **Tests:** 369 offline tests pass and lint is clean. No paid calls were made by Claude.
 
+30. **Run 4 review: playfulness refinement, acknowledgement lifecycle, latency attribution, reconciliation fixes (P9-CP91B-RUN4-REVIEW). Test 5 and CP9.1(b) open:**
+    - **Owner feedback (verbatim):** "Overall there was a marked improvement which I am happy with. I still think Lucy can be a bit more playful and tease me / make jokes a bit more - still feels little mechanical but definitely an improvement. We had a good discussion and debate - she was able to retrieve external data well. However when she was look at external sources (sofascore for example) - she didn't say that she is going to look into this (not that I recall) so the conversation went silent while she was researching - not too bad but ideally if there is going to be a pause then she should say something, preferably something witty. She pushed back on some adjustments BUT i told her my final decision (which went against her) and she accepted which was good. I also though she could have used 'Sir' and 'young man' a bit more - I tried using 'love' and 'my dear' in my interaction but here responses were basically fact based and she didn't add any playfullness or use any endearing terms - not as much as I'd hoped for anyway. Overall though marked improvement!"
+
+      The owner is pleased with Lucy's analysis, independence, debate and acceptance of his final decision. The remaining concerns are about her role as an entertaining co-presenter, not her analytical competence. This is not unconditional acceptance of every Test 5 criterion.
+    - **Established from the owner-supplied output:**
+      - preflight passed; the privacy report had no FAIL;
+      - the only LiveKit notice was `deprecated_metrics_collected`, with no hosted-detector or cloud end-of-turn notices; this supports the local turn-handling configuration live but is not proof of zero provider retention;
+      - two research runs succeeded (52.46 s, 3 searches, $0.138; 113.77 s, 9 searches, $0.3161): session median 83.115 s, cumulative successful median about 98.62 s, against a 90 s target;
+      - three verified lookups (median 15.38 s), no failures;
+      - five acknowledgements dispatched (3 lookup, 2 research);
+      - spend $1.6940 cap-relevant, within the $3.60 session allowance.
+
+      **Owner-observed:** good debate, Lucy challenged adjustments and accepted the owner's final decision, and silence during external lookups.
+
+      **Not established from Run 4's records:** that adjustments were applied only after explicit approval, beyond the owner's observation; the integrity of previews and sealed findings; numerical accuracy of what was spoken. No transcripts are kept, so this cannot be recovered and none will be introduced.
+    - **Personality (focused evolution).** The Run 4 configuration is preserved and recoverable: `text_eval.Config("run4")` rebuilds `8b3c6f34fa639dea` from commit `55261fa` with the frozen tool schemas (`eval/frozen_tools_lucy_y.json`, which also keep Lucy Y at `3b6921eef83d204d`).
+      - **New active identity: `e6a1a9f1beda760d`** (`eval/ACTIVE.json`, with lineage). Changes:
+        - more expressive and cheeky, and starts teasing unprompted now and then;
+        - meets the owner's affectionate or playful remarks with warmth of her own instead of facts only;
+        - reaches for "Sir", "young man" and "handsome" more readily, with variety;
+        - playful by default, including humour in analysis, predictions, fact-checks and adjustments;
+        - may concede playfully when overruled while fully accepting the decision;
+        - more personality, not more words;
+        - always gives an in-character, often witty acknowledgement before slow work.
+      - No quotas, rotations, mandatory questions or scripted lines; the owner's example is not hard-coded. Shared safeguards and the Jenkins separation are unchanged.
+    - **Acknowledgements (most important functional issue).**
+      - **Code analysis of LiveKit 1.9.1:**
+        - `session.say()` queues a speech handle;
+        - the scheduler waits for the tool-calling speech's generation, which LiveKit marks done before awaiting the tool;
+        - an **interruptible** say() then also waits for user silence, and any VAD-detected sound cancels it before or during playout;
+        - tools never run inside a preemptive generation (they need authorisation), so the 17:56:54 preemptive invalidation could not have dispatched an acknowledgement.
+
+        The design should therefore play the acknowledgement while the tool runs; static analysis does not explain the silence. The 18:03:16 error matches LiveKit's "speech not done in time after interruption" (5 s timeout). That fits an interruption arriving while a lookup tool was still running, but proximity is not proof.
+      - **Cause not established.** "Dispatched" never showed delivery. Run 4's stored `agent_state` and `tts_sent` events can show whether the worker began speaking before each lookup finished (`metrics_log acks --run run4`); the owner is asked to run it.
+      - **Remediation:**
+        1. Lifecycle instrumentation from the speech handle: `ack_dispatched`, `ack_playout_started` (seconds after dispatch, when the handle is the current speech at a speaking transition), and `ack_done` (completed, interrupted after start, cancelled before playout, done without playout, or not scheduled). Content-free.
+        2. **Mitigation:** acknowledgements are short (≤ 140 characters) and not interruptible by default (`LUCY_ACK_INTERRUPTIBLE=0`). This removes the two ways a dispatched line can vanish unheard (waiting for user silence, and cancellation by VAD). It is labelled a mitigation, not a proven fix.
+        3. The prompt and tool descriptions require an acknowledgement for every new external operation, in character and often witty. Cached or refused requests are still never announced.
+      - Server-side playout events never prove the owner heard the audio.
+    - **Latency.** Run 4 medians: legacy first speech 2.8459 s, server first audio 4.6409 s, browser first audio 6.94 s, supported message e2e 4.7934 s (12 measured, 19 not measured), LLM time to first token 1.545 s, TTS 0.5655 s, end of turn 0.66235 s (maximum 1.1657 s), worker interruption 0.4522 s, browser interruption 0.8693 s (n = 2).
+      - The Run 3 extreme end-of-turn delays did not recur.
+      - The legacy figure is, by construction, end of turn + time to first token + TTS for the same model request, which is why it matches the component medians (about 2.8 s).
+      - Server first audio runs from the end of the user's speech to the agent's speaking state. It therefore also includes extra model calls for tool steps, tool time when no acknowledgement played, and queueing. The browser figure adds network, jitter buffer and the 400 ms quiet threshold, and uses a different origin.
+      - The difference from Run 3 is consistent with a more tool-heavy conversation (lookups, research, findings, previews) and with acknowledgements that may not have played. **Not established.**
+      - `metrics_log latency` now splits each latency series by turn type, attributed from event times and approximate. It also reports `browser_turn_long` explicitly, including zero. No medians are subtracted across series. Providers, models, reasoning, endpointing and research settings are unchanged.
+    - **Budget and reconciliation.** Cap-relevant spend $10.765707 (Run 4 +$1.6940); headroom about $9.2343 to the $20 stop; cash $5. The Run 4 session stop ($12.6717) was session-only.
+      - **Cartesia (defect found):** recording a dashboard balance re-based the estimate on "used now". Re-entering an un-refreshed balance (82,532) therefore silently discarded the usage counted since. An identical figure after new counted usage is now flagged `stale_suspected` and not used as a baseline (test added). The owner's ledger history will show whether this happened.
+      - **LiveKit:** local participant minutes come from the worker's 30 s guard (0.5 minutes × participants per tick, from the first tick to the last whole tick). The local side cannot see browser-only connection time (before the agent joins or after it leaves) or LiveKit's billing rounding.
+      - The 38-minute difference cannot be classed as a stale dashboard or a measurement error until refreshed figures are recorded. Reconciliation stays open.
+      - The OpenAI $15 monthly project hard limit is OpenAI-only and still a valid backstop; it is not raised automatically. A stale README row ($15 cap / $10 stop) is corrected.
+    - **Tests:** 382 offline tests pass and lint is clean. No paid calls were made by Claude.
+
 ### Constraints
 
 - **Isolation:** `spikes/lucy/` with its own `requirements.txt` and virtualenv. No change to `pyproject.toml` or `uv.lock`, and not imported by the app.

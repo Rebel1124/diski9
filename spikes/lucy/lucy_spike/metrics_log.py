@@ -345,6 +345,12 @@ def summarise(
         sorted({r.get("label") for r in rows if r["event"] == "audio_condition"}) or "not recorded"
     )
     hits = [r["hit"] for r in rows if r["event"] == "term" and r.get("sv", "v1") == "v2"]
+    longs = [r for r in rows if r["event"] == "browser_turn_long"]
+    out["browser_turn_long"] = {
+        "n": len(longs),
+        "max": max((r["first_audio_s"] for r in longs), default=None),
+        "note": "15 s or more; reported separately from browser_first_audio_s",
+    }
     out["term_accuracy_note"] = (
         "term_accuracy pools every model and keyterm setting and is NOT used for "
         "acceptance; use the per-session result of the selected configuration below. "
@@ -668,6 +674,9 @@ CONTEXT_EVENTS = {
     "lookup_started",
     "user_state",
     "stt_final",
+    "ack_playout_started",
+    "ack_done",
+    "agent_state",
 }
 
 
@@ -755,6 +764,121 @@ def outliers(rows: list[dict], top: int = 3, before_s: float = 60.0, after_s: fl
     }
 
 
+def ack_report(rows: list[dict], window_s: float = 60.0) -> list[dict]:
+    """What happened after each acknowledgement was dispatched (content-free).
+
+    New runs carry the speech-handle lifecycle (ack_playout_started, ack_done). For older
+    runs (Run 4) the evidence is indirect: the first agent 'speaking' transition after
+    the dispatch and whether it came BEFORE the operation finished (lookup or research
+    event logged at its end, or the research panel's completion). Server-side events
+    show that the worker started playing audio, never that the owner heard it."""
+    rows = sorted(rows, key=lambda r: r.get("t", 0))
+    out = []
+    for i, a in enumerate(rows):
+        if a.get("event") != "ack_dispatched":
+            continue
+        t0, sid, kind = a["t"], a.get("session"), a.get("kind")
+        later = [r for r in rows[i + 1 :] if r.get("session") == sid and r["t"] - t0 <= window_s]
+        op_end = next(
+            (r for r in later if r.get("event") == ("lookup" if kind == "lookup" else "research")),
+            None,
+        )
+        speaking = next(
+            (r for r in later if r.get("event") == "agent_state" and r.get("state") == "speaking"),
+            None,
+        )
+        playout = next((r for r in later if r.get("event") == "ack_playout_started"), None)
+        done = next((r for r in later if r.get("event") == "ack_done"), None)
+        tts = [r for r in later if r.get("event") == "tts_sent"]
+        rec = {
+            "at": time.strftime("%H:%M:%S", time.localtime(t0)),
+            "session": sid,
+            "kind": kind,
+            "operation_ended_after_s": round(op_end["t"] - t0, 2) if op_end else None,
+        }
+        if playout or done:
+            rec["lifecycle"] = {
+                "playout_started_after_s": round(playout["seconds"], 2) if playout else None,
+                "outcome": done.get("outcome") if done else "not recorded",
+            }
+        else:
+            sp = round(speaking["t"] - t0, 2) if speaking else None
+            rec["indirect"] = {
+                "first_speaking_after_s": sp,
+                "speaking_before_operation_ended": (
+                    None if sp is None or op_end is None else speaking["t"] < op_end["t"]
+                ),
+                "tts_segments_before_operation_ended": sum(
+                    1 for r in tts if op_end is None or r["t"] <= op_end["t"]
+                ),
+            }
+        rec["note"] = "server-side evidence only; not proof the owner heard it"
+        out.append(rec)
+    return out
+
+
+LATENCY_BY_TURN = (
+    ("first_audio", "first_audio_s", "server first audio"),
+    ("turn", "e2e_latency", "legacy first speech"),
+    ("turn_msg", "e2e_latency", "supported message e2e"),
+    ("browser_turn", "first_audio_s", "browser first audio"),
+)
+
+
+def classify_turn(window: list[dict]) -> str:
+    """What happened between the end of the user's speech and the measured reply, from
+    stored event names only. Precedence: an acknowledgement turn, then a turn that
+    carried a lookup result, research findings, extra model calls (tool steps), else
+    ordinary conversation. Attribution is approximate: events are matched by time."""
+    names = [r.get("event") for r in window]
+    acks = [r.get("kind") for r in window if r.get("event") == "ack_dispatched"]
+    if acks:
+        return f"{acks[-1]}_acknowledgement"
+    if "lookup" in names:
+        return "lookup_result"
+    if {"research", "findings_retrieved", "research_reused"} & set(names):
+        return "research_findings"
+    if "research_started" in names:
+        return "research_start"
+    if names.count("llm") >= 2:
+        return "multi_step_tools"
+    return "ordinary"
+
+
+def latency_by_turn(rows: list[dict]) -> dict:
+    """Latency per turn type, where the turn's origin (event time minus value) can be
+    placed. Never subtracts one series' median from another."""
+    rows = sorted(rows, key=lambda r: r.get("t", 0))
+    out: dict = {}
+    for ev, key, name in LATENCY_BY_TURN:
+        groups: dict[str, list[float]] = {}
+        for r in rows:
+            if r.get("event") != ev or (v := _num(r.get(key))) is None:
+                continue
+            t = r["t"]
+            win = [o for o in rows if t - v <= o.get("t", 0) <= t and o is not r]
+            groups.setdefault(classify_turn(win), []).append(v)
+        out[name] = {
+            k: {
+                "n": len(vs),
+                "median": round(statistics.median(vs), 4),
+                "max": round(max(vs), 4),
+            }
+            for k, vs in sorted(groups.items())
+        }
+    longs = [r for r in rows if r.get("event") == "browser_turn_long"]
+    out["browser_turn_long"] = {
+        "n": len(longs),
+        "values_s": [round(r["first_audio_s"], 2) for r in longs],
+        "note": "browser waits of 15 s or more; never pooled with browser first audio",
+    }
+    out["note"] = (
+        "turn types are attributed from event times only (approximate); a median per type "
+        "is a measurement for that type, not a component of another measure"
+    )
+    return out
+
+
 TIMELINE_KEYS = ("state", "old_state", "label", "outcome", "kind", "mode", "seconds")
 
 
@@ -812,6 +936,14 @@ def main(argv: list[str]) -> None:
     if argv[:1] == ["outliers"]:
         files = [Path(a) for a in argv[1:]] or sorted(LOCAL.glob("metrics-*.jsonl"))
         print(json.dumps(outliers(load_rows(files, run, sess)), indent=2))
+        return
+    if argv[:1] == ["latency"]:
+        files = [Path(a) for a in argv[1:]] or sorted(LOCAL.glob("metrics-*.jsonl"))
+        print(json.dumps(latency_by_turn(load_rows(files, run, sess)), indent=2))
+        return
+    if argv[:1] == ["acks"]:
+        files = [Path(a) for a in argv[1:]] or sorted(LOCAL.glob("metrics-*.jsonl"))
+        print(json.dumps(ack_report(load_rows(files, run, sess)), indent=2))
         return
     if argv[:1] == ["timeline"] and len(argv) >= 3:
         files = [Path(a) for a in argv[3:]] or sorted(LOCAL.glob("metrics-*.jsonl"))

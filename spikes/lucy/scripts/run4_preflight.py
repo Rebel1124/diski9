@@ -1,10 +1,10 @@
-"""Run 4 preflight (offline, no paid calls, no credential values read or shown).
+"""Live-run preflight (offline, no paid calls, no credential values read or shown).
 
 Prints the effective configuration for one natural Lucy conversation and FAILs on any
 privacy, configuration or spending-control blocker. Run it in the same terminal, with
 the same exported variables, as the worker:
 
-    .venv/bin/python scripts/run4_preflight.py
+    .venv/bin/python scripts/run4_preflight.py [--run run4|run5]
 
 Exit code 0 only when every line is PASS or INFO.
 """
@@ -20,13 +20,30 @@ from pathlib import Path
 SPIKE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SPIKE))
 
-# authorised Run 4 values (P9-CP91B-RUN4-APPROVE)
+# authorised values per live run: Run 4 (P9-CP91B-RUN4-APPROVE) and the proposed short
+# verification (P9-CP91B-CLOSURE-PROPOSAL, not yet approved). Select with --run.
+PROFILES = {
+    "run4": {"research": 2, "lookups": 6, "lookup_usd": 0.60, "session_usd": 3.60},
+    "run5": {"research": 1, "lookups": 3, "lookup_usd": 0.50, "session_usd": 1.80},
+}
 RUN_LABEL = "run4"
 MAX_RESEARCH = 2
 MAX_LOOKUPS = 6
 LOOKUP_USD = 0.60
 SESSION_MAX_USD = 3.60
-ACTIVE_IDENTITY = "8b3c6f34fa639dea"
+
+
+def select(run: str) -> None:
+    global RUN_LABEL, MAX_RESEARCH, MAX_LOOKUPS, LOOKUP_USD, SESSION_MAX_USD
+    prof = PROFILES[run]
+    RUN_LABEL = run
+    MAX_RESEARCH, MAX_LOOKUPS = prof["research"], prof["lookups"]
+    LOOKUP_USD, SESSION_MAX_USD = prof["lookup_usd"], prof["session_usd"]
+
+
+# the active personality is whatever eval/ACTIVE.json records (re-recorded deliberately
+# with `text_eval.py active` after any personality change)
+ACTIVE_IDENTITY = json.loads((SPIKE / "eval" / "ACTIVE.json").read_text())["active_identity"]
 ANELE = "072d954b-8379-4b6b-816a-bb0cd38725f8"  # Anele - Bright Presenter (Test 3)
 # term-test settings that must not carry over into a conversation run
 TERM_ONLY_VARS = ("LUCY_TERM_SET", "LUCY_KEYTERM_LIST")
@@ -101,12 +118,18 @@ def checks() -> list[tuple[str, str, str]]:
     add(
         ident == ACTIVE_IDENTITY == rec and env.get("LUCY_PERSONALITY", "lucy") == "lucy",
         "personality",
-        f"Lucy Y + minor refinements, active identity {ident} (expected {ACTIVE_IDENTITY})",
+        f"active identity {ident} (recorded {ACTIVE_IDENTITY})",
     )
     from lucy_spike import profiles
 
     owner = profiles.load_owner()
     add(None, "owner profile", "configured locally" if owner.display_name else "no name configured")
+
+    add(
+        not agent.ACK_INTERRUPTIBLE,
+        "acknowledgements not interruptible",
+        "LUCY_ACK_INTERRUPTIBLE unset/0 (Run 4 review mitigation)",
+    )
 
     # ---- interruption and end-of-turn stay local
     add(
@@ -181,6 +204,8 @@ def checks() -> list[tuple[str, str, str]]:
 
 
 def main() -> int:
+    if "--run" in sys.argv:
+        select(sys.argv[sys.argv.index("--run") + 1])
     rows = checks()
     for status, name, detail in rows:
         print(f"{status:<5} {name:<48} {detail}")
