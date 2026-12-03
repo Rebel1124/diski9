@@ -30,7 +30,10 @@ Live provider calls are part of **Stage 2** and need separate owner authorisatio
 | No transcripts or audio stored | `session.start(record=False)` is tested, because LiveKit otherwise defers to the server's recording setting. Deepgram uses `mip_opt_out=True` and OpenAI uses `store=False`. The local log keeps timings and counts only, with an allowlist of fields. |
 | Credentials | Values are only in `~/.config/diski9/lucy-spike.env` (700/600, outside every Git worktree) and are passed to each SDK explicitly. Checks report present or absent, never values. The browser receives only a 10-minute room token. |
 | Spend (US$15 cap) | One shared, file-locked ledger (worker, scripts, auditions, restarts) reserves a pessimistic cost before each billable call and stops at **$10.00**, leaving a $5 buffer for billing lag (`LUCY_SPIKE_STOP_USD` can only lower it). Estimates include a ×1.25 safety factor. Voice uses your **recorded** Cartesia balance and stops 2,000 credits before it runs out, while Chat continues. The OpenAI project hard limit of $15 is the backstop. |
-| Session limits | 60-minute voice sessions, a 10-minute idle stop, one investigation at a time, at most 12 web searches per investigation, a 120 s research timeout and 1 automatic retry. |
+| Session limits | 60-minute voice sessions, a 10-minute idle stop, one investigation at a time, at most 12 web searches per investigation, and a 180 s research hard stop (`LUCY_RESEARCH_TIMEOUT_S`; 120 s until Run 2). The OpenAI SDK retries only a request that failed to start; a failed investigation is never retried without the owner's consent. |
+| Terminal logs | LiveKit's conversation fields (`lk.pii.*`) and GenAI content fields are scrubbed from every log record, and the default level is INFO (`LUCY_LOG_LEVEL`). Provider errors are reduced to a stage and a reason code (`lucy_spike/privacy_log.py`, `research.classify`). |
+| Targeted fact-checks | `fact_check`: one narrow question, at most 3 web searches, 1,500 output tokens, reasoning `low`, a 45 s limit, and a session cache. Defaults are 8 paid lookups and $1.00 per session (`LUCY_MAX_LOOKUPS_PER_SESSION`, `LUCY_LOOKUP_SESSION_USD`). Odds questions are refused. A fact-check never starts research or changes findings, and its spend is tracked under the label `lookup`. |
+| Owner profile | The display name, an optional spoken form and a keyterm flag live in `local/owner_profile.json` (git-ignored), set with `python -m lucy_spike.profiles set-owner <name>`. No owner details are in the code. |
 
 ## Setup (owner, on the Mac)
 
@@ -125,6 +128,8 @@ Then open http://localhost:8765 in Chrome and use a headset.
 | Usage so far | `.venv/bin/python -m lucy_spike.budget` |
 | Measurement summary | `.venv/bin/python -m lucy_spike.metrics_log` |
 | Per-session breakdown | `.venv/bin/python -m lucy_spike.metrics_log sessions` |
+| Owner profile | `.venv/bin/python -m lucy_spike.profiles show` / `set-owner <name> [--spoken-as <respelling>]` |
+| Research timeline (start, end, outcome, stage, reason; timings only) | `.venv/bin/python -m lucy_spike.metrics_log research` |
 | Record an understanding outcome (Test 5) | `.venv/bin/python -m lucy_spike.metrics_log understanding <clear\|ambiguous> <resolved\|clarified\|wrong> <short label>` |
 | Provider connectivity (Test 1) | `.venv/bin/python scripts/connectivity.py --live` |
 | Cartesia voice audition (Test 3) | `scripts/voice_audition.py` (`text`, `list --live`, `estimate`, `generate --live`, `play --blind`, `reveal`, `select`, `cleanup`) |
@@ -139,8 +144,10 @@ spikes/lucy/
   requirements.in / requirements.txt   pinned, universal lock (uv pip compile)
   scripts/        init_env.sh, setup_venv.sh, extract_fixtures.py, connectivity.py,
                   voice_audition.py
-  lucy_spike/     config, budget, framework, markets, leakage, seal, research, core,
-                  persona, terms, metrics_log, agent (LiveKit worker), token_server
+  lucy_spike/     config, budget, framework, markets, leakage, seal, research, lookup
+                  (fact-checks), core, profiles (shared rules, personality, owner),
+                  persona, privacy_log, terms, metrics_log, agent (LiveKit worker),
+                  token_server
   client/         index.html, app.js, vendor/livekit-client.umd.js (2.26.2, SHA-256 in README)
   fixtures/       synthetic fixtures and synthetic market prices for offline tests
   tests/          offline tests (fake OpenAI client, sockets blocked where relevant)

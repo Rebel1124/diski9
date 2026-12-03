@@ -62,7 +62,12 @@ LIMITS = {
     "web_searches_per_investigation": 12,
     "max_output_tokens_research": 6000,
     "max_output_tokens_chat": 600,
-    "research_timeout_s": 120,
+    # Hard stop for one investigation. Test 5 run 2: 120 s most probably cut off a run in
+    # progress (finding 21), wasting its spend. Cost is bounded by the token and search
+    # caps, not by this timeout, so a longer limit wastes less. The < 90 s acceptance
+    # target is unchanged. Proposed 180 s, pending owner confirmation (P9-T5R2-D3);
+    # LUCY_RESEARCH_TIMEOUT_S=120 restores the run 2 value.
+    "research_timeout_s": float(os.environ.get("LUCY_RESEARCH_TIMEOUT_S", "180")),
     "cartesia_chars_monthly_free": 20_000,
     # Voice output pauses (Chat continues) when the estimated REMAINING Cartesia credits
     # (owner-recorded actual balance minus local use since) fall below this reserve.
@@ -196,10 +201,13 @@ class Ledger:
         with self._lock, self._file_lock():
             self.data = self._load()
 
-    def settle(self, r: Reservation | None, usage: dict) -> float:
+    def settle(self, r: Reservation | None, usage: dict, label: str | None = None) -> float:
         """Commit measured usage. Cumulative across processes and restarts: the file is
-        re-read under an exclusive lock before the increment is applied and saved."""
+        re-read under an exclusive lock before the increment is applied and saved.
+        Spend is also kept per label (research, lookup, chat, chat-unmetered, stt, tts,
+        livekit) so targeted fact-checks are tracked separately from full research."""
         usd = cost(usage)
+        label = label or (r.label if r is not None else "other")
         with self._lock, self._file_lock():
             if r is not None:
                 self._reserved.pop(r.id, None)
@@ -211,13 +219,16 @@ class Ledger:
                 self.data["by_provider"][prov] = round(
                     self.data["by_provider"].get(prov, 0.0) + PRICES[k] * q * SAFETY_FACTOR, 6
                 )
+            bl = self.data.setdefault("by_label", {}).setdefault(label, {"usd": 0.0, "n": 0})
+            bl["usd"] = round(bl["usd"] + usd, 6)
+            bl["n"] += 1
             self.data["events"] += 1
             self._save()
         return usd
 
     def record(self, usage: dict, label: str) -> float:
         """Reserve-and-settle in one step (for metered streams after the fact)."""
-        return self.settle(None, usage)
+        return self.settle(None, usage, label)
 
     def check_open(self) -> None:
         """Called before starting a session or investigation."""
@@ -286,6 +297,7 @@ class Ledger:
             "stop_basis": "cap_relevant" if self.enforced else "all_variable_estimates",
             "stop_basis_usd": round(self.basis_usd(), 6),
             "commitments_enforced": self.enforced,
+            "by_label": self.data.get("by_label", {}),
         }
 
 

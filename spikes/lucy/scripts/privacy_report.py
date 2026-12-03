@@ -19,7 +19,15 @@ from pathlib import Path
 SPIKE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SPIKE))
 
-from lucy_spike import agent, config, core, metrics_log, research, token_server  # noqa: E402
+from lucy_spike import (  # noqa: E402
+    agent,
+    config,
+    core,
+    metrics_log,
+    privacy_log,
+    research,
+    token_server,
+)
 
 LOCAL = SPIKE / "local"
 rows: list[tuple[str, str, str]] = []
@@ -137,6 +145,27 @@ def cartesia_checks() -> None:
     )
 
 
+def logging_checks() -> None:
+    import logging
+
+    rec = logging.LogRecord("livekit.agents", logging.DEBUG, "x", 1, "m", (), None)
+    rec.__dict__["lk.pii.text"] = "probe"
+    privacy_log.scrub(rec)
+    ok = privacy_log.installed() and rec.__dict__["lk.pii.text"] == privacy_log.REDACTED
+    lvl = agent.server.log_level
+    add(
+        "CONFIRMED" if ok else "FAIL",
+        "Terminal logs: conversation fields (lk.pii.*) scrubbed",
+        f"scrubber installed={privacy_log.installed()}, default level "
+        f"{getattr(lvl, 'dev_default', lvl)}",
+    )
+    add(
+        "OWNER CHECK",
+        "Clear Run 1/2 terminal scrollback once evidence is extracted",
+        "Terminal keeps scrollback in memory; macOS may restore it with the window",
+    )
+
+
 def local_checks() -> None:
     allowed = metrics_log.ALLOWED_KEYS | {"event", "t", "session"}
     bad, files = [], []
@@ -178,6 +207,7 @@ def main() -> int:
     deepgram_checks()
     livekit_checks()
     cartesia_checks()
+    logging_checks()
     local_checks()
     width = max(len(r[1]) for r in rows)
     for status, control, detail in rows:

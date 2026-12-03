@@ -76,12 +76,21 @@ def test_run_end_to_end_with_fake(ledger):
     assert ledger.outstanding == 0
 
 
-def test_invalid_proposal_refused_and_charged_pessimistically(ledger):
+def test_invalid_proposal_refused_and_charged_measured_usage(ledger):
     bad = good_assessment()
     bad["categories"][0]["home"] = 1.5  # context limit is 1.0
-    with pytest.raises(research.ResearchError, match="exceeds"):
+    with pytest.raises(research.ResearchFailed, match="exceeds") as e:
         asyncio.run(research.run(FakeOpenAI(bad), extract(FIXTURE_A), ledger))
-    assert ledger.committed == pytest.approx(budget.cost(budget.research_reservation()))
+    assert e.value.reason == "invalid_proposal" and e.value.stage == "validating"
+    # the provider reported usage for the completed response: charge that, not the maximum
+    measured = {
+        "openai_input": 35_000,
+        "openai_cached_input": 5_000,
+        "openai_output": 2_000,
+        "openai_web_search_call": 3,
+    }
+    assert e.value.usage_reported is True
+    assert ledger.committed == pytest.approx(budget.cost(measured))
 
 
 def test_missing_category_refused(ledger):
@@ -101,16 +110,20 @@ def test_blocked_domains_fallback_to_flag(ledger):
 
 
 def test_timeout(ledger):
-    with pytest.raises(asyncio.TimeoutError):
+    with pytest.raises(research.ResearchFailed) as e:
         asyncio.run(research.run(FakeOpenAI(delay=0.2), extract(FIXTURE_A), ledger, timeout_s=0.3))
+    assert e.value.reason == "timeout" and e.value.stage == "thinking"
+    assert e.value.usage_reported is False
+    assert ledger.committed == pytest.approx(budget.cost(budget.research_reservation()))
 
 
 def test_budget_refuses_before_any_request(tmp_path):
     tiny = budget.Ledger(tmp_path / "u.json", stop_at=0.10)
     client = FakeOpenAI()
-    with pytest.raises(budget.BudgetExceeded):
+    with pytest.raises(research.ResearchFailed) as e:
         asyncio.run(research.run(client, extract(FIXTURE_A), tiny))
-    assert client.requests == []
+    assert e.value.reason == "budget" and e.value.stage == "reserve"
+    assert client.requests == [] and tiny.committed == 0
 
 
 # ---------------------------------------------------------------- core tools
@@ -130,7 +143,7 @@ def test_core_research_seals_then_compares(ledger):
 
     run_id = asyncio.run(go())
     st = c.research_status()
-    assert st["state"] == "done" and st["run_id"] == run_id
+    assert st["state"] == "completed" and st["run_id"] == run_id
     run = c.runs.get(run_id)
     assert run.sealed and run.verify() and run.revealed_at is None
     mc = c.market_comparison(run_id, "1X2")

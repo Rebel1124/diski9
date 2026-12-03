@@ -209,7 +209,7 @@ def test_agent_tracks_context_and_reuse_offline(lucy, tmp_path):
         return None
 
     a.panel = panel
-    a._announce_when_done = lambda: asyncio.sleep(0)
+    a._announce_when_done = lambda op: asyncio.sleep(0)
 
     async def go():
         await a.find_fixture(None, "Chelsea against Liverpool")

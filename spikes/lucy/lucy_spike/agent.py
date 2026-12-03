@@ -24,6 +24,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import resource
 import time
 import uuid
@@ -46,10 +47,14 @@ from livekit.plugins import cartesia, deepgram, openai, silero
 from livekit.plugins.turn_detector.multilingual import MultilingualModel
 from openai import AsyncOpenAI
 
-from . import budget, config, persona, terms
+from . import budget, config, lookup, persona, privacy_log, profiles, research, terms
 from .core import LucyCore, ToolError
 from .metrics_log import MetricsLog
 
+# Conversation content never reaches the terminal (lk.pii.* fields scrubbed; INFO level by
+# default). Installed at import so LiveKit's job processes, which import this module,
+# are covered too.
+privacy_log.install()
 log = logging.getLogger("lucy-spike")
 
 
@@ -127,14 +132,39 @@ def turn_handling() -> dict:
 
 
 def _prewarm(proc: JobProcess) -> None:
+    privacy_log.install()
     proc.userdata["vad"] = silero.VAD.load()
+    _warm_openai_types()
 
 
-server = AgentServer(setup_fnc=_prewarm)
+def _warm_openai_types() -> None:
+    """Build the OpenAI SDK's Responses stream-event validators before any session, so
+    the first research or lookup does not block the event loop (run 2: 123 ms of
+    Pydantic schema generation three seconds after research started). Offline only."""
+    try:
+        from openai._models import construct_type
+        from openai.types.responses import ResponseStreamEvent
+
+        construct_type(type_=ResponseStreamEvent, value={"type": "response.created"})
+    except Exception:  # an optimisation only
+        log.debug("openai type warm-up unavailable")
+
+
+server = AgentServer(setup_fnc=_prewarm, log_level=privacy_log.DEFAULT_LEVEL)
+
+
+def stt_keyterms(keyterms: bool, owner: profiles.OwnerProfile | None = None) -> list[str]:
+    """Football keyterms plus the owner's configured name (recognition of short
+    names that a general model may render as another word)."""
+    if not keyterms:
+        return []
+    owner = owner if owner is not None else profiles.load_owner()
+    extra = [owner.display_name] if owner.display_name and owner.keyterm else []
+    return sorted(set(terms.KEYTERMS) | set(extra))
 
 
 def build_stt(creds: config.Credentials, *, keyterms: bool):
-    kt = terms.KEYTERMS if keyterms else []
+    kt = stt_keyterms(keyterms)
     if STT_MODEL.startswith("flux"):
         return deepgram.STTv2(
             model=STT_MODEL,
@@ -233,12 +263,22 @@ def build_llm(creds: config.Credentials, api: str | None = None, effort: str | N
     )
 
 
+def pronounce(owner: profiles.OwnerProfile, text: str) -> str:
+    """Replace the owner's written name with its configured spoken form, if any, in text
+    sent to speech synthesis (e.g. a respelling that Cartesia pronounces correctly)."""
+    if not (owner.display_name and owner.spoken_as):
+        return text
+    return re.sub(rf"\b{re.escape(owner.display_name)}\b", owner.spoken_as, text)
+
+
 class LucyAgent(Agent):
     def __init__(self, core: LucyCore, panel, metrics: MetricsLog, ledger=None):
         super().__init__(instructions=persona.instructions())
         self.core, self.panel, self.metrics, self.ledger = core, panel, metrics, ledger
         self.context_fixture: str | None = None  # last fixture resolved or researched
         self.resolved_ids: set[str] = set()
+        self.last_prompt_tokens = 0  # from the latest metered turn (llm_node fallback)
+        self.owner = profiles.load_owner()
 
     async def on_enter(self) -> None:
         self.session.generate_reply(instructions=persona.GREETING_INSTRUCTIONS)
@@ -247,10 +287,12 @@ class LucyAgent(Agent):
         """Charge Cartesia credits for the text actually sent to synthesis, as it is sent,
         so interrupted, cancelled and retried speech is counted (conservative)."""
         counted = 0
+        owner = self.owner
 
         async def counting():
             nonlocal counted
             async for chunk in text:
+                chunk = pronounce(owner, chunk)  # audio only; the transcript is unchanged
                 counted += len(chunk)
                 yield chunk
 
@@ -262,6 +304,34 @@ class LucyAgent(Agent):
                 self.ledger.record({"cartesia_char": counted}, "tts")
             if counted and self.metrics is not None:
                 self.metrics.write("tts_sent", chars=counted)
+
+    # Fallback prompt size for an unmetered generation before any metered turn exists
+    UNMETERED_PROMPT_FALLBACK = 12_000
+
+    async def llm_node(self, chat_ctx, tools, model_settings):
+        """Charge chat generations that end WITHOUT provider usage (interrupted, cancelled
+        or incomplete). The Responses API reports usage only on response.completed, so
+        LiveKit emits no LLM metrics for an interrupted reply although OpenAI bills the
+        tokens produced (Test 5 run 2 review). Charged conservatively: the last metered
+        prompt size and the full output cap."""
+        usage_seen = False
+        try:
+            async for chunk in Agent.default.llm_node(self, chat_ctx, tools, model_settings):
+                if getattr(chunk, "usage", None) is not None:
+                    usage_seen = True
+                yield chunk
+        finally:
+            if not usage_seen and self.ledger is not None:
+                prompt = self.last_prompt_tokens or self.UNMETERED_PROMPT_FALLBACK
+                self.ledger.record(
+                    {
+                        "openai_input": prompt,
+                        "openai_output": budget.LIMITS["max_output_tokens_chat"],
+                    },
+                    "chat-unmetered",
+                )
+                if self.metrics is not None:
+                    self.metrics.write("llm_unmetered", prompt_tokens=prompt)
 
     async def _safe(self, fn, *a):
         try:
@@ -309,10 +379,14 @@ class LucyAgent(Agent):
         """Start a full structured investigation (web research, five categories) on one
         fixture. Returns immediately; the user is told when the findings are ready. If this
         fixture was already researched in this session the existing sealed findings are
-        returned instead; set fresh=true ONLY when the user explicitly asks to redo it."""
+        returned instead; set fresh=true ONLY when the user explicitly asks to redo it, or
+        explicitly agrees to try again after a failed attempt."""
 
         async def notify(msg: str):
-            await self.panel({"type": "research_progress", "progress": msg})
+            op = self.core.current_operation()
+            await self.panel(
+                {"type": "research_progress", "progress": msg, "operation": self._op_public(op)}
+            )
 
         r = await self._safe(self.core.start_research, fixture_id, notify, fresh)
         if r.get("already_researched"):
@@ -327,24 +401,53 @@ class LucyAgent(Agent):
             self.metrics.write(
                 "research_started",
                 outcome="resolved" if str(fixture_id) in self.resolved_ids else "unresolved",
+                label=str(fixture_id)[:40],
             )
             if str(fixture_id) not in self.resolved_ids:
                 self.metrics.write("research_unresolved", label=str(fixture_id)[:40])
-            asyncio.create_task(self._announce_when_done())
+            op = self.core.current_operation()
+            await self.panel(
+                {
+                    "type": "research_progress",
+                    "progress": "queued",
+                    "operation": self._op_public(op),
+                }
+            )
+            asyncio.create_task(self._announce_when_done(op))
         return r
 
-    async def _announce_when_done(self) -> None:
+    def _op_public(self, op: dict | None) -> dict | None:
+        return self.core._public(op) if op else None
+
+    async def _announce_when_done(self, op: dict) -> None:
+        """Bound to ONE operation (its own task and fixture), so a later change of the
+        conversation's fixture cannot redirect the announcement or the findings."""
+        task = op["_task"]
         try:
-            run_id = await self.core.wait()
+            run_id = await task
         except asyncio.CancelledError:
-            await self.panel({"type": "research_cancelled"})
+            self.metrics.write("research", outcome="cancelled", label=op["fixture_id"][:40])
+            await self.panel({"type": "research_cancelled", "operation": self._op_public(op)})
             return
-        except Exception as e:
-            st = self.core.research_status()
-            self.metrics.write("research", outcome="failed")
-            await self.panel({"type": "research_failed", "status": st})
+        except Exception:
+            pub = self._op_public(op)
+            self.metrics.write(
+                "research",
+                outcome="failed",
+                kind=str(op.get("stage", "?"))[:40],
+                label=str(op.get("reason", "unexpected"))[:40],
+                seconds=float(op.get("elapsed_s") or 0.0),
+                searches=int(op.get("searches") or 0),
+            )
+            await self.panel({"type": "research_failed", "operation": pub})
+            # Fixed wording from the spike's own reason table: no exception or provider text
             self.session.generate_reply(
-                instructions=f"Tell the user briefly that the research failed: {e}"
+                instructions=(
+                    f"Tell the user briefly that the research on {op['fixture']} did not "
+                    f"complete because {pub.get('reason_text', 'of an internal error')}, "
+                    "and that no findings or numbers were produced. Do not try again unless "
+                    "the user asks; another attempt is a new paid run."
+                )
             )
             return
         f = self.core.findings(run_id)
@@ -355,21 +458,82 @@ class LucyAgent(Agent):
             searches=res.searches,
             cost_usd=res.cost_usd,
             outcome="done",
+            label=op["fixture_id"][:40],
+            prompt_tokens=res.usage.get("openai_input", 0)
+            + res.usage.get("openai_cached_input", 0),
+            completion_tokens=res.usage.get("openai_output", 0),
+            reasoning_tokens=res.reasoning_tokens,
         )
         await self.panel(
-            {"type": "research_findings", "findings": f, "preview": self.core.preview(run_id)}
+            {
+                "type": "research_findings",
+                "findings": f,
+                "preview": self.core.preview(run_id),
+                "operation": self._op_public(op),
+            }
         )
         self.session.generate_reply(
             instructions=(
-                "Your research has finished (run " + run_id + "). Tell the user conversationally, "
-                "based on this spoken summary, and say the details are in the panel: "
-                + f["assessment"]["spoken_summary"]
+                "Your research on " + op["fixture"] + " has finished (run " + run_id + "). "
+                "Tell the user conversationally, based on this spoken summary, and say the "
+                "details are in the panel: " + f["assessment"]["spoken_summary"]
             )
         )
 
     @function_tool
+    async def fact_check(self, context: RunContext, question: str) -> dict:
+        """Targeted fact-check with web search for ONE narrow football question that needs
+        current or missing information (current table leader, defending champions, a
+        player's goals this season, an injury or suspension, whether a claim is true).
+        Returns an answer with sources, dates and a status (verified, conflicting or
+        unavailable). Not match research: never starts research and never changes
+        findings. Repeated questions are answered from the session cache at no cost."""
+        try:
+            r = await self.core.lookups.ask(question)
+        except lookup.LookupRefused as e:
+            return {"refused": str(e)}
+        except budget.BudgetExceeded as e:
+            return {"refused": str(e)}
+        except research.ResearchFailed as f:
+            self.metrics.write(
+                "lookup",
+                outcome="failed",
+                kind=f.stage[:40],
+                label=f.reason[:40],
+                seconds=f.elapsed_s,
+            )
+            return {
+                "failed": True,
+                "reason_text": research.reason_text(f.reason),
+                "note": "Say the fact-check could not be completed; don't guess the answer.",
+            }
+        self.metrics.write(
+            "lookup",
+            outcome="reused" if r.get("reused") else r["status"],
+            seconds=0.0 if r.get("reused") else r["seconds"],
+            searches=0 if r.get("reused") else r["searches"],
+            cost_usd=r["cost_usd_estimate"],
+        )
+        await self.panel({"type": "fact_check", "result": r})
+        return {
+            k: r[k]
+            for k in (
+                "status",
+                "answer",
+                "as_of",
+                "sources",
+                "conflicts",
+                "stored_data_note",
+                "reused",
+                "kind",
+            )
+            if k in r
+        }
+
+    @function_tool
     async def research_status(self, context: RunContext) -> dict:
-        """Progress of the current investigation."""
+        """State of the latest investigation (pending, running, completed, failed or
+        cancelled), its stage and elapsed time, plus every investigation this session."""
         return self.core.research_status()
 
     @function_tool
@@ -488,7 +652,11 @@ class TermTestAgent(Agent):
 
 
 def _attach_metrics(
-    session: AgentSession, metrics: MetricsLog, ledger: budget.Ledger, mode: str
+    session: AgentSession,
+    metrics: MetricsLog,
+    ledger: budget.Ledger,
+    mode: str,
+    agent: Agent | None = None,
 ) -> None:
     turns: dict[str, dict] = {}
     marks = {"user_stopped": None, "interrupt_start": None}
@@ -517,6 +685,8 @@ def _attach_metrics(
                 "chat",
             )
             turns.setdefault(sid, {})["ttft"] = m.ttft
+            if agent is not None:
+                agent.last_prompt_tokens = m.prompt_tokens
         elif kind == "TTSMetrics":
             metrics.write(
                 "tts",
@@ -556,6 +726,25 @@ def _attach_metrics(
                 e2e_latency=t["eou"] + t["ttft"] + t["ttfb"],
                 label="cold" if counts["turn"] == 1 else "warm",
             )
+
+    # Supported per-turn latency interface (LiveKit 1.9: ChatMessage.metrics), logged
+    # alongside the deprecated metrics_collected events so Run 3 can compare the two
+    # before the deprecated interface is removed. Numbers only; the message text is
+    # never read.
+    @session.on("conversation_item_added")
+    def _on_item(ev):
+        item = getattr(ev, "item", None)
+        if getattr(item, "role", None) != "assistant":
+            return
+        rep = getattr(item, "metrics", None) or {}
+        fields = {
+            k: float(rep[k])
+            for k in ("e2e_latency", "llm_node_ttft", "tts_node_ttfb", "end_of_turn_delay")
+            if isinstance(rep.get(k), int | float)
+        }
+        if fields:
+            counts["turn_msg"] = counts.get("turn_msg", 0) + 1
+            metrics.write("turn_msg", label="cold" if counts["turn_msg"] == 1 else "warm", **fields)
 
     @session.on("user_state_changed")
     def _on_user(ev):
@@ -618,8 +807,16 @@ async def entrypoint(ctx: JobContext) -> None:
         mode_label = "terms-kt" if keyterms else "terms"
         options = room_io.RoomOptions(audio_output=False, text_output=True)
     else:
-        oa = AsyncOpenAI(api_key=creds.get("OPENAI_API_KEY"), max_retries=1, timeout=130)
-        core = LucyCore(ledger=ledger, openai_client=oa)
+        # SDK timeout above the research hard stop, so the spike's own timeout (with its
+        # stage diagnostics) always fires first; max_retries=1 retries only a request that
+        # failed to start (connection error, 408/409/429/5xx), never a streamed run
+        oa = AsyncOpenAI(
+            api_key=creds.get("OPENAI_API_KEY"),
+            max_retries=1,
+            timeout=budget.LIMITS["research_timeout_s"] + 15,
+        )
+        personality = profiles.active_personality()
+        core = LucyCore(ledger=ledger, openai_client=oa, address_terms=personality.address_terms)
         session = AgentSession(
             stt=build_stt(creds, keyterms=keyterms),
             llm=build_llm(creds),
@@ -639,7 +836,7 @@ async def entrypoint(ctx: JobContext) -> None:
             close_on_disconnect=True,
         )
 
-    _attach_metrics(session, metrics, ledger, mode_label)
+    _attach_metrics(session, metrics, ledger, mode_label, agent)
 
     async def set_mode(data: rtc.RpcInvocationData) -> str:
         audio = json.loads(data.payload).get("audio", True)

@@ -9,12 +9,15 @@ code path can reach API-Football (tests/test_no_api_football.py).
 from __future__ import annotations
 
 import asyncio
+import copy
+import itertools
 import json
 import os
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import budget, framework, markets, research
+from . import budget, framework, lookup, markets, research
 from .seal import RunStore, SealError
 
 SPIKE_DIR = Path(__file__).resolve().parents[1]
@@ -37,7 +40,17 @@ class LucyCore:
         markets_dir: Path | None = None,
         ledger: budget.Ledger | None = None,
         openai_client=None,
+        address_terms=None,
     ):
+        from . import profiles
+
+        # how the owner addresses the active personality ("love", "my dear"...): removed
+        # before fixture resolution so they can never match a team (e.g. darling ~
+        # Darlington) or turn a contextual reference into a named one
+        terms = (
+            profiles.active_personality().address_terms if address_terms is None else address_terms
+        )
+        self.address_words = {w for t in terms for w in self._words(t) if w != "my"}
         self.fixtures_dir = Path(fixtures_dir or DEFAULT_FIXTURES)
         self.markets_dir = Path(markets_dir or DEFAULT_MARKETS)
         self.ledger = ledger or budget.Ledger()
@@ -47,7 +60,9 @@ class LucyCore:
         self.research_started = 0
         self.results: dict[str, research.ResearchResult] = {}
         self._task: asyncio.Task | None = None
-        self._status: dict = {"state": "idle"}
+        self.operations: list[dict] = []  # one entry per investigation, never removed
+        self.lookups = lookup.LookupSession(openai_client, self.ledger)  # type B fact-checks
+        self._op_ids = itertools.count(1)
 
     # ------------------------------------------------------------- fixtures
     def _extracts(self) -> dict[str, dict]:
@@ -174,12 +189,26 @@ class LucyCore:
         "that one",
     }
 
+    def _strip_address(self, query: str) -> str:
+        words = self._words(query)
+        out = []
+        for w in words:
+            if w in self.address_words:
+                if out and out[-1] == "my":
+                    out.pop()
+                continue
+            out.append(w)
+        return " ".join(out)
+
     def _is_deictic(self, query: str) -> bool:
         import re
 
-        q = " ".join(self._words(query))
+        q = self._strip_address(query)
         stripped = f" {q} "
         for filler in (
+            "give me",
+            "tell me about",
+            "your analysis of",
             "have a look at",
             "can you",
             "could you",
@@ -193,6 +222,9 @@ class LucyCore:
             "look at",
             "do",
             "now",
+            "analysis",
+            "your",
+            "of",
         ):
             stripped = re.sub(rf"\b{filler}\b", " ", stripped)
         stripped = " ".join(stripped.split())
@@ -240,7 +272,7 @@ class LucyCore:
                     "fixture_id": str(e["fixture"]["id"]),
                     "state": e["state"],
                 }
-        q_words = self._words(q)
+        q_words = self._strip_address(q).split()
         counts: dict[str, int] = {}
         for e in extracts:
             for side in ("home", "away"):
@@ -350,47 +382,121 @@ class LucyCore:
         }
 
     # ------------------------------------------------------------- research
+    # Research operations: each is bound at start to ONE fixture and an immutable copy of
+    # its market-free input (input_sha256). States: pending -> running -> completed |
+    # failed | cancelled. A failed or cancelled operation never produces findings,
+    # numbers or a run; it stays in the history so it is reported, not forgotten.
+    TERMINAL = ("completed", "failed", "cancelled")
+
+    @staticmethod
+    def _public(op: dict) -> dict:
+        keys = (
+            "op_id",
+            "fixture_id",
+            "fixture",
+            "state",
+            "stage",
+            "progress",
+            "searches",
+            "reason",
+            "reason_text",
+            "elapsed_s",
+            "run_id",
+            "seconds",
+            "cost_usd_estimate",
+            "charged_usd_estimate",
+            "possible_market_exposure",
+        )
+        out = {k: op[k] for k in keys if op.get(k) is not None}
+        if op["state"] in ("pending", "running"):
+            out["elapsed_s"] = round(time.monotonic() - op["_t0"], 1)
+        if op["state"] != "completed":
+            out["findings_available"] = False
+        return out
+
+    def current_operation(self) -> dict | None:
+        return self.operations[-1] if self.operations else None
+
     def research_status(self) -> dict:
-        return dict(self._status)
+        """The latest operation (state, stage, progress) plus the session's history."""
+        op = self.current_operation()
+        if op is None:
+            return {"state": "idle", "operations": []}
+        return self._public(op) | {"operations": [self._public(o) for o in self.operations]}
+
+    def last_attempt(self, fixture_id) -> dict | None:
+        for op in reversed(self.operations):
+            if op["fixture_id"] == str(fixture_id):
+                return op
+        return None
 
     async def start_research(self, fixture_id, notify=None, fresh: bool = False) -> dict:
-        if self.research_started >= MAX_RESEARCH_PER_SESSION and not self.run_for_fixture.get(
-            str(fixture_id)
-        ):
+        fid = str(fixture_id)
+        if self.research_started >= MAX_RESEARCH_PER_SESSION and not self.run_for_fixture.get(fid):
             raise ToolError(
                 f"research limit for this session reached "
                 f"({MAX_RESEARCH_PER_SESSION} runs); discuss existing findings"
             )
-        existing = self.run_for_fixture.get(str(fixture_id))
+        existing = self.run_for_fixture.get(fid)
         if existing and not fresh:
             # duplicate or follow-up request: reuse the sealed findings, no new web research
             return {
                 "already_researched": True,
                 "run_id": existing,
-                "fixture": self._label(self.extract(fixture_id)),
+                "fixture": self._label(self.extract(fid)),
                 "note": "Discuss the existing findings; only redo research if the user "
                 "explicitly asks for fresh research.",
+            }
+        last = self.last_attempt(fid)
+        if last and last["state"] in ("failed", "cancelled") and not fresh:
+            # never retry a failed (paid) investigation automatically
+            return {
+                "previous_attempt": last["state"],
+                "fixture": last["fixture"],
+                "reason_text": last.get("reason_text", ""),
+                "note": "The last attempt did not complete and produced no findings. Ask the "
+                "user whether to try again; only call start_research with fresh=true if "
+                "they say yes. Another attempt is a new paid run.",
             }
         if self._task and not self._task.done():
             raise ToolError("an investigation is already running (one at a time)")
         if self.client is None:
             raise ToolError("research is not available in this mode (no OpenAI client)")
-        e = self.extract(fixture_id)
+        e = copy.deepcopy(self.extract(fid))  # immutable input for this operation only
         if e["state"] != "A":
             raise ToolError("research refused: no reliable starting point (State C)")
         self.ledger.check_open()
-        self._status = {"state": "running", "fixture": self._label(e), "progress": "queued"}
+        op = {
+            "op_id": next(self._op_ids),
+            "fixture_id": fid,
+            "fixture": self._label(e),
+            "input_sha256": research.input_digest(e),
+            "state": "pending",
+            "stage": "queued",
+            "progress": "queued",
+            "_t0": time.monotonic(),
+        }
+        self.operations.append(op)
+        trace: dict = {}
 
         async def progress(msg: str):
-            self._status["progress"] = msg
+            op["progress"] = msg
+            op["stage"] = trace.get("stage", op["stage"])
+            op["searches"] = trace.get("searches", 0)
+            if op["state"] == "pending":
+                op["state"] = "running"
             if notify:
                 await notify(msg)
 
         async def _job():
             try:
-                res = await research.run(self.client, e, self.ledger, progress=progress)
+                res = await research.run(
+                    self.client, e, self.ledger, progress=progress, trace=trace
+                )
+                if res.input_sha256 != op["input_sha256"]:
+                    raise research.ResearchError("input digest mismatch", "input_changed")
                 run = self.runs.create(
-                    str(e["fixture"]["id"]),
+                    fid,
                     "A",
                     self.baseline_stamp(e),
                     {
@@ -399,31 +505,45 @@ class LucyCore:
                             for c in res.assessment["categories"]
                         },
                         "assessment": res.assessment,
+                        "input_sha256": res.input_sha256,
                     },
                 )
                 self.runs.seal(run.id)  # seal before any market reveal
-                self.run_for_fixture[str(e["fixture"]["id"])] = run.id
+                self.run_for_fixture[fid] = run.id
                 self.results[run.id] = res
-                self._status = {
-                    "state": "done",
-                    "run_id": run.id,
-                    "fixture": self._label(e),
-                    "seconds": res.seconds,
-                    "cost_usd_estimate": res.cost_usd,
-                    "searches": res.searches,
-                    "possible_market_exposure": res.leakage["possible_market_exposure"],
-                }
+                op.update(
+                    state="completed",
+                    stage="done",
+                    progress="done",
+                    run_id=run.id,
+                    seconds=res.seconds,
+                    cost_usd_estimate=res.cost_usd,
+                    searches=res.searches,
+                    possible_market_exposure=res.leakage["possible_market_exposure"],
+                )
                 return run.id
             except asyncio.CancelledError:
-                self._status = {"state": "cancelled", "fixture": self._label(e)}
+                op.update(state="cancelled", stage=trace.get("stage", op["stage"]))
+                op["elapsed_s"] = round(time.monotonic() - op["_t0"], 1)
                 raise
-            except Exception as ex:  # surfaced to the user, no content logged
-                self._status = {"state": "failed", "fixture": self._label(e), "error": str(ex)}
+            except research.ResearchFailed as ex:
+                op.update(state="failed", **ex.as_dict())
+                raise
+            except Exception as ex:  # defensive: classify, never expose the message
+                reason = research.classify(ex)
+                op.update(
+                    state="failed",
+                    stage=trace.get("stage", op["stage"]),
+                    reason=reason,
+                    reason_text=research.reason_text(reason),
+                    elapsed_s=round(time.monotonic() - op["_t0"], 1),
+                )
                 raise
 
         self.research_started += 1
         self._task = asyncio.create_task(_job())
-        return {"started": True, "fixture": self._label(e)}
+        op["_task"] = self._task
+        return {"started": True, "fixture": op["fixture"], "op_id": op["op_id"]}
 
     async def wait(self):
         if self._task:

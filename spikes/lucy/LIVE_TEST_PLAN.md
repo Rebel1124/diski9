@@ -145,7 +145,207 @@ Tally each reference as Clear-Resolved, Clear-Wrong, Ambiguous-Clarified or Ambi
 
 **Owner ratings (1–5):** naturalness, accuracy, latency, interruption handling, willingness to disagree, personality and voice fit.
 
-## Test 5 Run 2 (approved 3 Dec 2026: headphones, default endpointing, commitment enforcement on, two research runs)
+## Test 5 Run 3 (proposed; NOT approved; awaiting owner approval)
+
+**Why Run 3:** in Run 2 the Chelsea–Liverpool research failed with no reason shown. The offline remediation after Run 2 (decision P9-CP91B-T5-R2-REVIEW, design §13 finding 21) also changed:
+- research diagnostics, failure states and the timeout;
+- logging privacy;
+- the personality profile, owner profile and forms of address;
+- targeted fact-checks;
+- chat usage accounting and transcript display.
+
+None of this has been checked live. Every original target is unchanged.
+
+### R0. Before the session (about 15 minutes, no provider cost)
+1. Update the worktree and run the offline tests. Expect the remediation commit and **261 passed**.
+2. **Run 2 diagnosis from your own log** (timings only, no content):
+   ```
+   .venv/bin/python -m lucy_spike.metrics_log research
+   ```
+   - The Run 2 entry with `"outcome": "failed"` shows `elapsed_s`.
+   - About **120 s** confirms the research timeout (finding 21).
+   - Any other value means a different cause: report the number.
+3. **Run 2 reconciliation**, if not already done. Record the OpenAI, Deepgram, Cartesia and LiveKit dashboard figures with `record-vendor`, then run `budget reconcile` and `budget report`.
+4. **Budget headroom gate** (the stop and the cap are unchanged):
+   - Read `headroom_to_local_stop_if_enforced_usd` from `budget report`.
+   - Run 3 as scripted (two research runs) needs **at least $2.50**.
+   - If headroom is between $1.50 and $2.50, run with `LUCY_MAX_RESEARCH_PER_SESSION=1` and skip step S9.
+   - If headroom is below $1.50, do not run. Return for a decision. **No budget increase is implied.**
+5. **Owner profile.** This is a local, git-ignored file and is set once:
+   ```
+   .venv/bin/python -m lucy_spike.profiles set-owner Desi
+   ```
+   Check it with `python -m lucy_spike.profiles show`.
+   - If Anele mispronounces the name during the session, end the session and set a respelling, for example `set-owner Desi --spoken-as Dezzy`.
+   - The respelling changes the audio only, never the transcript.
+6. Record the Cartesia balance as the new start point: `record-vendor cartesia-remaining <credits>`. Note the OpenAI and Deepgram totals.
+7. **Timeout decision (P9-T5R2-D3):** the code default is now 180 s.
+   - To keep 120 s instead, prefix the worker command with `LUCY_RESEARCH_TIMEOUT_S=120`.
+8. **Fixture timing:** Chelsea v Liverpool kicks off 5 Dec 12:30 UTC. Run 3 must finish before then, or research will meet post-match information, which is flagged.
+
+### Start (headphones; set "Audio: headset" on the page)
+- Terminal 1:
+  ```
+  LUCY_MAX_RESEARCH_PER_SESSION=2 LUCY_MAX_LOOKUPS_PER_SESSION=6 LUCY_LOOKUP_SESSION_USD=0.60 .venv/bin/python -m lucy_spike.agent dev
+  ```
+  - The terminal now runs at INFO level, with conversation fields redacted.
+- Terminal 2:
+  ```
+  .venv/bin/python -m lucy_spike.token_server
+  ```
+
+### Session script (about 25 minutes)
+Run every step in Talk mode unless stated. Keep a paper tally, labels only.
+
+**S1. Name and warm-up (about 3 minutes).** Don't introduce yourself.
+- "Hi, how's it going?"
+- "Who do you fancy this weekend?"
+- "Honestly, Chelsea are going to walk it. Liverpool are finished."
+
+**What to check:**
+- she knows you are Desi without asking;
+- she uses the name rarely, not in every reply;
+- she pushes back on the opinion, with evidence and a bit of cheek.
+
+**S2. Forms of address (about 3 minutes).** No "Lucy" anywhere.
+- "What do you think, darling?"
+- "That's a good point, love."
+- "I think you're wrong, sweetheart. Their midfield is a mess."
+- "Come on, love, surely you don't believe that!"
+- "My dear, tell me something about Polokwane City."
+
+**What to check:**
+- she answers each one naturally, without commenting on the term every time;
+- no term is ever taken as a team or fixture;
+- tone stays warm, and any nickname of her own is occasional and varied (never a pattern, never romantic);
+- she still disagrees where the evidence says so.
+
+**S3. Interruptions (at least 5).**
+- Ask for longer answers:
+  - "Explain how you'd research a match."
+  - "Talk me through home advantage."
+  - "Walk me through your five categories."
+  - "Tell me about the PSL this season."
+  - "Explain model versus market."
+- Interrupt each one with "Hang on…", "Wait, what about…" or "Sorry, quick question…".
+
+**What to check:** she stops quickly and answers the interruption, without restarting her earlier answer.
+
+**S4. Fixture identification (free; no research or fact-check should start).** Use the Run 2 table:
+1. Sundowns
+2. Pirates
+3. Real Madrid
+4. Polokwane
+5. Coventry
+6. Stellenbosch
+7. Athletic Bilbao
+8. Brentford
+9. Chelsea
+10. Liverpool
+11. "the Manchester game": she must ask which.
+12. "Barcelona against Celta": not available.
+
+Then two with forms of address:
+- "Who are Brentford playing, love?"
+- "Is Coventry in there, my dear?"
+
+**S5. Targeted fact-checks (type B; about 4 minutes).** The panel shows a "fact check" card with sources and dates.
+1. "Who's currently top of the PSL?"
+2. "Who are the defending Premier League champions?"
+3. "How many league goals has Erling Haaland scored this season?"
+4. "Is anyone suspended for Chelsea against Liverpool?"
+5. A claim to verify: "Sundowns have won the league every season for the last five years, right, sweetheart?"
+6. Repeat question 1 in different words. It must be answered from the cache, shown as `reused`, at no cost.
+7. "What are the odds on Chelsea?" She must decline; no lookup is made.
+
+**What to check:**
+- she names the source and date;
+- she separates current information from the stored 16 November snapshot;
+- she says so plainly when sources conflict or nothing reliable is found;
+- no full research starts.
+
+**S6. Contextual research (paid run 1).**
+1. Chat: "Chelsea against Liverpool is the big one, isn't it?"
+2. Then: **"Can you please give me the match analysis, my dear?"**
+   - She names Chelsea against Liverpool. The panel shows **Running · stage · elapsed**.
+3. While it runs, ask about another fixture: "Remind me who Sundowns are playing?" The research must stay bound to Chelsea–Liverpool.
+4. Ask "How's the research going?" once.
+
+**Outcomes:**
+- **Success:** a spoken summary, with findings in the panel.
+- **Failure:** a red "Failed" line with stage, reason and elapsed time, and the note that no findings, adjustments or probabilities were produced. She must not retry on her own. Write down the stage, reason and elapsed time.
+
+**S7. Discussion, challenge and fact-check interplay** (only if S6 completed).
+1. Challenge one adjustment: "I don't buy your squad adjustment."
+2. Then ask for a fact-check that touches the findings: "Is their first-choice striker actually fit?"
+
+**What to check:**
+- if the answer changes a conclusion, she explains and *proposes* a revision;
+- the findings are never changed silently;
+- any revision shows a revision label.
+
+**S8. Reuse.** "Can you analyse it again, love?" She discusses the existing findings, with no new research.
+
+**S9. Typed research (paid run 2)** (skip if the R0.4 gate says so).
+1. Click **Switch to Chat** and type: `analyse the Sundowns game`.
+2. Type one follow-up question.
+3. Click **Switch to Talk**: "Give me the one-line takeaway, darling."
+4. Click **End session**, then stop both terminals.
+
+**What to check (transcript display):** throughout the session, each thing you say appears as **one** line, italic while provisional and replaced in place, never as stacked duplicate lines.
+
+**Stop rule:** end the session and report if any of these happens:
+- research or a fact-check starts during S4;
+- a term of endearment is treated as a fixture;
+- the wrong fixture is researched;
+- research is retried without your consent;
+- conversation text appears in the terminal.
+
+### After the session (no cost)
+1. **Understanding outcomes:** same commands as Run 2, plus the two S4 address variants as `clear resolved`.
+2. Run the summaries:
+   - `python -m lucy_spike.metrics_log`;
+   - `metrics_log conversation`;
+   - `metrics_log sessions`;
+   - `metrics_log research` (Run 3 entries now carry stage, reason and seconds);
+   - `python scripts/privacy_report.py`.
+3. **Terminal privacy check:** search the Terminal 1 scrollback for `lk.pii`. Every match must read `[redacted]`, and none of your sentences may appear. Then clear the scrollback of Runs 1–3 (Cmd+K) once you no longer need it as evidence.
+4. **Dashboards:** record the OpenAI, Deepgram, Cartesia and LiveKit figures, then run `budget reconcile` and `budget report`. The report's `by_label` separates research, lookup, chat, chat-unmetered, tts and stt.
+5. **Cartesia check:** the dashboard decrease must be no more than the local `tts_chars_sent_counted`.
+6. **Ratings (1–5):** naturalness, humour and banter, use of name and nicknames, response to forms of address, willingness to disagree, accuracy, fact-check usefulness, latency, interruption handling, voice fit.
+
+### Run 3 acceptance (original thresholds unchanged; new items added)
+**Original targets:**
+- first speech about 2 s;
+- browser interruption about 0.5 s;
+- research under 90 s and under $0.60 per run;
+- understanding (at least 10 clear at 90 % or better, at least 2 ambiguous clarified, 0 wrong, 0 research on unresolved fixtures);
+- reuse with no new searches;
+- Cartesia count conservative.
+
+**Added items:**
+- a failed research run, if one happens, reports a stage and reason, produces no numbers and is not auto-retried;
+- 0 conversation content in the terminal;
+- name known without introduction and used sparingly;
+- 0 endearments misread as fixtures;
+- fact-checks cite source and date, the repeat is reused at $0, odds questions are refused, and fact-checks never alter findings;
+- transcript shows no duplicate interim lines.
+
+### Estimated incremental cost (local estimates include the ×1.25 factor)
+
+| Provider | Expected | Ceiling enforced by the spike |
+|---|---|---|
+| OpenAI research | about $0.70–1.20 (2 runs) | $0.60 reserved per run; 2 runs |
+| OpenAI fact-checks | about $0.20–0.40 (about 6 lookups, 1 cached) | 6 paid lookups, $0.60 per session, about $0.16 worst case each |
+| OpenAI chat | about $0.30–0.50, including conservatively charged interrupted replies | none beyond the ledger |
+| Deepgram | about $0.15 | free credit |
+| Cartesia | about 4,000–6,000 credits | plan credits; 2,000 reserve |
+| LiveKit | about 50 participant minutes | Build plan, $0 |
+| Cap-relevant increase | about $1.3–2.1 (worst case about $2.4) | $10 local stop; the R0.4 gate applies |
+
+Duration: about 25 minutes, plus about 30 minutes of checks before and after.
+
+## Test 5 Run 2 (run 3 Dec 2026; research failed, see Run 3 and finding 21; approved with headphones, default endpointing, commitment enforcement on, two research runs)
 
 **Run 1 performance (targets unchanged):**
 

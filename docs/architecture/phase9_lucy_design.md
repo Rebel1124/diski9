@@ -648,6 +648,51 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
     - The LLM connection is prewarmed.
     - Recommended budget basis: subscription cash plus non-plan variable estimates against the $10 stop; it awaits approval.
 
+21. **Test 5 Run 2 review and offline remediation (P9-CP91B-T5-R2-REVIEW), Test 5 open:**
+    - **Research failure, Chelsea–Liverpool. Most probable cause: the 120 s research timeout. Not confirmed.**
+      - Evidence: research started at 12:41:46 and was still running at 12:42:22. Status was asked again at 12:43:26 (the reply was not recorded). The failure was announced at 12:43:55. The local timeout would have fired at about 12:43:46, and the announcement follows a failure by a few seconds.
+      - Why nothing was visible: the old code passed `str(exception)` to Lucy, and a timeout's string is empty. That explains why there was no reason and no traceback. A failed task produced no other terminal output.
+      - Alternatives not excluded:
+        - an incomplete response at the 6,000-token output cap, which includes reasoning tokens;
+        - a provider-side failure.
+      - The event-loop warning (123 ms of Pydantic schema building, three seconds after the start) is **not** a cause; it is now pre-warmed.
+      - Changing the conversational fixture during the run (the Sundowns lookup) **could not** affect it: the run used its own extract and task.
+      - The owner can confirm from the Run 2 timing log with `metrics_log research`. An `elapsed_s` of about 120 s confirms the timeout.
+    - **Remediation:**
+      - every failure now carries a stage (`reserve`, `request`, `thinking`, `searching`, `writing`, `awaiting_final`, `parsing`, `validating`) and a reason code; provider text never travels;
+      - incomplete and failed responses are failures, never partial findings;
+      - the stream is closed on every exit;
+      - measured usage is charged when the provider reported it, otherwise the pessimistic reservation;
+      - each operation is bound to its fixture and an input SHA-256, which is checked and sealed;
+      - the panel shows pending, running, completed, failed and cancelled operations, and research status keeps the session's history;
+      - a failed fixture is never retried without the owner's explicit consent (`fresh=true`);
+      - the timeout is proposed at 180 s, configurable (P9-T5R2-D3); the < 90 s target is unchanged;
+      - no new automatic retries.
+    - **Privacy:**
+      - LiveKit DEBUG logs printed the full conversation (`lk.pii.text`, `lk.pii.user_transcript`, `lk.pii.input`, `lk.pii.arguments`) to the terminal. They were not transmitted: `record=False`, and there is no telemetry exporter.
+      - They stayed in the terminal scrollback, held in memory, which macOS may restore with the window.
+      - Now every `lk.pii.*` and GenAI content field is scrubbed from every log record, including records forwarded from job processes, and the default log level is INFO.
+      - Provider errors are classified by type, never by message.
+    - **Accounting:**
+      - the Responses API reports usage only on completion, so an interrupted chat reply was never charged locally although OpenAI bills it;
+      - such replies are now charged conservatively (last prompt size plus the full 600-token output cap);
+      - the ledger keeps spend per label, separating research, lookup and chat.
+    - **Instrumentation:**
+      - per-turn latency is also logged from LiveKit's supported `ChatMessage.metrics` (`turn_msg`), beside the deprecated `metrics_collected`, for comparison before migration;
+      - research medians exclude failed runs;
+      - duplicate interim transcript lines are fixed: the browser keyed messages by stream and now keys them by `lk.segment_id`.
+      - These are instrumentation and display changes. The only performance changes are the type pre-warm and the timeout.
+    - **Personality:**
+      - shared rules, a per-assistant personality (Lucy; Jenkins later) and a local private owner profile (display name, optional spoken form, keyterm) are now separate layers;
+      - Lucy's profile adds forms of address ("love", "my dear"…), occasional varied nicknames, banter and tone-reading. Nothing is scripted;
+      - forms of address are removed before fixture resolution: "darling" can never match Darlington.
+    - **Targeted fact-check (`fact_check`):**
+      - narrow web-search questions answered with source and date, and a status of verified, conflicting or unavailable;
+      - capped at 3 searches, 1,500 output tokens, reasoning low and 45 s;
+      - per session: 8 lookups and a $1.00 cap by default (Run 3 proposes 6 and $0.60), with a session cache;
+      - odds questions are refused;
+      - it never starts research or changes findings.
+
 ### Constraints
 
 - **Isolation:** `spikes/lucy/` with its own `requirements.txt` and virtualenv. No change to `pyproject.toml` or `uv.lock`, and not imported by the app.

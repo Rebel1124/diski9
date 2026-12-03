@@ -51,6 +51,7 @@ ALLOWED_KEYS = {
     "stt",
     "kind",
     "chars",
+    "reasoning_tokens",
 }
 
 
@@ -82,7 +83,15 @@ def summarise(path: Path) -> dict:
     rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
     def col(event, key):
-        return [r[key] for r in rows if r["event"] == event and r.get(key) is not None]
+        # research durations/costs come from COMPLETED runs only: a failed run's elapsed
+        # time is a diagnostic, not a completion time (Test 5 run 2)
+        return [
+            r[key]
+            for r in rows
+            if r["event"] == event
+            and r.get(key) is not None
+            and not (event == "research" and r.get("outcome", "done") != "done")
+        ]
 
     out = {}
     for name, ev, key, target in [
@@ -153,6 +162,7 @@ def summarise(path: Path) -> dict:
     # cold (first turn of a session) and warm turns separately
     for ev_name, key, name in (
         ("turn", "e2e_latency", "time_to_first_speech"),
+        ("turn_msg", "e2e_latency", "livekit_message_e2e"),
         ("first_audio", "first_audio_s", "server_first_audio"),
     ):
         for kind in ("cold", "warm"):
@@ -180,6 +190,7 @@ def summarise(path: Path) -> dict:
             for g, xs in sorted(groups.items())
         }
     out["understanding"] = understanding_summary(rows)
+    out["research_outcomes"] = research_timeline(rows)["outcomes"]
     hits = [r["hit"] for r in rows if r["event"] == "term" and r.get("sv", "v1") == "v2"]
     out["term_accuracy"] = {
         "n": len(hits),
@@ -187,6 +198,38 @@ def summarise(path: Path) -> dict:
         "target": 0.90,
     }
     return out
+
+
+def research_timeline(rows: list[dict]) -> dict:
+    """Each investigation's start and end from the timing log alone (no content):
+    'research_started' paired with the next 'research' event of the same session.
+    Works on older logs (Test 5 run 2), where a failure was logged with only its
+    outcome: the elapsed time is then derived from the two timestamps."""
+    runs: list[dict] = []
+    open_: dict[str, list[dict]] = {}
+    for r in sorted(rows, key=lambda x: x.get("t", 0)):
+        if r["event"] == "research_started":
+            open_.setdefault(r["session"], []).append(r)
+        elif r["event"] == "research":
+            pending = open_.get(r["session"])
+            st = pending.pop(0) if pending else None
+            runs.append(
+                {
+                    "session": r["session"],
+                    "outcome": r.get("outcome", "done"),
+                    "elapsed_s": round(r["t"] - st["t"], 1) if st else None,
+                    "reported_seconds": r.get("seconds"),
+                    "stage": r.get("kind"),
+                    "reason": r.get("label") if r.get("outcome") == "failed" else None,
+                    "searches": r.get("searches"),
+                    "started_at_unix": st["t"] if st else None,
+                }
+            )
+    outcomes: dict[str, int] = {}
+    for x in runs:
+        outcomes[x["outcome"]] = outcomes.get(x["outcome"], 0) + 1
+    unfinished = [r for v in open_.values() for r in v]
+    return {"runs": runs, "outcomes": outcomes, "started_without_end": len(unfinished)}
 
 
 UNDERSTANDING_KINDS = {"clear": ("resolved", "wrong"), "ambiguous": ("clarified", "wrong")}
@@ -350,6 +393,11 @@ def main(argv: list[str]) -> None:
         return
     if argv[:1] == ["understanding"] and len(argv) >= 3:
         print(record_understanding(argv[1], argv[2], " ".join(argv[3:]) or "-"))
+        return
+    if argv[:1] == ["research"]:
+        files = [Path(a) for a in argv[1:]] or sorted(LOCAL.glob("metrics-*.jsonl"))
+        rows = [json.loads(x) for f in files for x in f.read_text().splitlines() if x.strip()]
+        print(json.dumps(research_timeline(rows), indent=2))
         return
     if argv[:1] == ["sessions"]:
         files = [Path(a) for a in argv[1:]] or sorted(LOCAL.glob("metrics-*.jsonl"))

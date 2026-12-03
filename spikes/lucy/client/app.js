@@ -11,6 +11,15 @@ function addMsg(who, text, cls = "") {
   d.className = `msg ${cls}`; d.innerHTML = `<b>${esc(who)}:</b> ${esc(text)}`;
   $("log").appendChild(d); $("log").scrollTop = 1e9; return d;
 }
+function transcriptKey(identity, segmentId, streamId) { return `${identity}|${segmentId || streamId}`; }
+function opLine(op) {
+  if (!op) return "";
+  const label = { pending: "Pending", running: "Running", completed: "Completed", failed: "Failed", cancelled: "Cancelled" }[op.state] || op.state;
+  let t = `<span class="tag op-${esc(op.state)}">${esc(label)}</span> ${esc(op.fixture)}`;
+  if (op.state === "pending" || op.state === "running") t += ` · ${esc(op.progress || op.stage)} · ${esc(op.elapsed_s)} s`;
+  if (op.state === "failed") t += ` · stage ${esc(op.stage)} · ${esc(op.reason_text || op.reason)} · after ${esc(op.elapsed_s)} s`;
+  return `<p>${t}</p>`;
+}
 function panel(html) { $("panel").innerHTML = html; $("panel").scrollTop = 0; }
 async function usage() {
   try { const u = await (await fetch("/usage")).json();
@@ -24,12 +33,13 @@ function table(rows, cols) {
 
 function renderPanel(msg) {
   switch (msg.type) {
-    case "research_progress": panel(`<p class="warn">Research in progress: ${esc(msg.progress)}</p>`); break;
-    case "research_cancelled": panel(`<p class="warn">Research cancelled.</p>`); break;
-    case "research_failed": panel(`<p class="miss">Research failed: ${esc(msg.status?.error)}</p>`); break;
+    case "research_progress": panel(opLine(msg.operation) || `<p class="warn">Research in progress: ${esc(msg.progress)}</p>`); break;
+    case "research_cancelled": panel(opLine(msg.operation) + `<p class="warn">Research cancelled. No findings or numbers were produced.</p>`); break;
+    case "research_failed": panel(opLine(msg.operation) + `<p class="miss">Research did not complete. No findings, adjustments or probabilities were produced.</p>`); break;
+    case "fact_check": panel(factHtml(msg.result)); break;
     case "research_findings": {
       const f = msg.findings, a = f.assessment;
-      let h = `<p><span class="tag">run ${esc(f.run_id)}</span> <span class="tag">${f.sealed ? "sealed" : "draft"}</span>`;
+      let h = opLine(msg.operation) + `<p><span class="tag">run ${esc(f.run_id)}</span> <span class="tag">${f.sealed ? "sealed" : "draft"}</span>`;
       if (f.market_exposure_check?.possible_market_exposure) h += ` <span class="tag warn">possible market exposure</span>`;
       h += `</p><p>${esc(a.summary)}</p>`;
       h += table(a.categories.map((c) => ({ category: c.key, home: c.home, away: c.away, impact: c.impact_confidence, rationale: c.rationale })), ["category", "home", "away", "impact", "rationale"]);
@@ -54,6 +64,14 @@ function renderPanel(msg) {
   }
   usage();
 }
+function factHtml(r) {
+  if (!r || r.refused) return `<p class="miss">${esc(r?.refused)}</p>`;
+  let h = `<p><span class="tag">fact check</span> <span class="tag">${esc(r.status)}</span>${r.reused ? ' <span class="tag">reused</span>' : ""}</p><p><b>${esc(r.question)}</b></p><p>${esc(r.answer)}</p>`;
+  if (r.as_of) h += `<p><small>As of ${esc(r.as_of)}</small></p>`;
+  for (const s of r.sources || []) h += `<div><a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title || s.url)}</a> <small>${esc(s.date || "date not stated")}</small></div>`;
+  if (r.conflicts) h += `<p class="warn">Conflicting sources: ${esc(r.conflicts)}</p>`;
+  return h;
+}
 function previewHtml(p) {
   if (!p || p.refused) return `<p class="miss">${esc(p?.refused)}</p>`;
   const eg = p.estimated_goals;
@@ -76,15 +94,22 @@ async function start() {
   room.on(LK.RoomEvent.Reconnecting, () => status("Reconnecting..."));
   room.on(LK.RoomEvent.Reconnected, () => status("Reconnected"));
   room.registerTextStreamHandler("lk.transcription", async (reader, info) => {
+    // One message per speech SEGMENT. LiveKit sends each interim user transcript as a new
+    // stream (new stream id) carrying the same lk.segment_id, so keying by stream id made
+    // every interim update a duplicate line (Test 5 run 2). Each stream carries the whole
+    // current text, so it replaces the segment's provisional message.
     const fromAgent = info.identity !== room.localParticipant.identity;
-    const id = reader.info.id; const final = reader.info.attributes?.["lk.transcription_final"] === "true";
-    let text = ""; let el = interim.get(id);
+    const attrs = reader.info.attributes || {};
+    const key = transcriptKey(info.identity, attrs["lk.segment_id"], reader.info.id);
+    const final = attrs["lk.transcription_final"] === "true";
+    let text = ""; let el = interim.get(key);
     for await (const chunk of reader) {
       text += chunk;
-      if (!el) { el = addMsg(fromAgent ? "Lucy" : "You", "", fromAgent ? "" : "user"); interim.set(id, el); }
+      if (!el) { el = addMsg(fromAgent ? "Lucy" : "You", "", fromAgent ? "" : "user"); interim.set(key, el); }
       el.innerHTML = `<b>${fromAgent ? "Lucy" : "You"}:</b> ${esc(text)}`;
+      el.classList.toggle("provisional", !final && !fromAgent);
     }
-    if (final || fromAgent) interim.delete(id);
+    if (el && final) { el.classList.remove("provisional"); interim.delete(key); }
   });
   room.registerTextStreamHandler("lucy.panel", async (reader) => { renderPanel(JSON.parse(await reader.readAll())); });
   await room.connect(url, token);

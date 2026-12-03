@@ -17,7 +17,15 @@ def test_settle_persists_counts_only(tmp_path):
     again = budget.Ledger(p, stop_at=10)
     s = again.summary()
     assert s["cartesia_credits_used_locally"] == 1000 and s["deepgram_minutes"] == 10
-    assert set(again.data) == {"committed_usd", "by_provider", "quantities", "events", "created"}
+    assert set(again.data) == {
+        "committed_usd",
+        "by_provider",
+        "by_label",
+        "quantities",
+        "events",
+        "created",
+    }
+    assert again.data["by_label"] == {"other": {"usd": again.committed, "n": 1}}
 
 
 def test_stop_is_below_cap_and_safety_factor():
