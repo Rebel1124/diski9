@@ -27,6 +27,7 @@ import os
 import resource
 import time
 import uuid
+from pathlib import Path
 
 from livekit import rtc
 from livekit.agents import (
@@ -76,7 +77,19 @@ def _watch_deepgram_privacy(metrics: MetricsLog) -> None:
 AGENT_NAME = "lucy-spike"
 PANEL_TOPIC = "lucy.panel"  # JSON for the research panel (not spoken)
 MAX_SESSION_S = 60 * 60
-VOICE = os.environ.get("LUCY_VOICE_ID", "")  # chosen at the audition; empty = plugin default
+VOICE_SELECTION = Path(__file__).resolve().parents[1] / "local" / "voice_selection.json"
+
+
+def selected_voice() -> str:
+    """LUCY_VOICE_ID if set, else the owner's audition choice, else the plugin default."""
+    if os.environ.get("LUCY_VOICE_ID"):
+        return os.environ["LUCY_VOICE_ID"]
+    try:
+        return json.loads(VOICE_SELECTION.read_text()).get("voice_id", "")
+    except (OSError, ValueError):
+        return ""
+
+
 CARTESIA_MODEL = os.environ.get("LUCY_TTS_MODEL", "sonic-3.6")
 CARTESIA_API_VERSION = os.environ.get("LUCY_CARTESIA_API_VERSION", "")  # empty = plugin default
 STT_MODEL = os.environ.get("LUCY_STT_MODEL", "nova-3")  # or "flux-general-en"
@@ -110,7 +123,8 @@ def build_stt(creds: config.Credentials, *, keyterms: bool):
 
 
 def build_tts(creds: config.Credentials):
-    kwargs = {"voice": VOICE} if VOICE else {}
+    voice = selected_voice()
+    kwargs = {"voice": voice} if voice else {}
     if CARTESIA_API_VERSION:
         kwargs["api_version"] = CARTESIA_API_VERSION
     return cartesia.TTS(

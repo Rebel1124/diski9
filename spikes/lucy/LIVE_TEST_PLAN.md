@@ -137,23 +137,44 @@ Lucy speaking, so the B session needs Lucy to stay concise. If the credits run o
 plan blocks further speech without any charge, and Chat continues. An earlier upgrade to Pro
 ($5) is the owner's decision.
 
-## Voice audition (before B; about 1,200 Cartesia credits)
+## Test 3: voice audition (prepared; owner selects the voice)
 
-1. `python scripts/voice_audition.py list --live` lists stock feminine English voices with
-   any accent hints. This is a metadata call.
-2. Shortlist 4–6 voices: 1–2 British, 1–2 neutral international or American, and South
-   African English if available (expect few or none among stock voices). Australian or Irish
-   are possible alternatives.
-3. `python scripts/voice_audition.py audition --live --voice <id> ...` synthesises the same
-   Lucy line for each voice into `local/audition/`.
-4. We listen together and score warmth, clarity, naturalness, character fit and accent. Set
-   `LUCY_VOICE_ID` for session B. Delete the WAVs afterwards.
+**Goal:** a natural, warm, intelligent, confident female voice for long football conversations and YouTube presenting: conversational, not robotic or newsreader. Stock Cartesia voices only; no cloning, no plan change.
+
+**Controls:** every sample reads the same 479-character script (`voice_audition.py text`) with `sonic-3.6`, the worker's API version, default speed and no emotion settings. At most 6 voices per run. Credits are checked before any request against the recorded balance minus the 2,000 reserve and charged to the shared ledger.
+
+**Credits:** about 479 per voice, so 2,874 for six (19,208 → about 16,334). The voice list is a metadata call and should use no credits; check the balance afterwards.
+
+**Steps:**
+1. `voice_audition.py list --live` saves the English feminine voices to `local/audition/voices.json` (names, IDs, Cartesia's descriptions only). It ranks them by descriptive words (warm, friendly, conversational, confident, natural …) and excludes newsreader, narrator, announcer, child, elderly, whisper/ASMR and similar.
+2. Shortlist up to 6 voices with the owner. Suggested mix: 2 British, 2 neutral international/American, 1 South African English if one exists (expected to be rare), and 1 wildcard. The two voices whose IDs are verified in official sources (Katie, the plugin default; Skylar, Cartesia's documented example) may be included as reference points.
+3. `voice_audition.py estimate --voice …` (offline) shows the credits and refuses if the reserve would be crossed.
+4. `voice_audition.py generate --live --voice …` writes `local/audition/<id>.wav`, `manifest.json` and a blank `scores.csv`.
+5. `voice_audition.py play --blind` plays the voices in random order labelled A–F (macOS `afplay`), so names don't bias the scores. Listen at least twice, once on headphones and once on speakers.
+6. Score each letter 1–5 in `scores.csv` and note pronunciation misses from the checklist.
+
+   | Criterion | Weight | What to listen for |
+   |---|---|---|
+   | naturalness | 20 | Sounds like a real person talking, not reading |
+   | warmth | 15 | Friendly, engaging, pleasant over a long session |
+   | confidence | 15 | Intelligent and assured without sounding arrogant |
+   | pronunciation | 15 | Salah, Fernández, Mamelodi Sundowns, Kaizer Chiefs, Teboho Mokoena, "one point three", "forty-three percent", Match Lab |
+   | clarity | 10 | Easy to follow at normal speed |
+   | conversational | 10 | Not newsreader or advert |
+   | character_fit | 10 | Carries the tease and the disagreement |
+   | youtube | 5 | Would work as the presenter voice |
+
+7. `voice_audition.py reveal` maps the letters to voices and shows a weighted score out of 100. The score supports the decision; the owner decides.
+8. `voice_audition.py select <id> --name "<name>" --notes "<why>"` records the choice in `local/voice_selection.json`, which the worker then uses (`LUCY_VOICE_ID` overrides it).
+9. `voice_audition.py cleanup` deletes all audition audio and the blind key. Scores, the voice list (metadata) and the selection record are kept. Then record the Cartesia dashboard balance with `lucy_spike.budget record-vendor cartesia-remaining <credits>`.
+
+**Pass:** at least 4 voices auditioned; the owner records an initial choice (or a shortlist for a second round); credits reconcile; audio deleted.
 
 ## Conversational LLM (Test 1b, accepted)
 
 Default: `gpt-6.2-sol`, Responses API, reasoning `low`, `store=false`, Standard tier. Chat Completions (any effort) and Responses `none`/`minimal` are refused before any call (the API rejects them for this model with tools). First token, LLM only: cold 2.98–3.78 s, warm 0.95–1.35 s, tool turn 1.07–1.19 s, correct `list_fixtures` call. The ~2 s first-audio target is **not yet verified**; it is judged end-to-end in Tests 5–6, cold and warm separately. Alternative conversational models are only considered if those tests show unacceptable latency.
 
-## Test 2: privacy and usage verification (prepared)
+## Test 2: privacy and usage verification (accepted 3 Dec 2026, private testing only; see decision P9-CP91B-T2-ACCEPT)
 
 No provider calls. The owner reads dashboards; the spike compares them with the local ledger.
 
@@ -169,7 +190,9 @@ No provider calls. The owner reads dashboards; the spike compares them with the 
 | Model identifier and access | `gpt-6.2-sol` available; no organisation verification needed | Test 1a | Yes |
 | Responses API + web_search + strict JSON schema | Works together; Canberra, 1 search, 6.4 s | Test 1b | Yes |
 | `blocked_domains` accepted? | Yes (`filters.blocked_domains`) | Test 1b | Yes |
-| LiveKit self-hosted metering | | | |
+| LiveKit self-hosted metering | Not displayed yet: zero sessions, zero egress, $0.00; minutes for a local worker not shown | Test 2 dashboard | Pending Test 5 |
+| Privacy controls (code / dashboard / open) | All code controls verified; dashboards confirm OpenAI no logs or sharing, Deepgram MIP opt-out, Cartesia training off, LiveKit observability off; retention questions open | Test 2 | Yes, private testing only |
+| Usage reconciliation | No underestimate: OpenAI $0.0769 local vs $0.04; Deepgram $0.000368 vs $0.00029; Cartesia exact (90 credits) | Test 2 | Yes |
 | Deepgram `mip_opt_out` confirmed | In the live request query; Nova-3 confidence 0.983 on synthetic audio | Test 1c | Yes (request); worker per-request check in Test 5 |
 | Cartesia `sonic-3.6` and API version | HTTP 200 with `2025-04-16` (3.39 s, 3.7 s audio) and `2026-08-14` (1.54 s, 3.8 s audio); non-streaming, not time to first audio; plugin version unchanged | Test 1c | Yes |
 | Time to first speech (median / p90) | | | |
