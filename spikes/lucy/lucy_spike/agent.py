@@ -21,6 +21,7 @@ locally (lucy_spike.metrics_log).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -1111,7 +1112,9 @@ async def entrypoint(ctx: JobContext) -> None:
             if time.monotonic() - start > MAX_SESSION_S or ledger.headroom() <= 0:
                 reason = "time limit" if ledger.headroom() > 0 else "spending limit"
                 await panel({"type": "session_end", "reason": reason})
-                await session.say(f"We've reached the spike's {reason}, so I'll stop here.")
+                if mode == "lucy":  # the term test has no TTS: never let saying block the stop
+                    with contextlib.suppress(Exception):
+                        await session.say(f"We've reached the spike's {reason}, so I'll stop here.")
                 ctx.shutdown(reason=reason)
                 return
 

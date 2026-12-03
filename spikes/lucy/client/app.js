@@ -209,6 +209,7 @@ function latencyTick() {
       if (LAT.userStoppedAt) {
         const s = (now - LAT.userStoppedAt) / 1000;
         if (s < 15) { LAT.turns += 1; sendMetric({ event: "browser_turn", first_audio_s: s, label: LAT.turns === 1 ? "cold" : "warm" }); }
+        else sendMetric({ event: "browser_turn_long", first_audio_s: s });  // kept apart, never pooled
         LAT.userStoppedAt = null;
       }
     } else if (!loud && LAT.agentAudible) {

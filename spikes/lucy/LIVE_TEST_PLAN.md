@@ -154,7 +154,7 @@ From `~/Desktop/diski9-p9/spikes/lucy`:
 ```
 git pull --ff-only && .venv/bin/python -m pytest -q
 ```
-Expect 362 passed.
+Expect 364 passed.
 ```
 .venv/bin/python scripts/privacy_report.py
 ```
@@ -182,21 +182,28 @@ Send me both outputs; I'll read the excerpts. The first should show 6 complete p
 ```
 Send me both outputs. They contain event names, states, labels and timings only.
 
-### B. Test 4 retest: Nova-3, keyterms ON, production keyterm list (paid; awaiting approval)
+### B. Test 4 retest: Nova-3, keyterms ON, production keyterm list (APPROVED 3 Dec 2026, maximum $0.25 buffered; one attempt, no automatic retries)
 - **What changes:** the keyterm list `football-v2`: the 58 benchmark targets plus 40 general football terms (98 terms; your name is added at runtime; Deepgram's limit is 100). The 28 phrases, 58 terms, scorer v2 and the 90 % threshold are unchanged.
 - **What is added:** 11 supplementary phrases (27 terms) read after the benchmark in the same session. They are reported separately as `supplementary_not_for_benchmark_acceptance`, split into terms that are keyterms and terms that are not.
 - **Not rerun:** Flux and keyterms OFF; there is no new evidence that would justify them.
 - **Duration and cost:** about 9–10 minutes of streaming, roughly 39 phrases. Expected about $0.06 ($0.07 buffered), from your Deepgram credit. Proposed maximum authorised spend: **$0.25**, which allows one restart. No OpenAI or Cartesia use; LiveKit is within the free allowance.
 1. Record conditions (microphone, room noise, distance, voice) in your notes.
-2. Terminal 1:
+2. Terminal 1. The first line sets a local stop $0.25 above what has already been spent, so the worker ends the session by itself at the authorised maximum (it checks every 30 s):
    ```
-   cd ~/Desktop/diski9-p9/spikes/lucy && export LUCY_RUN_LABEL=t4retest LUCY_TERM_SET=retest && .venv/bin/python -m lucy_spike.agent dev
+   cd ~/Desktop/diski9-p9/spikes/lucy && export LUCY_RUN_LABEL=t4retest LUCY_TERM_SET=retest && export LUCY_SPIKE_STOP_USD=$(.venv/bin/python -c "from lucy_spike import budget; print(round(budget.Ledger().basis_usd() + 0.25, 4))") && echo "stop at $LUCY_SPIKE_STOP_USD"
+   ```
+   ```
+   .venv/bin/python -c "from lucy_spike import budget; print('headroom', round(budget.Ledger().headroom(), 4))"
+   ```
+   Expect a stop of about 9.28 and `headroom 0.25`. Then, in the same terminal:
+   ```
+   .venv/bin/python -m lucy_spike.agent dev
    ```
 3. Terminal 2:
    ```
    cd ~/Desktop/diski9-p9/spikes/lucy && export LUCY_RUN_LABEL=t4retest && .venv/bin/python -m lucy_spike.token_server
    ```
-4. Open `http://localhost:8765`, choose **Term test, keyterms ON** and start. Read each phrase naturally and press **Next phrase** only if a phrase stalls for about 2 seconds. You'll get 28 benchmark phrases, then 11 supplementary ones. Note any misheard renderings the page shows.
+4. Open `http://localhost:8765`, choose **Term test, keyterms ON** and start. Read each phrase naturally and press **Next phrase** only if a phrase stalls for about 2 seconds. You'll get 28 benchmark phrases, then 11 supplementary ones. Note any misheard renderings the page shows. When the page says **Term test complete**, end the session straight away: speech recognition is billed for as long as the microphone streams.
 5. Results:
    ```
    .venv/bin/python -m lucy_spike.metrics_log sessions --run t4retest

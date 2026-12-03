@@ -967,6 +967,34 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
     - **Run 4 (prepared).** One natural 20–30 minute conversation with local VAD. Proposed limits: 2 research runs, 6 fact-checks, $0.60 for fact-checks. Expected about $1.6, conservative maximum about $3.6.
     - **Tests:** 362 offline tests pass and lint is clean. No paid calls were made. The main application, main branch and Phase 8 are untouched.
 
+28. **Text evaluation and safeguards accepted; Run 2 misses and Run 3 latency evidence recorded; Test 4 retest approved (P9-CP91B-T5-TEXT-ACCEPT, P9-CP91B-T4-RETEST-APPROVE). Test 5 and CP9.1(b) open:**
+    - **Accepted (owner):**
+      - the offline preparation at `a06d50d` (362 tests passed on the owner's Mac);
+      - six complete pairs, with all 52 original Lucy replies copied verbatim;
+      - transcript safeguards for both Lucys: they distinguish proposed from applied adjustments, refuse unauthorised changes, quote no premature market prices in the excerpts, and handle Barcelona v Celta as unavailable.
+
+      The active personality is Lucy Y with the minor refinements (`8b3c6f34fa639dea`). There is no further paid text evaluation. Live voice validation is outstanding.
+    - **Run 2 misses** (session `f8c8c2dd`, Nova-3 keyterms ON, scorer v2, 51/58): Form Score, Ligue 1, Match Lab, Serie A, fixture congestion, league position, squad rotation. None is a club or player name; four are product or competition names and three are analysis phrases. **Cause not assumed.** `football-v2` is used as prepared, with no further tuning to these terms.
+    - **Run 3 latency evidence (owner timeline):**
+      - 14:20:42: end-of-utterance delay 37.8073 s, transcription delay 37.7175 s.
+      - 14:20:44: end-of-utterance delay 42.8181 s, transcription delay 42.6981 s, about 99.7 % of the end-of-utterance delay.
+
+      This points to final-transcript delivery or finalisation, queueing or metric attribution, rather than turn detection or the LLM.
+      - At 14:20:53 the server first audio was 47.9754 s but the browser first audio was 6.9396 s. **The instruments use different origins.**
+        - Server: the worker's last VAD speaking→listening transition, kept until the agent next speaks.
+        - Browser: the last moment the owner's local microphone level fell quiet for more than 400 ms. Any later sound resets it, including speech, room noise or Lucy's audio through the speakers.
+      - The browser origin therefore implies sound at the microphone around 14:20:46.
+      - The browser measure has also always **discarded waits of 15 s or more**, so it could never have shown a long wait.
+      - Neither figure shows what the owner actually experienced; a 48 s perceived delay is not concluded.
+      - **Instrumentation change:** long browser waits are now recorded separately as `browser_turn_long`. `browser_turn` is unchanged, so the two are never pooled.
+      - The Run 4 events `user_state`, `stt_final` and `lookup_started` are kept. Providers and endpointing are unchanged.
+    - **Budget:** owner verified the $25 cap, $20 stop, $5 buffer, $9.028912 cap-relevant spend and about $10.97 headroom.
+    - **Test 4 retest approved:** Nova-3 with `football-v2`; the benchmark (28 phrases, 58 terms, ≥ 53/58) and the supplementary set (11 phrases, 27 terms) reported separately; maximum $0.25 buffered; one attempt.
+      - The cap is enforced by setting the local stop to spend + $0.25 for the session.
+      - **Fix:** the spending-limit shutdown no longer tries to speak in term mode, which has no speech synthesis. Previously the attempt could raise before the session shut down.
+      - Run 4 is not authorised.
+    - **Tests:** 364 offline tests pass and lint is clean. No paid calls were made by Claude.
+
 ### Constraints
 
 - **Isolation:** `spikes/lucy/` with its own `requirements.txt` and virtualenv. No change to `pyproject.toml` or `uv.lock`, and not imported by the app.

@@ -613,6 +613,7 @@ OUTLIER_SERIES = (
     ("llm", "ttft", "LLM time to first token"),
     ("interruption", "stop_s", "worker interruption stop"),
     ("browser_turn", "first_audio_s", "browser first audio"),
+    ("browser_turn_long", "first_audio_s", "browser first audio (15 s or more)"),
     ("browser_interruption", "stop_s", "browser interruption stop"),
 )
 USER_TURN_SERIES = {
@@ -620,6 +621,7 @@ USER_TURN_SERIES = {
     "legacy first speech",
     "server first audio",
     "browser first audio",
+    "browser first audio (15 s or more)",
 }
 CONTEXT_EVENTS = {
     "lookup",

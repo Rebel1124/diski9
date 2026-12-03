@@ -35,7 +35,14 @@ STATIC = {
 }
 TOKEN_TTL = timedelta(minutes=10)
 # Browser-side timings accepted from the local page (numbers only).
-BROWSER_EVENTS = {"browser_turn": "first_audio_s", "browser_interruption": "stop_s"}
+BROWSER_EVENTS = {
+    "browser_turn": "first_audio_s",
+    "browser_interruption": "stop_s",
+    # waits of 15 s or more, which browser_turn has always discarded (Run 3 could not show
+    # a long browser-side wait at all); recorded separately so they are never pooled
+    "browser_turn_long": "first_audio_s",
+}
+BROWSER_MAX_S = {"browser_turn_long": 600}
 _browser_log: MetricsLog | None = None
 
 
@@ -44,7 +51,11 @@ def record_browser_metric(payload: dict) -> bool:
     event = payload.get("event")
     field = BROWSER_EVENTS.get(event)
     value = payload.get(field) if field else None
-    if not field or not isinstance(value, (int, float)) or not 0 <= value < 60:
+    if (
+        not field
+        or not isinstance(value, (int, float))
+        or not 0 <= value < BROWSER_MAX_S.get(event, 60)
+    ):
         return False
     extra = {}
     if payload.get("label") in ("cold", "warm"):

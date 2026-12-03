@@ -164,3 +164,14 @@ def test_sessions_honour_the_run_label(tmp_path):
     p.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
     only = metrics_log.sessions([p], run="t4retest")
     assert [r["session"] for r in only] == ["retest"]
+
+
+def test_spend_stop_shuts_down_term_test_without_tts():
+    """The retest's $0.25 limit is enforced through LUCY_SPIKE_STOP_USD and the 30 s
+    guard; in term mode there is no TTS, so the goodbye must not block shutdown."""
+    import inspect
+
+    src = inspect.getsource(agent.entrypoint)
+    i = src.index("ledger.headroom() <= 0")
+    block = src[i : src.index("ctx.shutdown(reason=reason)", i)]
+    assert 'if mode == "lucy"' in block and "contextlib.suppress(Exception)" in block

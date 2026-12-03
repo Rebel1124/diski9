@@ -74,3 +74,17 @@ def test_local_vad_default_and_no_remote_eot():
     assert agent.INTERRUPTION_MODE == "vad"
     assert not os.environ.get("LUCY_INTERRUPTION_MODE")
     assert not os.environ.get("LIVEKIT_REMOTE_EOT_URL")
+
+
+def test_long_browser_waits_recorded_separately(tmp_path, monkeypatch):
+    from lucy_spike import token_server
+
+    monkeypatch.setattr(
+        token_server, "_browser_log", metrics_log.MetricsLog("browser", tmp_path / "b.jsonl")
+    )
+    assert token_server.record_browser_metric({"event": "browser_turn_long", "first_audio_s": 47.9})
+    assert not token_server.record_browser_metric({"event": "browser_turn", "first_audio_s": 75.0})
+    rows = [json.loads(x) for x in (tmp_path / "b.jsonl").read_text().splitlines()]
+    assert [r["event"] for r in rows] == ["browser_turn_long"]
+    js = (metrics_log.LOCAL.parent / "client" / "app.js").read_text()
+    assert 'event: "browser_turn_long"' in js and "if (s < 15)" in js
