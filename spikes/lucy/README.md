@@ -133,6 +133,7 @@ Then open http://localhost:8765 in Chrome and use a headset.
 | Record the audio condition actually used | `.venv/bin/python -m lucy_spike.metrics_log audio <headset\|speakers\|external_mic\|other>` |
 | Text-only conversation evaluation | `scripts/text_eval.py preflight` / `plan` / `dry-run` (no calls); `run-blind --live --owner-approved` (paid, owner-run; blind X/Y pack); `reveal <folder>` after rating; see `eval/RUBRIC.md` |
 | Interruption strategy | Local VAD by default (`LUCY_INTERRUPTION_MODE=vad`, owner-approved); `auto` = LiveKit's choice (adaptive in `dev`, hosted inference) |
+| Simplified personality assessment (completed evaluation) | `scripts/eval_regroup.py regroup / prefer / reveal / check <blind folder>`; see `eval/ASSESSMENT.md` |
 | Latency outliers with context / isolated historical sessions | `metrics_log outliers --run run3`; `metrics_log --session <id>` |
 | Research timeline (start, end, outcome, stage, reason; timings only) | `.venv/bin/python -m lucy_spike.metrics_log research` |
 | Record an understanding outcome (Test 5) | `.venv/bin/python -m lucy_spike.metrics_log understanding <clear\|ambiguous> <resolved\|clarified\|wrong> <short label>` |

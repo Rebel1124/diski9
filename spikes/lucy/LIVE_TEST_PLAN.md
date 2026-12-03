@@ -145,6 +145,36 @@ Tally each reference as Clear-Resolved, Clear-Wrong, Ambiguous-Clarified or Ambi
 
 **Owner ratings (1–5):** naturalness, accuracy, latency, interruption handling, willingness to disagree, personality and voice fit.
 
+## Personality assessment, simplified (current; supersedes the scorecard below)
+
+Completed run: `local/eval/blind-20261203-160858`. No new calls.
+
+1. `git pull --ff-only`, then `.venv/bin/python -m pytest -q`. Expect 342 passed.
+2. Regroup:
+   ```
+   .venv/bin/python scripts/eval_regroup.py regroup local/eval/blind-20261203-160858
+   ```
+   It prints a completeness report: expect 6 complete pairs and `verbatim: true`.
+3. Read `local/eval/blind-20261203-160858/regrouped/Lucy_X_then_Y.md`.
+4. Record your preference (`X`, `Y`, `both` or `neither`; notes optional):
+   ```
+   .venv/bin/python scripts/eval_regroup.py prefer local/eval/blind-20261203-160858 Y "notes"
+   ```
+5. Reveal, which only works after step 4:
+   ```
+   .venv/bin/python scripts/eval_regroup.py reveal local/eval/blind-20261203-160858
+   ```
+6. Objective checks, then send me the output:
+   ```
+   .venv/bin/python scripts/eval_regroup.py check local/eval/blind-20261203-160858
+   ```
+7. Budget, to confirm `by_label.text-eval` (about $0.1233) and headroom (about $0.97):
+   ```
+   .venv/bin/python -m lucy_spike.budget report
+   ```
+
+The full method is in `eval/ASSESSMENT.md`.
+
 ## Controlled text-only personality evaluation (D1 approved; owner-run)
 
 **What it is:** one paid comparison of the baseline (40f75da) and the revised conversational configuration.

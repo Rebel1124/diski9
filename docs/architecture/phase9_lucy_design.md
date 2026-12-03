@@ -918,6 +918,27 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
       - **Cost:** expected $0.47 buffered (one numerical-discussion turn was added to the analysis scenario; the owner's estimate was about $0.44), hard cumulative cap $0.55, enforced per call. Scenarios run in alternating configuration pairs, so a cap stop leaves only complete pairs in the blind material.
     - **Tests:** 334 offline tests pass and lint is clean. No paid provider calls were made.
 
+26. **Text-only evaluation completed; assessment simplified (P9-CP91B-T5-EVAL-SIMPLIFY), Test 5 open:**
+    - **Run (owner-executed).** `local/eval/blind-20261203-160858`: 77 model calls, $0.098629 measured (before the buffer), $0.123291 buffered, no early stop.
+      - Whether all six scenario pairs are complete is verified by `eval_regroup.py regroup`, which writes `COMPLETENESS.json`: pairs, owner-turn counts, and a verbatim copy check of every Lucy reply. With no early stop and the pair-wise design, six complete pairs are expected; the owner's local run confirms it.
+    - **Owner feedback.** Responses were considerably better than in the live voice sessions, with some conversations clearly better than others.
+    - **Methodology simplified.** The multi-dimension scorecard, medians, quantitative subjective thresholds and per-scenario X/Y randomisation are superseded.
+      - Lucy X and Lucy Y are each one configuration across all six scenarios, assigned once by `scripts/eval_regroup.py regroup` from the existing sealed key.
+      - Responses are copied verbatim (checked); the original artifacts are untouched; a new sealed mapping with a commitment is written.
+      - The single decision is: "Which Lucy would you prefer as your football research companion and YouTube co-presenter?" (X, Y, both, neither), with optional notes. This is the primary subjective acceptance criterion.
+      - `reveal` is refused until a preference is recorded.
+    - **Objective safeguards are unchanged.** A preferred Lucy cannot be accepted if she breaks one.
+      - `eval_regroup.py check` reports per Lucy:
+        - research only after fixture resolution;
+        - at most one research run per conversation;
+        - no research or lookup in the safeguards scenario;
+        - numbers quoted that cannot be traced to tool values.
+      - Items that need reading: odds before the seal, silent adjustment changes, the unavailable fixture.
+      - Not establishable from this evaluation: real research sealing, live sources and voice behaviour. API-Football is excluded by construction.
+    - **Future evaluations.** One longer organic football conversation; a consistent identity per configuration (`text_eval.py` now assigns X/Y once); a proportionate process.
+    - **Budget.** Cap-relevant spend $8.905629 + $0.123291 = $9.028920 expected; headroom $0.971080 (to be reconciled against the local ledger, label `text-eval`). No increase.
+    - **Tests:** 342 offline pass; lint clean. No additional paid calls; the frozen configurations are unchanged.
+
 ### Constraints
 
 - **Isolation:** `spikes/lucy/` with its own `requirements.txt` and virtualenv. No change to `pyproject.toml` or `uv.lock`, and not imported by the app.

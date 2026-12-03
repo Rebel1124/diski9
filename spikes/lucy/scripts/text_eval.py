@@ -724,14 +724,16 @@ def write_blind(pair: dict, run_dir: Path) -> Path:
     by_sc: dict[str, dict] = {}
     for r in pair["results"]:
         by_sc.setdefault(r["scenario"], {})[r["config"]] = r
+    global_names = sorted({r["config"] for r in pair["results"]})
+    rng.shuffle(global_names)
     key, lines = (
         {},
         [
             "# Lucy text-only evaluation: blind transcripts",
             "",
-            "Two conversations per scenario, labelled X and Y at random (the "
-            "labels change between scenarios). Rate each with eval/RUBRIC.md in "
-            "ratings.csv before running `reveal`.",
+            "Two conversations per scenario, labelled X and Y. The X/Y mapping is "
+            "assigned once for the whole evaluation, so Lucy X is the same personality "
+            "throughout (owner decision, simplified assessment; see eval/ASSESSMENT.md).",
             "",
         ],
     )
@@ -739,8 +741,7 @@ def write_blind(pair: dict, run_dir: Path) -> Path:
         pair_sc = by_sc.get(sid, {})
         if len(pair_sc) < 2:  # a cap stop leaves no half pairs in the blind material
             continue
-        names = sorted(pair_sc)
-        rng.shuffle(names)
+        names = global_names  # one mapping for the whole evaluation
         key[sid] = dict(zip(("X", "Y"), names, strict=False))
         lines += [f"## Scenario: {sid}", ""]
         for label, n in key[sid].items():

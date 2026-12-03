@@ -1,3 +1,5 @@
+> **SUPERSEDED (owner decision, 3 Dec 2026).** The scorecard, the medians and the quantitative subjective thresholds below are no longer used. Personality is now assessed with one holistic preference question. See `eval/ASSESSMENT.md`. The objective safeguards still apply. This file is kept for traceability.
+
 # Lucy text-only evaluation: blind owner assessment
 
 ## How to rate (please follow in order)
