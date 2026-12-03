@@ -1,11 +1,9 @@
 {
-  "generated_at": "2026-12-02T07:16:25.396212+00:00",
-  "qualifying_pools": 0,
+  "generated_at": "2026-12-03T07:17:05.752795+00:00",
+  "qualifying_pools": 1,
   "target": "6 to 8 qualifying pools",
   "capture_target_reached": false,
-  "open_rounds": [
-    "2026-W48"
-  ],
+  "open_rounds": [],
   "incomplete_rounds": [],
   "collection_finished": false,
   "rounds": [
@@ -13,8 +11,8 @@
       "round": "2026-W48",
       "capture_status": "complete",
       "timeliness": "on_time",
-      "state": "open",
-      "qualifying": false,
+      "state": "closed",
+      "qualifying": true,
       "opens": true,
       "eligible_fixtures": 69,
       "eligible_leagues": 8,
@@ -24,10 +22,10 @@
         "C": 161
       },
       "leagues_without_eligible_fixtures": [],
-      "observed_void_codes": {},
-      "pending_fixtures": [
-        1600379
-      ],
+      "observed_void_codes": {
+        "V4": 1
+      },
+      "pending_fixtures": [],
       "capture_errors": {},
       "incomplete_reason": null
     }

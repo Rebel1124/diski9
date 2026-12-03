@@ -18,6 +18,7 @@
       "timeliness": "on_time"
     }
   ],
+  "closed_at": "2026-12-03T07:16:57.963127+00:00",
   "collector_version": "weekly-pool/1",
   "config_version": "broad60-432-v1",
   "deadline": "2026-11-27T13:15:00+00:00",
@@ -29,7 +30,7 @@
   "round": "2026-W48",
   "rules_version": "settle/v1",
   "settle_cutoff": "2026-12-02T20:00:00+00:00",
-  "state": "open",
+  "state": "closed",
   "window": [
     "2026-11-27T00:00:00+00:00",
     "2026-12-01T00:00:00+00:00"
