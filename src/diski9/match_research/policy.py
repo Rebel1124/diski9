@@ -127,7 +127,17 @@ ZERO_REASONS = (
     "too_uncertain",
     "conflicting_evidence",
     "not_applicable",
+    # State B (market-implied baseline): the market has priced the information
+    # appropriately, or how far it has priced it cannot reasonably be established
+    "market_priced_appropriately",
+    "market_incorporation_uncertain",
 )
+
+# State B relative adjustments (owner clarification, 3 Dec 2026): each non-zero State B
+# effect is a correction to the market's existing assessment, stating whether the
+# market under- or overcompensated for the information. "appropriate" and "uncertain"
+# assessments mean a zero adjustment (use the matching zero reason instead of an effect).
+MARKET_ASSESSMENTS = ("undercompensated", "overcompensated", "appropriate", "uncertain")
 
 
 def band(magnitude: Decimal) -> str | None:

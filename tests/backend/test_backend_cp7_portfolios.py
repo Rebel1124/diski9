@@ -371,7 +371,7 @@ def test_migration_defaults_existing_accounts_to_private_and_downgrades(fresh_ur
     try:
         with e.begin() as conn:
             uid = make_user(conn)
-        migrate.upgrade(fresh_url)
+        migrate.upgrade(fresh_url, "app_0012")
         assert migrate.current(fresh_url) == "app_0012"
         with e.connect() as conn:
             row = conn.execute(sa.text("SELECT portfolio_sharing, portfolio_sharing_changed_at "

@@ -194,6 +194,16 @@ only the non-identifying user ID.
 * **`diski9_app` (runtime):** created outside migrations (cluster-wide). The
   migration grants it SELECT and INSERT on history tables, the narrow UPDATE on
   guarded tables, and full DML on projections. It has no TRUNCATE.
+* **`diski9_research` (research worker, Phase 9 CP9.2-C):** created outside
+  migrations, like `diski9_app`. On the `match_research` schema
+  (`app_0013`) it may insert runs, revisions and usage rows and set the finalisation
+  columns of a running run; `diski9_app` may read runs and revisions, insert a
+  user's own revisions, record decisions and the market-reveal time. Neither role can
+  delete or run the purge function. Row-level security limits both roles to the user
+  named in the transaction setting `match_research.user_id`, which the repository sets
+  from the authenticated principal (see
+  `docs/architecture/phase9_cp92_research_framework_design.md` §20). Its login user
+  is created at deployment under the Phase 6 approvals.
 * For a deployment, create a login user and grant the role, for example:
 
 ```sql

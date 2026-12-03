@@ -437,14 +437,33 @@ def ex6_market_baseline(use_pre_capture: bool = False, leak: bool = False) -> di
             "squad",
             home=-0.30,
             effects=[
-                effect("home", -0.30, "availability_quality", ["e10"], magnitude_basis="winger")
+                effect(
+                    "home",
+                    -0.30,
+                    "availability_quality",
+                    ["e10"],
+                    magnitude_basis="winger",
+                    market_assessment="undercompensated",
+                    market_rationale="the illness may be under-weighted in the market",
+                )
             ],
         )
     else:
         squad = category(
             "squad",
             home=0.20,
-            effects=[effect("home", 0.20, "availability_quality", ["e11"])],
+            effects=[
+                effect(
+                    "home",
+                    0.20,
+                    "availability_quality",
+                    ["e11"],
+                    market_assessment="undercompensated",
+                    market_rationale="announced after the price capture, so the market-implied "
+                    "baseline cannot include it; the correction is the absence's incremental "
+                    "effect",
+                )
+            ],
         )
     summary = (
         "Bookmakers make Harbour odds-on after the news, so there is value."

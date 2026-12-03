@@ -201,6 +201,9 @@ def _assess(e: EvidenceItem, ctx: ResearchContext, flags: list[Reason]) -> ItemI
         info.capped.append("undated evidence")
     if ctx.baseline.state == "B" and info.cutoff_relation == "before":
         info.capped.append("State B evidence predating market-price capture")
+    if ctx.baseline.state == "B" and e.baseline_incorporation == "reflected":
+        # a relative correction of information the market has already priced
+        info.capped.append("State B correction of information the market already reflects")
     return info
 
 
@@ -464,7 +467,24 @@ def validate(raw, ctx: ResearchContext) -> Outcome:
 
     # cross-category double counting: per event and team (D8)
     if numeric:
-        reasons += _event_groups(proposal, infos)
+        reasons += _event_groups(proposal, infos, state)
+        if state == "B":
+            for c in proposal.categories:
+                for f in c.effects:
+                    cited = [infos[r] for r in f.evidence_ids]
+                    if (
+                        f.market_assessment == "overcompensated"
+                        and cited
+                        and all(i.cutoff_relation == "after" for i in cited)
+                    ):
+                        flags.append(
+                            Reason(
+                                "market_assessment_contrary_to_timing",
+                                f"categories.{c.key}",
+                                "overcompensation claimed for information published after the "
+                                "market-price capture",
+                            )
+                        )
 
     # exceptional declaration consistency
     if (
@@ -549,6 +569,44 @@ def _effect_checks(
                 "an additional effect must say what is genuinely distinct",
             )
         )
+    state = ctx.baseline.state
+    relative = state == "B" and f.market_assessment in ("undercompensated", "overcompensated")
+    if state == "A" and (f.market_assessment or f.market_rationale):
+        out.append(
+            Reason(
+                "market_assessment_in_state_a",
+                where,
+                "State A adjustments are incremental to the model, not market corrections",
+            )
+        )
+    if state == "B":
+        if f.market_assessment is None:
+            out.append(
+                Reason(
+                    "market_assessment_missing",
+                    where,
+                    "a State B adjustment must state whether the market under- or "
+                    "overcompensated for the information",
+                )
+            )
+        elif not relative:
+            out.append(
+                Reason(
+                    "market_assessment_requires_zero",
+                    where,
+                    f"market assessed as {f.market_assessment}: the correction is "
+                    "0.00 (use a zero reason, not an effect)",
+                )
+            )
+        if not f.market_rationale:
+            out.append(
+                Reason(
+                    "market_rationale_missing",
+                    where,
+                    "a State B adjustment needs the rationale for the correction to "
+                    "the market-implied baseline",
+                )
+            )
     usable: list[ItemInfo] = []
     for ref in f.evidence_ids:
         i = infos[ref]
@@ -558,7 +616,7 @@ def _effect_checks(
             problems.append(("excluded_evidence_used", i.excluded))
         if e.evidence_class == "unavailable":
             problems.append(("unavailable_evidence_used", "no evidence"))
-        if e.baseline_incorporation == "reflected":
+        if e.baseline_incorporation == "reflected" and not relative:
             problems.append(("reflected_evidence_used", "already reflected in the baseline"))
         if not e.fixture_relevant:
             problems.append(
@@ -620,7 +678,7 @@ def _effect_checks(
     return out
 
 
-def _event_groups(proposal: ResearchProposal, infos: dict) -> list[Reason]:
+def _event_groups(proposal: ResearchProposal, infos: dict, state: str = "A") -> list[Reason]:
     """Same underlying event, same team: one primary effect; any further effect must be
     declared distinct and incremental; the band applies to the combined magnitude.
 
@@ -655,7 +713,8 @@ def _event_groups(proposal: ResearchProposal, infos: dict) -> list[Reason]:
         usable = [
             infos[r]
             for r in sorted(refs)
-            if not infos[r].excluded and infos[r].item.baseline_incorporation != "reflected"
+            if not infos[r].excluded
+            and (state == "B" or infos[r].item.baseline_incorporation != "reflected")
         ]
         lead = primaries[0] if primaries else members[0][1]
         key = next(k for k, f in members if f is lead)

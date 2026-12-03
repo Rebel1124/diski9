@@ -10,4 +10,9 @@ BEGIN
     -- login user and GRANT diski9_app to it (docs/backend.md).
     CREATE ROLE diski9_app NOLOGIN;
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'diski9_research') THEN
+    -- the research worker's privileges on the match_research schema (Phase 9 CP9.2-C);
+    -- deployments create its login user under the Phase 6 approvals
+    CREATE ROLE diski9_research NOLOGIN;
+  END IF;
 END $$;

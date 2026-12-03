@@ -14,8 +14,11 @@ Every terminal record is sealed (SHA-256 over the fields listed in ``SEALED_FIEL
 A seal proves record **integrity**, not analytical validity: a rejected run is sealed
 and still never previewable, approvable or applicable (``actionable`` is False).
 
-Market reveal (State A only): permitted once, after the run succeeded and was sealed;
-it sets ``revealed_at`` and never touches the sealed record. Revisions are
+Market reveal (States A and B, owner clarification 3 Dec 2026): permitted once, after a
+valid numerical proposal was sealed; it sets ``revealed_at`` and never touches the
+sealed record. The original research never sees prices: State A is market-independent;
+State B is market-anchored (only the derived market-implied estimated goals). State C,
+rejected, failed and cancelled runs are never compared with the market. Revisions are
 append-only, validated by the same rules, hash-chained to the seal, labelled when made
 after the reveal, and need explicit approval by the run's own user. Approval never
 applies anything: application to Your View is CP9.7.
@@ -379,17 +382,20 @@ class ResearchService:
     # ------------------------------------------------------------------ market reveal
     def market_comparison_allowed(self, run_id: str) -> bool:
         run = self.repo.get(run_id)
-        return run.context.baseline.state == "A" and run.sealed and run.actionable
+        return run.context.baseline.state in ("A", "B") and run.sealed and run.actionable
 
     def reveal_market(self, run_id: str, *, at: datetime) -> Run:
-        """Record that market prices were revealed after the sealed State A research."""
+        """Record that market prices were revealed after the sealed State A/B research.
+        The comparison and EV themselves belong to later checkpoints (CP9.4)."""
         run = self.repo.get(run_id)
-        if run.context.baseline.state != "A":
-            raise LifecycleError("market comparison is only for State A research")
+        if run.context.baseline.state not in ("A", "B"):
+            raise LifecycleError("State C research has no numerical proposal to compare")
         if not (run.sealed and run.actionable):
             raise LifecycleError("market prices stay hidden until a valid proposal is sealed")
         if run.revealed_at is not None:
             raise LifecycleError("the market has already been revealed for this run")
+        if at < run.completed_at:
+            raise LifecycleError("the market is revealed only after the research is sealed")
         run.revealed_at = at
         self.repo.update(run)
         return self.repo.get(run_id)

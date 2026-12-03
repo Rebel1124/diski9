@@ -252,15 +252,28 @@ def test_market_hidden_until_seal_and_reveal_never_mutates_the_record():
     assert svc.verify(run.id) == []
 
 
-def test_no_market_comparison_for_state_b_or_c():
-    for output, b in (
-        (X.ex6_market_baseline(), X.baseline_b()),
-        (X.ex7_no_baseline(), X.baseline_c()),
-    ):
-        svc, _, run = finished(output, b)
-        assert not svc.market_comparison_allowed(run.id)
-        with pytest.raises(LifecycleError):
-            svc.reveal_market(run.id, at=T0 + timedelta(hours=1))
+def test_state_b_market_comparison_only_after_seal_and_never_for_state_c():
+    svc, _, run = setup(X.baseline_b())
+    assert not svc.market_comparison_allowed(run.id)
+    with pytest.raises(LifecycleError):
+        svc.reveal_market(run.id, at=T0)
+    done = svc.execute(
+        run.id, FakeProvider(X.ex6_market_baseline()), completed_at=T0 + timedelta(minutes=1)
+    )
+    assert done.actionable and svc.market_comparison_allowed(run.id)
+    seal = done.record_hash
+    revealed = svc.reveal_market(run.id, at=T0 + timedelta(minutes=2))
+    assert revealed.record_hash == seal and revealed.record == done.record
+    svc_c, _, run_c = finished(X.ex7_no_baseline(), X.baseline_c())
+    assert not svc_c.market_comparison_allowed(run_c.id)
+    with pytest.raises(LifecycleError):
+        svc_c.reveal_market(run_c.id, at=T0 + timedelta(hours=1))
+
+
+def test_reveal_cannot_precede_the_seal_time():
+    svc, _, run = finished(X.ex1_confirmed_injury())
+    with pytest.raises(LifecycleError):
+        svc.reveal_market(run.id, at=run.completed_at - timedelta(seconds=1))
 
 
 def test_research_input_never_carries_prices_for_any_state():

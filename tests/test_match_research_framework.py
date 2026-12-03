@@ -172,7 +172,11 @@ def test_methodology_is_generated_from_the_framework(state):
 def test_methodology_state_framing():
     assert "do not propose adjustments" in methodology.methodology_text("C")
     assert "Prices, payouts, bookmakers" in methodology.methodology_text("B")
-    assert "cannot know" in methodology.methodology_text("A")
+    a, b = methodology.methodology_text("A"), methodology.methodology_text("B")
+    assert "missing from the statistical baseline" in a and "incremental impact" in a
+    assert "relative correction to the market's" in b and "never the full standalone" in b
+    for word in ("undercompensated", "overcompensated", "appropriate", "uncertain"):
+        assert word in b
 
 
 def test_methodology_is_personality_neutral():

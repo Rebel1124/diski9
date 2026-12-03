@@ -94,6 +94,8 @@ EFFECT = _obj(
         "distinct_effect": NSTR,
         "magnitude_basis": NSTR,
         "exceptional_justification": NSTR,
+        "market_assessment": _enum(policy.MARKET_ASSESSMENTS, nullable=True),
+        "market_rationale": NSTR,
     },
     c.EFFECT_FIELDS,
     c.EFFECT_OPTIONAL,

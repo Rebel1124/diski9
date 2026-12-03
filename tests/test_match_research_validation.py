@@ -155,9 +155,10 @@ def test_small_band_caps(overrides, why):
 
 def test_state_b_pre_capture_cap_and_post_capture_allowed():
     b = X.ctx(X.baseline_b())
+    mk = {"market_assessment": "undercompensated", "market_rationale": "r"}
     pre = [evidence("e1", "Doubt reported before capture.", sources=[source(published_at=THU)])]
-    assert run(one(0.25, ev=pre, state="B"), b).kind == "proposal_accepted"
-    o = run(one(0.30, ev=pre, state="B", magnitude_basis="m"), b)
+    assert run(one(0.25, ev=pre, state="B", **mk), b).kind == "proposal_accepted"
+    o = run(one(0.30, ev=pre, state="B", magnitude_basis="m", **mk), b)
     assert "band_requirement_unmet:moderate" in o.codes()
     post = [
         evidence(
@@ -166,7 +167,8 @@ def test_state_b_pre_capture_cap_and_post_capture_allowed():
             sources=[source(published_at=FRI[:11] + "11:00:00+00:00")],
         )
     ]
-    assert run(one(0.30, ev=post, state="B", magnitude_basis="m"), b).kind == "proposal_accepted"
+    o = run(one(0.30, ev=post, state="B", magnitude_basis="m", **mk), b)
+    assert o.kind == "proposal_accepted"
 
 
 def test_irrelevant_evidence_cannot_justify_a_number():

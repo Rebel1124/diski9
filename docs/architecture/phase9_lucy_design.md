@@ -292,6 +292,7 @@ There is also an overlap note across categories. Pre-kickoff timing applies thro
 - The question becomes whether the market over- or under-reacted to the information. A known injury is not automatically an adjustment.
 - Price movement alone does not establish cause. Historical odds snapshots are not assumed, and no new collection is added.
 - Results follow the State B Your View value rule (section 9). Independent model edge and EV are never shown.
+- **Amended (owner, 3 Dec 2026, P9-CP92B-PROV-ACCEPT):** State B research is *market-anchored*. Its adjustments are relative corrections to the market-implied baseline. Once a valid State B proposal is sealed, it is eligible for a subsequent deterministic market comparison and EV (CP9.4), like State A. The original research still never sees prices. See [`phase9_cp92_research_framework_design.md`](phase9_cp92_research_framework_design.md) §20.
 
 ### 6.4 State C (no reliable baseline)
 

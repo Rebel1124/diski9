@@ -43,6 +43,7 @@ def _test_url() -> str:
 def reset_schema(url: str) -> None:
     eng = create_engine(url, poolclass=pool.NullPool)
     with eng.begin() as conn:
+        conn.execute(text("DROP SCHEMA IF EXISTS match_research CASCADE"))
         conn.execute(text("DROP SCHEMA IF EXISTS app CASCADE"))
         conn.execute(text("DROP TABLE IF EXISTS public.app_alembic_version"))
         conn.execute(
@@ -51,8 +52,9 @@ def reset_schema(url: str) -> None:
                 "THEN CREATE ROLE diski9_app NOLOGIN; END IF; END $$;"
             )
         )
-        # the browser-facing roles a Supabase database has (Data API, GraphQL, Realtime)
-        for role in ("anon", "authenticated"):
+        # the browser-facing roles a Supabase database has (Data API, GraphQL, Realtime),
+        # and the research worker role (Phase 9 CP9.2-C)
+        for role in ("anon", "authenticated", "diski9_research"):
             conn.execute(
                 text(
                     f"DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{role}') "

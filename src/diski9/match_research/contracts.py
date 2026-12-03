@@ -229,6 +229,11 @@ class Effect:
     distinct_effect: str | None
     magnitude_basis: str | None
     exceptional_justification: str | None
+    # State B only: how the market-implied baseline has incorporated the information,
+    # and why the proposed value is the incremental correction to it. Not used in
+    # State A (where the value is the incremental impact the model lacks).
+    market_assessment: str | None = None
+    market_rationale: str | None = None
 
 
 @dataclass(frozen=True)
@@ -399,7 +404,13 @@ EFFECT_FIELDS = (
     "relation",
     "incremental_justification",
 )
-EFFECT_OPTIONAL = ("distinct_effect", "magnitude_basis", "exceptional_justification")
+EFFECT_OPTIONAL = (
+    "distinct_effect",
+    "magnitude_basis",
+    "exceptional_justification",
+    "market_assessment",
+    "market_rationale",
+)
 CATEGORY_FIELDS = (
     "key",
     "home",
@@ -525,6 +536,14 @@ def _effect(p: _Parser, d, where, key) -> Effect | None:
         distinct_effect=note("distinct_effect"),
         magnitude_basis=note("magnitude_basis"),
         exceptional_justification=note("exceptional_justification"),
+        market_assessment=(
+            None
+            if d.get("market_assessment") is None
+            else p.enum(
+                d.get("market_assessment"), f"{where}.market_assessment", policy.MARKET_ASSESSMENTS
+            )
+        ),
+        market_rationale=note("market_rationale"),
     )
 
 

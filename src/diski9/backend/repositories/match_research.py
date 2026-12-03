@@ -1,0 +1,369 @@
+"""PostgreSQL store for research runs (Phase 9 CP9.2-C).
+
+Implements the ``diski9.match_research.lifecycle.Repository`` protocol, so
+``ResearchService`` behaves exactly as with the offline ``InMemoryRepository``.
+
+Identity and trust boundary:
+
+* A repository instance is bound to one **authenticated** user (``user_id``), taken
+  by the caller from the server-side session principal (web) or from the
+  server-minted research session (worker); never from a browser-supplied value.
+* Every transaction sets ``match_research.user_id`` (transaction-local) and the
+  schema's row-level security restricts both runtime roles to that user's rows, so a
+  query that forgets an ownership filter still cannot read or change another user's
+  research. PostgreSQL cannot verify the setting itself: it trusts the application
+  or worker process that holds the role's credentials. RLS therefore protects against
+  repository mistakes and cross-user mix-ups, not against a compromised process.
+* ``db_role`` (``SET LOCAL ROLE``) lets tests and maintenance tools act as a runtime
+  role on an owner connection; deployments log in as a user that is a member of the
+  runtime role instead.
+
+Atomicity: ``update`` locks the run row (``FOR UPDATE``) and applies only the changes
+the lifecycle allows (terminal transition, reveal, new revisions, decisions), each
+guarded in SQL (``WHERE status = 'running'``, ``WHERE revealed_at IS NULL``,
+``WHERE decision IS NULL``) and by the schema's triggers and unique indexes, in one
+transaction. Any failure rolls the whole change back.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime
+from decimal import Decimal
+from uuid import UUID
+
+from sqlalchemy import Connection, Engine, text
+from sqlalchemy.exc import DBAPIError
+
+from diski9.match_research import sealing
+from diski9.match_research.contracts import Baseline, ResearchContext, parse_proposal
+from diski9.match_research.lifecycle import TERMINAL, LifecycleError, Revision, Run
+from diski9.match_research.validation import Outcome
+
+from ..db.engine import transaction
+
+RUNTIME_ROLES = ("diski9_app", "diski9_research")
+
+
+def _json(obj) -> str:
+    return json.dumps(sealing.plain(obj), sort_keys=True)
+
+
+def _baseline(d: dict) -> Baseline:
+    eg = d.get("estimated_goals")
+    cutoff = d.get("information_cutoff")
+    return Baseline(
+        d["state"],
+        d.get("source"),
+        d.get("label"),
+        {k: Decimal(v) for k, v in eg.items()} if eg else None,
+        d.get("probabilities"),
+        d.get("stamp"),
+        datetime.fromisoformat(cutoff) if cutoff else None,
+        d.get("quality"),
+        d.get("unavailable_reason"),
+    )
+
+
+class PostgresResearchRepository:
+    def __init__(self, engine: Engine, *, user_id, db_role: str | None = None):
+        if db_role is not None and db_role not in RUNTIME_ROLES:
+            raise ValueError(f"unknown runtime role {db_role!r}")
+        self.engine = engine
+        self.user_id = str(UUID(str(user_id)))
+        self.db_role = db_role
+
+    @contextmanager
+    def _tx(self) -> Iterator[Connection]:
+        try:
+            with transaction(self.engine) as conn:
+                if self.db_role:
+                    conn.execute(text(f'SET LOCAL ROLE "{self.db_role}"'))
+                conn.execute(
+                    text("SELECT set_config('match_research.user_id', :u, true)"),
+                    {"u": self.user_id},
+                )
+                yield conn
+        except DBAPIError as exc:
+            raise LifecycleError(f"research store refused the change: {exc.orig}") from exc
+
+    # ------------------------------------------------------------------ protocol
+    def insert(self, run: Run) -> None:
+        if run.user_id != self.user_id:
+            raise LifecycleError("a research run belongs to the authenticated user")
+        if run.status != "running" or run.revisions or run.revealed_at:
+            raise LifecycleError("a research run starts as running")
+        with self._tx() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO match_research.runs (id, user_id, assistant, origin, "
+                    "fixture_id, kickoff_at, as_of, baseline_state, baseline, research_input, "
+                    "input_fingerprint, methodology_version, policy_version, provider, "
+                    "requested_at) VALUES (:id, :user_id, :assistant, :origin, :fixture_id, "
+                    ":kickoff_at, :as_of, :state, CAST(:baseline AS jsonb), "
+                    "CAST(:research_input AS jsonb), :fp, :mv, :pv, CAST(:provider AS jsonb), "
+                    ":requested_at)"
+                ),
+                {
+                    "id": run.id,
+                    "user_id": run.user_id,
+                    "assistant": run.assistant,
+                    "origin": run.origin,
+                    "fixture_id": run.context.fixture_id,
+                    "kickoff_at": run.context.kickoff_at,
+                    "as_of": run.context.as_of,
+                    "state": run.context.baseline.state,
+                    "baseline": _json(run.context.baseline),
+                    "research_input": json.dumps(run.research_input, sort_keys=True),
+                    "fp": run.input_fingerprint,
+                    "mv": run.methodology_version,
+                    "pv": _policy_version(),
+                    "provider": json.dumps(run.provider, sort_keys=True),
+                    "requested_at": run.requested_at,
+                },
+            )
+
+    def get(self, run_id: str) -> Run:
+        with self._tx() as conn:
+            return self._load(conn, run_id)
+
+    def running_for(self, user_id: str, assistant: str, fixture_id: int) -> Run | None:
+        if str(user_id) != self.user_id:
+            return None
+        with self._tx() as conn:
+            rid = conn.execute(
+                text(
+                    "SELECT id FROM match_research.runs WHERE user_id = :u AND assistant = :a "
+                    "AND fixture_id = :f AND status = 'running'"
+                ),
+                {"u": self.user_id, "a": assistant, "f": fixture_id},
+            ).scalar_one_or_none()
+            return self._load(conn, str(rid)) if rid else None
+
+    def update(self, run: Run) -> None:
+        with self._tx() as conn:
+            old = self._load(conn, run.id, lock=True)
+            if old.status == "running":
+                if run.revisions or run.revealed_at:
+                    raise LifecycleError("a running research has no revisions or reveal")
+                if run.status != "running":
+                    self._finish(conn, run)
+                return
+            if (run.status, run.record, run.record_hash, run.completed_at) != (
+                old.status,
+                old.record,
+                old.record_hash,
+                old.completed_at,
+            ) or run.research_input != old.research_input:
+                raise LifecycleError("a terminal run record cannot be modified")
+            if run.revealed_at != old.revealed_at:
+                if old.revealed_at is not None:
+                    raise LifecycleError("the market reveal time is set once")
+                res = conn.execute(
+                    text(
+                        "UPDATE match_research.runs SET revealed_at = :t "
+                        "WHERE id = :id AND revealed_at IS NULL"
+                    ),
+                    {"t": run.revealed_at, "id": run.id},
+                )
+                if res.rowcount != 1:
+                    raise LifecycleError("the market reveal was recorded concurrently")
+            if len(run.revisions) < len(old.revisions):
+                raise LifecycleError("revisions are append-only")
+            for a, b in zip(old.revisions, run.revisions, strict=False):
+                if (a.content, a.revision_hash, a.previous_hash) != (
+                    b.content,
+                    b.revision_hash,
+                    b.previous_hash,
+                ):
+                    raise LifecycleError("an existing revision cannot be modified")
+                if (a.decision, a.decided_by, a.decided_at) != (
+                    b.decision,
+                    b.decided_by,
+                    b.decided_at,
+                ):
+                    if a.decision is not None:
+                        raise LifecycleError("a revision decision is set once")
+                    res = conn.execute(
+                        text(
+                            "UPDATE match_research.revisions SET decision = :d, "
+                            "decided_by = :by, decided_at = :at "
+                            "WHERE run_id = :run AND seq = :seq AND decision IS NULL"
+                        ),
+                        {
+                            "d": b.decision,
+                            "by": b.decided_by,
+                            "at": b.decided_at,
+                            "run": run.id,
+                            "seq": b.seq,
+                        },
+                    )
+                    if res.rowcount != 1:
+                        raise LifecycleError("the revision was decided concurrently")
+            for rev in run.revisions[len(old.revisions) :]:
+                conn.execute(
+                    text(
+                        "INSERT INTO match_research.revisions (run_id, seq, content, "
+                        "previous_hash, revision_hash, revised_after_reveal, created_at) "
+                        "VALUES (:run, :seq, CAST(:content AS jsonb), :prev, :hash, :after, :at)"
+                    ),
+                    {
+                        "run": run.id,
+                        "seq": rev.seq,
+                        "content": json.dumps(rev.content, sort_keys=True),
+                        "prev": rev.previous_hash,
+                        "hash": rev.revision_hash,
+                        "after": rev.revised_after_reveal,
+                        "at": datetime.fromisoformat(rev.content["created_at"]),
+                    },
+                )
+
+    # ------------------------------------------------------------------ internals
+    def _finish(self, conn: Connection, run: Run) -> None:
+        if run.status not in TERMINAL or run.outcome is None:
+            raise LifecycleError("invalid terminal transition")
+        res = conn.execute(
+            text(
+                "UPDATE match_research.runs SET status = :s, outcome_kind = :k, "
+                "record = CAST(:record AS jsonb), record_hash = :h, completed_at = :c "
+                "WHERE id = :id AND status = 'running'"
+            ),
+            {
+                "s": run.status,
+                "k": run.outcome.kind,
+                "record": json.dumps(run.record, sort_keys=True),
+                "h": run.record_hash,
+                "c": run.completed_at,
+                "id": run.id,
+            },
+        )
+        if res.rowcount != 1:
+            raise LifecycleError("run is already terminal; it cannot change")
+
+    def _load(self, conn: Connection, run_id: str, *, lock: bool = False) -> Run:
+        try:
+            UUID(str(run_id))
+        except ValueError as exc:
+            raise LifecycleError(f"unknown run {run_id}") from exc
+        row = (
+            conn.execute(
+                text(
+                    "SELECT * FROM match_research.runs WHERE id = :id"
+                    + (" FOR UPDATE" if lock else "")
+                ),
+                {"id": run_id},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is None:  # absent, or another user's (row-level security)
+            raise LifecycleError(f"unknown run {run_id}")
+        inp = row["research_input"]
+        fx = inp.get("fixture", {})
+        ctx = ResearchContext(
+            row["fixture_id"],
+            fx.get("home_team", ""),
+            fx.get("away_team", ""),
+            row["kickoff_at"],
+            row["as_of"],
+            _baseline(row["baseline"]),
+        )
+        record = row["record"]
+        outcome = None
+        if record is not None:
+            proposal = parse_proposal(record["proposal"]) if record.get("proposal") else None
+            outcome = Outcome(record["outcome_kind"], proposal=proposal)
+        revs = conn.execute(
+            text("SELECT * FROM match_research.revisions WHERE run_id = :id ORDER BY seq"),
+            {"id": run_id},
+        ).mappings()
+        revisions = [
+            Revision(
+                str(r["run_id"]),
+                r["seq"],
+                r["content"],
+                parse_proposal(r["content"]["proposal"]),
+                r["previous_hash"],
+                r["revision_hash"],
+                r["decision"],
+                str(r["decided_by"]) if r["decided_by"] else None,
+                r["decided_at"],
+            )
+            for r in revs
+        ]
+        return Run(
+            id=str(row["id"]),
+            user_id=str(row["user_id"]),
+            assistant=row["assistant"],
+            origin=row["origin"],
+            context=ctx,
+            research_input=inp,
+            input_fingerprint=row["input_fingerprint"],
+            methodology_version=row["methodology_version"],
+            provider=row["provider"],
+            requested_at=row["requested_at"],
+            status=row["status"],
+            outcome=outcome,
+            record=record,
+            record_hash=row["record_hash"],
+            completed_at=row["completed_at"],
+            revealed_at=row["revealed_at"],
+            revisions=revisions,
+        )
+
+
+def _policy_version() -> str:
+    from diski9.match_research import policy
+
+    return policy.POLICY_VERSION
+
+
+def record_usage(
+    conn: Connection,
+    *,
+    user_id,
+    assistant: str,
+    run_id: str | None,
+    operation: str,
+    provider: str,
+    model: str,
+    units: dict,
+    estimated_usd: Decimal,
+    safety_factor: Decimal,
+    cap_relevant_usd: Decimal,
+    basis: str = "estimated",
+) -> None:
+    """Insert one usage row (counts and estimated cost only; insert-only table)."""
+    conn.execute(
+        text(
+            "INSERT INTO match_research.usage_ledger (user_id, assistant, run_id, operation, "
+            "provider, model, units, estimated_usd, safety_factor, cap_relevant_usd, basis) "
+            "VALUES (:u, :a, :r, :op, :p, :m, CAST(:units AS jsonb), :e, :sf, :c, :b)"
+        ),
+        {
+            "u": str(user_id),
+            "a": assistant,
+            "r": run_id,
+            "op": operation,
+            "p": provider,
+            "m": model,
+            "units": json.dumps(units, sort_keys=True),
+            "e": estimated_usd,
+            "sf": safety_factor,
+            "c": cap_relevant_usd,
+            "b": basis,
+        },
+    )
+
+
+def purge_expired(conn: Connection, *, execute: bool = False) -> dict:
+    """Run the restricted purge function (maintenance access only). Dry run unless
+    ``execute``; returns the counts eligible (and deleted when executed)."""
+    row = (
+        conn.execute(text("SELECT * FROM match_research.purge_expired(:x)"), {"x": execute})
+        .mappings()
+        .one()
+    )
+    return dict(row)

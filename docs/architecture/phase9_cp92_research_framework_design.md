@@ -2,10 +2,10 @@
 
 **Status (3 Dec 2026):**
 - **Design** ACCEPTED at `aba9362` with the owner's refinements (P9-CP92-DESIGN-ACCEPT).
-- **CP9.2-A** PROVISIONALLY ACCEPTED at `7e0d448` / `08cdb66` (P9-CP92A-PROV-ACCEPT).
-- **CP9.2-B** IMPLEMENTED, awaiting owner acceptance (P9-CP92B-IMPL, §18).
-- **CP9.2-C** detailed design proposed in §19; it needs approval before implementation.
-- **Full application regression** deliberately deferred to one CI run after CP9.2-C (§13.1).
+- **CP9.2-A** provisionally accepted at `7e0d448` / `08cdb66`.
+- **CP9.2-B** provisionally accepted at `4bfd428` (P9-CP92B-PROV-ACCEPT).
+- **CP9.2-C** IMPLEMENTED (§20): the State A/B methodology refinement, `app_0013_match_research` and the PostgreSQL repository.
+- **Final:** the authoritative full GitHub CI run is reported in the closure record. CP9.2 awaits formal acceptance.
 
 - Authorisation: P9-CP92-DESIGN-AUTH in [`phase9_decisions.md`](../product/phase9_decisions.md).
 - Parent design record: [`phase9_lucy_design.md`](phase9_lucy_design.md) §6 (framework and baseline states), §11 (privacy) and §12 (CP9.2 acceptance criteria).
@@ -37,6 +37,7 @@
 17. [CP9.2-A implementation record](#17-cp92-a-implementation-record)
 18. [CP9.2-B implementation record](#18-cp92-b-implementation-record)
 19. [CP9.2-C detailed persistence proposal](#19-cp92-c-detailed-persistence-proposal)
+20. [CP9.2-C implementation record](#20-cp92-c-implementation-record)
 
 ---
 
@@ -477,7 +478,7 @@ sealing.
 | Methodology framing | "adjust only for what the model cannot know" | "did the market over- or under-react? A known injury is not automatically an adjustment" (design §6.3) | "assess and explain; do not quantify" |
 | Output | ten values with effects, evidence and directions | ten values (relative to the market baseline) | directions, evidence and zero reasons only; **every value `None`**; numbers are rejected (`numbers_in_state_c`) |
 | Deterministic preview | yes | yes (labelled subjective; Your View value rules at CP9.7-A, D-4) | **none**: no estimated goals, probabilities, EV or adjustments |
-| Market comparison / EV | only after the seal, deterministic (CP9.4) | **never** (independent edge and EV unavailable, D-4) | never |
+| Market comparison / EV | only after the seal, deterministic (CP9.4) | **only after the seal**, deterministic (CP9.4); amended 3 Dec 2026 (P9-CP92B-PROV-ACCEPT, §20.2). Originally "never". | never |
 | Seal | yes | yes | yes (qualitative record) |
 
 For State B, the D-4 rule is unchanged: offered odds, payouts, expected value and
@@ -1073,7 +1074,7 @@ The research input is bound by its fingerprint. Raw provider responses, article 
 **Lifecycle:**
 - `running` leads to exactly one of `succeeded`, `rejected`, `failed` or `cancelled`. A repeated completion, failure or cancellation is refused, and the record is unchanged.
 - Provider failures and unusable output are `failed`, with no findings or numbers. There is one provider call and no retries.
-- **Market reveal** is State A only, after a sealed, accepted proposal, once. It never changes the sealed record. State B and C runs never get a market comparison.
+- **Market reveal** happens after a sealed, accepted proposal, once, and never changes the sealed record. *Amended in CP9.2-C (§20.2): States A **and B** are eligible; State C, rejected, failed and cancelled runs never are.*
 - **Revisions:**
   - each carries the full ten values and passes the same validator (at the revision time, pre-match);
   - each is hash-chained from the run seal and labelled `revised_after_reveal` when made after the reveal;
@@ -1207,3 +1208,163 @@ This updates §11 with the CP9.2-B decisions. Nothing here is implemented until 
 | C8 | Downgrade refuses while data exists | approve |
 
 **Estimate:** 4–6 h, plus the authoritative full GitHub CI run (about 75 minutes) at the end of CP9.2.
+
+---
+
+## 20. CP9.2-C implementation record
+
+### 20.1 State A and State B methodology (owner clarification, 3 Dec 2026)
+
+**State A: market-independent; incremental adjustments.**
+- **Starting point:** the independent Diski 9 Goal Model, which has no explicit qualitative factors.
+- **Question:** *What relevant information is missing from the statistical baseline, and what incremental impact should it have on the estimated goals?*
+- **Caveat:** persistent factors (long-term injuries, earlier managerial changes, lasting tactical weaknesses) may already show indirectly in historical results. The existing baseline-incorporation and double-counting safeguards apply unchanged.
+
+**State B: market-anchored; relative corrections.**
+- **Starting point:** derived market-implied estimated goals.
+- **Presumption:** public information is generally reflected in prices, possibly inaccurately, incompletely or excessively.
+- **Question:** *Has the market appropriately priced the available information, or is there credible evidence that it has overcompensated or undercompensated for it?*
+- **What a value means:** each non-zero value is a **relative correction** to the market's assessment, never the full standalone impact.
+
+**Owner's illustration** (standalone impact of a leading striker's absence judged at −0.30):
+
+| Case | Baseline | Correction | Revised |
+|---|---:|---:|---:|
+| State A, not in the model | 1.80 | −0.30 | 1.50 |
+| State B, market undercompensated (priced −0.15) | 1.65 | −0.15 | 1.50 |
+| State B, priced appropriately (−0.30) | 1.50 | 0.00 | 1.50 |
+| State B, overcompensated (priced −0.45) | 1.35 | +0.15 | 1.50 |
+
+These are illustrations. The assistant is never asked to reconstruct an unobservable pre-event market baseline.
+
+**Contract additions** (no new category, limits unchanged, one framework):
+- `Effect.market_assessment`: `undercompensated`, `overcompensated`, `appropriate` or `uncertain`.
+- `Effect.market_rationale`.
+- Zero reasons `market_priced_appropriately` and `market_incorporation_uncertain`.
+
+**What the framework enforces structurally:**
+
+| Rule | Code |
+|---|---|
+| Every non-zero State B effect states under- or overcompensation and a rationale | `market_assessment_missing`, `market_rationale_missing` |
+| An `appropriate` or `uncertain` assessment means 0.00 | `market_assessment_requires_zero` |
+| State A effects carry no market assessment | `market_assessment_in_state_a` |
+| A State B correction may cite information the market already reflects, but it is **capped at the Small band**, like pre-capture information (D5) | — |
+| Every existing governance, credibility, confidence, temporal, incorporation, double-counting and per-event rule applies to the **relative** value | — |
+| Overcompensation claimed for information published only after the capture is **flagged** for review (timing alone does not establish direction) | — |
+
+A consequence worth noting: an overcompensation correction necessarily concerns information the market had priced, so under the D5 caps it is limited to 0.25. Larger State B corrections are possible only for material information published after the capture, and they need full band evidence.
+
+**What requires judgement (assistant and owner):**
+- whether the market's pricing is in fact mis-sized, and by how much;
+- whether the rationale is persuasive.
+
+The framework cannot observe the market's event-specific assessment and forbids fabricating it: historical movements, pre-event goals, precise priced impacts, reactions and evidence of mispricing. The methodology text says so explicitly.
+
+**Synthetic tests** (`tests/test_match_research_states.py`, 14 tests) cover all 14 requested cases. They demonstrate the enforced structure. They do **not** show that an assistant can identify real-world mispricing or produce an edge; that is CP9.5 live validation under a separate budget.
+
+### 20.2 Market comparison after the seal (States A and B)
+
+The sequence is:
+1. baseline;
+2. State A or B research (no raw prices, bookmakers, payouts or EV; State B receives only the derived estimated goals and their provenance);
+3. validated adjustments;
+4. deterministic recalculation;
+5. **seal**;
+6. reveal;
+7. comparison;
+8. EV (CP9.4).
+
+**What changed:**
+- `ResearchService.market_comparison_allowed` and `reveal_market` now accept States A and B, only for a sealed, accepted proposal, once, and not before the seal time.
+- The database CHECK permits `revealed_at` only for `succeeded` + `proposal_accepted` + state A or B, at or after `completed_at`.
+- State C, rejected, failed and cancelled runs are never compared.
+- Post-reveal revisions are labelled `revised_after_reveal`, both in the hash chain and in a database-checked column, and never replace the original record.
+
+The live comparison and EV tools remain CP9.4. No price feed was added.
+
+### 20.3 Database (`app_0013_match_research`, decisions C1–C8)
+
+**Migration head re-verified** before implementation: `app_0012` on Phase 9 and Phase 8 (`80e3144`); no branch contains `app_0013`. Phase 8 and `main` are unmodified.
+
+- **Tables:** `runs`, `revisions` and `usage_ledger`, as in §19, plus the market-free `research_input` (C3), with evidence inside the sealed record (C4).
+- **PostgreSQL enforces:**
+  - status, outcome and state combinations;
+  - terminal columns moving together;
+  - **agreement between the relational columns and the sealed record** (run id, user, assistant, origin, fixture, status, outcome, fingerprint, versions, baseline state);
+  - no proposal in rejected, failed or cancelled records, and no findings in failed or cancelled ones;
+  - the reveal rule;
+  - one running research per user, assistant and fixture (partial unique index);
+  - running to terminal once, with only the finalisation columns changing;
+  - immutable terminal content (only `revealed_at`, once);
+  - revisions only on accepted runs, contiguous `seq`, `previous_hash` linked to the seal or previous revision, `UNIQUE (run_id, previous_hash)` (no forks), `revised_after_reveal` matching the run;
+  - decisions once, by the run's owner;
+  - an insert-only ledger;
+  - no TRUNCATE;
+  - retention-guarded DELETE.
+- **Roles (C5):**
+  - `diski9_app`: read runs and revisions; insert revisions; update decision columns; update `revealed_at`.
+  - `diski9_research`: insert runs, revisions and ledger rows; update the finalisation columns; read.
+  - Neither can delete or execute the purge or activity functions.
+  - Browser roles (`anon`, `authenticated`) and `PUBLIC` have no access to the schema.
+  - Roles and credentials stay outside migrations (the docker init script creates `diski9_research` locally; deployments follow docs/backend.md).
+- **Row-level security** is enabled and effective (tested): both runtime roles see and change only rows of the user in the transaction setting `match_research.user_id`. With no setting they see nothing. The schema owner (migrations, maintenance, the `SECURITY DEFINER` purge) is not subject to it.
+
+### 20.4 Identity, trust boundary and enforcement split
+
+**Identity:**
+- `PostgresResearchRepository(engine, user_id=..., db_role=None)` is bound to one authenticated user. The caller takes it from the server-side session principal (web) or the server-minted research session (worker), **never from a browser-supplied value**.
+- Each transaction sets `match_research.user_id`. Deployments connect as a login member of the runtime role; `db_role` (`SET LOCAL ROLE`) is for tests and maintenance tools.
+
+**Trust boundary:** PostgreSQL cannot verify the user setting. It trusts the process holding the role's credentials. RLS therefore protects against repository mistakes and cross-user mix-ups, not against a compromised application or worker. Privileged maintenance (the schema owner) bypasses RLS and can disable triggers, so maintenance credentials stay operator-only. Out-of-band tampering is still detected by seal and fingerprint verification (tested).
+
+| Safeguard | PostgreSQL | Repository / service |
+|---|---|---|
+| Cross-user read or update | RLS | queries keyed by the bound user |
+| Owner-only decision | trigger (`decided_by` = run owner) + RLS | `decide_revision` checks the principal |
+| Lifecycle transitions and immutability | triggers + CHECKs | `_running`, `update` diff rules |
+| Revision chain (seq, link, no fork, reveal label) | trigger + unique indexes | `propose_revision`, `verify` |
+| Record and column agreement | CHECKs | record built from the same values |
+| One running research | partial unique index | `running_for` check |
+| Seal and fingerprint correctness | (not computable in SQL) | `verify` recomputes both |
+| Analytical validity | — | validator (no clamping) |
+| Retention and purge | guard triggers + definer function | operator command (dry run by default) |
+
+### 20.5 Concurrency
+
+`update` locks the run row (`FOR UPDATE`). Each change is conditional in SQL (`WHERE status = 'running'`, `revealed_at IS NULL`, `decision IS NULL`) and backed by triggers and unique indexes, in one transaction.
+
+**Tested with threads:**
+- three simultaneous starts give one run;
+- completion versus cancellation gives exactly one terminal record;
+- three simultaneous revisions give one revision, and the chain verifies;
+- three reveals give one;
+- approve versus decline gives one decision;
+- a failing multi-part update (a decision plus an invalid new revision) rolls back entirely.
+
+### 20.6 Retention and purge (C6, C7)
+
+- **Retention** is 13 months, measured from a run's **latest activity**: the latest of creation, completion, reveal, revision creation or decision, and linked usage rows. A run, its revisions and its usage rows expire together, so a purge never breaks a retained chain. Unlinked usage rows expire 13 months after `at`.
+- **Guard triggers** refuse deletion of anything still within retention, whoever deletes.
+- **`match_research.purge_expired(p_execute)`** is `SECURITY DEFINER`; `EXECUTE` is revoked from `PUBLIC` and the runtime roles. It counts by default and deletes only with `p_execute`, atomically.
+- **Operator command:** `diski9 research-purge` reports a dry run; `--execute` deletes; `--execute` is refused in production.
+- **Tested:** boundaries, a retained chain, orphan usage rows, permissions, a dry run, an aborted (rolled-back) purge, and an executed purge.
+- **Not active anywhere:** production activation remains conditional on provider content-retention terms, privacy assurances and legal requirements. **No scheduled purge and no production deletion.**
+
+### 20.7 Migration validation (disposable PostgreSQL 16)
+
+**Tested:**
+- upgrade from `app_0012` with existing data;
+- a fresh database to head;
+- downgrade to base and to `app_0012` with no research data;
+- **refused downgrade with research data**, which leaves everything intact;
+- repeat upgrade;
+- schema objects, grants, browser lockout, RLS, triggers, purge;
+- the repository round trip with seal and fingerprint verification.
+
+**Existing tests updated:**
+- The head assertion in `test_backend_migrations` and `test_backend_upgrade_paths` is now `app_0013`.
+- The CP7 `app_0012` migration test now upgrades explicitly to `app_0012`, as its assertions intend. No assertion was weakened.
+- `tests/backend/conftest.py` resets the new schema and creates `diski9_research`.
+
+**Not executed against production.**

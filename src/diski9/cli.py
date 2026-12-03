@@ -756,6 +756,32 @@ def cmd_app_db(args) -> int:
     return 0
 
 
+def cmd_research_purge(args) -> int:
+    """Report (default) or delete research records past retention. Runs the restricted
+    ``match_research.purge_expired`` function, which only the schema owner (maintenance
+    credentials) may execute; runtime roles cannot. Production deletion stays disabled
+    until provider content-retention terms and privacy assurances are confirmed."""
+    from diski9.backend.db import BackendDatabaseSettings, make_app_engine, transaction
+    from diski9.backend.repositories.match_research import purge_expired
+
+    settings = BackendDatabaseSettings()
+    if args.execute and settings.environment == "production":
+        print("error: research deletion is not authorised in production", file=sys.stderr)
+        return 2
+    engine = make_app_engine(settings)
+    try:
+        with transaction(engine) as conn:
+            counts = purge_expired(conn, execute=args.execute)
+    finally:
+        engine.dispose()
+    verb = "deleted" if counts["executed"] else "eligible (dry run; nothing deleted)"
+    print(
+        f"research records {verb}: runs {counts['runs']}, revisions {counts['revisions']}, "
+        f"usage rows {counts['ledger']}"
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="diski9")
     p.add_argument("--database-url", default=None)
@@ -980,6 +1006,13 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("app-db", help="competition database (PostgreSQL): migrations, health")
     s.add_argument("action", choices=["upgrade", "downgrade", "current", "check"])
     s.add_argument("--revision", default=None, help="target revision (default head)")
+
+    s = sub.add_parser(
+        "research-purge",
+        help="research records past the 13-month retention: dry run unless --execute "
+        "(maintenance credentials only; never scheduled)",
+    )
+    s.add_argument("--execute", action="store_true", help="delete the eligible records")
     return p
 
 
@@ -988,6 +1021,8 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING)
     if args.command == "app-db":
         return cmd_app_db(args)
+    if args.command == "research-purge":
+        return cmd_research_purge(args)
     if args.command == "account":
         return cmd_account(args)
     if args.command == "jobs":
