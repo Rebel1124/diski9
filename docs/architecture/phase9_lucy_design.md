@@ -69,8 +69,8 @@ The owner's development principles apply unchanged:
 |---|---|
 | CP9.0 Product vision and UX | **Product design agreed (2 Dec 2026).** Its technical design elements are **consolidated into CP9.1**; CP9.0 has no separate engineering deliverable. |
 | CP9.1 Technical architecture and feasibility | **(a) accepted by the owner, 2 Dec 2026** (commits `2a9e72f`, `5d88dd6`; P9-CP91A-ACCEPT). **(b)** the feasibility spike, not yet authorised. Under P9-SEQ it may run before Phase 8 closure once provider accounts and settings have been reviewed and the owner explicitly authorises it. |
-| CP9.2 Football research framework | The product framework is agreed and its design is consolidated into CP9.1. CP9.2 **remains the engineering checkpoint** that implements the framework. Not authorised. |
-| CP9.3 Voice, costs and operational design | **Design consolidated into CP9.1** (sections 10, 11, 13 and 14). No separate engineering deliverable; voice implementation remains CP9.8. |
+| CP9.2 Football research framework | The product framework is agreed and its design is consolidated into CP9.1. CP9.2 **remains the engineering checkpoint** that implements the framework. **Implemented and formally accepted (3 Dec 2026, P9-CP92-FINAL-ACCEPT; CI run #198 at `776c40a`).** |
+| CP9.3 Voice, costs and operational design | **Design consolidated into CP9.1** (sections 10, 11, 13 and 14). No separate engineering deliverable; voice implementation remains CP9.8. Numbering preserved; confirmed by the owner on 3 Dec 2026 (P9-CP92-FINAL-ACCEPT). **CP9.4 Internal Tools is the next engineering checkpoint.** |
 | CP9.4 to CP9.10 | Unchanged identifiers; scope and estimates in section 12. Not authorised. |
 
 ## 2. Baseline and branch

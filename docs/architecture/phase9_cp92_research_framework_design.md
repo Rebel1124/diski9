@@ -2,10 +2,10 @@
 
 **Status (3 Dec 2026):**
 - **Design** ACCEPTED at `aba9362` with the owner's refinements (P9-CP92-DESIGN-ACCEPT).
-- **CP9.2-A** provisionally accepted at `7e0d448` / `08cdb66`.
-- **CP9.2-B** provisionally accepted at `4bfd428` (P9-CP92B-PROV-ACCEPT).
-- **CP9.2-C** IMPLEMENTED (§20): the State A/B methodology refinement, `app_0013_match_research` and the PostgreSQL repository.
-- **Final:** the authoritative full GitHub CI run is reported in the closure record. CP9.2 awaits formal acceptance.
+- **CP9.2-A** accepted at `7e0d448` / `08cdb66`.
+- **CP9.2-B** accepted at `4bfd428`.
+- **CP9.2-C** accepted at `776c40a` (§20): the State A/B methodology refinement, `app_0013_match_research` and the PostgreSQL repository.
+- **CP9.2 FORMALLY ACCEPTED (owner, 3 Dec 2026, P9-CP92-FINAL-ACCEPT)** on full CI run #198 at `776c40a` (3,444 passed, 0 failed, 1 skipped, 0 errors; §20.8). Next engineering checkpoint: CP9.4 Internal Tools (not authorised).
 
 - Authorisation: P9-CP92-DESIGN-AUTH in [`phase9_decisions.md`](../product/phase9_decisions.md).
 - Parent design record: [`phase9_lucy_design.md`](phase9_lucy_design.md) §6 (framework and baseline states), §11 (privacy) and §12 (CP9.2 acceptance criteria).
@@ -1383,3 +1383,5 @@ The live comparison and EV tools remain CP9.4. No price feed was added.
 - The one skip is `tests/test_cp2b1_fit_v11.py:72`, a pre-existing, hardware-dependent skip (the runner CPU has no AVX512F for the SkylakeX kernel).
 - Test-step runtime 3,601.52 s (1:00:01); the job ran 18:50:47 to 19:51:49 UTC (about 61 minutes) against the 75-minute timeout, which is sufficient with about 14 minutes of headroom.
 - PostgreSQL `ERROR` lines in the container log come from tests that deliberately check refusals and constraint violations; they are not test errors.
+
+**Formal acceptance (owner, 3 Dec 2026, P9-CP92-FINAL-ACCEPT).** CP9.2-A, B and C are accepted on the results above, which were independently verified for the owner. The provisional acceptances are now final.
