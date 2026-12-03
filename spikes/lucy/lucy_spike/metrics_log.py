@@ -199,6 +199,8 @@ def summarise(
             "p90": _pct(xs, 0.9),
             "max": max(xs) if xs else None,
             "target": target,
+            # n == 0 means the session never exercised it: not measured, never "failed"
+            "status": "measured" if xs else "not measured",
         }
     # Scorer v2 (corrected) is the headline; v1 events (Test 4 run 1, no "sv" field) are
     # reported separately and never mixed in.
@@ -345,8 +347,8 @@ def summarise(
     hits = [r["hit"] for r in rows if r["event"] == "term" and r.get("sv", "v1") == "v2"]
     out["term_accuracy_note"] = (
         "term_accuracy pools every model and keyterm setting and is NOT used for "
-        "acceptance; use the per-model rows (term_accuracy_<model>_keyterms_on/off). "
-        "Selected configuration: Nova-3 keyterms on, 51/58 = 87.93 % (target 90 %, not met)."
+        "acceptance; use the per-session result of the selected configuration below. "
+        + selected_stt_result(rows)
     )
     out["term_accuracy"] = {
         "n": len(hits),
@@ -397,6 +399,32 @@ UNDERSTANDING_KINDS = {
 }
 
 
+SELECTED_STT = {"stt": "nova-3", "keyterms": True, "ktl": "football-v2", "sv": "v2"}
+SELECTED_STT_ACCEPTED = "55/58 = 94.83 %, session b1bb1ff8 (P9-CP91B-T4-ACCEPT)"
+
+
+def selected_stt_result(rows: list[dict]) -> str:
+    """The selected configuration's benchmark result, derived from the records rather
+    than hard-coded: one line per complete 58-term session in these rows; otherwise
+    'not measured in these records' with the accepted reference."""
+    by: dict[str, list[dict]] = {}
+    for r in rows:
+        if r.get("event") == "term" and all(
+            r.get(k, "benchmark-v1" if k == "ktl" else None) == v for k, v in SELECTED_STT.items()
+        ):
+            by.setdefault(r["session"], []).append(r)
+    done = []
+    for sid, ev in by.items():
+        if len(ev) == 58:
+            h = sum(1 for r in ev if r["hit"])
+            verdict = "met" if h >= 53 else "not met"
+            done.append(f"session {sid}: {h}/58 = {h / 58:.2%} (target >= 53/58, {verdict})")
+    head = "Selected configuration: Nova-3, keyterms on, list football-v2, scorer v2. "
+    if done:
+        return head + "; ".join(done) + "."
+    return head + f"Not measured in these records (accepted: {SELECTED_STT_ACCEPTED})."
+
+
 def understanding_summary(rows: list[dict]) -> dict:
     """Test 5 conversational-understanding measure (owner-recorded outcomes only)."""
     ev = [r for r in rows if r["event"] == "understanding"]
@@ -408,6 +436,8 @@ def understanding_summary(rows: list[dict]) -> dict:
     wrong = sum(1 for r in ev if r.get("outcome") == "wrong")
     research_unresolved = sum(1 for r in rows if r["event"] == "research_unresolved")
     rate = resolved / len(clear) if clear else None
+    if not ev:  # not exercised (e.g. a term-only session): not measured, not failed
+        return {"status": "not measured", "pass": None}
     passed = (
         len(clear) >= 10
         and rate is not None

@@ -1025,8 +1025,15 @@ async def entrypoint(ctx: JobContext) -> None:
             log.debug("panel message not delivered")
 
     if mode == "terms":
+        # Same local turn handling as Lucy mode. Without it, LiveKit's defaults in `dev`
+        # mode are its CLOUD audio turn detector (inference.TurnDetector v1) and the
+        # hosted adaptive interruption detector: the Test 4 retest (session b1bb1ff8)
+        # logged both ("adaptive interruption detector initialized", "turn detection
+        # transport latency is too high").
         session = AgentSession(
-            stt=build_stt(creds, keyterms=keyterms), vad=ctx.proc.userdata["vad"]
+            stt=build_stt(creds, keyterms=keyterms),
+            vad=ctx.proc.userdata["vad"],
+            turn_handling=turn_handling(),
         )
         agent = TermTestAgent(metrics, panel, keyterms)
         mode_label = "terms-kt" if keyterms else "terms"

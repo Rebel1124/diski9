@@ -97,6 +97,11 @@ NOTICE_CODES = {
     "metrics_collected is deprecated": "deprecated_metrics_collected",
     "adaptive interruption is disabled by default in production": "adaptive_off_production",
     "failed to create AdaptiveInterruptionDetector": "adaptive_unavailable",
+    # evidence that a hosted LiveKit detector was in use (must never appear with the
+    # approved local configuration), and late transcripts (Run 3 latency investigation)
+    "adaptive interruption detector initialized": "adaptive_detector_created",
+    "turn detection transport latency is too high": "cloud_turn_detector_in_use",
+    "transcript arrives after turn has been committed": "transcript_after_turn_commit",
 }
 
 

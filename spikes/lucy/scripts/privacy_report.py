@@ -137,6 +137,12 @@ def livekit_checks() -> None:
         "Turn detection (end of turn) runs locally",
         "MultilingualModel ONNX on the Mac; remote only if LIVEKIT_REMOTE_EOT_URL is set",
     )
+    ok_sessions, detail = sessions_use_local_turn_handling()
+    add(
+        "CONFIRMED" if ok_sessions else "FAIL",
+        "Every AgentSession (Lucy and term test) uses the local turn handling",
+        detail,
+    )
     add(
         "INFO",
         "Still cloud-processed by design",
@@ -222,6 +228,44 @@ def local_checks() -> None:
         )
     except Exception as e:  # never print values
         add("FAIL", "Credential file", type(e).__name__)
+
+
+def sessions_use_local_turn_handling() -> tuple[bool, str]:
+    """Without turn_handling, LiveKit's `dev` defaults are its cloud turn detector and
+    hosted adaptive interruption (seen in the Test 4 retest). Checks the source of every
+    AgentSession(...) call and the effective turn_handling() value."""
+    import ast
+    import inspect
+
+    from livekit.plugins.turn_detector.multilingual import MultilingualModel
+
+    tree = ast.parse(inspect.getsource(agent))
+    calls = [
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.Call) and getattr(n.func, "id", "") == "AgentSession"
+    ]
+    missing = [n.lineno for n in calls if "turn_handling" not in {k.arg for k in n.keywords}]
+    # MultilingualModel needs a job context to construct, so substitute a marker for the
+    # call and check that the class turn_handling() uses is the local plugin model
+    plugin_cls = agent.MultilingualModel
+    marker = object()
+    agent.MultilingualModel = lambda: marker
+    try:
+        th = agent.turn_handling()
+    finally:
+        agent.MultilingualModel = plugin_cls
+    local = (
+        plugin_cls is MultilingualModel
+        and th["turn_detection"] is marker
+        and th["interruption"].get("mode") == "vad"
+    )
+    ok = bool(calls) and not missing and local
+    return ok, (
+        f"{len(calls)} AgentSession call(s); missing turn_handling at lines {missing or 'none'}; "
+        f"turn_detection={'MultilingualModel (local plugin)' if local else 'NOT the local model'}, "
+        f"interruption={th['interruption'].get('mode', 'LiveKit default')}"
+    )
 
 
 def main() -> int:

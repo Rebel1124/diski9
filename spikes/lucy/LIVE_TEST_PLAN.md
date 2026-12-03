@@ -154,7 +154,7 @@ From `~/Desktop/diski9-p9/spikes/lucy`:
 ```
 git pull --ff-only && .venv/bin/python -m pytest -q
 ```
-Expect 364 passed.
+Expect 369 passed.
 ```
 .venv/bin/python scripts/privacy_report.py
 ```
@@ -182,7 +182,7 @@ Send me both outputs; I'll read the excerpts. The first should show 6 complete p
 ```
 Send me both outputs. They contain event names, states, labels and timings only.
 
-### B. Test 4 retest: Nova-3, keyterms ON, production keyterm list (APPROVED 3 Dec 2026, maximum $0.25 buffered; one attempt, no automatic retries)
+### B. Test 4 retest: Nova-3, keyterms ON, production keyterm list (COMPLETED and ACCEPTED 3 Dec 2026: session b1bb1ff8, 55/58 = 94.83 %; no further attempts authorised)
 - **What changes:** the keyterm list `football-v2`: the 58 benchmark targets plus 40 general football terms (98 terms; your name is added at runtime; Deepgram's limit is 100). The 28 phrases, 58 terms, scorer v2 and the 90 % threshold are unchanged.
 - **What is added:** 11 supplementary phrases (27 terms) read after the benchmark in the same session. They are reported separately as `supplementary_not_for_benchmark_acceptance`, split into terms that are keyterms and terms that are not.
 - **Not rerun:** Flux and keyterms OFF; there is no new evidence that would justify them.
@@ -225,7 +225,7 @@ Send me both outputs. They contain event names, states, labels and timings only.
 ```
 Find the 3 Dec Nova-3 keyterms-ON v2 session (51/58). Its `misses` field lists the seven terms; please send it.
 
-### C. Run 4: a natural football conversation with Lucy (paid; awaiting approval)
+### C. Run 4: a natural football conversation with Lucy (APPROVED 3 Dec 2026: one session, maximum $3.60 buffered, subject to preflight)
 About 20–30 minutes in Talk mode, with Chat whenever you like. There's no script and no scorecard. Talk football the way you normally would: opinions, predictions, disagreements, estimated goals and probabilities, a couple of quick factual questions, and full research on a fixture if you want it. Interrupt her and change topic freely. Measurements are collected automatically.
 
 **Proposed session limits:**
@@ -240,16 +240,44 @@ About 20–30 minutes in Talk mode, with Chat whenever you like. There's no scri
 
 These are estimates, not measurements. Research quality settings are unchanged (12 searches, 180 s safety timeout); nothing is reduced to save time or money.
 
-1. Terminal 1:
+Use **new terminal windows**, so nothing from the term test (`LUCY_TERM_SET`, the $0.25 stop) carries over.
+
+1. Terminal 1: update, run the tests, then set Run 4's limits and a session stop $3.60 above current spend.
    ```
-   cd ~/Desktop/diski9-p9/spikes/lucy && export LUCY_RUN_LABEL=run4 LUCY_MAX_RESEARCH_PER_SESSION=2 LUCY_MAX_LOOKUPS_PER_SESSION=6 LUCY_LOOKUP_SESSION_USD=0.60 && .venv/bin/python -m lucy_spike.agent dev
+   cd ~/Desktop/diski9-p9 && git pull --ff-only && cd spikes/lucy && .venv/bin/python -m pytest -q
    ```
-2. Terminal 2:
+   ```
+   unset LUCY_TERM_SET LUCY_KEYTERM_LIST LUCY_SPIKE_STOP_USD LUCY_INTERRUPTION_MODE LIVEKIT_REMOTE_EOT_URL && export LUCY_RUN_LABEL=run4 LUCY_MAX_RESEARCH_PER_SESSION=2 LUCY_MAX_LOOKUPS_PER_SESSION=6 LUCY_LOOKUP_SESSION_USD=0.60
+   ```
+   ```
+   export LUCY_SPIKE_STOP_USD=$(.venv/bin/python -c "from lucy_spike import budget; print(round(budget.Ledger().basis_usd() + 3.60, 4))") && echo "stop at $LUCY_SPIKE_STOP_USD"
+   ```
+2. Preflight, in the same terminal:
+   ```
+   .venv/bin/python scripts/run4_preflight.py
+   ```
+   ```
+   .venv/bin/python scripts/privacy_report.py
+   ```
+   - The preflight must end with `PREFLIGHT PASSED`. Any `FAIL` is a blocker: stop and send me the output.
+   - The privacy report must show no `FAIL`. Check in particular "Every AgentSession … uses the local turn handling".
+3. Start the worker in the same terminal:
+   ```
+   .venv/bin/python -m lucy_spike.agent dev
+   ```
+4. Terminal 2:
    ```
    cd ~/Desktop/diski9-p9/spikes/lucy && export LUCY_RUN_LABEL=run4 && .venv/bin/python -m lucy_spike.token_server
    ```
-3. In the browser, set **Audio** to what you actually use, choose **Talk (voice)**, and check the footer shows $20.00 as the stop. Start the session.
-4. Afterwards:
+5. Browser:
+   ```
+   open -a "Google Chrome" http://localhost:8765
+   ```
+   - Set **Audio** to what you actually use and choose **Talk (voice)**.
+   - The footer shows the session stop and about $3.60 of headroom. Start the session.
+   - The worker ends the session by itself if the stop is reached (it checks every 30 s, and research refuses to start if its reservation would cross the stop).
+6. Talk for 20–30 minutes, then end the session and stop both terminals with Ctrl+C.
+7. Afterwards (free):
    ```
    .venv/bin/python -m lucy_spike.metrics_log --run run4
    ```
@@ -259,8 +287,17 @@ These are estimates, not measurements. Research quality settings are unchanged (
    ```
    .venv/bin/python -m lucy_spike.metrics_log outliers --run run4
    ```
-   Also run `budget reconcile` after entering the dashboard figures.
-5. Feedback: a few sentences in your own words.
+   ```
+   grep '"run": "run4"' local/metrics-*.jsonl | grep -c lk_notice; grep '"run": "run4"' local/metrics-*.jsonl | grep lk_notice | grep -o '"label": "[a-z_]*"' | sort | uniq -c
+   ```
+   ```
+   .venv/bin/python -m lucy_spike.budget report
+   ```
+   Enter the refreshed dashboard figures with `budget record-vendor …`, then:
+   ```
+   .venv/bin/python -m lucy_spike.budget reconcile
+   ```
+8. Feedback: a few sentences in your own words.
 
 **Measured automatically:**
 - browser and worker first audio;

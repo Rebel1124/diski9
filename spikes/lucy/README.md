@@ -133,6 +133,7 @@ Then open http://localhost:8765 in Chrome and use a headset.
 | Record the audio condition actually used | `.venv/bin/python -m lucy_spike.metrics_log audio <headset\|speakers\|external_mic\|other>` |
 | Text-only conversation evaluation | `scripts/text_eval.py preflight` / `plan` / `dry-run` (no calls); `run-blind --live --owner-approved` (paid, owner-run; blind X/Y pack); `reveal <folder>` after rating; see `eval/RUBRIC.md` |
 | Interruption strategy | Local VAD by default (`LUCY_INTERRUPTION_MODE=vad`, owner-approved); `auto` = LiveKit's choice (adaptive in `dev`, hosted inference) |
+| Run 4 preflight (effective configuration, limits, session stop) | `scripts/run4_preflight.py` |
 | Manual safeguard excerpts (completed evaluation) | `scripts/eval_regroup.py excerpts <blind folder>` |
 | Active personality identity (separate from the frozen evaluation) | `scripts/text_eval.py active` → `eval/ACTIVE.json` |
 | Test 4 retest (benchmark + supplementary) | `LUCY_TERM_SET=retest`, keyterm list `football-v2` (`LUCY_KEYTERM_LIST=benchmark-v1` reproduces runs 1–2); results: `metrics_log sessions --run t4retest` |

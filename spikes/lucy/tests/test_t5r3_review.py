@@ -297,7 +297,10 @@ def test_pooled_stt_accuracy_marked_not_for_acceptance(tmp_path):
     )
     s = metrics_log.summarise(p)
     assert "NOT used for acceptance" in s["term_accuracy_note"]
-    assert "87.93" in s["term_accuracy_note"]
+    assert (
+        "Selected configuration: Nova-3, keyterms on, list football-v2" in s["term_accuracy_note"]
+    )
+    assert "51/58" not in s["term_accuracy_note"]  # no stale hard-coded result
 
 
 def test_session_filter_isolates_historical_runs_with_browser_window(tmp_path):

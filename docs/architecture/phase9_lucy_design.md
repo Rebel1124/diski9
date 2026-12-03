@@ -995,6 +995,43 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
       - Run 4 is not authorised.
     - **Tests:** 364 offline tests pass and lint is clean. No paid calls were made by Claude.
 
+29. **Test 4 accepted; term-mode cloud defaults found and fixed; Run 4 approved (P9-CP91B-T4-ACCEPT, P9-CP91B-TERM-LOCAL, P9-CP91B-RUN4-APPROVE). Test 5 and CP9.1(b) open:**
+    - **Test 4 accepted for CP9.1(b).** Session `b1bb1ff8`: Nova-3, `football-v2`, scorer v2.
+      - **55/58 = 94.83 %**, against a threshold of ≥ 53/58; +6.90 pp on 51/58. Four of the seven Run 2 misses were recovered.
+      - Remaining misses: Ligue 1 (partial), Serie A (absent), squad rotation (partial).
+      - All 39 phrases completed: 36 by anchor, 1 by length, 2 manually. Six phrases arrived in several fragments; the largest gap was 0.1392 s. `mip_opt_out=true` was observed.
+      - **Selected STT configuration: Nova-3 with `football-v2` keyterms.** No further paid STT benchmark attempts. Validation with the production/YouTube microphone stays at CP9.8. The owner's conditions are to be recorded when supplied, not assumed identical to Run 2.
+    - **Supplementary set** (separate; not part of acceptance): covered 16/17 (94.12 %), uncovered 5/10 (50 %), overall 21/27 (77.78 %).
+      - Missed covered term: Bayer Leverkusen (partial).
+      - Missed uncovered terms: Bernabeu (absent), Kvaratskhelia (absent), Lamine Yamal (partial), Moses Mabhida (partial), Relebohile Mofokeng (absent).
+      - This suggests contextual keyterm coverage is worth investigating. The sample is small and term difficulty differs, so no causal conclusion is drawn.
+    - **CP9.8 proposal (not implemented):** a dynamic, prioritised keyterm list built from:
+      - permanent Diski 9 and analysis terms;
+      - clubs, players, managers, competitions and stadiums relevant to upcoming fixtures;
+      - the current conversation and research context.
+
+      It would use existing internal data only, with no user-initiated API-Football calls, and respect the 100-term limit, deduplication, privacy and the session keyterm-update capability.
+    - **Reporting correction.** `term_accuracy_note` no longer hard-codes 51/58. It derives the selected configuration's result from the records, per complete 58-term session, or says "not measured in these records" and gives the accepted reference.
+      - Unexercised measures now read **"not measured"** rather than failed: the latency series (`status`) and conversational understanding (`pass: null`).
+      - Fixture understanding, conversational latency and research were not exercised by the term-only retest.
+    - **Configuration finding: term mode used LiveKit's cloud defaults.** The term-test `AgentSession` was built without `turn_handling`. With no turn detection given, LiveKit 1.9 defaults to `inference.TurnDetector()`, which in `dev` mode is version `v1` over the cloud WebSocket transport. With no interruption mode given in `dev` mode, LiveKit creates the hosted `AdaptiveInterruptionDetector`. The retest's three notices match:
+      - **"adaptive interruption detector initialized"** (17:33:15): the hosted detector was created. Creation alone does not show that audio was sent to it.
+      - **"turn detection transport latency is too high: 979ms"** (17:33:18): this is logged only by the **cloud** end-of-turn transport (`_CloudTransport`), on server messages such as `session_created`. A cloud end-of-turn session was therefore established. That transport streams audio by design, so audio most likely reached LiveKit's inference service; the volume is not measured.
+      - **"transcript arrives after turn has been committed"** (17:34:12): a final transcript arrived after the cloud detector had committed the turn. This is the same class of event as the Run 3 late transcripts, but under a different configuration, so it is not direct evidence for Run 3.
+
+      Earlier Test 4 runs (1 and 2) used the same term-mode construction, so the same applies to them. **Lucy (conversation) mode was always configured locally:** `turn_handling()` passes the local `MultilingualModel` (remote only if `LIVEKIT_REMOTE_EOT_URL` is set) and interruption `vad`, which stops LiveKit creating the adaptive detector.
+      - **Fix:** term mode now uses the same `turn_handling()`.
+      - `privacy_report.py` FAILs if any `AgentSession` lacks `turn_handling` or if the effective configuration is not the local model with `vad`.
+      - The three notices are recorded as `lk_notice` codes (`adaptive_detector_created`, `cloud_turn_detector_in_use`, `transcript_after_turn_commit`), so any recurrence in Run 4 shows in the metrics.
+      - The accepted 55/58 was measured under the cloud defaults. Scoring uses final STT transcripts only, so an effect is not expected, but it is not established.
+      - Providers, endpointing and language are unchanged.
+    - **Budget (owner figures, to confirm against the ledger).** The Deepgram buffered estimate rose from $0.859507 to $0.902339, so the retest cost $0.042832, within the $0.25 limit. Cap-relevant spend is about $9.071744, leaving about $10.93 headroom. The dashboard figures supplied looked unchanged, probably because of provider lag; reconciliation stays open until refreshed figures are recorded. Limits are unchanged ($25 / $20 / $5) and nothing is reset.
+    - **Run 4 approved** (one session):
+      - limits: 2 research runs, 6 fact-checks, $0.60 for fact-checks;
+      - expected about $1.60 and at most $3.60 buffered, enforced by a session stop at spend + $3.60;
+      - `scripts/run4_preflight.py` checks the run label, absence of term-test leftovers, model, STT, keyterms, voice, personality identity `8b3c6f34fa639dea`, local interruption and end-of-turn, limits, spike limits, the session stop and the Cartesia reserve. It FAILs on any blocker.
+    - **Tests:** 369 offline tests pass and lint is clean. No paid calls were made by Claude.
+
 ### Constraints
 
 - **Isolation:** `spikes/lucy/` with its own `requirements.txt` and virtualenv. No change to `pyproject.toml` or `uv.lock`, and not imported by the app.
