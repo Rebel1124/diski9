@@ -109,7 +109,7 @@ async function setMode(audio) {
 function setConnected(on) {
   for (const id of ["toggle", "mute", "end", "chat", "send"]) $(id).disabled = !on;
   $("connect").disabled = on;
-  if (!on && typeof LAT !== "undefined") { LAT.mic = null; LAT.agent = null; }
+  if (!on && typeof LAT !== "undefined") { LAT.mic = null; LAT.agent = null; LAT.turns = 0; }
   if (!on) $("next").disabled = true;
   if (on) { $("toggle").textContent = audioOn ? "Switch to Chat" : "Switch to Talk"; $("mute").disabled = !audioOn; }
 }
@@ -135,8 +135,15 @@ usage();
 /* Browser-side latency (what you actually hear): energy detection on the local mic and
    on Lucy's received audio. Numbers only are sent to the local server (/metrics).
    Use a headset: speaker echo into the mic would confuse the detector. */
+/* Browser-side latency v2 (Test 5 run 1 review).
+   - Echo guard: on laptop speakers the mic hears Lucy. Mic energy only counts as the
+     user while Lucy is silent (plus a 300 ms tail); a barge-in during her speech needs
+     energy well above the threshold for 200 ms, so echo alone does not count.
+   - Cold/warm: the first measured turn of a connection is labelled cold.
+   - Audio condition (headset/speakers) is sent with every measurement. */
 const LAT = { thr: 0.02, userSpeaking: false, userQuietSince: null, userStoppedAt: null,
-  agentAudible: false, agentQuietSince: null, interruptAt: null, ctx: null, mic: null, agent: null };
+  agentAudible: false, agentQuietSince: null, agentQuietAt: -1e9, interruptAt: null,
+  bargeLoudSince: null, turns: 0, ctx: null, mic: null, agent: null };
 function rms(an, buf) { an.getFloatTimeDomainData(buf); let s = 0; for (const v of buf) s += v * v; return Math.sqrt(s / buf.length); }
 function analyser(track) {
   LAT.ctx = LAT.ctx || new AudioContext();
@@ -144,13 +151,25 @@ function analyser(track) {
   const an = LAT.ctx.createAnalyser(); an.fftSize = 1024; src.connect(an);
   return { an, buf: new Float32Array(an.fftSize) };
 }
-function sendMetric(body) { fetch("/metrics", { method: "POST", body: JSON.stringify(body) }).catch(() => {}); }
+function audioCond() { return ($("cond") && $("cond").value) || "speakers"; }
+function sendMetric(body) {
+  body.mode = audioCond();
+  fetch("/metrics", { method: "POST", body: JSON.stringify(body) }).catch(() => {});
+}
 function latencyTick() {
   const now = performance.now();
   if (LAT.mic && audioOn) {
-    const loud = rms(LAT.mic.an, LAT.mic.buf) > LAT.thr;
-    if (loud) {
-      if (!LAT.userSpeaking && LAT.agentAudible) LAT.interruptAt = now;
+    const level = rms(LAT.mic.an, LAT.mic.buf);
+    const echoWindow = LAT.agentAudible || now - LAT.agentQuietAt < 300;
+    if (echoWindow) {
+      // barge-in: clearly louder than echo, sustained 200 ms
+      if (level > LAT.thr * 3) {
+        LAT.bargeLoudSince = LAT.bargeLoudSince ?? now;
+        if (LAT.agentAudible && !LAT.interruptAt && now - LAT.bargeLoudSince >= 200) {
+          LAT.interruptAt = LAT.bargeLoudSince; LAT.userSpeaking = true;
+        }
+      } else LAT.bargeLoudSince = null;
+    } else if (level > LAT.thr) {
       LAT.userSpeaking = true; LAT.userQuietSince = null; LAT.userStoppedAt = null;
     } else if (LAT.userSpeaking) {
       LAT.userQuietSince = LAT.userQuietSince ?? now;
@@ -161,11 +180,15 @@ function latencyTick() {
     const loud = rms(LAT.agent.an, LAT.agent.buf) > LAT.thr / 2;
     if (loud && !LAT.agentAudible) {
       LAT.agentAudible = true; LAT.agentQuietSince = null;
-      if (LAT.userStoppedAt) { sendMetric({ event: "browser_turn", first_audio_s: (now - LAT.userStoppedAt) / 1000 }); LAT.userStoppedAt = null; }
+      if (LAT.userStoppedAt) {
+        const s = (now - LAT.userStoppedAt) / 1000;
+        if (s < 15) { LAT.turns += 1; sendMetric({ event: "browser_turn", first_audio_s: s, label: LAT.turns === 1 ? "cold" : "warm" }); }
+        LAT.userStoppedAt = null;
+      }
     } else if (!loud && LAT.agentAudible) {
       LAT.agentQuietSince = LAT.agentQuietSince ?? now;
       if (now - LAT.agentQuietSince > 250) {
-        LAT.agentAudible = false;
+        LAT.agentAudible = false; LAT.agentQuietAt = LAT.agentQuietSince; LAT.bargeLoudSince = null;
         if (LAT.interruptAt) { sendMetric({ event: "browser_interruption", stop_s: (LAT.agentQuietSince - LAT.interruptAt) / 1000 }); LAT.interruptAt = null; }
       }
     } else if (loud) LAT.agentQuietSince = null;

@@ -641,6 +641,13 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
     - "Analyse the match" resolves from conversational context.
     - Recurring commitments are tracked separately from usage estimates; counting them against the cap (an effective stop of $5) awaits approval.
 
+20. **Run 1 evidence review (P9-CP91B-T5-R1-REVIEW):**
+    - LiveKit participant minutes reconcile (117 vs 118); hosted-agent metrics are not displayed, which is not a measured zero.
+    - Latency targets for first speech, browser interruption and research time are not met.
+    - The worker measure under-states perceived delay (voice-activity silence detection), and the speaker-echo artefacts in the browser measure are fixed (detector v2).
+    - The LLM connection is prewarmed.
+    - Recommended budget basis: subscription cash plus non-plan variable estimates against the $10 stop; it awaits approval.
+
 ### Constraints
 
 - **Isolation:** `spikes/lucy/` with its own `requirements.txt` and virtualenv. No change to `pyproject.toml` or `uv.lock`, and not imported by the app.

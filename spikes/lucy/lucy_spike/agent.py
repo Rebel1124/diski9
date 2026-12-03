@@ -107,6 +107,23 @@ def selected_voice() -> str:
 CARTESIA_MODEL = os.environ.get("LUCY_TTS_MODEL", "sonic-3.6")
 CARTESIA_API_VERSION = os.environ.get("LUCY_CARTESIA_API_VERSION", "")  # empty = plugin default
 STT_MODEL = os.environ.get("LUCY_STT_MODEL", "nova-3")  # or "flux-general-en"
+# Endpointing (turn-taking). Unset = LiveKit defaults (min 0.5 s, max 3.0 s), as in Test 5
+# run 1. Lower values reply sooner but risk cutting the user off; only change with owner
+# approval and record the values (they are logged with each session).
+ENDPOINTING_MIN = os.environ.get("LUCY_ENDPOINTING_MIN_S", "")
+ENDPOINTING_MAX = os.environ.get("LUCY_ENDPOINTING_MAX_S", "")
+
+
+def turn_handling() -> dict:
+    th: dict = {"turn_detection": MultilingualModel(), "interruption": {"enabled": True}}
+    ep = {}
+    if ENDPOINTING_MIN:
+        ep["min_delay"] = float(ENDPOINTING_MIN)
+    if ENDPOINTING_MAX:
+        ep["max_delay"] = float(ENDPOINTING_MAX)
+    if ep:
+        th["endpointing"] = ep
+    return th
 
 
 def _prewarm(proc: JobProcess) -> None:
@@ -574,7 +591,13 @@ async def entrypoint(ctx: JobContext) -> None:
     sid = uuid.uuid4().hex[:8]
     metrics = MetricsLog(sid)
     _watch_deepgram_privacy(metrics)
-    metrics.write("session", mode=mode, stt=STT_MODEL[:40], keyterms=keyterms)
+    metrics.write(
+        "session",
+        mode=mode,
+        stt=STT_MODEL[:40],
+        keyterms=keyterms,
+        label=f"ep={ENDPOINTING_MIN or 'default'}/{ENDPOINTING_MAX or 'default'}",
+    )
     ledger = budget.Ledger()
     ledger.check_open()
     await ctx.connect()
@@ -602,10 +625,7 @@ async def entrypoint(ctx: JobContext) -> None:
             llm=build_llm(creds),
             tts=build_tts(creds),
             vad=ctx.proc.userdata["vad"],
-            turn_handling={
-                "turn_detection": MultilingualModel(),
-                "interruption": {"enabled": True},
-            },
+            turn_handling=turn_handling(),
             max_tool_steps=4,
             user_away_timeout=600,  # voice idle timeout (10 min)
         )
@@ -680,6 +700,11 @@ async def entrypoint(ctx: JobContext) -> None:
             ctx.shutdown(reason="idle timeout")
 
     await session.start(agent, room=ctx.room, room_options=options, record=False)
+    if mode == "lucy":
+        try:  # open the Responses WebSocket now so the first reply is not a cold start
+            session.llm.prewarm()
+        except Exception:  # prewarm is an optimisation only
+            log.debug("llm prewarm unavailable")
     if mode == "lucy" and not ledger.voice_allowed():
         voice_paused[0] = True
         session.output.set_audio_enabled(False)

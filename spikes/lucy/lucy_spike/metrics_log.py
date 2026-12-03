@@ -164,6 +164,21 @@ def summarise(path: Path) -> dict:
                 "max": max(xs) if xs else None,
                 "target": 2.0,
             }
+    # browser measurements by audio condition and cold/warm (v2 page); older events
+    # have neither and are reported as 'unlabelled'
+    for ev_name, key, name in (
+        ("browser_turn", "first_audio_s", "browser_first_audio"),
+        ("browser_interruption", "stop_s", "browser_interruption_stop"),
+    ):
+        groups: dict[str, list[float]] = {}
+        for r in rows:
+            if r["event"] == ev_name:
+                g = f"{r.get('mode', 'unlabelled')}_{r.get('label', 'all')}"
+                groups.setdefault(g, []).append(r[key])
+        out[f"{name}_by_condition"] = {
+            g: {"n": len(xs), "median": statistics.median(xs), "p90": _pct(xs, 0.9)}
+            for g, xs in sorted(groups.items())
+        }
     out["understanding"] = understanding_summary(rows)
     hits = [r["hit"] for r in rows if r["event"] == "term" and r.get("sv", "v1") == "v2"]
     out["term_accuracy"] = {

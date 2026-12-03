@@ -145,7 +145,73 @@ Tally each reference as Clear-Resolved, Clear-Wrong, Ambiguous-Clarified or Ambi
 
 **Owner ratings (1–5):** naturalness, accuracy, latency, interruption handling, willingness to disagree, personality and voice fit.
 
-## Test 5 follow-up (prepared after run 1 review; awaiting owner approval)
+## Test 5 Run 2 (prepared; awaiting owner approval)
+
+**Run 1 performance (targets unchanged):**
+
+| Measure | Run 1 median | Target | Status |
+|---|---|---|---|
+| Worker first speech | 2.64 s | about 2 s | not met |
+| Browser first audio | 4.75 s | about 2 s | not met (speaker echo and old detector) |
+| Worker interruption stop | 0.45 s | about 0.5 s | met |
+| Browser interruption stop | 1.52 s | about 0.5 s | not met (speaker echo and old detector) |
+| Research completion | 94.01 s | < 90 s | not met |
+| Research cost (max) | $0.3468 | < $0.60 | met |
+
+**Ready for live validation:** research reuse, contextual "analyse the match", fixture lookup kept separate from paid research (cap of 3 runs per session), Cartesia counting at `tts_node`, LiveKit participant minutes, browser detector v2 (echo guard, cold/warm, audio condition), LLM prewarm, and the persona refinements. Anele voice unchanged.
+
+### Before the session (no cost)
+1. `git pull` (expect the Run 2 preparation commit), then `pytest -q` (expect 189 passed).
+2. Decide on the budget basis. Recommended: `python -m lucy_spike.budget enforce-commitments on` (cap-relevant basis, $10 stop, headroom about $3.37). Then `python -m lucy_spike.budget report`.
+3. Note the Cartesia dashboard balance and record it: `python -m lucy_spike.budget record-vendor cartesia-remaining <credits>` (expect 103,604). This is the start point for validating the new counting.
+4. Note the OpenAI and Deepgram dashboard totals (for the after-session difference).
+
+### Session (about 20 minutes, one Talk session; select "Audio: MacBook speakers + mic" or "headset" on the page)
+1. **Warm-up (3 min):** chat naturally; ask one stored-data question and a follow-up; state an opinion she should push back on.
+2. **Interruptions:** interrupt at least 5 times during longer answers.
+3. **Fixture-resolution exercises (free, no research):** ask identification questions only, at least 10 clear ones, for example:
+   - "Is the Sundowns game in your list?"
+   - "Who are Orlando Pirates playing?"
+   - "Which match are Real Madrid in?"
+   - "When is Polokwane City's game?"
+   - "Is Coventry on there?"
+   - "Stellenbosch?"
+   - "Athletic Bilbao?"
+   - "Brentford?"
+   - "Chelsea?"
+   - "Liverpool?"
+
+   Then the ambiguous or unavailable ones: "what about the Manchester game?" (she must ask which) and "Barcelona against Celta?" (not available). **No research should start in this step.**
+4. **Contextual voice research (paid run 1):** chat about Chelsea against Liverpool for a moment, then say **"Hey Lucy, can you analyse the match for me please?"** She names the fixture; the panel shows progress. Ask for status once while chatting.
+5. **Discussion:** she gives a spoken summary; challenge one adjustment; ask a follow-up question (answered from the findings, no new research).
+6. **Reuse:** "Can you analyse it again?" She reuses the findings; no new searches (`research_reused`).
+7. **Typed research (paid run 2):** switch to Chat and type "analyse the Sundowns game". Then switch back to Talk for one follow-up. End the session.
+
+### After the session
+1. Record the understanding outcomes (one line each, labels only): `python -m lucy_spike.metrics_log understanding clear resolved "Sundowns"` and so on; use `ambiguous clarified` for step 3's last two.
+2. Summaries: `python -m lucy_spike.metrics_log`, `... conversation`, `... sessions`, `python scripts/privacy_report.py`.
+3. Record the new dashboard figures (OpenAI and Deepgram totals, Cartesia remaining, LiveKit participant minutes) with `record-vendor`, then run `budget reconcile` and `budget report`.
+4. **Cartesia counting check:** the dashboard decrease since step 3 of "Before the session" should be at most the local `tts_chars_sent_counted` (conservative); report both.
+
+### Run 2 acceptance (original thresholds unchanged)
+- Test 5 criteria 1–14 above.
+- Contextual request researches the fixture under discussion and names it.
+- Repeat request reuses findings with no new searches.
+- 0 research runs started during the fixture-resolution step.
+- Cartesia local count is at or above the dashboard decrease.
+- Latency is reported by audio condition and cold/warm. Where a target is missed, the shortfall is reported with proposed remediation or an owner-approved exception.
+
+### Estimated incremental cost and duration (about 20 minutes plus about 10 minutes before and after)
+
+| Provider | Expected | Notes |
+|---|---|---|
+| OpenAI | about $0.75–0.95 local estimate (about $0.60–0.75 list) | 2 research runs (about $0.30–0.35 each) + about 30 turns; cap of 3 runs |
+| Deepgram | about $0.12 | about 20 min streaming, free credit |
+| Cartesia | about 3,000–5,000 credits | inside the Pro allocation, no cash |
+| LiveKit | about 40 participant minutes | Build plan, $0 |
+| Cap-relevant total after Run 2 | about $7.5–7.7 | inside the $10 stop and the $15 cap |
+
+## Test 5 follow-up (superseded by Test 5 Run 2 below)
 
 **Run 1 (3 Dec 2026):** one Talk session of about 43 minutes. Owner observations and metric summaries were not recorded on the branch; they are to be supplied (see "Before the follow-up"). Run 1 evidence and fixes are recorded in decision P9-CP91B-T5-R1. Test 5 stays **open**; the original thresholds are unchanged.
 

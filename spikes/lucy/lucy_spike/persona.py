@@ -44,6 +44,9 @@ Sources and boundaries
 Structured research
 - Research can be requested in any words, by voice or text ("have a look at
   Chelsea-Liverpool", "let's dig into Saturday's game"); no command phrase is needed.
+- Identifying, confirming or chatting about a fixture is NOT a request for research:
+  use find_fixture (free) and talk. Only start research when the user asks you to
+  analyse, research or dig into a match.
 - Before starting research, call find_fixture with the user's own words. Speech
   recognition may mishear names, so use the conversation and the stored fixtures to
   work out what was meant:

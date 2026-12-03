@@ -46,8 +46,13 @@ def record_browser_metric(payload: dict) -> bool:
     value = payload.get(field) if field else None
     if not field or not isinstance(value, (int, float)) or not 0 <= value < 60:
         return False
+    extra = {}
+    if payload.get("label") in ("cold", "warm"):
+        extra["label"] = payload["label"]
+    if payload.get("mode") in ("speakers", "headset"):
+        extra["mode"] = payload["mode"]
     _browser_log = _browser_log or MetricsLog("browser")
-    _browser_log.write(event, **{field: float(value)})
+    _browser_log.write(event, **{field: float(value)}, **extra)
     return True
 
 

@@ -37,6 +37,9 @@ BILLING_BUFFER_USD = 5.00  # headroom between the local stop and the $15 cap
 # Credits are now counted as text is sent to synthesis; a 15 % margin is applied to the
 # remaining-credit estimate until a reconciliation confirms the new counting.
 CARTESIA_CREDIT_MARGIN = float(os.environ.get("LUCY_CARTESIA_MARGIN", "1.15"))
+# Providers whose spike usage is covered by credits already paid for in a plan with
+# overages disabled: no extra cash exposure, protected by the credit reserve instead.
+PLAN_COVERED = {"cartesia"}
 SAFETY_FACTOR = 1.25  # applied to every estimate
 
 PRICES = {
@@ -125,18 +128,33 @@ class Ledger:
 
     @property
     def stop_at(self) -> float:
-        """The local stop for estimated resource consumption. When the owner approves
-        enforcement, recurring commitments (e.g. Cartesia Pro) count against the $15 cap
-        and the $5 billing buffer is kept: stop = min(base, cap - commitments - buffer)."""
-        if self.data.get("commitments_enforced"):
-            return round(
-                min(self._base_stop, SPIKE_CAP_USD - self.commitments_usd - BILLING_BUFFER_USD), 2
-            )
         return self._base_stop
 
     @stop_at.setter
     def stop_at(self, value: float) -> None:
         self._base_stop = value
+
+    @property
+    def enforced(self) -> bool:
+        return bool(self.data.get("commitments_enforced"))
+
+    @property
+    def cap_relevant_usd(self) -> float:
+        """Cash commitments + estimated variable usage NOT already paid for by plan credits
+        (Cartesia Pro credits, overages disabled). Avoids counting Cartesia twice."""
+        by = self.data["by_provider"]
+        variable = sum(v for k, v in by.items() if k not in PLAN_COVERED)
+        return round(self.commitments_usd + variable, 6)
+
+    def basis_usd(self) -> float:
+        """What the local stop is compared with: all variable estimates (default), or
+        the cap-relevant total once the owner approves commitment enforcement."""
+        return self.cap_relevant_usd if self.enforced else self.committed
+
+    def basis_cost(self, usage: dict) -> float:
+        if not self.enforced:
+            return cost(usage)
+        return cost({k: q for k, q in usage.items() if k.split("_", 1)[0] not in PLAN_COVERED})
 
     @property
     def committed(self) -> float:
@@ -147,16 +165,16 @@ class Ledger:
         return sum(r.usd for r in self._reserved.values())
 
     def headroom(self) -> float:
-        return round(self.stop_at - self.committed - self.outstanding, 6)
+        return round(self.stop_at - self.basis_usd() - self.outstanding, 6)
 
     def reserve(self, usage: dict, label: str) -> Reservation:
-        usd = cost(usage)
         self.refresh()
+        usd = self.basis_cost(usage)
         with self._lock:
-            if self.committed + self.outstanding + usd > self.stop_at:
+            if self.basis_usd() + self.outstanding + usd > self.stop_at:
                 raise BudgetExceeded(
                     f"refused '{label}': estimated ${usd:.2f} would pass the local stop "
-                    f"${self.stop_at:.2f} (committed ${self.committed:.2f}, "
+                    f"${self.stop_at:.2f} (basis ${self.basis_usd():.2f}, "
                     f"reserved ${self.outstanding:.2f}; spike cap ${SPIKE_CAP_USD:.2f})"
                 )
             r = Reservation(uuid.uuid4().hex, usd, label)
@@ -206,7 +224,7 @@ class Ledger:
         self.refresh()
         if self.headroom() <= 0:
             raise BudgetExceeded(
-                f"local stop reached: committed ${self.committed:.2f} of ${self.stop_at:.2f}"
+                f"local stop reached: ${self.basis_usd():.2f} of ${self.stop_at:.2f}"
             )
 
     def cartesia_used(self) -> int:
@@ -263,10 +281,11 @@ class Ledger:
             "deepgram_minutes": round(q.get("deepgram_second", 0) / 60, 2),
             "openai_web_search_calls": int(q.get("openai_web_search_call", 0)),
             "livekit_minutes": round(q.get("livekit_minute", 0), 1),
-            "livekit_participant_minutes": round(q.get("livekit_participant_minute", 0), 1),
+            "livekit": livekit_minutes(q),
             "commitments": self.data.get("commitments", []),
-            "effective_stop_usd": self.stop_at,
-            "commitments_enforced": bool(self.data.get("commitments_enforced")),
+            "stop_basis": "cap_relevant" if self.enforced else "all_variable_estimates",
+            "stop_basis_usd": round(self.basis_usd(), 6),
+            "commitments_enforced": self.enforced,
         }
 
 
@@ -306,6 +325,21 @@ def record_vendor(led: Ledger, key: str, value: float) -> None:
         led._save()
     if key == "cartesia-remaining":
         led.set_cartesia_remaining(int(value))
+
+
+def livekit_minutes(q: dict) -> dict:
+    """Participant minutes: measured (tracked since the Test 5 review) and derived for
+    earlier sessions (session minutes x 2 participants: browser + local agent)."""
+    session_min = q.get("livekit_minute", 0)
+    measured = q.get("livekit_participant_minute", 0)
+    legacy_session = max(session_min - measured / 2, 0) if measured else session_min
+    derived = 2 * legacy_session
+    return {
+        "session_minutes": round(session_min, 1),
+        "participant_minutes_measured": round(measured, 1),
+        "participant_minutes_derived_historical": round(derived, 1),
+        "participant_minutes_total": round(measured + derived, 1),
+    }
 
 
 def reconcile(led: Ledger) -> list[dict]:
@@ -351,13 +385,9 @@ def reconcile(led: Ledger) -> list[dict]:
                 else "UNDERESTIMATE: Cartesia used more than counted locally"
             )
     rows.append(row)
-    q = led.data["quantities"]
-    session_min = q.get("livekit_minute", 0)
-    part_min = q.get("livekit_participant_minute", 0)
-    # sessions recorded before participant minutes were tracked: 2 participants each
-    # (browser + local agent), verified against the dashboard after Test 5
-    legacy = max(session_min - part_min / 2, 0) if part_min else session_min
-    local_part = round(part_min + 2 * legacy, 1)
+    lkm = livekit_minutes(led.data["quantities"])
+    session_min = lkm["session_minutes"]
+    local_part = lkm["participant_minutes_total"]
     lk = vr.get("livekit-participant-minutes") or vr.get("livekit-minutes")
     ag = vr.get("livekit-agent-minutes")
     row = {
@@ -365,8 +395,12 @@ def reconcile(led: Ledger) -> list[dict]:
         "unit": "minutes",
         "local_session_minutes": round(session_min, 1),
         "local_participant_minutes": local_part,
+        "local_participant_minutes_measured": lkm["participant_minutes_measured"],
+        "local_participant_minutes_derived_historical": lkm[
+            "participant_minutes_derived_historical"
+        ],
         "dashboard_participant_minutes": lk["value"] if lk else None,
-        "dashboard_agent_minutes": ag["value"] if ag else None,
+        "dashboard_agent_minutes": ag["value"] if ag else "not displayed (not a measured zero)",
         "note": "participant minutes = room minutes x participants (browser + local "
         "agent); agent session minutes apply only to LiveKit-hosted agents",
     }
@@ -437,6 +471,9 @@ def report(led: Ledger) -> dict:
             "livekit_participant_minutes": (
                 vr.get("livekit-participant-minutes") or vr.get("livekit-minutes") or {}
             ).get("value"),
+            "livekit_agent_minutes": (vr.get("livekit-agent-minutes") or {}).get(
+                "value", "not displayed (not a measured zero)"
+            ),
             "funding": FUNDING,
         },
         "estimated_resource_consumption_usd": {
@@ -447,13 +484,18 @@ def report(led: Ledger) -> dict:
         "recurring_commitments": commitments,
         "spike_budget": {
             "cap_usd": SPIKE_CAP_USD,
-            "estimate_plus_commitments_usd": round(est + cash, 2),
-            "remaining_under_cap_usd": round(SPIKE_CAP_USD - est - cash, 2),
-            "local_stop_usd_current": led.stop_at,
-            "local_stop_usd_if_commitments_enforced": round(
-                min(led._base_stop, SPIKE_CAP_USD - cash - BILLING_BUFFER_USD), 2
-            ),
-            "commitments_enforced": bool(led.data.get("commitments_enforced")),
+            "local_stop_usd": led.stop_at,
+            "billing_buffer_usd": BILLING_BUFFER_USD,
+            "cap_relevant_usd": round(led.cap_relevant_usd, 6),
+            "cap_relevant_note": "subscriptions (cash) + variable estimates for usage not "
+            "covered by plan credits; Cartesia credits are paid by the "
+            "subscription and protected by the credit reserve",
+            "remaining_under_cap_usd": round(SPIKE_CAP_USD - led.cap_relevant_usd, 2),
+            "headroom_to_local_stop_if_enforced_usd": round(led.stop_at - led.cap_relevant_usd, 2),
+            "all_variable_estimates_usd": est,
+            "headroom_to_local_stop_current_usd": round(led.stop_at - est, 2),
+            "commitments_enforced": led.enforced,
+            "stop_basis": "cap_relevant" if led.enforced else "all_variable_estimates",
         },
     }
 

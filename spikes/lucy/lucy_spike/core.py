@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -20,6 +21,8 @@ SPIKE_DIR = Path(__file__).resolve().parents[1]
 DEFAULT_FIXTURES = SPIKE_DIR / "local" / "fixtures"
 DEFAULT_MARKETS = SPIKE_DIR / "local" / "markets"
 SYNTHETIC_FIXTURES = SPIKE_DIR / "fixtures"
+# Cost guard for live tests: full research runs per session (fixture lookups are free)
+MAX_RESEARCH_PER_SESSION = int(os.environ.get("LUCY_MAX_RESEARCH_PER_SESSION", "3"))
 
 
 class ToolError(RuntimeError):
@@ -41,6 +44,7 @@ class LucyCore:
         self.client = openai_client
         self.runs = RunStore()
         self.run_for_fixture: dict[str, str] = {}
+        self.research_started = 0
         self.results: dict[str, research.ResearchResult] = {}
         self._task: asyncio.Task | None = None
         self._status: dict = {"state": "idle"}
@@ -350,6 +354,13 @@ class LucyCore:
         return dict(self._status)
 
     async def start_research(self, fixture_id, notify=None, fresh: bool = False) -> dict:
+        if self.research_started >= MAX_RESEARCH_PER_SESSION and not self.run_for_fixture.get(
+            str(fixture_id)
+        ):
+            raise ToolError(
+                f"research limit for this session reached "
+                f"({MAX_RESEARCH_PER_SESSION} runs); discuss existing findings"
+            )
         existing = self.run_for_fixture.get(str(fixture_id))
         if existing and not fresh:
             # duplicate or follow-up request: reuse the sealed findings, no new web research
@@ -410,6 +421,7 @@ class LucyCore:
                 self._status = {"state": "failed", "fixture": self._label(e), "error": str(ex)}
                 raise
 
+        self.research_started += 1
         self._task = asyncio.create_task(_job())
         return {"started": True, "fixture": self._label(e)}
 

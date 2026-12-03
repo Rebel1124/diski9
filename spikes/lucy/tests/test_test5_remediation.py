@@ -80,35 +80,73 @@ def test_guard_records_participant_minutes():
 
 
 # ---------------------------------------------------------------- budget reporting
-def test_report_separates_cash_credit_estimate_and_commitments(tmp_path):
+def _run1_ledger(tmp_path):
+    """Ledger shaped like the post-Test-5 position (by provider, with the 1.25 factor)."""
     led = budget.Ledger(tmp_path / "u.json", stop_at=10)
-    led.settle(None, {"openai_output": 224_646})  # about $2.81 with the 1.25 factor
+    led.settle(None, {"openai_output": 97_446.4})  # $1.218080
+    led.settle(None, {"deepgram_second": 3_306})  # about $0.33
+    led.settle(None, {"cartesia_char": 14_464})  # $1.175200
     budget.record_commitment(led, "cartesia-pro", 5.0, "monthly", "2027-01-03")
+    return led
+
+
+def test_report_separates_cash_credit_estimate_and_commitments(tmp_path):
+    led = _run1_ledger(tmp_path)
     budget.record_vendor(led, "openai-usd", 0.96)
     r = budget.report(led)
     assert r["actual_cash_expenditure_usd"]["subscriptions"] == 5.0
     assert r["credit_consumption_dashboard"]["openai_usd"] == 0.96
+    assert r["credit_consumption_dashboard"]["livekit_agent_minutes"].startswith("not displayed")
     sb = r["spike_budget"]
-    assert sb["remaining_under_cap_usd"] == round(15 - led.committed - 5, 2)
-    assert sb["local_stop_usd_current"] == 10.0  # unchanged until the owner approves
-    assert sb["local_stop_usd_if_commitments_enforced"] == 5.0
+    by = led.data["by_provider"]
+    non_cartesia = sum(v for k, v in by.items() if k != "cartesia")
+    # Cartesia credits are paid by the subscription: counted once (as the $5), not twice
+    assert sb["cap_relevant_usd"] == round(5.0 + non_cartesia, 6)
+    assert sb["remaining_under_cap_usd"] == round(15 - 5.0 - non_cartesia, 2)
+    assert sb["all_variable_estimates_usd"] == round(led.committed, 6)
+    assert sb["commitments_enforced"] is False and sb["stop_basis"] == "all_variable_estimates"
 
 
-def test_enforcing_commitments_tightens_never_relaxes(tmp_path):
+def test_cap_relevant_enforcement_counts_subscription_once(tmp_path):
+    led = _run1_ledger(tmp_path)
+    assert led.stop_at == 10.0  # base stop never changes
+    before = led.headroom()  # all variable estimates incl. the Cartesia proxy
+    budget.set_commitments_enforced(led, True)
+    led.refresh()
+    assert led.basis_usd() == led.cap_relevant_usd
+    # Cartesia credit usage adds nothing to the cap basis; OpenAI research still does
+    r = led.reserve({"cartesia_char": 5_000}, "tts")
+    assert r.usd == 0
+    r2 = led.reserve(budget.research_reservation(), "research")
+    assert r2.usd == budget.cost(budget.research_reservation())
+    led.settle(r, {})
+    led.settle(r2, {})
+    assert led.headroom() < before + 5  # subscription counted, Cartesia proxy not
+
+
+def test_enforced_stop_refuses_past_10_on_cap_relevant_basis(tmp_path):
     led = budget.Ledger(tmp_path / "u.json", stop_at=10)
     budget.record_commitment(led, "cartesia-pro", 5.0, "monthly", "2027-01-03")
+    led.settle(None, {"openai_output": 360_000})  # $4.50 -> cap-relevant $9.50
     budget.set_commitments_enforced(led, True)
     led.refresh()
-    assert led.stop_at == 5.0
-    budget.set_commitments_enforced(led, False)
-    led.refresh()
-    assert led.stop_at == 10.0
-    led.settle(None, {"openai_output": 360_000})  # $4.50
-    led.reserve(budget.research_reservation(), "ok-under-10")  # allowed under the $10 stop
-    budget.set_commitments_enforced(led, True)
-    led2 = budget.Ledger(tmp_path / "u.json", stop_at=10)
     with pytest.raises(budget.BudgetExceeded):
-        led2.reserve(budget.research_reservation(), "research")  # 4.50 + 0.60 > 5.00
+        led.reserve(budget.research_reservation(), "research")  # 9.50 + 0.60 > 10
+
+
+def test_summary_livekit_measured_and_derived_are_consistent(tmp_path):
+    led = budget.Ledger(tmp_path / "u.json", stop_at=10)
+    led.settle(None, {"livekit_minute": 59.0})
+    lk = led.summary()["livekit"]
+    assert lk == {
+        "session_minutes": 59.0,
+        "participant_minutes_measured": 0.0,
+        "participant_minutes_derived_historical": 118.0,
+        "participant_minutes_total": 118.0,
+    }
+    row = next(r for r in budget.reconcile(led) if r["provider"] == "livekit")
+    assert row["local_participant_minutes"] == lk["participant_minutes_total"]
+    assert row["dashboard_agent_minutes"].startswith("not displayed")
 
 
 # ---------------------------------------------------------------- research flow
@@ -215,3 +253,65 @@ def test_conversation_report_from_stored_events(tmp_path):
     assert r["interruptions_measured"] == 1 and r["interruptions_detected"] == 2
     assert r["tts_chars_reported_by_livekit"] == 120 and r["tts_chars_sent_counted"] == 180
     assert r["research_reused"] == 1
+
+
+# ---------------------------------------------------------------- Run 2 preparation
+def test_research_cap_per_session_does_not_block_reuse(lucy, monkeypatch):
+    monkeypatch.setattr(core, "MAX_RESEARCH_PER_SESSION", 1)
+
+    async def go():
+        await lucy.start_research("1557500")
+        await lucy.wait()
+        again = await lucy.start_research("1557500")  # reuse is always allowed
+        assert again["already_researched"]
+        with pytest.raises(core.ToolError, match="research limit"):
+            await lucy.start_research("1600388")
+
+    asyncio.run(go())
+
+
+def test_browser_metrics_carry_condition_and_cold_warm(tmp_path, monkeypatch):
+    from lucy_spike import token_server
+
+    monkeypatch.setattr(
+        token_server, "_browser_log", metrics_log.MetricsLog("b", tmp_path / "m.jsonl")
+    )
+    token_server.record_browser_metric(
+        {"event": "browser_turn", "first_audio_s": 3.9, "label": "cold", "mode": "speakers"}
+    )
+    for v in (2.4, 2.8):
+        token_server.record_browser_metric(
+            {"event": "browser_turn", "first_audio_s": v, "label": "warm", "mode": "speakers"}
+        )
+    token_server.record_browser_metric(
+        {"event": "browser_turn", "first_audio_s": 9.9, "label": "bogus", "mode": "transcript"}
+    )
+    s = metrics_log.summarise(tmp_path / "m.jsonl")["browser_first_audio_by_condition"]
+    assert s["speakers_warm"]["median"] == pytest.approx(2.6) and s["speakers_cold"]["n"] == 1
+    assert s["unlabelled_all"]["n"] == 1  # invalid labels are dropped, not trusted
+
+
+def test_browser_detector_has_echo_guard_and_labels():
+    js = (SPIKE / "client" / "app.js").read_text()
+    for must in (
+        "echoWindow",
+        "LAT.thr * 3",
+        ">= 200",
+        'label: LAT.turns === 1 ? "cold" : "warm"',
+        "body.mode = audioCond()",
+    ):
+        assert must in js
+    assert 'id="cond"' in (SPIKE / "client" / "index.html").read_text()
+
+
+def test_endpointing_defaults_unchanged_unless_configured(monkeypatch):
+    monkeypatch.setattr(agent, "MultilingualModel", lambda: "turn-detector")  # needs a job
+    th = agent.turn_handling()
+    assert "endpointing" not in th and th["interruption"] == {"enabled": True}
+    monkeypatch.setattr(agent, "ENDPOINTING_MIN", "0.4")
+    monkeypatch.setattr(agent, "ENDPOINTING_MAX", "2.0")
+    assert agent.turn_handling()["endpointing"] == {"min_delay": 0.4, "max_delay": 2.0}
+
+
+def test_persona_separates_fixture_lookup_from_paid_research():
+    assert "NOT a request for research" in persona.PERSONA
