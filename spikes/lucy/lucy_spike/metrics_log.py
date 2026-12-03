@@ -677,6 +677,7 @@ CONTEXT_EVENTS = {
     "ack_playout_started",
     "ack_done",
     "agent_state",
+    "adjustment_revised",
 }
 
 

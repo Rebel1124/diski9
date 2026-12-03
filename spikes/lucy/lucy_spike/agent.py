@@ -803,6 +803,12 @@ class LucyAgent(Agent):
         """Revise one category (context, squad, fitness, tactics or conditions) after the
         user challenges it. Recorded as a revision; the sealed original is kept."""
         r = await self._safe(self.core.revise, run_id, category, home, away, reason)
+        if self.metrics is not None:  # content-free: which category, applied or refused
+            self.metrics.write(
+                "adjustment_revised",
+                label=str(category)[:40],
+                outcome="refused" if "refused" in r else "applied",
+            )
         await self.panel({"type": "revision", "result": r})
         return r
 

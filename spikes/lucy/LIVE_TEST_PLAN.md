@@ -154,7 +154,7 @@ From `~/Desktop/diski9-p9/spikes/lucy`:
 ```
 git pull --ff-only && .venv/bin/python -m pytest -q
 ```
-Expect 382 passed.
+Expect 383 passed.
 ```
 .venv/bin/python scripts/privacy_report.py
 ```
@@ -316,7 +316,7 @@ Use **new terminal windows**, so nothing from the term test (`LUCY_TERM_SET`, th
 - numbers discussed accurately;
 - adjustments only with your explicit approval.
 
-### D. After Run 4: offline evidence and a proposed short verification (not approved)
+### D. After Run 4: offline evidence (done) and Run 5, the short verification (APPROVED 3 Dec 2026: one session, maximum $1.80 buffered)
 
 **Offline, free, on your Mac (Run 4 data; send me the outputs):**
 ```
@@ -354,7 +354,7 @@ This shows when the Cartesia and LiveKit figures were last entered, which explai
 - An unchanged Cartesia figure after counted usage is now flagged as stale, and the local estimate is kept.
 - Nothing historical is reset.
 
-**Proposed short verification (Run 5; needs your approval):**
+**Run 5 (approved; preflight `scripts/run4_preflight.py --run run5`):**
 - **Purpose:** confirm that the acknowledgement fix makes the pause before external work audible, and get your quick view of the playfulness refinement. Everything else was exercised in Run 4.
 - **Duration:** about 10 minutes, Talk mode.
 - **Limits:** 1 full research run, 3 paid fact-checks, $0.50 fact-check cap, and a session stop at spend + $1.80.

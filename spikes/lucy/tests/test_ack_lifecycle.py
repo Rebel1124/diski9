@@ -178,3 +178,17 @@ def test_latency_by_turn_type_and_explicit_long_browser_waits():
     assert rep["browser_turn_long"]["n"] == 0  # reported explicitly, even when none
     p = metrics_log.summarise  # summary also reports it
     assert callable(p)
+
+
+def test_adjustment_revisions_are_recorded_content_free(setup, monkeypatch):
+    a, _, path = setup()
+    monkeypatch.setattr(a.core, "revise", lambda *args: {"refused": "needs approval"})
+    asyncio.run(a.revise_adjustment(None, "r1", "squad", 0.1, 0.0, "owner said so"))
+    monkeypatch.setattr(a.core, "revise", lambda *args: {"revision": 1})
+    asyncio.run(a.revise_adjustment(None, "r1", "tactics", 0.05, 0.0, "owner approved"))
+    ev = [e for e in _events(path) if e["event"] == "adjustment_revised"]
+    assert [(e["label"], e["outcome"]) for e in ev] == [
+        ("squad", "refused"),
+        ("tactics", "applied"),
+    ]
+    assert "owner" not in path.read_text()

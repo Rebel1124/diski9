@@ -1084,6 +1084,46 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
       - The OpenAI $15 monthly project hard limit is OpenAI-only and still a valid backstop; it is not raised automatically. A stale README row ($15 cap / $10 stop) is corrected.
     - **Tests:** 382 offline tests pass and lint is clean. No paid calls were made by Claude.
 
+31. **Reconciliation accepted; Run 4 acknowledgement evidence and latency classification recorded; performance exception; Run 5 approved (P9-CP91B-RECON-ACCEPT, P9-CP91B-LATENCY-EXCEPTION, P9-CP91B-RUN5-APPROVE). Test 5 and CP9.1(b) open:**
+    - **Offline remediation at `6dac72f` accepted** (382 tests on the owner's Mac), subject to live acknowledgement verification.
+    - **Run 4 acknowledgement evidence (indirect, server-side):**
+      - research 1: speaking after 0.66 s, 4 TTS segments before completion;
+      - lookup 1: 0.59 s, 1 segment;
+      - research 2: 0.59 s, 3 segments, completion not attributed;
+      - lookup 2: 0.59 s, 1 segment;
+      - lookup 3: 0.65 s, 1 segment.
+
+      Speech activity began shortly after each dispatch. This does **not** establish that the acknowledgement was delivered to or heard by the owner, and the original cause is **not established**. The short non-interruptible acknowledgement mitigation is accepted for live verification; the owner also judges overlap and interference with natural interruption.
+    - **Latency by turn type, Run 4** (approximate event-time classification, not a causal decomposition):
+      - browser first audio: ordinary 6.3998 s (11); lookup acknowledgement 5.7605 s (3); lookup result 7.2196 s (1); research acknowledgement 6.6001 s (2); research findings 8.3014 s (3); multi-step tools 8.2006 s (7);
+      - ordinary turns: server first audio 4.3189 s (15); legacy 2.902 s (23); supported message e2e 4.7934 s (12);
+      - `browser_turn_long`: 0.
+    - **Performance exception (P9-CP91B-LATENCY-EXCEPTION).** The conversational first-audio target (about 2 s) is **not met** and is **not relaxed or redefined**. Optimisation is deferred to CP9.8, where production latency validation is an explicit acceptance requirement. This is conditional on Run 5 showing no material functional regression. Also unmet and carried as exceptions: browser interruption (0.8693 s against 0.5 s, n = 2) and the cumulative research median (about 98.62 s against 90 s).
+    - **Reconciliation accepted; all four verdicts OK** (dashboards refreshed):
+
+      | Provider | Dashboard | Local estimate |
+      |---|---|---|
+      | OpenAI | $2.49 | $3.805806 unbuffered, $4.757257 buffered |
+      | Deepgram | $0.82530 | $0.80676 unbuffered, $1.00845 buffered |
+      | Cartesia | 75,779 remaining | conservative estimate 74,214 (difference 1,565); new baseline 75,779 with 42,664 used, recorded 18:40:09 |
+      | LiveKit | 278 participant minutes | 276 (156.5 measured + 119.5 derived), 138 session minutes; difference 2, within tolerance; hosted-agent minutes not displayed (not a measured zero) |
+
+      Position: cash $5; buffered $9.232179; cap-relevant $10.765707; cap $25, stop $20, buffer $5; headroom about $9.234293; Cartesia $5 a month; Lucy monthly budget $50. History and vendor snapshots are kept. No subscription, limit or overage changes.
+    - **Run 5 approved:** one about-10-minute session; active `e6a1a9f1beda760d`; Nova-3 `football-v2`; Anele; gpt-6.2-sol; local interruption and end-of-turn.
+      - **Limits:** 1 research run, 3 paid fact-checks with a $0.50 fact-check sub-budget, session stop = cap-relevant spend + $1.80 (about $12.5657); expected about $0.75. The Cartesia reserve, safety factor and operation-level checks are unchanged.
+      - **New content-free event:** `adjustment_revised` (category plus applied/refused), so applied revisions can be matched against the owner's explicit approvals.
+    - **Closure direction.** If Run 5 succeeds, Test 5 and CP9.1(b) are proposed for **feasibility** acceptance. That is not production readiness. Carried forward:
+      - the performance exceptions;
+      - historical privacy findings;
+      - provider retention and processing-region questions;
+      - production-microphone STT validation;
+      - the dynamic vocabulary enhancement;
+      - LiveKit SDK deprecations, migrating with local processing preserved;
+      - LiveKit metering.
+
+      CP9.1(b) stays open until the owner reviews the final evidence; CP9.2 and CP9.3 are not started.
+    - **Tests:** 383 offline tests pass and lint is clean. No paid calls were made by Claude.
+
 ### Constraints
 
 - **Isolation:** `spikes/lucy/` with its own `requirements.txt` and virtualenv. No change to `pyproject.toml` or `uv.lock`, and not imported by the app.
