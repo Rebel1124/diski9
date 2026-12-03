@@ -1435,7 +1435,7 @@ Checked read-only on 2 Dec 2026; nothing was modified.
 | Decision | Checkpoint |
 |---|---|
 | Approval of the CP9.1(b) spike, after the provider account review (P9-SEQ) | 9.1(b) |
-| Exact `lucy` schema and the `app_0013` migration | 9.2 |
+| Exact research schema and migration: proposed in [`phase9_cp92_research_framework_design.md`](phase9_cp92_research_framework_design.md) §11 (schema name `match_research` proposed; number assigned at implementation) | 9.2 |
 | Python `lucy` extra and the vendored SDK | 9.6 |
 | State B implementation scope, including §9.2 items 1–5 | 9.7-A |
 | Acceptance of the provider data terms and the Cartesia plan timing | before the spike / before publishing |
