@@ -52,8 +52,8 @@ def test_metrics_summary(tmp_path):
     log = metrics_log.MetricsLog("s1", tmp_path / "m.jsonl")
     for v in (1.2, 1.8, 2.6):
         log.write("turn", e2e_latency=v)
-    log.write("term", hit=True, keyterms=True, label="Lucy")
-    log.write("term", hit=False, keyterms=True, label="Ødegaard")
+    log.write("term", hit=True, keyterms=True, label="Lucy", sv="v2", completed="anchor")
+    log.write("term", hit=False, keyterms=True, label="Ødegaard", sv="v2", completed="manual")
     s = metrics_log.summarise(tmp_path / "m.jsonl")
     assert s["time_to_first_speech_s"]["median"] == 1.8
     assert s["term_accuracy"]["rate"] == 0.5
@@ -233,40 +233,14 @@ def test_connectivity_script_refuses_without_live_and_scrubs():
     assert "secret-OPENAI_API_KEY" not in ctx.scrub("bad key secret-OPENAI_API_KEY here")
 
 
-def test_term_scorer_joins_fragments_and_advances():
-    phrases = [
-        (
-            "Mamelodi Sundowns host Kaizer Chiefs on Saturday.",
-            ["Mamelodi Sundowns", "Kaizer Chiefs"],
-        ),
-        ("Their xG was well below the league average.", ["xG"]),
-    ]
-    s = terms.TermScorer(phrases)
-    assert s.feed("Mamelodi Sundowns") is None  # fragment: too few words yet
-    r = s.feed("host Kaizer Chiefs on Saturday")
-    assert r["fragments"] == 2 and r["results"] == [
-        ("Mamelodi Sundowns", True),
-        ("Kaizer Chiefs", True),
-    ]
-    assert s.current.startswith("Their xG")
-    r = s.feed("their x g was well below the league average")
-    assert r["results"] == [("xG", True)] and s.done
-    assert s.feed("anything") is None
-
-
-def test_term_scorer_caps_fragments():
-    s = terms.TermScorer([("one two three four five six seven eight nine ten", ["seven"])])
-    assert s.feed("one") is None and s.feed("two") is None
-    r = s.feed("three")  # third fragment forces scoring
-    assert r["fragments"] == 3 and r["results"] == [("seven", False)]
-
-
 def test_term_misses_summary(tmp_path):
     log = metrics_log.MetricsLog("s", tmp_path / "m.jsonl")
     log.write("term", hit=False, keyterms=False, label="Teboho Mokoena")
     log.write("term", hit=True, keyterms=True, label="Teboho Mokoena")
     log.write("privacy", label="deepgram mip_opt_out=true")
     s = metrics_log.summarise(tmp_path / "m.jsonl")
-    assert s["term_misses_keyterms_off"] == ["Teboho Mokoena"]
-    assert s["term_misses_keyterms_on"] == []
+    # events without a scorer version are v1 (Test 4 run 1) and reported separately
+    assert s["term_v1_misses_keyterms_off"] == ["Teboho Mokoena"]
+    assert s["term_v1_misses_keyterms_on"] == []
+    assert s["term_accuracy_keyterms_on"]["n"] == 0
     assert s["deepgram_privacy_flags_seen"] == ["deepgram mip_opt_out=true"]

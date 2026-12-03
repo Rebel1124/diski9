@@ -46,6 +46,8 @@ ALLOWED_KEYS = {
     "rss_mb",
     "cpu_s",
     "label",
+    "sv",
+    "completed",
     "chars",
 }
 
@@ -101,23 +103,33 @@ def summarise(path: Path) -> dict:
             "max": max(xs) if xs else None,
             "target": target,
         }
-    for kt in (False, True):
-        h = [r["hit"] for r in rows if r["event"] == "term" and r.get("keyterms") is kt]
-        out[f"term_accuracy_keyterms_{'on' if kt else 'off'}"] = {
-            "n": len(h),
-            "rate": (sum(h) / len(h)) if h else None,
-            "target": 0.90,
-        }
-        out[f"term_misses_keyterms_{'on' if kt else 'off'}"] = sorted(
-            {
-                r.get("label")
+    # Scorer v2 (corrected) is the headline; v1 events (Test 4 run 1, no "sv" field) are
+    # reported separately and never mixed in.
+    for sv, prefix in (("v2", "term"), ("v1", "term_v1")):
+        for kt in (False, True):
+            ev = [
+                r
                 for r in rows
-                if r["event"] == "term" and r.get("keyterms") is kt and not r["hit"]
+                if r["event"] == "term" and r.get("keyterms") is kt and r.get("sv", "v1") == sv
+            ]
+            h = [r["hit"] for r in ev]
+            key = "on" if kt else "off"
+            out[f"{prefix}_accuracy_keyterms_{key}"] = {
+                "n": len(h),
+                "rate": (sum(h) / len(h)) if h else None,
+                "target": 0.90,
             }
-        )
+            out[f"{prefix}_misses_keyterms_{key}"] = sorted(
+                {r.get("label") for r in ev if not r["hit"]}
+            )
+            if sv == "v2":
+                out[f"term_completed_by_keyterms_{key}"] = {
+                    c: sum(1 for r in ev if r.get("completed") == c)
+                    for c in ("anchor", "length", "manual")
+                }
     privacy = sorted({r.get("label") for r in rows if r["event"] == "privacy"})
     out["deepgram_privacy_flags_seen"] = privacy
-    hits = col("term", "hit")
+    hits = [r["hit"] for r in rows if r["event"] == "term" and r.get("sv", "v1") == "v2"]
     out["term_accuracy"] = {
         "n": len(hits),
         "rate": (sum(hits) / len(hits)) if hits else None,

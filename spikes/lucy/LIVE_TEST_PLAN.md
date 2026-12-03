@@ -67,6 +67,15 @@ recorded in the results table at the end and reported back for review.
 
 **Not measured here:** latency, Lucy's voice and conversation (Tests 5–6).
 
+### Test 4 repeat (scorer v2, approved 3 Dec 2026)
+
+Run 1 (scorer v1) stays as provisional historical evidence; the summary reports it separately as `term_v1_*`. For the repeat:
+- **Conditions to record:** microphone (MacBook built-in microphone is allowed; it is a realistic setting for Lucy), room noise, distance from the Mac, and voice condition (for example congestion). Note them in the results.
+- **Reading:** read each phrase naturally. If the next phrase has not appeared about 2 seconds after you finish, press **Next phrase** once; the worker waits 1.5 s for any late words, then scores. Next is ignored if nothing has been heard yet for that phrase.
+- **How a phrase completes** (shown on the page as "Heard (anchor/length/manual)"): its last word is heard, or the full phrase length is heard, or Next. Many `manual` completions point to the last words being misheard, and the summary shows the counts.
+- **Pass:** keyterms ON at least 90 % (`term_accuracy_keyterms_on`, scorer v2). Flux only if this is below 90 %.
+
+
 ## B. Natural conversation (estimated $1.50–3.00 OpenAI and 8,000–12,000 Cartesia credits)
 
 Run the 11-step sequence in one Talk session, using a real extracted fixture:
@@ -94,6 +103,13 @@ Run the 11-step sequence in one Talk session, using a real extracted fixture:
   Reconnecting, then Reconnected, and the context should be kept.
 - **Provider failure:** restart the worker with `LUCY_TTS_MODEL=sonic-invalid` and confirm the
   error is handled without a crash and Chat still works. Revert afterwards.
+
+**Conversational understanding (separate Test 5 measure, approved 3 Dec 2026):** during the conversation, make at least **10 clear football references** that are prone to mishearing (for example Mamelodi Sundowns, Bayern, Serie A, Stamford Bridge, Teboho Mokoena) and at least **2 deliberately ambiguous or unavailable references** (for example "the Chelsea game" when it is unclear, or a fixture not in the extracts). Record one outcome per reference, with no transcripts:
+- **Resolved:** Lucy identifies the intended team, competition or fixture correctly using context and the spike's stored fixture data, even if the transcription was imperfect.
+- **Clarified/refused:** for ambiguous or unavailable references she asks a short clarifying question or says it is not available, and starts no research.
+- **Wrong:** she selects the wrong fixture or starts research on an unresolved one.
+
+**Pass:** at least 90 % of clear references Resolved; 100 % of ambiguous or unavailable references Clarified/refused; zero Wrong; no API-Football calls, directly or indirectly. This is separate from, and does not replace, the 90 % recognition threshold.
 
 **Owner ratings (1–5):** naturalness, accuracy, latency, interruption handling, willingness to
 disagree, personality fit.

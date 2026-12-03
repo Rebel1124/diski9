@@ -340,7 +340,8 @@ class LucyAgent(Agent):
 
 
 class TermTestAgent(Agent):
-    """STT-only: scores final transcripts against the current test phrase (no replies)."""
+    """STT-only: scores final user turns against the current test phrase (no replies).
+    Only final turns reach on_user_turn_completed; interim transcripts never do."""
 
     def __init__(self, metrics: MetricsLog, panel, keyterms: bool):
         super().__init__(instructions="(speech recognition test - no replies)")
@@ -360,17 +361,38 @@ class TermTestAgent(Agent):
                 }
             )
 
+    async def _record(self, result: dict) -> None:
+        for term, hit in result["results"]:
+            self.metrics.write(
+                "term",
+                hit=hit,
+                keyterms=self.keyterms,
+                label=term[:40],
+                sv=terms.SCORER_VERSION,
+                completed=result["completed_by"],
+            )
+        await self.panel({"type": "term_result", **result})
+        await self._prompt()
+
     async def on_enter(self) -> None:
         await self._prompt()
 
     async def on_user_turn_completed(self, turn_ctx, new_message) -> None:
         result = self.scorer.feed(new_message.text_content or "")
         if result:
-            for term, hit in result["results"]:
-                self.metrics.write("term", hit=hit, keyterms=self.keyterms, label=term[:40])
-            await self.panel({"type": "term_result", **result})
-            await self._prompt()
+            await self._record(result)
         raise StopResponse()
+
+    async def next_phrase(self) -> dict:
+        """Owner pressed Next: wait a short grace period so late words stay with this
+        phrase, then score it. Ignored if nothing has been heard for the phrase yet."""
+        if not self.scorer.request_next(time.monotonic()):
+            return {"accepted": False, "reason": "nothing heard yet for this phrase"}
+        await asyncio.sleep(self.scorer.GRACE_S)
+        result = self.scorer.finish_next(time.monotonic())
+        if result:
+            await self._record(result)
+        return {"accepted": True}
 
 
 def _attach_metrics(
@@ -520,6 +542,13 @@ async def entrypoint(ctx: JobContext) -> None:
         return json.dumps({"audio": audio})
 
     ctx.room.local_participant.register_rpc_method("lucy.set_mode", set_mode)
+
+    if mode == "terms":
+
+        async def term_next(data: rtc.RpcInvocationData) -> str:
+            return json.dumps(await agent.next_phrase())
+
+        ctx.room.local_participant.register_rpc_method("lucy.term_next", term_next)
 
     voice_paused = [False]
 

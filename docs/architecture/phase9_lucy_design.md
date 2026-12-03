@@ -630,6 +630,7 @@ Estimates are indicative hours including owner review. Revised after D-1 to D-14
     | LiveKit recording and observability | `record=False`; no egress; 10-minute tokens | Agent Observability off; EU region; zero egress, sessions and cloud agents; $0.00 | Metering of a locally hosted worker (Test 5) |
     | Spend | Shared, file-locked ledger with ×1.25 factor; $10 stop | OpenAI $0.04; Deepgram $0.00029; Cartesia 19,298 → 19,208 (matches local count) | OpenAI dashboard lag; re-reconcile at later gates |
 14. **Live Test 3 accepted (P9-CP91B-T3-ACCEPT):** the initial feasibility voice is **Anele – Bright Presenter** (Cartesia stock voice, South African English, `sonic-3.6`), an owner-led qualitative choice from six candidates. Credits matched the dashboard exactly (19,208 → 16,334). The worker reads the selection from `local/voice_selection.json`. Production voice acceptance is deferred to the live conversation tests; Cartesia Pro is still required before any commercial publication (P9-D14).
+15. **Test 4 run 1 and scorer v2 (P9-CP91B-T4-FIX):** run 1 (Nova-3, MacBook built-in microphone, owner with congestion) scored ON 82.76 % and OFF 68.97 % under scorer v1, which had defects (premature phrase advance, missing number and compound equivalents, lower-case terms not sent as keyterms). Run 1 is kept as provisional; the repeat uses scorer v2, and the 90 % threshold is unchanged. Test 5 adds a separate conversational-understanding measure (resolve clear references, clarify ambiguous ones, never act on an unresolved fixture).
 
 ### Constraints
 

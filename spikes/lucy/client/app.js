@@ -47,8 +47,8 @@ function renderPanel(msg) {
       h += r.lucy_adjusted ? `<h3>Lucy's adjusted view</h3>${table(r.lucy_adjusted, ["outcome", "probability", "odds", "market_probability", "edge_pp", "ev"])}<p><small>${esc(r.lucy_note)}</small></p>` : `<p><small>Lucy's view is unadjusted.</small></p>`;
       panel(h); break;
     }
-    case "term_prompt": panel(`<p>Phrase ${msg.index + 1} of ${msg.total}. Read aloud naturally:</p><p class="phrase">${esc(msg.phrase)}</p>`); break;
-    case "term_result": addMsg("Heard", msg.heard, "user").innerHTML += " " + msg.results.map(([t, h]) => `<span class="${h ? "hit" : "miss"}">[${esc(t)}]</span>`).join(" "); break;
+    case "term_prompt": $("next").disabled = false; panel(`<p>Phrase ${msg.index + 1} of ${msg.total}. Read aloud naturally:</p><p class="phrase">${esc(msg.phrase)}</p>`); break;
+    case "term_result": addMsg(`Heard (${msg.completed_by})`, msg.heard, "user").innerHTML += " " + msg.results.map(([t, h]) => `<span class="${h ? "hit" : "miss"}">[${esc(t)}]</span>`).join(" "); break;
     case "term_done": panel(`<p class="hit">Term test complete. Results are in local/metrics-*.jsonl (hit/miss only).</p>`); break;
     case "session_end": panel(`<p class="warn">Session ended: ${esc(msg.reason)}</p>`); break;
   }
@@ -93,6 +93,7 @@ async function start() {
   if (wantAudio) await room.localParticipant.setMicrophoneEnabled(true);
   audioOn = wantAudio; setConnected(true);
   if (!wantAudio) setTimeout(() => setMode(false), 1500);
+  $("next").hidden = !sel.startsWith("terms");
   status(`Connected (${sel})`); usage();
 }
 async function setMode(audio) {
@@ -109,11 +110,20 @@ function setConnected(on) {
   for (const id of ["toggle", "mute", "end", "chat", "send"]) $(id).disabled = !on;
   $("connect").disabled = on;
   if (!on && typeof LAT !== "undefined") { LAT.mic = null; LAT.agent = null; }
+  if (!on) $("next").disabled = true;
   if (on) { $("toggle").textContent = audioOn ? "Switch to Chat" : "Switch to Talk"; $("mute").disabled = !audioOn; }
 }
 $("connect").onclick = () => start().catch((e) => { status(`Error: ${e.message}`); $("connect").disabled = false; });
 $("toggle").onclick = () => setMode(!audioOn);
 $("mute").onclick = async () => { const on = room.localParticipant.isMicrophoneEnabled; await room.localParticipant.setMicrophoneEnabled(!on); $("mute").textContent = on ? "Unmute mic" : "Mute mic"; };
+$("next").onclick = async () => {
+  if (!room || !agentId) return;
+  $("next").disabled = true;  // re-enabled when the next phrase is shown
+  try {
+    const r = JSON.parse(await room.localParticipant.performRpc({ destinationIdentity: agentId, method: "lucy.term_next", payload: "{}" }));
+    if (!r.accepted) { status(`Next ignored: ${r.reason}`); $("next").disabled = false; }
+  } catch (e) { status(`Next failed: ${e.message}`); $("next").disabled = false; }
+};
 $("end").onclick = async () => { await room?.disconnect(); setConnected(false); };
 $("chatform").onsubmit = async (e) => {
   e.preventDefault(); const t = $("chat").value.trim(); if (!t || !room) return;
