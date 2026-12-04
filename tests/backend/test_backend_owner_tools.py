@@ -177,11 +177,22 @@ def publish_hist(engine, op, *, transform=None, deadline_in=timedelta(hours=2), 
     return svc.publish_round(engine, op, v.id, snap, source="development"), snap
 
 
-def research(engine, store, p, fixture_id, raw):
-    """A sealed research run for ``p`` through the worker role (CP9.2 lifecycle)."""
+def legacy(ctx):
+    """The context as a run sealed before CP9.5-A saw it: no Goal Model provenance and no
+    State A stamp (the shape of every historical State A record)."""
+    b = dataclasses.replace(ctx.baseline, model_version=None, model_params_hash=None,
+                            stamp=None)  # fmt: skip
+    return dataclasses.replace(ctx, baseline=b)
+
+
+def research(engine, store, p, fixture_id, raw, *, legacy_run=False):
+    """A sealed research run for ``p`` through the worker role (CP9.2 lifecycle).
+    ``legacy_run``: shaped like a pre-CP9.5-A State A run (no recorded provenance)."""
     worker = ResearchService(PostgresResearchRepository(engine, user_id=p.user_id,
                                                         db_role="diski9_research"))  # fmt: skip
     res, ctx = prepare_research(store, fixture_id)
+    if legacy_run:
+        ctx = legacy(ctx)
     run = worker.start(user_id=str(p.user_id), assistant="lucy", origin="button", context=ctx,
                        research_input=res.data["research_input"], provider={"provider": "fake"},
                        requested_at=S.NOW)  # fmt: skip
@@ -193,8 +204,8 @@ def web(engine, p):
                                                       db_role="diski9_app"))  # fmt: skip
 
 
-def a_run(engine, store, p, value=-0.15):
-    run = research(engine, store, p, S.FIX_A, single("A", "home", value))
+def a_run(engine, store, p, value=-0.15, *, legacy_run=False):
+    run = research(engine, store, p, S.FIX_A, single("A", "home", value), legacy_run=legacy_run)
     assert run.outcome.kind == "proposal_accepted", run.outcome.reasons
     return run
 
@@ -585,7 +596,7 @@ def test_state_a_live_and_frozen_comparison(engine, store, op):
     stamp, _ = t._live_stamp(S.FIX_A)
     yv.save_your_view(engine, p, yv.LiveContext(S.FIX_A, stamp), state(context=0.10),
                       expected_version=0)  # fmt: skip
-    run = a_run(engine, store, p)
+    run = a_run(engine, store, p, legacy_run=True)
     before = snapshot_of_private_state(engine, [p.user_id])
     r = t.compare_with_research(run.id, round_code=view.code)
     assert r.status == "ok", r
@@ -663,7 +674,7 @@ def test_matching_baseline_in_a_non_editable_submission_is_still_not_applicable(
     keys = _completable(snap, [{"fixture_id": S.FIX_A, "market": "1X2", "outcome": "HOME"}])
     d = save(engine, p, view, keys)
     rolling_confirm(engine, p, view, d)
-    run = a_run(engine, store, p)
+    run = a_run(engine, store, p, legacy_run=True)
     t = tools(engine, p, store, context=POST_SEAL)
     r = t.compare_with_research(run.id, round_code=view.code)
     ch = r.data["challenge_edition"]
@@ -692,7 +703,9 @@ def test_simulated_goal_model_upgrade_keeps_the_sealed_identity_unverified(
     eg = ctx.baseline.estimated_goals
     mapping = dict(WORLD_MAP)
     mapping[0] = (S.FIX_A, (float(eg["home"]), float(eg["away"])), False)
-    run = a_run(engine, store, p)  # sealed under Goal Model 1.1 (no version recorded)
+    run = a_run(
+        engine, store, p, legacy_run=True
+    )  # sealed under Goal Model 1.1 (no version recorded)
     sealed_hash = web(engine, p).repo.get(run.id).record_hash
     monkeypatch.setattr(gm, "GOAL_MODEL_VERSION", "1.2")  # the simulated upgrade
     monkeypatch.setattr(svc, "MODEL_VERSION", "goal-model-1.2")
@@ -720,6 +733,105 @@ def test_simulated_goal_model_upgrade_keeps_the_sealed_identity_unverified(
     w = web(engine, p)
     assert w.repo.get(run.id).record_hash == sealed_hash and w.verify(run.id) == []
     assert w.repo.get(run.id).revealed_at is None
+
+
+# ------------------------------------------------------------------ CP9.5-A provenance
+def _equal_goals_world(engine, store, op, seed, *, goals=None):
+    if goals is None:
+        eg = prepare_research(store, S.FIX_A)[1].baseline.estimated_goals
+        goals = (float(eg["home"]), float(eg["away"]))
+    mapping = dict(WORLD_MAP)
+    mapping[0] = (S.FIX_A, goals, False)
+    view, _, _ = publish_rolling(engine, op, seed=seed, transform=remap(mapping))
+    return view
+
+
+def test_new_state_a_run_records_provenance_and_round_trips(engine, store):
+    """A State A run started now seals the Goal Model version and parameter hash of the
+    cached payload, with the recorded stamp; a legacy-shaped run seals neither. Both
+    round-trip through PostgreSQL and verify; approved revisions keep the chain."""
+    p = lucy(engine)
+    new, old = a_run(engine, store, p), a_run(engine, store, lucy(engine), legacy_run=True)
+    w = web(engine, p)
+    b = w.repo.get(new.id).context.baseline
+    assert (b.model_version, b.model_params_hash) == (gm.GOAL_MODEL_VERSION, gm.params_hash())
+    assert b.stamp == f"{b.model_version}|{S.FIX_A}|{b.estimated_goals['home']}|" \
+                      f"{b.estimated_goals['away']}"  # fmt: skip
+    rec = w.repo.get(new.id).record["baseline"]
+    assert rec["model_version"] == b.model_version and rec["stamp"] == b.stamp
+    assert rec["model_params_hash"] == b.model_params_hash
+    assert w.verify(new.id) == []
+    o = ResearchService(PostgresResearchRepository(engine, user_id=old.user_id,
+                                                   db_role="diski9_app"))  # fmt: skip
+    orec = o.repo.get(old.id).record["baseline"]
+    assert "model_version" not in orec and "model_params_hash" not in orec
+    assert orec["stamp"] is None and o.verify(old.id) == []
+    assert o.repo.get(old.id).context.baseline.model_version is None
+    w.propose_revision(new.id, single("A", "home", -0.10), reason="r", proposed_by_kind="assistant",
+                       proposed_by="lucy", at=S.NOW + timedelta(minutes=5))  # fmt: skip
+    w.decide_revision(new.id, 1, user_id=str(p.user_id), decision="approved",
+                      at=S.NOW + timedelta(minutes=6))  # fmt: skip
+    assert w.verify(new.id) == []
+    # the research model never sees the provenance (input unchanged)
+    keys = {k for _, k, _ in walk(w.repo.get(new.id).research_input)}
+    assert not keys & {"model_version", "model_params_hash", "stamp"}
+
+
+def test_recorded_state_a_identity_supports_verified_stamp_match(engine, store, op):
+    """New run vs an edition frozen with the same Goal Model version and rounded goals: a
+    verified recorded-stamp match, but the edition records no parameter hash, so full
+    model configuration is not verified; application stays unsupported."""
+    p = lucy(engine)
+    view = _equal_goals_world(engine, store, op, 4431)
+    run = a_run(engine, store, p)
+    d = tools(engine, p, store).compare_with_research(run.id, round_code=view.code).data
+    base = d["research"]["baseline"]
+    assert base["identity"] == "recorded" and base["stamp"].startswith(f"{gm.GOAL_MODEL_VERSION}|")
+    assert base["goal_model_version_at_research"] == gm.GOAL_MODEL_VERSION
+    assert base["model_params_hash"] == gm.params_hash() and "descriptive_stamp" not in base
+    cmp_ = d["challenge_edition"]["comparisons"][0]
+    assert cmp_["baseline_matches_edition"] is True
+    assert cmp_["baseline_match_status"] == "verified_match"
+    assert cmp_["identity_scope"] == "recorded_stamp"
+    assert cmp_["model_configuration_match"] is None
+    assert cmp_["model_configuration_status"] == "edition_parameters_not_recorded"
+    assert any("full model configuration is not verified" in n for n in cmp_["notes"])
+    assert cmp_["application_supported"] is False
+    assert cmp_["sides"]["home"]["baseline_drift"] == 0
+    live = d["live_research"]["comparisons"][0]
+    assert live["baseline_matches_edition"] is None and live["baseline_match_status"] == "unknown"
+    assert web(engine, p).repo.get(run.id).revealed_at is None
+
+
+def test_recorded_identity_mismatches_are_verified_mismatches(engine, store, op, monkeypatch):
+    """Different rounded goals, and equal rounded goals under a different recorded Goal Model
+    version (simulated upgrade): verified mismatches; the run's recorded version is never
+    relabelled by the current constant."""
+    p = lucy(engine)
+    run = a_run(engine, store, p)
+    diff = _equal_goals_world(engine, store, op, 4432, goals=(1.90, 0.40))
+    c1 = tools(engine, p, store).compare_with_research(run.id, round_code=diff.code).data
+    m1 = c1["challenge_edition"]["comparisons"][0]
+    assert m1["baseline_matches_edition"] is False and m1["starting_goals_equal"] is False
+    assert m1["baseline_match_status"] == "verified_mismatch"
+    eg = run.context.baseline.estimated_goals
+    monkeypatch.setattr(gm, "GOAL_MODEL_VERSION", "1.2")
+    monkeypatch.setattr(svc, "MODEL_VERSION", "goal-model-1.2")
+    # after the upgrade the cached 1.1 estimate no longer matches: no new State A research
+    refused = prepare_research(store, S.FIX_A)[0]
+    assert refused.status == "unavailable" and refused.reason == "baseline_invalid"
+    up = _equal_goals_world(engine, store, op, 4433,
+                            goals=(float(eg["home"]), float(eg["away"])))  # fmt: skip
+    c2 = tools(engine, p, store).compare_with_research(run.id, round_code=up.code).data
+    assert c2["research"]["baseline"]["goal_model_version_at_research"] == "1.1"
+    assert c2["research"]["baseline"]["stamp"].startswith("1.1|")
+    m2 = c2["challenge_edition"]["comparisons"][0]
+    assert c2["challenge_edition"]["frozen_baseline"]["stamp"].startswith("1.2|")
+    assert m2["starting_goals_equal"] is True  # equal goals, different recorded provenance
+    assert m2["baseline_matches_edition"] is False
+    assert m2["baseline_match_status"] == "verified_mismatch"
+    assert m2["application_supported"] is False
+    assert web(engine, p).verify(run.id) == []
 
 
 def test_submission_basis_uses_the_submission_edition_not_the_latest(engine, store, op):

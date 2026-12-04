@@ -47,6 +47,11 @@ UNVERIFIED_NOTE = (
     "cannot be verified against this edition. Numerical equality of starting goals is "
     "not proof of identical baseline provenance."
 )
+CONFIGURATION_NOTE = (
+    "A verified baseline match covers the recorded stamp (Goal Model version, fixture and "
+    "rounded goals). The edition does not record the Goal Model parameter hash, so the full "
+    "model configuration is not verified."
+)
 MATCH_STATUSES = (
     "verified_match",
     "verified_mismatch",
@@ -174,13 +179,23 @@ def compare(*, research: dict, owner: dict | None, edition: dict | None) -> dict
     if market:
         notes.append(MARKET_ANCHORED_NOTE)
     match, status, equal = baseline_match(research, edition)
+    config_match, config_status = model_configuration(research, edition)
+    if config_match is False and match is True:  # same stamp, different parameters
+        match, status = False, "verified_mismatch"
     if research.get("identity") != "recorded":
         notes.append(UNVERIFIED_NOTE)
+    elif match is not None and config_status == "edition_parameters_not_recorded":
+        notes.append(CONFIGURATION_NOTE)
     return {
         "sides": per_side,
         "categories": categories,
         "baseline_matches_edition": match,
         "baseline_match_status": status,
+        # what a verified match covers: the recorded stamp (State A: Goal Model version,
+        # fixture and rounded goals; State B: the fit identity), not full configuration
+        "identity_scope": "recorded_stamp" if match is not None else None,
+        "model_configuration_match": config_match,
+        "model_configuration_status": config_status,
         "starting_goals_equal": equal,
         "owner_baseline_matches_edition": (
             None if e_stamp is None or o_stamp is None else o_stamp == e_stamp
@@ -217,6 +232,46 @@ def baseline_match(research: dict, edition: dict | None) -> tuple[bool | None, s
                   else "unverified_numerically_different"), equal  # fmt: skip
 
 
-__all__ = ["APPLICATION_NOTE", "COMPARABLE", "MATCH_STATUSES", "UNVERIFIED_NOTE",
-           "baseline_match", "compare", "d2", "owner_adjustments",
-           "research_adjustments"]  # fmt: skip
+CONFIGURATION_STATUSES = (
+    "verified_same_parameters",
+    "verified_different_parameters",
+    "edition_parameters_not_recorded",
+    "research_parameters_not_recorded",
+    "not_applicable",
+    "unknown",
+)
+
+
+def model_configuration(research: dict, edition: dict | None) -> tuple[bool | None, str]:
+    """``(model_configuration_match, model_configuration_status)`` for State A: whether
+    the Goal Model **parameter hash** recorded with the research equals the edition's.
+    True/False only when both hashes are recorded; editions published so far do not
+    record one (``round_snapshots.params_hash`` is never written), so a recorded-stamp
+    match is never presented as a verified full model-configuration match. State B (a
+    market fit, no Goal Model parameters) is not applicable."""
+    if research.get("state") != "A":
+        return None, "not_applicable"
+    if not edition or edition.get("stamp") is None:
+        return None, "unknown"
+    if research.get("identity") != "recorded" or not research.get("model_params_hash"):
+        return None, "research_parameters_not_recorded"
+    if not edition.get("params_hash"):
+        return None, "edition_parameters_not_recorded"
+    same = research["model_params_hash"] == edition["params_hash"]
+    return same, "verified_same_parameters" if same else "verified_different_parameters"
+
+
+__all__ = [
+    "APPLICATION_NOTE",
+    "COMPARABLE",
+    "CONFIGURATION_NOTE",
+    "CONFIGURATION_STATUSES",
+    "MATCH_STATUSES",
+    "UNVERIFIED_NOTE",
+    "baseline_match",
+    "compare",
+    "d2",
+    "model_configuration",
+    "owner_adjustments",
+    "research_adjustments",
+]

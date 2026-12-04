@@ -38,7 +38,12 @@ from sqlalchemy import Connection, and_, exists, func, or_, select
 
 from diski9.api_football.markets import Market
 from diski9.db.schema import fixtures, odds_quotes, screener_results, teams
-from diski9.match_research.contracts import Baseline, ResearchContext
+from diski9.match_research.contracts import (
+    MODEL_VERSION_RE,
+    PARAMS_HASH_RE,
+    Baseline,
+    ResearchContext,
+)
 from diski9.match_research.framework import SIDES
 from diski9.match_research.projection import (
     FixtureRef,
@@ -54,6 +59,7 @@ from diski9.match_research.projection import (
 )
 from diski9.odds.consensus import load_bookmakers
 from diski9.odds.display import display_consensus
+from diski9.screener import goal_model as gm
 from diski9.screener.engine import ENGINE_VERSION
 from diski9.screener.starting_point import starting_point, with_live_starting_point
 
@@ -149,6 +155,26 @@ def live_odds_view(conn: Connection, fixture_id: int, competition_id: int, now) 
     return _OddsView(markets, bool(has_odds))
 
 
+def model_provenance(payload: dict) -> tuple[str, str] | None:
+    """``(goal_model_version, params_hash)`` recorded in a cached Engine payload's Goal
+    Model block - the identity of the model that actually produced the estimate - or
+    None when it is missing, malformed, or not the current Goal Model version and its
+    parameter hash (``goal_model.params_hash()`` of the current parameters, the
+    authoritative expected value). Never filled in from the current constant
+    (P9-CP95-GMV-PROVENANCE)."""
+    g = payload.get("goal_model") if isinstance(payload, dict) else None
+    model = g.get("model") if isinstance(g, dict) else None
+    version = model.get("goal_model_version") if isinstance(model, dict) else None
+    params = g.get("params_hash") if isinstance(g, dict) else None
+    if not (isinstance(version, str) and MODEL_VERSION_RE.match(version)):
+        return None
+    if not (isinstance(params, str) and PARAMS_HASH_RE.match(params)):
+        return None
+    if version != gm.GOAL_MODEL_VERSION or params != gm.params_hash():
+        return None
+    return version, params
+
+
 def _payload_valid(r: dict) -> bool:
     g = r.get("goal_model") or {}
     if not g.get("available"):
@@ -242,6 +268,7 @@ def research_context(store: FootballStore, fixture_id: int) -> env.ToolResult:
         r = with_live_starting_point(payload, ov)
         sp = starting_point(r)
         window_end = None  # State B only
+        provenance = None  # State A only
         if sp is None:
             # the Goal Model's own reason, plus a neutral market statement: the Match
             # Lab's market message names bookmakers and prices, which original research
@@ -250,6 +277,21 @@ def research_context(store: FootballStore, fixture_id: int) -> env.ToolResult:
             cutoff, unavailable = None, " ".join(m for m in reasons if m)
         elif sp["source"] == "model":
             cutoff, unavailable = datetime.fromisoformat(payload["cutoff"]), None
+            # State A: the model identity recorded with the estimate (P9-CP95-GMV-PROVENANCE).
+            # Missing, malformed or mismatched provenance makes the baseline invalid; it
+            # never falls back to State B or C and never takes the current constant.
+            prov = model_provenance(payload)
+            if prov is None:
+                return env.fail(
+                    env.UNAVAILABLE,
+                    "baseline_invalid",
+                    "The cached Goal Model estimate has missing or mismatched model provenance; "
+                    "no research context.",
+                    data={"baseline_condition": "invalid"},
+                    coverage=coverage,
+                    freshness=fresh,
+                )
+            provenance = (*prov, row.id)
         else:
             used = [_FIT_MARKETS[k] for k in sp.get("markets_used") or () if k in _FIT_MARKETS]
             # observation window (P9-CP94A-WINDOW): the oldest and newest of OUR
@@ -283,6 +325,7 @@ def research_context(store: FootballStore, fixture_id: int) -> env.ToolResult:
                 information_cutoff=cutoff,
                 unavailable_reason=unavailable,
                 observation_window_end=window_end,
+                model_provenance=provenance,
             )
         except (KeyError, TypeError, ValueError):
             return env.fail(

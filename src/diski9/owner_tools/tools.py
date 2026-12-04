@@ -811,7 +811,18 @@ class OwnerTools:
                 "starting": {s: b.estimated_goals[s] for s in ("home", "away")},
                 "information_cutoff": b.information_cutoff,
             }
-            if b.state == "A":  # no Goal Model version was sealed: identity unverified
+            params = None
+            if b.state == "A" and b.model_version is not None:
+                # CP9.5-A: the Goal Model version, parameter hash and stamp were sealed
+                # with the run (P9-CP95-GMV-PROVENANCE): a recorded identity
+                identity, stamp, params = "recorded", b.stamp, b.model_params_hash
+                baseline.update({
+                    "identity": identity,
+                    "stamp": stamp,
+                    "goal_model_version_at_research": b.model_version,
+                    "model_params_hash": params,
+                })  # fmt: skip
+            elif b.state == "A":  # legacy run: no Goal Model version sealed, unverified
                 eg = b.estimated_goals
                 identity, stamp = "unverified", None
                 baseline.update({
@@ -840,6 +851,7 @@ class OwnerTools:
                         "state": b.state,
                         "identity": identity,
                         "stamp": stamp,
+                        "model_params_hash": params,
                         "starting": {s: eg[s]["starting"] for s in eg},
                         "adjusted": {s: eg[s]["adjusted"] for s in eg},
                         "adjustments": research_adjustments(values[v.get("seq")]),
@@ -922,7 +934,8 @@ class OwnerTools:
                       "reason": "fixture_not_selected" if pos is None else "not_recorded"}
             )  # fmt: skip
         owner = owner_for_compare(view)
-        edition_ref = {"stamp": frozen["stamp"], "starting": frozen["starting"]}
+        edition_ref = {"stamp": frozen["stamp"], "starting": frozen["starting"],
+                       "params_hash": e.get("params_hash")}  # fmt: skip
         return {
             "context": "challenge_edition",
             "available": True,

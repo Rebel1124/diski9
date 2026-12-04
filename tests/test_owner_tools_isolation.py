@@ -326,3 +326,68 @@ def test_preserved_view_stays_on_its_own_baseline():
     d = view_dict(kept)
     assert d["baseline_matches_current"] is False
     assert d["saved_goals"] == {"home": 1.35, "away": 1.05, "derived": True, "persisted": False}
+
+
+# ------------------------------------------------------------------ CP9.5-A configuration
+P11 = "d85a3cea30e6bc9d"
+
+
+def _recorded_a(start=(Decimal("1.40"), Decimal("1.05")), params=P11):
+    return {**_research(start=start), "identity": "recorded",
+            "stamp": f"1.1|7001|{start[0]}|{start[1]}", "model_params_hash": params}  # fmt: skip
+
+
+def test_recorded_stamp_match_without_edition_parameters_is_not_full_identity():
+    out = C.compare(research=_recorded_a(), owner=None, edition=ED)  # editions record no hash
+    assert out["baseline_matches_edition"] is True and out["identity_scope"] == "recorded_stamp"
+    assert out["model_configuration_match"] is None
+    assert out["model_configuration_status"] == "edition_parameters_not_recorded"
+    assert C.CONFIGURATION_NOTE in out["notes"] and out["application_supported"] is False
+
+
+def test_same_version_different_parameters_is_a_verified_mismatch():
+    out = C.compare(research=_recorded_a(params="0123456789abcdef"), owner=None,
+                    edition={**ED, "params_hash": P11})  # fmt: skip
+    assert out["baseline_matches_edition"] is False  # equal stamps, different parameters
+    assert out["baseline_match_status"] == "verified_mismatch"
+    assert out["model_configuration_match"] is False
+    assert out["model_configuration_status"] == "verified_different_parameters"
+    assert out["starting_goals_equal"] is True
+
+
+def test_same_version_same_parameters_is_full_configuration_identity():
+    out = C.compare(research=_recorded_a(), owner=None, edition={**ED, "params_hash": P11})
+    assert out["baseline_matches_edition"] is True
+    assert out["model_configuration_match"] is True
+    assert out["model_configuration_status"] == "verified_same_parameters"
+    assert C.CONFIGURATION_NOTE not in out["notes"] and out["application_supported"] is False
+
+
+def test_recorded_stamp_different_goals_is_a_verified_mismatch():
+    out = C.compare(research=_recorded_a(start=(Decimal("1.32"), Decimal("0.94"))), owner=None,
+                    edition=ED)  # fmt: skip
+    assert out["baseline_matches_edition"] is False
+    assert out["baseline_match_status"] == "verified_mismatch"
+    assert out["starting_goals_equal"] is False
+
+
+@pytest.mark.parametrize(
+    ("research", "edition", "status"),
+    [
+        (_research(), ED, "research_parameters_not_recorded"),  # legacy State A run
+        (_research(state="B", stamp="mi1.1:a|7|1.0|1.0"), ED, "not_applicable"),
+        (_recorded_a(), None, "unknown"),
+        (_recorded_a(), {"stamp": None, "starting": None}, "unknown"),
+    ],
+)  # fmt: skip
+def test_configuration_status_without_two_recorded_hashes(research, edition, status):
+    match, got = C.model_configuration(research, edition)
+    assert match is None and got == status and got in C.CONFIGURATION_STATUSES
+
+
+def test_legacy_state_a_stays_unverified_with_the_new_fields():
+    out = C.compare(research=_research(start=(Decimal("1.40"), Decimal("1.05"))), owner=None,
+                    edition=ED)  # fmt: skip
+    assert out["baseline_matches_edition"] is None and out["identity_scope"] is None
+    assert out["baseline_match_status"] == "unverified_numerically_equal"
+    assert out["model_configuration_status"] == "research_parameters_not_recorded"

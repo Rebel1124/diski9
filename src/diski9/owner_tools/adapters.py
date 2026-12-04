@@ -55,6 +55,7 @@ def editions(conn: Connection, round_id: UUID) -> tuple[list[dict], bool]:
             round_snapshots.c.as_of,
             round_snapshots.c.fingerprint,
             round_snapshots.c.model_version,
+            round_snapshots.c.params_hash,
             round_snapshots.c.created_at,
         )
         .where(round_snapshots.c.round_id == round_id)
@@ -67,6 +68,7 @@ def editions(conn: Connection, round_id: UUID) -> tuple[list[dict], bool]:
             "as_of": r.as_of,
             "fingerprint": r.fingerprint,
             "model_version": r.model_version,
+            "params_hash": r.params_hash,  # None: editions do not record it (CP9.5-A finding)
             "published_at": r.created_at,
         }
         for r in rows

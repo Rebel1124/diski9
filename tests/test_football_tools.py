@@ -502,7 +502,12 @@ def test_state_parity_with_the_match_lab(store_path, store):
         if state != "C":
             got = ours["research_input"]["baseline"]["estimated_goals"]
             assert got == {s: str(expected.estimated_goals[s]) for s in ("home", "away")}
-            assert ours["baseline_source"]["stamp"] == expected.stamp
+            # the recorded research stamp is exactly the Match Lab's own model-context stamp
+            # (State A since CP9.5-A: the payload's recorded Goal Model version; State B: the
+            # fit stamp)
+            assert ours["baseline_source"]["stamp"] == lab.model_context(ctx.r)
+            if state == "B":
+                assert ours["baseline_source"]["stamp"] == expected.stamp
 
 
 def test_form_parity_with_the_match_lab_payload(store_path, store):

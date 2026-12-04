@@ -17,6 +17,7 @@ rejected while its factual findings stay available (decision D4).
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -26,6 +27,8 @@ from . import policy
 from .framework import EVIDENCE_CLASSES, RESEARCH_KEYS, SIDES
 
 STATES = ("A", "B", "C")
+MODEL_VERSION_RE = re.compile(r"^[0-9]+(\.[0-9]+){0,3}$")
+PARAMS_HASH_RE = re.compile(r"^[0-9a-f]{16}$")
 TEAMS = ("home", "away", "both", "neither")
 INCORPORATION = ("reflected", "not_reflected", "uncertain")
 DIRECTIONS = ("up", "down", "none", "unclear")
@@ -61,6 +64,13 @@ class Baseline:
     retrieval observations that contributed to the accepted fit (never provider update
     times). Neither proves market incorporation. Without it (legacy inputs), the single
     capture time behaves exactly as before.
+
+    ``model_version`` and ``model_params_hash`` (State A only, optional; CP9.5-A,
+    P9-CP95-GMV-PROVENANCE): the Goal Model version and parameter hash recorded in the
+    cached Engine payload that produced the estimate, together with the matching recorded
+    ``stamp`` (``version|fixture|home|away``, the Match Lab / Your View format). Sealed
+    with the run when present; never shown to the research model. Runs recorded before
+    CP9.5-A carry neither, and their identity stays unverified.
     """
 
     state: str
@@ -73,10 +83,13 @@ class Baseline:
     quality: str | None = None
     unavailable_reason: str | None = None
     observation_window_end: datetime | None = None
+    model_version: str | None = None
+    model_params_hash: str | None = None
 
     def __post_init__(self):
         if self.state not in STATES:
             raise ValueError(f"unknown baseline state {self.state!r}")
+        self._check_model_provenance()
         end = self.observation_window_end
         if end is not None:  # invalid windows are rejected, never corrected
             if self.state != "B":
@@ -100,6 +113,32 @@ class Baseline:
                 if v != v.quantize(Decimal("0.01")):
                     raise ValueError("baseline estimated goals are rounded to 0.01")
 
+    def _check_model_provenance(self) -> None:
+        """Both provenance fields or neither; State A only; well-formed; and a recorded
+        stamp naming exactly that version and the baseline's own rounded goals. Invalid
+        provenance is rejected, never corrected."""
+        v, h = self.model_version, self.model_params_hash
+        if v is None and h is None:
+            return
+        if v is None or h is None:
+            raise ValueError("model version and parameter hash are recorded together")
+        if self.state != "A":
+            raise ValueError("Goal Model provenance applies to State A only")
+        if not (isinstance(v, str) and MODEL_VERSION_RE.match(v)):
+            raise ValueError("malformed Goal Model version")
+        if not (isinstance(h, str) and PARAMS_HASH_RE.match(h)):
+            raise ValueError("malformed Goal Model parameter hash")
+        parts = (self.stamp or "").split("|")
+        eg = self.estimated_goals or {}
+        if (
+            len(parts) != 4
+            or parts[0] != v
+            or not parts[1].isdigit()
+            or parts[2] != f"{eg.get('home', '')}"
+            or parts[3] != f"{eg.get('away', '')}"
+        ):
+            raise ValueError("the recorded stamp must name the model version and baseline goals")
+
     @classmethod
     def from_starting_point(
         cls,
@@ -108,6 +147,7 @@ class Baseline:
         information_cutoff: datetime | None,
         unavailable_reason: str | None = None,
         observation_window_end: datetime | None = None,
+        model_provenance: tuple[str, str, int] | None = None,
     ) -> Baseline:
         """Build from ``lab.starting_point(r)`` (the dict, or None for State C).
         Rounds estimated goals to 0.01 exactly as ``lab.baseline_rounded``. Only
@@ -118,16 +158,22 @@ class Baseline:
         state = {"model": "A", "market": "B"}[source]
         eg = {s: Decimal(str(round(float(sp["estimated_goals"][s]), 2))) for s in SIDES}
         probs = {k: float(v) for k, v in (sp.get("probabilities") or {}).items()}
+        stamp, version, params = sp.get("stamp"), None, None
+        if model_provenance is not None:  # State A: (version, params hash, fixture id)
+            version, params, fixture_id = model_provenance
+            stamp = f"{version}|{fixture_id}|{eg['home']:.2f}|{eg['away']:.2f}"
         return cls(
             state,
             source,
             sp.get("label"),
             eg,
             probs or None,
-            sp.get("stamp"),
+            stamp,
             information_cutoff,
             sp.get("quality"),
             observation_window_end=observation_window_end,
+            model_version=version,
+            model_params_hash=params,
         )
 
     def research_view(self) -> dict[str, Any]:

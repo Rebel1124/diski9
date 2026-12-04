@@ -353,6 +353,13 @@ class ResearchService:
                     if b.observation_window_end is not None
                     else {}
                 ),
+                # State A Goal Model provenance, only when recorded (P9-CP95-GMV-PROVENANCE):
+                # runs sealed before CP9.5-A keep their record shape and seal
+                **(
+                    {"model_version": b.model_version, "model_params_hash": b.model_params_hash}
+                    if b.model_version is not None
+                    else {}
+                ),
             },
             "input_fingerprint": run.input_fingerprint,
             "methodology_version": run.methodology_version,

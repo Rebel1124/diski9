@@ -66,6 +66,9 @@ def _baseline(d: dict) -> Baseline:
         d.get("quality"),
         d.get("unavailable_reason"),
         datetime.fromisoformat(window_end) if window_end else None,
+        # absent on rows stored before CP9.5-A (P9-CP95-GMV-PROVENANCE)
+        d.get("model_version"),
+        d.get("model_params_hash"),
     )
 
 
