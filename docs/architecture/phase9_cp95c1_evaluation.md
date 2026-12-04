@@ -109,3 +109,9 @@ the [C2 plan](../evaluation/phase9_cp95c2_live_plan.md).
 
 The CI install step adds the optional `lucy` extra so the offline SDK test runs in CI
 (default installation unchanged; no key or network).
+
+## 8. Evidence
+
+Implementation `c1271a5` (reuse refinement `b72c19f`). Full integrated CI run #203 (ID
+47395579833): 3,884 collected, 3,884 passed, 0 failed, 0 skipped, 0 errors; test step
+54 min 15 s. Register: P9-CP95C1-IMPL, P9-CP95C1-TESTS.
