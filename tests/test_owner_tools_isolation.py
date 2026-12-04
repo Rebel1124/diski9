@@ -1,0 +1,263 @@
+"""CP9.4-C isolation and pure-comparison tests for ``diski9.owner_tools`` (no database).
+
+* Import isolation: no API-Football client, ingestion, jobs, Dash/app, CLI or provider
+  package; ``httpx`` only through the existing Supabase Auth backend dependency
+  (``diski9.backend.auth.provider``), never imported by the owner tools themselves.
+* ``football_tools`` keeps its backend-free boundary (it never imports owner tools).
+* Source rules: read-only transactions only, no write statements or write helpers, no
+  arbitrary SQL, no personality wording in model-facing text.
+* The comparison is pure, keeps manual adjustments apart, reports baseline differences
+  separately, never applies anything, and its decomposition sums exactly.
+"""
+
+from __future__ import annotations
+
+import ast
+import subprocess
+import sys
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from diski9.backend.services import your_view as yv
+from diski9.owner_tools import compare as C
+from diski9.owner_tools.tools import owner_for_compare, view_dict
+
+SRC = Path(__file__).resolve().parents[1] / "src" / "diski9"
+PACKAGE = SRC / "owner_tools"
+FORBIDDEN = (
+    "requests",
+    "dash",
+    "flask",
+    "openai",
+    "livekit",
+    "diski9.api_football.client",
+    "diski9.api_football.errors",
+    "diski9.api_football.ratelimit",
+    "diski9.ingestion",
+    "diski9.jobs",
+    "diski9.app",
+    "diski9.odds.collect",
+    "diski9.odds.monitor",
+    "diski9.odds.coverage",
+    "diski9.workflow",
+    "diski9.cli",
+)
+
+
+def _run(code: str) -> str:
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                         check=True, timeout=180)  # fmt: skip
+    return out.stdout
+
+
+def test_import_loads_no_provider_client_ingestion_or_app():
+    code = (
+        "import builtins, sys\n"
+        "importers = set()\n"
+        "real = builtins.__import__\n"
+        "def hook(name, globals=None, locals=None, fromlist=(), level=0):\n"
+        "    if name == 'httpx' or name.startswith('httpx.'):\n"
+        "        who = (globals or {}).get('__name__', '?')\n"
+        "        if not who.startswith('httpx'):\n"
+        "            importers.add(who)\n"
+        "    return real(name, globals, locals, fromlist, level)\n"
+        "builtins.__import__ = hook\n"
+        "import diski9.owner_tools\n"
+        f"bad = sorted(m for m in sys.modules if m.startswith({FORBIDDEN!r}))\n"
+        "print('BAD', bad)\n"
+        "print('HTTPX', sorted(importers))\n"
+    )
+    out = _run(code)
+    assert "BAD []" in out, out
+    importers = eval(out.split("HTTPX", 1)[1].strip())  # a printed list literal
+    assert importers == ["diski9.backend.auth.provider"], importers
+
+
+def test_football_tools_stay_backend_free():
+    out = _run("import sys, diski9.football_tools, diski9.football_tools.analytics\n"
+               "print(sorted(m for m in sys.modules if m.startswith(('diski9.backend', "
+               "'diski9.owner_tools', 'httpx'))))")  # fmt: skip
+    assert out.strip() == "[]", out
+
+
+def test_source_is_read_only_and_bounded():
+    banned = ("transaction(", "begin()", "exec_driver_sql", "sa.text", "api_football",
+              "ApiFootballClient", "api-sports", "save_your_view", "save_draft", "confirm_entry",
+              "withdraw_entry", "reveal_market", "market_comparison", "publish_edition",
+              "with_for_update", "FOR UPDATE")  # fmt: skip
+    allowed_sqlalchemy = {"Connection", "Engine", "and_", "select"}
+    for path in PACKAGE.glob("*.py"):
+        source = path.read_text()
+        tree = ast.parse(source)
+        code_only = ast.unparse(_strip_docstrings(tree))
+        for word in banned:
+            assert word not in code_only, f"{path.name}: {word}"
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module == "sqlalchemy":
+                names = {a.name for a in node.names}
+                assert names <= allowed_sqlalchemy, (path.name, names - allowed_sqlalchemy)
+            if isinstance(node, ast.ImportFrom) and node.module:
+                assert not node.module.startswith(FORBIDDEN), (path.name, node.module)
+                assert "insert" not in node.module and node.module != "sqlalchemy.dialects"
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr in {"insert", "update", "delete", "execute"}
+                    and path.name != "adapters.py"):  # fmt: skip
+                # only the adapters execute statements, and only select() ones
+                assert node.func.attr == "update" and _is_dict_update(node), (path.name, node)
+
+
+def _strip_docstrings(tree):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Module | ast.ClassDef | ast.FunctionDef) and node.body:
+            first = node.body[0]
+            if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) \
+                    and isinstance(first.value.value, str):  # fmt: skip
+                node.body = node.body[1:] or [ast.Pass()]
+    return tree
+
+
+def _is_dict_update(node) -> bool:
+    return isinstance(node.func.value, ast.Name) and node.func.value.id == "values"
+
+
+def test_adapters_execute_only_selects():
+    tree = ast.parse((PACKAGE / "adapters.py").read_text())
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) \
+                and node.func.attr == "execute":  # fmt: skip
+            arg = node.args[0]
+            root = arg
+            while isinstance(root, ast.Call) and isinstance(root.func, ast.Attribute):
+                root = root.func.value
+            assert isinstance(root, ast.Call) and getattr(root.func, "id", None) == "select", \
+                ast.unparse(arg)[:80]  # fmt: skip
+
+
+def test_model_facing_text_is_personality_neutral():
+    for path in PACKAGE.glob("*.py"):
+        tree = _strip_docstrings(ast.parse(path.read_text()))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                low = node.value.lower()
+                assert "jenkins" not in low and "lucy" not in low.replace("lucy.research", ""), \
+                    (path.name, node.value)  # fmt: skip
+
+
+# ------------------------------------------------------------------ pure comparison
+def _owner(base=(1.40, 1.05), squad=-0.10, manual=0.05, ctx=0.0):
+    st = yv.zero_state()
+    st["cats"]["squad"]["home"], st["manual"]["home"], st["context"]["home"] = squad, manual, ctx
+    stamp = yv.parse_stamp(f"1.1|7001|{base[0]:.2f}|{base[1]:.2f}")
+    view = yv.YourView(7001, yv.ACTIVE, st, 3, None, f"1.1|7001|{base[0]:.2f}|{base[1]:.2f}",
+                       "round", 11, yv.saved_goals(stamp, st), None, "round")  # fmt: skip
+    return view
+
+
+def _research(start=(Decimal("1.32"), Decimal("0.94")), squad=Decimal("-0.15"), state="A",
+              stamp="1.1|7001|1.32|0.94"):  # fmt: skip
+    values = {"context": {"home": Decimal(0), "away": Decimal(0)},
+              **{k: {"home": Decimal(0), "away": Decimal(0)} for k in yv.CATEGORY_KEYS}}  # fmt: skip
+    values["squad"]["home"] = squad
+    return {
+        "state": state,
+        "stamp": stamp,
+        "starting": {"home": start[0], "away": start[1]},
+        "adjusted": {"home": start[0] + squad, "away": start[1]},
+        "adjustments": C.research_adjustments(values),
+    }
+
+
+def test_owner_example_state_a():
+    """The plan's worked example: edition 1.40/1.05, owner squad -0.10 (+ manual 0.05),
+    research baseline 1.32/0.94 with squad -0.15."""
+    owner = owner_for_compare(_owner())
+    out = C.compare(research=_research(), owner=owner,
+                    edition={"stamp": "1.1|7001|1.40|1.05", "starting": {"home": 1.40, "away": 1.05}})  # fmt: skip
+    h, a = out["sides"]["home"], out["sides"]["away"]
+    assert h["frozen_edition_start"] == Decimal("1.40") and h["owner_saved_goals"] == Decimal(
+        "1.35"
+    )
+    assert h["research_adjusted"] == Decimal("1.17")
+    assert h["baseline_drift"] == Decimal("-0.08") and a["baseline_drift"] == Decimal("-0.11")
+    assert h["owner_baseline_vs_edition"] == Decimal("0.00")
+    assert h["total_difference"] == Decimal("-0.18")
+    assert h["decomposition"] == {
+        "baseline_drift": Decimal("-0.08"),
+        "edition_vs_owner_saved_baseline": Decimal("0.00"),
+        "comparable_adjustments": Decimal("-0.05"),
+        "owner_manual_adjustment": Decimal("-0.05"),
+        "rounding_and_limits": Decimal("0.00"),
+    }
+    assert sum(a["decomposition"].values()) == a["total_difference"] == Decimal("-0.11")
+    cat = out["categories"]["home"]
+    assert cat["squad"] == {"owner": Decimal("-0.10"), "research": Decimal("-0.15"),
+                            "difference": Decimal("-0.05")}  # fmt: skip
+    assert cat["manual"] == {"owner": Decimal("0.05"), "research": None, "comparable": False}
+    assert set(cat) == {*C.COMPARABLE, "manual"}
+    assert out["baseline_matches_edition"] is False and out["owner_baseline_matches_edition"]
+    assert out["application_supported"] is False and out["reviewable"] is True
+    assert C.APPLICATION_NOTE in out["notes"] and C.MANUAL_NOTE in out["notes"]
+    assert C.OWNER_BASELINE_NOTE not in out["notes"] and out["market_anchored"] is False
+
+
+def test_owner_baseline_differing_from_the_edition_is_reported_separately():
+    owner = owner_for_compare(_owner(base=(1.30, 1.05)))
+    out = C.compare(research=_research(), owner=owner,
+                    edition={"stamp": "1.1|7001|1.40|1.05", "starting": {"home": 1.40, "away": 1.05}})  # fmt: skip
+    h = out["sides"]["home"]
+    assert h["owner_baseline_vs_edition"] == Decimal("-0.10")
+    assert h["decomposition"]["edition_vs_owner_saved_baseline"] == Decimal("0.10")
+    assert sum(h["decomposition"].values()) == h["total_difference"]
+    assert C.OWNER_BASELINE_NOTE in out["notes"] and out["owner_baseline_matches_edition"] is False
+
+
+def test_matching_stamp_is_not_permission_to_apply():
+    out = C.compare(research=_research(stamp="1.1|7001|1.40|1.05", start=(Decimal("1.40"),
+                                                                          Decimal("1.05"))),
+                    owner=None, edition={"stamp": "1.1|7001|1.40|1.05",
+                                         "starting": {"home": 1.40, "away": 1.05}})  # fmt: skip
+    assert out["baseline_matches_edition"] is True and out["application_supported"] is False
+    assert out["categories"] is None and out["sides"]["home"]["total_difference"] is None
+    assert out["sides"]["home"]["decomposition"] is None and out["reviewable"] is True
+
+
+def test_clipping_and_rounding_go_to_the_residual():
+    owner = owner_for_compare(_owner(base=(9.90, 1.05), manual=0.40))  # clipped at 10.00
+    out = C.compare(research=_research(start=(Decimal("9.80"), Decimal("1.05")),
+                                       stamp="1.1|7001|9.80|1.05"), owner=owner, edition=None)  # fmt: skip
+    h = out["sides"]["home"]
+    assert h["owner_saved_goals"] == Decimal("10.00")
+    assert h["decomposition"]["rounding_and_limits"] == Decimal("0.20")
+    assert sum(h["decomposition"].values()) == h["total_difference"]
+    assert set(h["decomposition"]) == {"baseline_difference", "comparable_adjustments",
+                                       "owner_manual_adjustment", "rounding_and_limits"}  # fmt: skip
+
+
+def test_market_implied_baselines_are_labelled_market_anchored():
+    out = C.compare(research=_research(state="B", stamp="mi1.1:abc|7002|1.60|1.10"), owner=None,
+                    edition={"stamp": "mi1.1:def|7002|1.55|1.10",
+                             "starting": {"home": 1.55, "away": 1.10}})  # fmt: skip
+    assert out["market_anchored"] is True and C.MARKET_ANCHORED_NOTE in out["notes"]
+
+
+@pytest.mark.parametrize("status", [yv.INCOMPATIBLE, yv.NONE])
+def test_unusable_views_never_enter_a_comparison(status):
+    v = _owner()
+    blank = yv.YourView(v.fixture_id, status, None, v.version, None, v.stored_context, "round",
+                        11, None, "1.1|7001|1.50|1.05", "round")  # fmt: skip
+    assert owner_for_compare(blank) is None
+    d = view_dict(blank)
+    assert d["adjustments"] is None and d["saved_goals"] is None and d["status"] == status
+
+
+def test_preserved_view_stays_on_its_own_baseline():
+    v = _owner()
+    kept = yv.YourView(v.fixture_id, yv.PRESERVED, v.state, v.version, None, v.stored_context,
+                       "round", 11, v.saved_goals, "1.1|7001|1.60|1.00", "round")  # fmt: skip
+    o = owner_for_compare(kept)
+    assert o["baseline"] == {"home": 1.40, "away": 1.05} and o["saved_goals"]["home"] == 1.35
+    d = view_dict(kept)
+    assert d["baseline_matches_current"] is False
+    assert d["saved_goals"] == {"home": 1.35, "away": 1.05, "derived": True, "persisted": False}

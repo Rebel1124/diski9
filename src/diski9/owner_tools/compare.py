@@ -1,0 +1,180 @@
+"""Side-by-side comparison of a sealed research proposal with the owner's own views
+(Phase 9 CP9.4-C, D-C5 and D-C8). Pure: no database, no prices, no reveal.
+
+Two baseline contexts are kept apart and never merged, translated, rebased or applied:
+
+* ``live_research`` - the sealed run's own baseline (the live research baseline at the
+  research reference time) and its proposal(s);
+* ``challenge_edition`` - a published edition's frozen starting goals and the owner's
+  saved Your View, whose absolute goals are **derived** from the stored relative
+  adjustments and their original baseline stamp (``your_view.saved_goals``; nothing
+  absolute is persisted).
+
+Every number keeps its own baseline identity. Differences are reported, never used to
+move one view onto another baseline. ``application_supported`` is always False in
+CP9.4-C: a matching baseline stamp is a compatibility fact, not permission to apply
+anything (application eligibility, editability and owner approval are CP9.7).
+
+The owner's manual (Section D) adjustment has no research counterpart and is never
+mapped into a research category. Where the owner's saved baseline differs from the
+edition's, that difference is reported on its own and is not attributed to judgement.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+from diski9.backend.services.your_view import CATEGORY_KEYS, SIDES
+from diski9.match_research.framework import CONTEXT_KEY
+
+CENT = Decimal("0.01")
+COMPARABLE = ("match_context", *CATEGORY_KEYS)  # Lucy's five qualitative categories
+APPLICATION_NOTE = (
+    "Review only. Nothing is applied, translated or rebased; a matching baseline is a "
+    "compatibility check, not permission to apply a proposal. Applying proposals needs "
+    "a separate, explicitly approved workflow."
+)
+MANUAL_NOTE = (
+    "The owner's manual adjustment has no research counterpart and is not mapped into "
+    "any research category."
+)
+OWNER_BASELINE_NOTE = (
+    "The owner's view was saved against a different baseline from this edition's; that "
+    "difference is a baseline difference, not a difference in judgement."
+)
+MARKET_ANCHORED_NOTE = (
+    "Market-anchored: a market-implied baseline reflects market prices, not independent "
+    "football analysis; differences from it are not an independent statistical edge."
+)
+
+
+def d2(x) -> Decimal | None:
+    """A value as a 2-decimal Decimal (display precision of estimated goals)."""
+    if x is None:
+        return None
+    return Decimal(str(x)).quantize(CENT)
+
+
+def _diff(a, b) -> Decimal | None:
+    return None if a is None or b is None else (d2(a) - d2(b))
+
+
+def owner_adjustments(state: dict) -> dict:
+    """The owner's stored relative adjustments per side: the five comparable categories
+    (Match Context and the four factors) and the separate manual adjustment."""
+    return {
+        side: {
+            "match_context": d2(state["context"][side]),
+            **{k: d2(state["cats"][k][side]) for k in CATEGORY_KEYS},
+            "manual": d2(state["manual"][side]),
+        }
+        for side in SIDES
+    }
+
+
+def research_adjustments(values: dict) -> dict:
+    """A proposal's adjustments per side in the same five comparable categories."""
+    return {
+        side: {
+            "match_context": d2(values[CONTEXT_KEY][side]),
+            **{k: d2(values[k][side]) for k in CATEGORY_KEYS},
+        }
+        for side in SIDES
+    }
+
+
+def _sum(adj: dict, keys) -> Decimal:
+    return sum((adj[k] for k in keys), Decimal(0))
+
+
+def compare(*, research: dict, owner: dict | None, edition: dict | None) -> dict:
+    """One proposal against the owner's view and (optionally) an edition baseline.
+
+    ``research``: ``{"state", "stamp", "starting": {side}, "adjusted": {side},
+    "adjustments": research_adjustments(...)}``.
+    ``owner``: None, or ``{"status", "stamp", "baseline": {side}, "saved_goals": {side},
+    "adjustments": owner_adjustments(...)}`` (only views with usable adjustments).
+    ``edition``: None, or ``{"stamp", "starting": {side} | None}``.
+    """
+    per_side = {}
+    for s in SIDES:
+        r_start, r_adj = d2(research["starting"][s]), d2(research["adjusted"][s])
+        e_start = d2(edition["starting"][s]) if edition and edition.get("starting") else None
+        o_base = d2(owner["baseline"][s]) if owner else None
+        o_goals = d2(owner["saved_goals"][s]) if owner else None
+        row = {
+            "frozen_edition_start": e_start,
+            "owner_saved_baseline": o_base,
+            "owner_saved_goals": o_goals,
+            "research_start": r_start,
+            "research_adjusted": r_adj,
+            "baseline_drift": _diff(r_start, e_start),
+            "owner_baseline_vs_edition": _diff(o_base, e_start),
+            "total_difference": _diff(r_adj, o_goals),
+            "decomposition": None,
+        }
+        if owner:
+            ra, oa = research["adjustments"][s], owner["adjustments"][s]
+            parts = {}
+            if e_start is not None:
+                parts["baseline_drift"] = r_start - e_start
+                parts["edition_vs_owner_saved_baseline"] = e_start - o_base
+            else:
+                parts["baseline_difference"] = r_start - o_base
+            parts["comparable_adjustments"] = _sum(ra, COMPARABLE) - _sum(oa, COMPARABLE)
+            parts["owner_manual_adjustment"] = -oa["manual"]
+            parts["rounding_and_limits"] = row["total_difference"] - sum(parts.values())
+            row["decomposition"] = parts
+        per_side[s] = row
+    categories = None
+    if owner:
+        categories = {
+            s: {
+                **{
+                    k: {
+                        "owner": owner["adjustments"][s][k],
+                        "research": research["adjustments"][s][k],
+                        "difference": research["adjustments"][s][k] - owner["adjustments"][s][k],
+                    }
+                    for k in COMPARABLE
+                },
+                "manual": {
+                    "owner": owner["adjustments"][s]["manual"],
+                    "research": None,
+                    "comparable": False,
+                },
+            }
+            for s in SIDES
+        }
+    e_stamp = edition.get("stamp") if edition else None
+    o_stamp = owner.get("stamp") if owner else None
+    notes = [APPLICATION_NOTE]
+    if owner:
+        notes.append(MANUAL_NOTE)
+        if e_stamp is not None and o_stamp != e_stamp:
+            notes.append(OWNER_BASELINE_NOTE)
+    market = research["state"] == "B" or any(
+        (st or "").startswith("mi") for st in (e_stamp, o_stamp)
+    )
+    if market:
+        notes.append(MARKET_ANCHORED_NOTE)
+    return {
+        "sides": per_side,
+        "categories": categories,
+        "baseline_matches_edition": (
+            None
+            if e_stamp is None or research.get("stamp") is None
+            else research["stamp"] == e_stamp
+        ),
+        "owner_baseline_matches_edition": (
+            None if e_stamp is None or o_stamp is None else o_stamp == e_stamp
+        ),
+        "reviewable": bool(owner) or (edition is not None and edition.get("starting") is not None),
+        "application_supported": False,
+        "market_anchored": market,
+        "notes": notes,
+    }
+
+
+__all__ = ["APPLICATION_NOTE", "COMPARABLE", "compare", "d2", "owner_adjustments",
+           "research_adjustments"]  # fmt: skip

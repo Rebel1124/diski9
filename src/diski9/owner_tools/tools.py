@@ -1,0 +1,929 @@
+"""Read-only owner, Weekly Challenge, portfolio and Your View tools (Phase 9 CP9.4-C).
+
+Six typed, bounded, personality-neutral tools for the trusted principal's **own** data:
+``challenge_overview``, ``edition_fixtures``, ``my_selections``,
+``my_portfolio_review``, ``my_your_view`` and ``compare_with_research``. They return the
+CP9.4-A :class:`~diski9.football_tools.envelope.ToolResult` envelope.
+
+Security (D-C1-D-C3, CP9.4-B ``ExecutionContext``):
+
+* The trusted execution context is fixed at construction: ``conversation`` and
+  ``post_seal_workflow`` only; ``original_research`` (or anything else) cannot
+  construct the tools, whatever the fixture, edition, run or reveal history.
+* The principal is the server-authenticated :class:`Principal`; it must hold the
+  ``lucy.research`` feature and the ``PERSIST_OWN_ANALYSIS`` capability (checked at
+  construction and again on every call). No method accepts a user identity, a context,
+  SQL, or a row identifier of private data: every private read is derived from the
+  principal's own entry, draft, view or research rows.
+* App-table RLS is permissive for ``diski9_app`` (D-C2), so owner isolation is the
+  service layer's: the existing owner-filtered services, plus the narrow adapters in
+  :mod:`.adapters` that enforce the same ownership rules. Research runs are read through
+  the CP9.2 repository, whose RLS is per user.
+* **Database-level read-only:** the engine is bound to ``postgresql_readonly``, so
+  psycopg opens every transaction on every connection these tools use - their own
+  queries, the reused services and the research repository - as ``READ ONLY``; any
+  write is refused by PostgreSQL. No owner tool writes ``revealed_at`` (the CP9.4-B
+  market-comparison workflow stays separate) and no tool triggers a market comparison.
+* No API-Football client, ingestion or provider call: ``httpx`` is loaded only through
+  the existing Supabase Auth backend dependency, never used here.
+"""
+
+from __future__ import annotations
+
+import re
+from uuid import UUID
+
+from sqlalchemy import Engine
+from sqlalchemy.exc import NoResultFound
+
+from diski9.backend.auth.permissions import (
+    AuthorizationError,
+    Capability,
+    Principal,
+    authorize,
+    require_feature,
+)
+from diski9.backend.db import read_only
+from diski9.backend.repositories.match_research import PostgresResearchRepository
+from diski9.backend.services import drafts as drafts_svc
+from diski9.backend.services import entries as entries_svc
+from diski9.backend.services import review as review_svc
+from diski9.backend.services import rolling, snapshots
+from diski9.backend.services import rounds as rounds_svc
+from diski9.backend.services import your_view as yv
+from diski9.backend.services.common import NotFound, SnapshotIntegrityError, ValidationFailed
+from diski9.football_tools import envelope as env
+from diski9.football_tools.analytics import ExecutionContext, ResearchAnalytics
+from diski9.football_tools.research_input import research_context
+from diski9.match_research.lifecycle import LifecycleError, ResearchService
+from diski9.screener import goal_model as gm
+
+from . import adapters
+from .compare import compare, owner_adjustments, research_adjustments
+
+FEATURE = "lucy.research"
+PERMITTED_CONTEXTS = ("conversation", "post_seal_workflow")
+OPERATIONS = (
+    "challenge_overview",
+    "edition_fixtures",
+    "my_selections",
+    "my_portfolio_review",
+    "my_your_view",
+    "compare_with_research",
+)
+EDITION_KEYWORDS = ("original", "latest")
+EDITION_BASES = ("submission", "latest", "original")
+MAX_FIXTURES = 60
+MAX_EVENTS = 20
+MAX_EDITION_NUMBER = 1000
+_CODE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$")
+
+FROZEN_PRICE_NOTE = (
+    "Frozen edition reference prices: the consensus recorded when this edition was "
+    "published. They are not current prices and not a currently actionable opportunity."
+)
+RECORDED_NOTE = "Recorded at submission and never recalculated with current odds or newer views."
+DERIVED_GOALS_NOTE = (
+    "Saved goals are derived from the stored relative adjustments and their original "
+    "baseline stamp (the Match Lab arithmetic); they are not stored as absolute values."
+)
+STATUS_NOTES = {
+    yv.ACTIVE: "Active: saved against the current baseline of this context.",
+    yv.PRESERVED: "Preserved: kept exactly as saved against its original baseline; the "
+    "baseline has since moved and nothing was rebased.",
+    yv.INCOMPATIBLE: "Incompatible: stored against a baseline that cannot be used in this "
+    "context; its numbers are withheld and it is not active.",
+    yv.NONE: "No saved adjustments in this context.",
+}
+EDITION_CONTEXT = {
+    "original": "original_published_edition",
+    "latest": "latest_edition",
+    "requested": "requested_edition",
+    "submission": "submission_frozen_edition",
+}
+
+
+class OwnerToolsRefused(PermissionError):
+    """The owner tools cannot be constructed for this context or principal."""
+
+
+def _bad(reason: str, message: str) -> env.ToolResult:
+    return env.fail(env.REFUSED, reason, message)
+
+
+def _edition_ref(e: dict, context: str, latest: int) -> dict:
+    return {
+        "edition": e["edition"],
+        "snapshot_id": e["snapshot_id"],
+        "as_of": e["as_of"],
+        "fingerprint": e["fingerprint"],
+        "context": context,
+        "is_original": e["edition"] == 1,
+        "is_latest": e["edition"] == latest,
+        "latest_edition": latest,
+    }
+
+
+def _round_info(rv) -> dict:
+    return {
+        "code": rv.code,
+        "status": rv.status,
+        "development": rv.is_development,
+        "rolling_entry": rolling.is_rolling(rv.rules_version),
+        "window_start_at": rv.window_start_at,
+        "window_end_at": rv.window_end_at,
+        "published_at": rv.published_at,
+        "deadline_at": rv.deadline_at,
+        "settle_cutoff_at": rv.settle_cutoff_at,
+        "versions": {
+            "config": rv.config_version,
+            "rules": rv.rules_version,
+            "scoring": rv.scoring_version,
+            "model": rv.model_version,
+        },
+    }
+
+
+def _stamp_info(stamp: str | None) -> dict | None:
+    p = yv.parse_stamp(stamp)
+    if p is None:
+        return None
+    return {"stamp": stamp, "method": p.method, "source": p.source, "home": p.home,
+            "away": p.away}  # fmt: skip
+
+
+def view_dict(view) -> dict:
+    """A Your View for the model: status, stored and current baseline identity, the
+    stored relative adjustments (only when the service returns them) and the derived
+    absolute goals."""
+    usable = view.state is not None and view.status in (yv.ACTIVE, yv.PRESERVED)
+    return {
+        "fixture_id": view.fixture_id,
+        "status": view.status,
+        "origin": view.origin,
+        "version": view.version,
+        "saved_at": view.updated_at,
+        "stored_baseline": _stamp_info(view.stored_context),
+        "current_baseline_stamp": view.current_context,
+        "baseline_matches_current": (
+            None if view.stored_context is None else view.stored_context == view.current_context
+        ),
+        "adjustments": owner_adjustments(view.state) if usable else None,
+        "saved_goals": (
+            {**view.saved_goals, "derived": True, "persisted": False}
+            if usable and view.saved_goals
+            else None
+        ),
+        "status_note": STATUS_NOTES.get(view.status),
+    }
+
+
+def owner_for_compare(view) -> dict | None:
+    """The owner's view in :func:`compare`'s shape, or None when it has no usable
+    adjustments (none, incompatible). Preserved views stay on their own baseline."""
+    if view is None or view.state is None or view.status not in (yv.ACTIVE, yv.PRESERVED):
+        return None
+    stamp = yv.parse_stamp(view.stored_context)
+    if stamp is None or not view.saved_goals:
+        return None
+    return {
+        "status": view.status,
+        "stamp": view.stored_context,
+        "baseline": {"home": stamp.home, "away": stamp.away},
+        "saved_goals": view.saved_goals,
+        "adjustments": owner_adjustments(view.state),
+    }
+
+
+class OwnerTools:
+    """The trusted principal's read-only owner tools.
+
+    ``engine`` is the competition database engine (bound here to read-only);
+    ``store`` the read-only football store (needed only for live Your View stamps and
+    research comparisons); ``include_development`` the deployment's development-round
+    visibility (server configuration, as ``app.challenge.persist.Backend``);
+    ``research_db_role`` the runtime role for the research repository on an owner
+    connection (tests and maintenance; deployments log in as the role)."""
+
+    def __init__(
+        self,
+        engine: Engine,
+        principal: Principal,
+        *,
+        context: ExecutionContext,
+        store=None,
+        include_development: bool = False,
+        research_db_role: str | None = None,
+    ):
+        if not isinstance(context, ExecutionContext):
+            raise OwnerToolsRefused("a trusted ExecutionContext is required")
+        if context.kind not in PERMITTED_CONTEXTS:
+            raise OwnerToolsRefused("owner tools are not available in this execution context")
+        if not isinstance(principal, Principal):
+            raise OwnerToolsRefused("a server-authenticated principal is required")
+        try:
+            self._entitled(principal)
+        except AuthorizationError as exc:
+            raise OwnerToolsRefused(f"not entitled to owner tools ({exc})") from None
+        for name, value in (
+            ("_context", context),
+            ("_principal", principal),
+            ("_engine", engine.execution_options(postgresql_readonly=True)),
+            ("_store", store),
+            ("_include_development", bool(include_development)),
+            ("_research_db_role", research_db_role),
+        ):
+            object.__setattr__(self, name, value)
+
+    def __setattr__(self, name, value):
+        raise AttributeError("owner tools are fixed at construction")
+
+    @property
+    def context(self) -> ExecutionContext:
+        return self._context
+
+    @staticmethod
+    def _entitled(principal: Principal) -> None:
+        require_feature(principal, FEATURE)
+        authorize(principal, Capability.PERSIST_OWN_ANALYSIS)
+
+    def _check(self) -> env.ToolResult | None:
+        """Re-checked on every call: context and entitlement."""
+        ctx = self.__dict__.get("_context")
+        if not isinstance(ctx, ExecutionContext) or ctx.kind not in PERMITTED_CONTEXTS:
+            return _bad(
+                "context_not_permitted",
+                "This operation is not available in the current execution context.",
+            )
+        try:
+            self._entitled(self._principal)
+        except AuthorizationError:
+            return _bad("not_entitled", "This account is not entitled to these tools.")
+        return None
+
+    # ------------------------------------------------------------ parameters
+    @staticmethod
+    def _code(code) -> str | None:
+        if code is None:
+            return None
+        if not isinstance(code, str) or not _CODE_RE.match(code):
+            raise ValueError("round_code")
+        return code
+
+    @staticmethod
+    def _fixture_id(fid) -> int:
+        if isinstance(fid, bool) or not isinstance(fid, int) or not 0 < fid < 2**63:
+            raise ValueError("fixture_id")
+        return fid
+
+    # ------------------------------------------------------------ rounds and editions
+    def _round(self, code):
+        """(RoundView, None) or (None, error)."""
+        if code is None:
+            rv = rounds_svc.current_round(
+                self._engine, include_development=self._include_development
+            )
+            if rv is None or rv.status == "draft":
+                return None, env.fail(env.UNAVAILABLE, "no_current_round",
+                                      "There is no current Weekly Challenge round.")  # fmt: skip
+            return rv, None
+        with read_only(self._engine) as conn:
+            row = adapters.round_by_code(conn, code,
+                                         include_development=self._include_development)  # fmt: skip
+        if row is None:
+            return None, env.fail(env.NOT_FOUND, "round_not_found", "No such published round.")
+        return rounds_svc.get_round(self._engine, row.id), None
+
+    def _editions(self, round_id):
+        with read_only(self._engine) as conn:
+            return adapters.editions(conn, round_id)
+
+    @staticmethod
+    def _pick(eds: list[dict], number: int):
+        return next((e for e in eds if e["edition"] == number), None)
+
+    def _snapshot(self, round_id, snapshot_id):
+        with read_only(self._engine) as conn:
+            return snapshots.CACHE.by_id(conn, round_id, snapshot_id)
+
+    @staticmethod
+    def _frozen_baseline(snap, fixture_id: int, model_version: str) -> dict:
+        """The edition's frozen starting point for a fixture (State A Goal Model, State B
+        frozen market-implied fit, or none), with its Your View stamp."""
+        stamp = yv.frozen_context(snap, fixture_id, model_version or "")
+        p = yv.parse_stamp(stamp)
+        return {
+            "stamp": stamp,
+            "source": p.source if p else "none",
+            "starting": {"home": p.home, "away": p.away} if p else None,
+        }
+
+    # ============================================================ challenge_overview
+    def challenge_overview(self, round_code: str | None = None) -> env.ToolResult:
+        """The round (current by default), its editions and the owner's draft and entry
+        state."""
+        refused = self._check()
+        if refused:
+            return refused
+        try:
+            code = self._code(round_code)
+        except ValueError:
+            return _bad("invalid_request", "round_code must be a round code.")
+        try:
+            rv, err = self._round(code)
+            if err:
+                return err
+            eds, truncated = self._editions(rv.id)
+            draft = drafts_svc.get_draft(self._engine, self._principal, rv.id)
+            entry = entries_svc.get_entry(self._engine, self._principal, rv.id)
+            with read_only(self._engine) as conn:
+                sub = adapters.current_submission(conn, self._principal.user_id, rv.id)
+        except (NotFound, NoResultFound):
+            return env.fail(env.NOT_FOUND, "round_not_found", "No such published round.")
+        latest = eds[-1]["edition"] if eds else None
+        data = {
+            "round": _round_info(rv),
+            "editions": {
+                "count": latest,
+                "original": _edition_ref(eds[0], EDITION_CONTEXT["original"], latest)
+                if eds
+                else None,
+                "latest": _edition_ref(eds[-1], EDITION_CONTEXT["latest"], latest) if eds else None,
+            },
+            "draft": {
+                "context": "draft_context",
+                "saved": draft.version > 0,
+                "selections": len(draft.selections),
+                "version": draft.version,
+                "saved_at": draft.updated_at,
+                "editable": draft.editable,
+            },
+            "entry": {
+                "state": entry.state,
+                "active": entry.active,
+                "locked": entry.locked,
+                "submission": (
+                    {
+                        "version": sub["version"],
+                        "submitted_at": sub["submitted_at"],
+                        "edition": sub["edition"],
+                        "newer_edition_available": latest is not None and latest > sub["edition"],
+                    }
+                    if sub and entry.active
+                    else None
+                ),  # fmt: skip
+            },
+        }
+        notes = []
+        if entry.state == "withdrawn":
+            notes.append("The entry is withdrawn: there is no active confirmed submission.")
+        if truncated:
+            notes.append("Edition list truncated.")
+        return env.ok(
+            data,
+            notes=tuple(notes),
+            provenance={"round_id": str(rv.id), "edition_list_truncated": truncated},
+        )
+
+    # ============================================================ edition_fixtures
+    def edition_fixtures(self, round_code: str | None = None, edition=None,
+                         fixture_id: int | None = None) -> env.ToolResult:  # fmt: skip
+        """A published edition's frozen fixtures, starting goals and reference prices.
+
+        ``edition``: None (default) resolves to the **latest** edition - the one the
+        builder, review and confirmation use now (edition 1 for a round with a single
+        edition); ``"original"`` is edition 1; ``"latest"``; or an edition number. The
+        resolved edition identity is always returned."""
+        refused = self._check()
+        if refused:
+            return refused
+        try:
+            code = self._code(round_code)
+            fid = None if fixture_id is None else self._fixture_id(fixture_id)
+            if edition is not None and edition not in EDITION_KEYWORDS and (
+                isinstance(edition, bool) or not isinstance(edition, int)
+                or not 1 <= edition <= MAX_EDITION_NUMBER
+            ):  # fmt: skip
+                raise ValueError("edition")
+        except ValueError as exc:
+            return _bad("invalid_request", f"Invalid {exc}.")
+        try:
+            rv, err = self._round(code)
+            if err:
+                return err
+            eds, _ = self._editions(rv.id)
+            if not eds:
+                return env.fail(env.UNAVAILABLE, "no_edition", "This round has no edition.")
+            latest = eds[-1]["edition"]
+            if edition is None or edition == "latest":
+                e, kind = eds[-1], "latest"
+            elif edition == "original":
+                e, kind = eds[0], "original"
+            else:
+                e, kind = self._pick(eds, edition), "requested"
+                if e is None:
+                    return env.fail(env.NOT_FOUND, "edition_not_found",
+                                    "This round has no such edition.")  # fmt: skip
+            snap = self._snapshot(rv.id, e["snapshot_id"])
+        except (NotFound, NoResultFound):
+            return env.fail(env.NOT_FOUND, "round_not_found", "No such published round.")
+        except SnapshotIntegrityError:
+            return env.fail(env.UNAVAILABLE, "edition_integrity",
+                            "The stored edition does not verify; nothing is returned.")  # fmt: skip
+        fixtures = [f for f in snap.fixtures if fid is None or int(f.fixture_id) == fid]
+        if fid is not None and not fixtures:
+            return env.fail(env.NOT_FOUND, "fixture_not_in_edition",
+                            "That match is not part of this edition.")  # fmt: skip
+        truncated = len(fixtures) > MAX_FIXTURES
+        rows = []
+        for f in fixtures[:MAX_FIXTURES]:
+            offers = [
+                {
+                    "market": str(o.market),
+                    "outcome": str(o.outcome),
+                    "frozen_reference_odds": str(o.reference_odds),
+                    "market_probability": o.market_probability,
+                    "model_probability": o.model_probability,
+                    "bookmaker_groups": o.bookmaker_groups,
+                    "latest_observation_at": o.latest_observation_at,
+                    "oldest_observation_at": o.oldest_observation_at,
+                    "provider_updated_at": o.provider_updated_at,
+                    "price_label": "frozen_edition_reference_price",
+                }
+                for o in snap.outcomes
+                if o.fixture_id == f.fixture_id
+            ]
+            rows.append({
+                "fixture_id": f.fixture_id,
+                "competition": f.league,
+                "home_team": f.home,
+                "away_team": f.away,
+                "kickoff_at_publish": f.kickoff,
+                "frozen_baseline": self._frozen_baseline(snap, f.fixture_id, rv.model_version),
+                "offers": offers,
+            })  # fmt: skip
+        ref = _edition_ref(e, EDITION_CONTEXT[kind], latest)
+        ref["requested"] = edition
+        data = {"round": _round_info(rv), "edition": ref, "fixtures": rows,
+                "fixture_count": len(fixtures), "truncated": truncated}  # fmt: skip
+        notes = [FROZEN_PRICE_NOTE]
+        if edition is None:
+            notes.append("No edition requested: the latest edition was used.")
+        if truncated:
+            notes.append(f"Only the first {MAX_FIXTURES} fixtures are listed.")
+        return env.ok(data, notes=tuple(notes), provenance={"round_id": str(rv.id)})
+
+    # ============================================================ my_selections
+    def my_selections(self, round_code: str | None = None) -> env.ToolResult:
+        """The owner's draft (draft context) and current confirmed submission (frozen at
+        its own edition, with any recorded Your View provenance)."""
+        refused = self._check()
+        if refused:
+            return refused
+        try:
+            code = self._code(round_code)
+        except ValueError:
+            return _bad("invalid_request", "round_code must be a round code.")
+        try:
+            rv, err = self._round(code)
+            if err:
+                return err
+            eds, _ = self._editions(rv.id)
+            draft = drafts_svc.get_draft(self._engine, self._principal, rv.id)
+            entry = entries_svc.get_entry(self._engine, self._principal, rv.id)
+            with read_only(self._engine) as conn:
+                sub = adapters.current_submission(conn, self._principal.user_id, rv.id)
+                views = adapters.submission_views(conn, self._principal.user_id, rv.id)
+        except (NotFound, NoResultFound):
+            return env.fail(env.NOT_FOUND, "round_not_found", "No such published round.")
+        latest = eds[-1]["edition"] if eds else None
+        saved_against = next(
+            (e["edition"] for e in eds if e["fingerprint"] == draft.snapshot_fingerprint), None
+        )
+        draft_data = {
+            "context": "draft_context",
+            "selections": [
+                {
+                    "position": i,
+                    "fixture_id": s.get("fixture_id"),
+                    "market": s.get("market"),
+                    "outcome": s.get("outcome"),
+                }
+                for i, s in enumerate(draft.selections)
+            ],  # fmt: skip
+            "version": draft.version,
+            "saved_at": draft.updated_at,
+            "editable": draft.editable,
+            "saved_against_edition": saved_against,
+            "reviewed_against": "latest_edition",
+        }
+        submission = None
+        rolling_round = rolling.is_rolling(rv.rules_version)
+        if entry.active and sub is not None and entry.current is not None:
+            positions = []
+            for i, s in enumerate(entry.current.selections):
+                rec = views.get(i)
+                if rec is not None:
+                    recorded = {"recorded": True, **rec}
+                else:
+                    recorded = {
+                        "recorded": False,
+                        "reason": "not_recorded" if rolling_round else "not_recorded_by_rules",
+                    }
+                positions.append({
+                    "position": i,
+                    "fixture_id": s["fixture_id"],
+                    "market": s["market"],
+                    "outcome": s["outcome"],
+                    "bucket": s["bucket"],
+                    "frozen_reference_odds": s["consensus_odds"],
+                    "market_probability": s["market_prob"],
+                    "model_probability": s["model_prob"],
+                    "view_at_submission": recorded,
+                })  # fmt: skip
+            sub_edition = self._pick(eds, sub["edition"]) or {
+                "edition": sub["edition"],
+                "snapshot_id": sub["snapshot_id"],
+                "as_of": sub["edition_as_of"],
+                "fingerprint": sub["edition_fingerprint"],
+            }
+            submission = {
+                "context": "submission_frozen_edition",
+                "version": sub["version"],
+                "submitted_at": sub["submitted_at"],
+                "edition": _edition_ref(sub_edition, EDITION_CONTEXT["submission"], latest),
+                "newer_edition_available": latest is not None and latest > sub["edition"],
+                "locked": entry.locked,
+                "locked_submission_is_current": (
+                    None
+                    if sub["locked_submission_id"] is None
+                    else sub["locked_submission_id"] == sub["id"]
+                ),
+                "selections": positions,
+            }
+        history = list(entry.history)
+        data = {
+            "round": _round_info(rv),
+            "draft": draft_data,
+            "entry": {
+                "state": entry.state,
+                "active": entry.active,
+                "locked": entry.locked,
+                "history": [
+                    {"kind": h.kind, "at": h.at, "submission_version": h.submission_version}
+                    for h in history[-MAX_EVENTS:]
+                ],  # fmt: skip
+                "history_truncated": len(history) > MAX_EVENTS,
+            },
+            "submission": submission,
+        }
+        notes = [FROZEN_PRICE_NOTE]
+        if entry.state == "withdrawn":
+            notes.append("The entry is withdrawn: there is no active confirmed submission.")
+        if submission and submission["newer_edition_available"]:
+            notes.append("The submission keeps the edition it was made on; a newer edition "
+                         "exists and is not substituted.")  # fmt: skip
+        if submission and any(not p["view_at_submission"]["recorded"]
+                              for p in submission["selections"]):  # fmt: skip
+            notes.append("Where no Your View was recorded at submission, none is shown; it "
+                         "is never reconstructed from current views.")  # fmt: skip
+        return env.ok(data, notes=tuple(notes), provenance={"round_id": str(rv.id)})
+
+    # ============================================================ my_portfolio_review
+    def my_portfolio_review(self, round_code: str | None = None) -> env.ToolResult:
+        """The existing review of the owner's draft (against the latest edition) and the
+        analytics recorded with the current confirmed submission. No recalculation."""
+        refused = self._check()
+        if refused:
+            return refused
+        try:
+            code = self._code(round_code)
+        except ValueError:
+            return _bad("invalid_request", "round_code must be a round code.")
+        try:
+            rv, err = self._round(code)
+            if err:
+                return err
+            eds, _ = self._editions(rv.id)
+            draft = drafts_svc.get_draft(self._engine, self._principal, rv.id)
+            entry = entries_svc.get_entry(self._engine, self._principal, rv.id)
+            review = None
+            if draft.selections:
+                review = review_svc.review_portfolio(self._engine, self._principal, rv.id)
+            with read_only(self._engine) as conn:
+                sub = adapters.current_submission(conn, self._principal.user_id, rv.id)
+        except (NotFound, NoResultFound):
+            return env.fail(env.NOT_FOUND, "round_not_found", "No such published round.")
+        except SnapshotIntegrityError:
+            return env.fail(env.UNAVAILABLE, "edition_integrity",
+                            "The stored edition does not verify; nothing is returned.")  # fmt: skip
+        latest = eds[-1]["edition"] if eds else None
+        draft_review = None
+        if review is not None:
+            ed = self._pick(eds, review.edition) or {"edition": review.edition,
+                "snapshot_id": review.snapshot_id, "as_of": None, "fingerprint": None}  # fmt: skip
+            draft_review = {
+                "context": "draft_review",
+                "edition": _edition_ref(ed, EDITION_CONTEXT["latest"], latest),
+                "editable": draft.editable,
+                "items": list(review.items),
+                "problems": list(review.problems),
+                "ready": review.ready,
+                "fingerprint": review.fingerprint,
+            }
+        recorded = None
+        if entry.active and sub is not None:
+            recorded = {
+                "context": "submission_frozen_edition",
+                "label": "recorded_at_submission",
+                "edition": sub["edition"],
+                "newer_edition_available": latest is not None and latest > sub["edition"],
+                "submission_version": sub["version"],
+                "submitted_at": sub["submitted_at"],
+                "p_recover_market": sub["p_recover_market"],
+                "p_recover_model": sub["p_recover_model"],
+                "expected_gross_market": sub["expected_gross_market"],
+                "expected_gross_model": sub["expected_gross_model"],
+                "max_gross": str(sub["max_gross"]),
+                "inputs_hash": sub["inputs_hash"],
+                "versions": {
+                    "config": sub["config_version"],
+                    "calculation": sub["calc_version"],
+                    "model": sub["model_version"],
+                    "rules": sub["rules_version"],
+                },  # fmt: skip
+            }
+        data = {"round": _round_info(rv), "draft_review": draft_review,
+                "entry_state": entry.state, "recorded_submission": recorded}  # fmt: skip
+        notes = [RECORDED_NOTE]
+        if draft_review is None:
+            notes.append("No saved draft selections to review.")
+        if entry.state == "withdrawn":
+            notes.append("The entry is withdrawn: there is no active confirmed submission.")
+        return env.ok(data, notes=tuple(notes), provenance={"round_id": str(rv.id)})
+
+    # ============================================================ my_your_view
+    def _live_stamp(self, fixture_id: int):
+        """``(stamp, state)`` of the live research baseline (the Match Lab's live
+        model-context stamp), or ``(None, reason)`` when there is none now."""
+        if self._store is None:
+            return None, "football_store_unavailable"
+        res = research_context(self._store, fixture_id)
+        if res.status != env.OK:
+            return None, res.reason
+        b = res.provenance["research_context"].baseline
+        if b.state == "B":
+            return b.stamp, "B"
+        if b.state == "A":
+            eg = b.estimated_goals
+            return f"{gm.GOAL_MODEL_VERSION}|{fixture_id}|{eg['home']:.2f}|{eg['away']:.2f}", "A"
+        return None, "no_live_baseline"
+
+    def _live_view(self, fixture_id: int):
+        """(YourView, live state or reason). Without a live baseline now, the stored
+        live row is read under the service's own preservation rule (never rebased)."""
+        stamp, why = self._live_stamp(fixture_id)
+        if stamp is not None:
+            ctx = yv.LiveContext(fixture_id, stamp)
+            return yv.get_your_view(self._engine, self._principal, ctx), why
+        authorize(self._principal, Capability.PERSIST_OWN_ANALYSIS)
+        resolved = yv._Resolved("live", fixture_id, None, None, preserving=True)
+        with read_only(self._engine) as conn:
+            row = yv._row(conn, self._principal.user_id, resolved)
+        return yv._view(row, resolved), why
+
+    def my_your_view(self, fixture_id: int, view_context: str = "round",
+                     round_code: str | None = None) -> env.ToolResult:  # fmt: skip
+        """The owner's saved Your View for a fixture in the ``round`` context (a
+        published round's frozen baseline; the current round by default) or the
+        ``live`` research context."""
+        refused = self._check()
+        if refused:
+            return refused
+        try:
+            fid = self._fixture_id(fixture_id)
+            code = self._code(round_code)
+            if view_context not in ("round", "live"):
+                raise ValueError("view_context")
+            if view_context == "live" and code is not None:
+                raise ValueError("round_code (the live context has no round)")
+        except ValueError as exc:
+            return _bad("invalid_request", f"Invalid {exc}.")
+        if view_context == "live":
+            view, why = self._live_view(fid)
+            data = {"context": "live_research", "live_baseline": why, **view_dict(view)}
+            return env.ok(data, notes=(DERIVED_GOALS_NOTE,))
+        try:
+            rv, err = self._round(code)
+            if err:
+                return err
+            eds, _ = self._editions(rv.id)
+            view = yv.get_your_view(self._engine, self._principal, yv.RoundContext(rv.id, fid))
+        except (NotFound, NoResultFound):
+            return env.fail(env.NOT_FOUND, "fixture_not_in_round",
+                            "That match is not part of this published round.")  # fmt: skip
+        except ValidationFailed:
+            return env.fail(env.UNAVAILABLE, "no_frozen_baseline",
+                            "This match has no frozen baseline in this round.")  # fmt: skip
+        rolling_round = rolling.is_rolling(rv.rules_version)
+        latest = eds[-1]["edition"] if eds else None
+        data = {
+            "context": "challenge_edition",
+            "round": _round_info(rv),
+            "baseline_edition": {
+                "edition": latest if rolling_round else 1,
+                "context": EDITION_CONTEXT["latest" if rolling_round else "original"],
+                "rule": "rolling rounds compare with the latest edition's baseline"
+                if rolling_round
+                else "the published (original) edition's baseline",
+            },
+            **view_dict(view),
+        }
+        return env.ok(data, notes=(DERIVED_GOALS_NOTE,), provenance={"round_id": str(rv.id)})
+
+    # ============================================================ compare_with_research
+    def compare_with_research(self, run_id: str, round_code: str | None = None,
+                              edition_basis: str | None = None) -> env.ToolResult:  # fmt: skip
+        """A sealed research run (original proposal and approved revisions) side by
+        side with the owner's live Your View and, for a round, the edition baseline and
+        the owner's round view. Scenario only: no prices, no market comparison, no
+        reveal, nothing applied.
+
+        ``edition_basis``: None (default) uses the edition frozen with the owner's
+        active submission when there is one, otherwise the latest edition (the draft
+        and review context); or ``"submission"``, ``"latest"``, ``"original"``."""
+        refused = self._check()
+        if refused:
+            return refused
+        try:
+            if not isinstance(run_id, str) or len(run_id) > 64:
+                raise ValueError("run_id")
+            UUID(run_id)
+            code = self._code(round_code)
+            if edition_basis is not None and edition_basis not in EDITION_BASES:
+                raise ValueError("edition_basis")
+        except ValueError:
+            return _bad("invalid_request", "Invalid run_id, round_code or edition_basis.")
+        if self._store is None:
+            return env.fail(env.UNAVAILABLE, "football_store_unavailable",
+                            "Research comparisons are not available here.")  # fmt: skip
+        service = ResearchService(
+            PostgresResearchRepository(
+                self._engine, user_id=self._principal.user_id, db_role=self._research_db_role
+            )
+        )
+        try:
+            run = service.repo.get(run_id)
+        except LifecycleError:
+            run = None
+        if run is None or str(run.user_id) != str(self._principal.user_id):
+            return env.fail(env.NOT_FOUND, "run_not_found", "No such research run.")
+        fid, b = run.context.fixture_id, run.context.baseline
+        research_info = {
+            "run_id": run.id,
+            "fixture_id": fid,
+            "state": b.state,
+            "research_reference_time": run.context.as_of,
+            "input_fingerprint": run.input_fingerprint,
+            "baseline": None,
+        }
+        proposals: list[dict] = []
+        if b.state == "C":
+            if not run.sealed or service.verify(run.id):
+                return env.fail(
+                    env.REFUSED,
+                    "not_actionable",
+                    "Only a sealed, verified research run can be compared.",
+                )
+            research_info["qualitative_only"] = True
+        else:
+            sc = ResearchAnalytics(self._store, service, str(self._principal.user_id),
+                                   context=self._context).run_scenario(run.id)  # fmt: skip
+            if sc.status != env.OK:
+                return sc
+            stamp, basis = b.stamp, "recorded"
+            if b.state == "A":
+                eg = b.estimated_goals
+                stamp = f"{gm.GOAL_MODEL_VERSION}|{fid}|{eg['home']:.2f}|{eg['away']:.2f}"
+                basis = f"derived_goal_model_{gm.GOAL_MODEL_VERSION}"
+            research_info["baseline"] = {
+                "source": b.source, "stamp": stamp, "stamp_basis": basis,
+                "starting": {s: b.estimated_goals[s] for s in ("home", "away")},
+                "information_cutoff": b.information_cutoff,
+            }  # fmt: skip
+            values = {None: run.outcome.proposal.values()}
+            values.update({r.seq: r.proposal.values() for r in run.revisions
+                           if r.decision == "approved"})  # fmt: skip
+            for v in sc.data["views"]:
+                eg = v["estimated_goals"]
+                proposals.append({
+                    "label": {k: v[k] for k in ("proposal", "seq", "decision",
+                                                "revised_after_reveal") if k in v},
+                    "research": {
+                        "state": b.state,
+                        "stamp": stamp,
+                        "starting": {s: eg[s]["starting"] for s in eg},
+                        "adjusted": {s: eg[s]["adjusted"] for s in eg},
+                        "adjustments": research_adjustments(values[v.get("seq")]),
+                    },
+                })  # fmt: skip
+        # ---- live_research context
+        live_view, live_why = self._live_view(fid)
+        live_owner = owner_for_compare(live_view)
+        live = {
+            "context": "live_research",
+            "live_baseline": live_why,
+            "owner_view": view_dict(live_view),
+            "comparisons": [
+                {**p["label"], **compare(research=p["research"], owner=live_owner, edition=None)}
+                for p in proposals
+            ],
+        }
+        # ---- challenge_edition context
+        challenge = self._challenge_part(code, edition_basis, fid, proposals)
+        notes = ["Review only: nothing is applied, translated or rebased."]
+        if b.state == "C":
+            notes.append("State C research is qualitative only: no numerical comparison.")
+        data = {"research": research_info, "live_research": live,
+                "challenge_edition": challenge, "application_supported": False}  # fmt: skip
+        return env.ok(data, notes=tuple(notes))
+
+    def _challenge_part(self, code, basis, fid, proposals) -> dict:
+        def unavailable(reason, **kw):
+            return {"context": "challenge_edition", "available": False, "reason": reason, **kw}
+
+        try:
+            rv, err = self._round(code)
+            if err:
+                return unavailable(err.reason)
+            eds, _ = self._editions(rv.id)
+            if not eds:
+                return unavailable("no_edition")
+            latest = eds[-1]["edition"]
+            with read_only(self._engine) as conn:
+                sub = adapters.current_submission(conn, self._principal.user_id, rv.id)
+                recorded = adapters.submission_views(conn, self._principal.user_id, rv.id)
+            entry = entries_svc.get_entry(self._engine, self._principal, rv.id)
+            active = sub if entry.active else None
+            resolved = basis or ("submission" if active else "latest")
+            if resolved == "submission":
+                if active is None:
+                    return unavailable(
+                        "no_active_submission",
+                        round=_round_info(rv),
+                        edition_basis={"requested": basis, "resolved": resolved},
+                    )
+                e = self._pick(eds, active["edition"])
+            else:
+                e = eds[0] if resolved == "original" else eds[-1]
+            snap = self._snapshot(rv.id, e["snapshot_id"])
+            try:
+                snap.fixture(fid)
+            except KeyError:
+                return unavailable(
+                    "fixture_not_in_edition",
+                    round=_round_info(rv),
+                    edition=_edition_ref(e, EDITION_CONTEXT[resolved], latest),
+                )
+            frozen = self._frozen_baseline(snap, fid, rv.model_version)
+            view = yv.get_your_view(self._engine, self._principal, yv.RoundContext(rv.id, fid))
+        except (NotFound, NoResultFound):
+            return unavailable("fixture_not_in_round")
+        except ValidationFailed:
+            return unavailable("no_frozen_baseline")
+        except SnapshotIntegrityError:
+            return unavailable("edition_integrity")
+        at_submission = None
+        if resolved == "submission":
+            pos = next((i for i, s in enumerate(entry.current.selections)
+                        if int(s["fixture_id"]) == fid), None)  # fmt: skip
+            rec = recorded.get(pos) if pos is not None else None
+            at_submission = (
+                {"recorded": True, "position": pos, **rec} if rec is not None
+                else {"recorded": False,
+                      "reason": "fixture_not_selected" if pos is None else "not_recorded"}
+            )  # fmt: skip
+        owner = owner_for_compare(view)
+        edition_ref = {"stamp": frozen["stamp"], "starting": frozen["starting"]}
+        return {
+            "context": "challenge_edition",
+            "available": True,
+            "round": _round_info(rv),
+            "edition": _edition_ref(e, EDITION_CONTEXT[resolved], latest),
+            "edition_basis": {
+                "requested": basis,
+                "resolved": resolved,
+                "default_applied": basis is None,
+            },  # fmt: skip
+            "frozen_baseline": frozen,
+            "owner_view": view_dict(view),
+            "owner_view_at_submission": at_submission,
+            "comparisons": [
+                {**p["label"], **compare(research=p["research"], owner=owner, edition=edition_ref)}
+                for p in proposals
+            ],
+        }
+
+
+__all__ = ["EDITION_BASES", "FEATURE", "OPERATIONS", "PERMITTED_CONTEXTS", "OwnerTools",
+           "OwnerToolsRefused", "owner_for_compare", "view_dict"]  # fmt: skip
