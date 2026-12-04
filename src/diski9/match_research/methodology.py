@@ -83,6 +83,31 @@ FITNESS_SCHEDULE_GUIDANCE = (
 )
 
 
+# Stored statistics freshness (CP9.4-A refinement, P9-CP94A-REFINE). The research
+# input's ``stored_data.coverage.statistics_condition`` is "stale" when stored fixture
+# data in the competition changed after the cached statistics were last verified.
+_STATISTICS_SUBJECT = {
+    "A": "the cached statistics (the Goal Model baseline and the form and goal figures)",
+    "B": "the cached form and goal figures (not the market-implied baseline, which has its "
+    "own capture time and freshness rules)",
+    "C": "the cached form and goal figures",
+}
+
+
+def stored_statistics_guidance(state: str) -> str:
+    """How to read ``stored_data.coverage.statistics_condition`` (personality-neutral)."""
+    return (
+        'Stored statistics: when stored_data.coverage.statistics_condition is "stale", '
+        f"newer stored fixture information may not be reflected in {_STATISTICS_SUBJECT[state]}. "
+        "Say so; do not present those figures as current; keep them distinct from "
+        "independently verified recent information; and consider whether newer "
+        "information is already reflected before relying on it, so nothing is counted "
+        "twice. Staleness alone never justifies an adjustment to estimated goals and is "
+        "not a reason to withhold an otherwise valid assessment. Never request or initiate "
+        "a data refresh or ingestion."
+    )
+
+
 def methodology_text(state: str) -> str:
     lines = [
         "Football research framework (Diski 9 Match Lab). Estimated goals are the "
@@ -138,5 +163,6 @@ def methodology_text(state: str) -> str:
         f"{policy.FRESHNESS['conditions']}, weather {policy.WEATHER_FRESHNESS} for the "
         "actual venue and kickoff. Older evidence needs an applicability note.",
         "Use only information published before kickoff. Cite every factual claim.",
+        stored_statistics_guidance(state),
     ]
     return "\n".join(lines)

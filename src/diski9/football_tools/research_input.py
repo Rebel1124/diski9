@@ -15,10 +15,11 @@ selection the Match Lab uses (``screener.starting_point``) over the same inputs:
   (``screener.market_fit.live_fit`` over ``odds.display.display_consensus``), State B;
 * otherwise State C.
 
-Baseline conditions: ``valid``; ``stale`` - the Match Lab rule (fixtures of the
-competition were updated after the cached statistics were last verified): usable,
-as in the Match Lab, and disclosed; ``invalid`` - no cached statistics of the current
-engine version (the Match Lab does not show such a fixture) or a payload that fails
+Baseline conditions: ``valid``; ``stale`` - State A whose competition's fixture data
+changed after its cached statistics were last verified (competition-specific, an
+intentional difference from the Match Lab's app-wide banner, P9-CP94A-REFINE): usable
+and actionable, as in the Match Lab, and disclosed; ``invalid`` - no cached statistics
+of the current engine version (the Match Lab does not show such a fixture) or a payload that fails
 the baseline contract: no research context; ``unavailable`` - no numerical baseline
 (State C), qualitative research and factual statistics only.
 
@@ -73,6 +74,18 @@ SCHEDULE_DAYS = 14
 H2H_LIMIT = 6
 LIVE_BASELINE = "live_research_baseline"
 NO_MARKET_BASELINE = "No reliable market-implied baseline is available."
+# Disclosures when stored fixture data in the competition changed after the cached
+# statistics were last verified (competition-specific rule, P9-CP94A-REFINE).
+STALE_NOTE = {
+    "A": "Newer stored fixture data in this competition arrived after the cached "
+    "statistics were last verified, so the Goal Model baseline and the form figures may "
+    "not reflect it. They remain usable, as in the Match Lab.",
+    "B": "Newer stored fixture data in this competition arrived after the cached form and "
+    "goal figures were last verified, so they may not reflect it. The market-implied "
+    "baseline is unaffected: it follows its own freshness rules.",
+    "C": "Newer stored fixture data in this competition arrived after the cached form and "
+    "goal figures were last verified, so they may not reflect it.",
+}
 _FIT_MARKETS = {"1x2": Market.MATCH_RESULT, "btts": Market.BTTS, "ou25": Market.OVER_UNDER_25}
 
 
@@ -110,8 +123,12 @@ def _other_version_exists(conn: Connection, fixture_id: int) -> bool:
 
 
 def statistics_stale(conn: Connection, competition_id: int, verified_at) -> bool:
-    """The Match Lab staleness rule (``app.data.Snapshot.stale``) for one fixture:
-    fixtures of its competition were ingested after its statistics were verified."""
+    """Competition-specific staleness for structured research (P9-CP94A-REFINE): a
+    fixture row of the **same competition** changed after this fixture's cached
+    statistics were last verified. Deliberately narrower than the Match Lab's app-wide
+    banner (``app.data.Snapshot.stale``, which compares all displayed competitions with
+    the oldest verified row), so an update in one competition never makes another
+    competition's baseline stale. No elapsed-time threshold; the banner is unchanged."""
     updated = conn.execute(
         select(func.max(fixtures.c.updated_at)).where(fixtures.c.competition_id == competition_id)
     ).scalar()
@@ -412,11 +429,8 @@ def research_context(store: FootballStore, fixture_id: int) -> env.ToolResult:
         "baseline, which this context does not use.",
         "Schedules list stored fixtures only and are not a team's complete schedule.",
     ]
-    if condition == "stale":
-        notes.append(
-            "New fixture data arrived after these statistics were last verified (the Match "
-            "Lab shows the same warning); they are used as the Match Lab uses them."
-        )
+    if stale:
+        notes.append(STALE_NOTE[state])
     return env.ok(
         data,
         coverage=coverage,

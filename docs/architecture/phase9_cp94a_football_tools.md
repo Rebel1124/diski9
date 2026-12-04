@@ -103,7 +103,7 @@ Two queries are copied rather than imported, because their modules import the pr
 | Condition | When | Result |
 |---|---|---|
 | `valid` | State A or B under the rules above | research context |
-| `stale` | State A, and fixtures of the competition were updated after the statistics were last verified (the Match Lab's own banner rule, scoped to the fixture's competition) | research context, as in the Match Lab, with a disclosure note and `statistics_condition: stale` in the input coverage |
+| `stale` | State A, and a fixture row of the **same competition** changed after this fixture's statistics were last verified. This is competition-specific and intentionally narrower than the Match Lab's app-wide banner (P9-CP94A-REFINE); there is no elapsed-time threshold | research context, usable and actionable as in the Match Lab, with a disclosure note and `statistics_condition: stale` in the input coverage |
 | `invalid` | only a cached row of an earlier engine version (the Match Lab hides such fixtures); a payload failing integrity checks; a State B fit with no capture time | `unavailable`, `baseline_invalid`, no research context |
 | `unavailable` | no numerical baseline (State C) | research context, qualitative only; factual statistics stay available |
 
@@ -207,3 +207,57 @@ Two queries are copied rather than imported, because their modules import the pr
 - 3,517 collected: 3,517 passed, 0 failed, 0 skipped, 0 errors, no pytest warnings summary.
 - The hardware-dependent AVX512F test was not skipped on this run, because the runner CPU supported it.
 - Test-step runtime 3,199.06 s (53:19). The job ran 02:57:14 to 03:52:01 UTC (about 55 minutes) against the 75-minute timeout, which remains appropriate.
+
+## 12. Refinement before closure (owner, 4 Dec 2026, P9-CP94A-REFINE)
+
+**State A freshness: an intentional difference from the Match Lab.**
+- **Structured research:** staleness is assessed per fixture and per competition. A change in one competition never makes another competition's baseline stale.
+- **Match Lab:** the app-wide banner, which compares all displayed competitions with the oldest verified row, is unchanged.
+- **Both:** no elapsed-time threshold. Stale State A baselines stay usable and actionable.
+
+**Stored statistics guidance in the methodology.** The guidance text (`methodology.stored_statistics_guidance`) is personality-neutral and appears for all three states. When `statistics_condition` is `stale`, the research must:
+- disclose that newer stored fixture information may not be reflected;
+- not present those figures as current;
+- keep them distinct from independently verified recent information;
+- consider whether newer information is already reflected, to avoid double counting.
+
+It also states that staleness alone:
+- never justifies an adjustment;
+- is not a reason to withhold an otherwise valid assessment.
+
+And it says never to request or initiate a refresh or ingestion.
+
+**Wording by state:**
+- **A:** names the Goal Model baseline and the form and goal figures.
+- **B:** names only the form and goal figures, and says explicitly that the market-implied baseline is not covered.
+- **C:** names the form and goal figures.
+
+**Versioning and validation:**
+- The methodology version is a digest of the text, so new runs carry a new version. Sealed records keep their own version and fingerprint.
+- No new caps or validation outcomes.
+
+**Tool notes.** `research_context` adds a per-state disclosure note whenever the statistics are stale, in States A, B and C. The State B note says the market-implied baseline is unaffected.
+
+**State B market freshness.** The existing eligibility rules are retained unchanged: 24-hour freshness, three independent groups, a fresh 1X2 market plus a goals market, and the existing fallback.
+
+**State B capture reference: decision pending.** Moving `information_cutoff` to the oldest contributing observation would change how three CP9.2 validation rules classify evidence published inside the observation window:
+- the Small cap for pre-capture evidence;
+- the `incorporation_contrary_to_dates` flag;
+- the `market_assessment_contrary_to_timing` flag.
+
+Under the current rules, window evidence would count as post-capture and lose its Small cap, which the owner ruled out. Retaining both timestamps safely therefore needs a CP9.2 contract, validation and methodology change. That change has been proposed to the owner and **not implemented**: the capture reference is unchanged (the newest contributing observation).
+
+**Tests added:**
+- competition-specific staleness;
+- stale statistics disclosed in States A, B and C, with a valid market baseline staying valid;
+- no refresh is triggered;
+- the methodology guidance in every state;
+- methodology versioning.
+
+**Results:**
+- football tools: 77 passed;
+- affected CP9.2, odds, market-fit and Match Lab regressions: 527 passed;
+- offline spike suite: 391 passed;
+- lint and formatting: clean.
+
+As agreed, there was no additional full CI run for this refinement; the next one is due after CP9.4-C.

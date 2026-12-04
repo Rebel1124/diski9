@@ -416,7 +416,7 @@ def test_stale_statistics_follow_the_match_lab_rule(copy_path):
     r = research_context(st, S.FIX_A)
     assert r.status == "ok" and r.data["baseline_condition"] == "stale"
     assert r.data["research_input"]["stored_data"]["coverage"]["statistics_condition"] == "stale"
-    assert any("Match Lab shows the same warning" in n for n in r.notes)
+    assert any("may not reflect it" in n and "Goal Model" in n for n in r.notes)
 
 
 def test_earlier_engine_version_is_an_invalid_baseline(copy_path):
@@ -572,3 +572,79 @@ def test_visibility_follows_the_owner_switch_not_a_hardcoded_list(store, monkeyp
     monkeypatch.setattr(leagues, "EUROPEAN_COMPETITIONS", on)
     assert resolve_fixture(store, str(S.FIX_UCL)).status == "ok"
     assert resolve_team(store, "Real Madrid").status == "ok"
+
+
+# ------------------------------------------------------------------ CP9.4-A refinement
+def _touch(path, fixture_id, when):
+    eng = _writer(path)
+    with eng.begin() as conn:
+        conn.execute(update(fixtures).where(fixtures.c.id == fixture_id).values(updated_at=when))
+    eng.dispose()
+
+
+def test_staleness_is_competition_specific(copy_path):
+    """A change in the PSL never makes an EPL baseline stale; a change in the EPL does."""
+    later = S.NOW + timedelta(hours=1)
+    _touch(copy_path, S.FIX_PSL, S.NOW + timedelta(minutes=30))  # other competition
+    st = FootballStore(f"sqlite:///{copy_path}", clock=lambda: later)
+    a = research_context(st, S.FIX_A).data
+    assert a["baseline_condition"] == "valid"
+    assert a["research_input"]["stored_data"]["coverage"]["statistics_condition"] == "current"
+    psl = research_context(st, S.FIX_PSL).data
+    assert psl["research_input"]["stored_data"]["coverage"]["statistics_condition"] == "stale"
+    _touch(copy_path, S.FIX_C, S.NOW + timedelta(minutes=40))  # same competition
+    assert research_context(st, S.FIX_A).data["baseline_condition"] == "stale"
+
+
+def test_stale_statistics_disclosed_in_every_state(copy_path):
+    _touch(copy_path, S.FIX_A_LATER, S.NOW + timedelta(minutes=30))
+    st = FootballStore(f"sqlite:///{copy_path}", clock=lambda: S.NOW + timedelta(hours=1))
+    for fid, state, condition in ((S.FIX_A, "A", "stale"), (S.FIX_B, "B", "valid"),
+                                  (S.FIX_C, "C", "unavailable")):  # fmt: skip
+        r = research_context(st, fid)
+        assert r.status == "ok" and r.data["state"] == state
+        assert r.data["baseline_condition"] == condition  # a valid market baseline stays valid
+        cov = r.data["research_input"]["stored_data"]["coverage"]
+        assert cov["statistics_condition"] == "stale"
+        assert any("may not reflect it" in n for n in r.notes)
+    b_note = next(n for n in research_context(st, S.FIX_B).notes if "may not reflect" in n)
+    assert "market-implied baseline is unaffected" in b_note
+
+
+def test_stale_statistics_never_trigger_a_refresh(copy_path, monkeypatch):
+    from diski9.screener import cache
+
+    monkeypatch.setattr(cache, "refresh", lambda *a, **k: pytest.fail("refresh called"))
+    _touch(copy_path, S.FIX_C, S.NOW + timedelta(minutes=30))
+    st = FootballStore(f"sqlite:///{copy_path}", clock=lambda: S.NOW + timedelta(hours=1))
+    assert research_context(st, S.FIX_A).data["baseline_condition"] == "stale"
+
+
+def test_methodology_explains_statistics_condition_in_every_state():
+    from diski9.match_research import methodology
+
+    for state in ("A", "B", "C"):
+        text = methodology.methodology_text(state)
+        guidance = methodology.stored_statistics_guidance(state)
+        assert guidance in text and "statistics_condition" in guidance
+        for phrase in (
+            "do not present those figures as current",
+            "independently verified recent information",
+            "counted twice",
+            "never justifies an adjustment",
+            "not a reason to withhold",
+            "Never request or initiate a data refresh or ingestion",
+        ):
+            assert phrase in guidance, (state, phrase)
+    assert "Goal Model baseline" in methodology.stored_statistics_guidance("A")
+    b = methodology.stored_statistics_guidance("B")
+    assert "not the market-implied baseline" in b and "Goal Model" not in b
+
+
+def test_methodology_change_versions_new_runs_only():
+    """The methodology version is a digest of the text: new runs carry the refined
+    version; sealed runs keep the version (and fingerprint) they were sealed with."""
+    from diski9.match_research import lifecycle
+
+    versions = {s: lifecycle.methodology_version(s) for s in ("A", "B", "C")}
+    assert len(set(versions.values())) == 3 and all(len(v) == 16 for v in versions.values())
