@@ -35,6 +35,19 @@ DIRECTIONS = ("up", "down", "none", "unclear")
 RELATIONS = ("primary", "distinct_incremental")
 
 
+def stamp_goals(value: Any) -> str | None:
+    """The canonical stamp text of one baseline estimated-goals value: exactly two
+    decimal places, as the Match Lab / Your View stamp writes it (``lab.model_context``,
+    ``f"{x:.2f}"``), so 1.40 is ``"1.40"``, never ``str(Decimal)``'s ``"1.4"``
+    (P9-CP95A-STAMP-FIX). Only a finite ``Decimal`` already rounded to 0.01 has one;
+    anything else returns None and is refused - this never rounds or tolerates."""
+    if not isinstance(value, Decimal) or not value.is_finite():
+        return None
+    if value != value.quantize(Decimal("0.01")):
+        return None
+    return f"{value:.2f}"
+
+
 @dataclass(frozen=True)
 class Reason:
     """A rejection reason, a non-blocking flag or a structural error."""
@@ -130,12 +143,15 @@ class Baseline:
             raise ValueError("malformed Goal Model parameter hash")
         parts = (self.stamp or "").split("|")
         eg = self.estimated_goals or {}
+        home, away = stamp_goals(eg.get("home")), stamp_goals(eg.get("away"))
         if (
             len(parts) != 4
             or parts[0] != v
             or not parts[1].isdigit()
-            or parts[2] != f"{eg.get('home', '')}"
-            or parts[3] != f"{eg.get('away', '')}"
+            or home is None
+            or away is None
+            or parts[2] != home
+            or parts[3] != away
         ):
             raise ValueError("the recorded stamp must name the model version and baseline goals")
 
@@ -161,7 +177,7 @@ class Baseline:
         stamp, version, params = sp.get("stamp"), None, None
         if model_provenance is not None:  # State A: (version, params hash, fixture id)
             version, params, fixture_id = model_provenance
-            stamp = f"{version}|{fixture_id}|{eg['home']:.2f}|{eg['away']:.2f}"
+            stamp = f"{version}|{fixture_id}|{stamp_goals(eg['home'])}|{stamp_goals(eg['away'])}"
         return cls(
             state,
             source,
