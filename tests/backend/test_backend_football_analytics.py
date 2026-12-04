@@ -24,7 +24,7 @@ from diski9.match_research.provider import FakeProvider
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # the repository root
 
 from tests import football_tools_store as S  # noqa: E402
-from tests.test_football_tools_analytics import UNDER, single  # noqa: E402
+from tests.test_football_tools_analytics import POST_SEAL, UNDER, single  # noqa: E402
 
 LATER = S.NOW + timedelta(hours=1)
 
@@ -71,7 +71,7 @@ def user(engine):
 
 def test_web_role_records_the_reveal_once_and_the_seal_is_unchanged(engine, store, user):
     run, _, web = sealed(engine, store, user)
-    an = ResearchAnalytics(store, web, user, clock=lambda: LATER)
+    an = ResearchAnalytics(store, web, user, context=POST_SEAL, clock=lambda: LATER)
     r = an.market_comparison(run.id)
     assert r.status == "ok" and r.data["attribution_basis"] == "baseline_vs_current_market"
     after = web.repo.get(run.id)
@@ -83,7 +83,7 @@ def test_web_role_records_the_reveal_once_and_the_seal_is_unchanged(engine, stor
 
 def test_a_role_without_the_reveal_privilege_releases_nothing(engine, store, user):
     run, worker, _ = sealed(engine, store, user)
-    an = ResearchAnalytics(store, worker, user, clock=lambda: LATER)
+    an = ResearchAnalytics(store, worker, user, context=POST_SEAL, clock=lambda: LATER)
     r = an.market_comparison(run.id)
     assert r.status == "refused" and r.reason == "reveal_not_recorded" and r.data is None
     assert worker.repo.get(run.id).revealed_at is None
@@ -95,7 +95,7 @@ def test_row_level_security_hides_other_users_runs(engine, store, user):
     with transaction(engine) as conn:
         other = str(make_user(conn))
     _, other_web = services(engine, other)
-    an = ResearchAnalytics(store, other_web, other, clock=lambda: LATER)
+    an = ResearchAnalytics(store, other_web, other, context=POST_SEAL, clock=lambda: LATER)
     assert an.market_comparison(run.id).reason == "run_not_found"
     assert an.run_scenario(run.id).reason == "run_not_found"
     _, web = services(engine, user)
@@ -106,7 +106,9 @@ def test_concurrent_comparisons_keep_a_single_reveal(engine, store, user):
     run, _, _ = sealed(engine, store, user)
     times = [LATER, LATER + timedelta(seconds=1), LATER + timedelta(seconds=2)]
     analytics = [
-        ResearchAnalytics(store, services(engine, user)[1], user, clock=lambda t=t: t)
+        ResearchAnalytics(
+            store, services(engine, user)[1], user, context=POST_SEAL, clock=lambda t=t: t
+        )
         for t in times
     ]
     results, barrier = [None] * len(analytics), threading.Barrier(len(analytics))

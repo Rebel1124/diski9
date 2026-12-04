@@ -365,7 +365,7 @@ def test_analytics_make_no_provider_call_and_leave_the_store_unchanged(built, mo
     from diski9.match_research.lifecycle import InMemoryRepository, ResearchService
     from diski9.match_research.provider import FakeProvider
     from diski9.screener import cache
-    from tests.test_football_tools_analytics import UNDER, single
+    from tests.test_football_tools_analytics import POST_SEAL, UNDER, single
 
     def refuse(*a, **k):
         raise AssertionError("no provider call, refresh or network access")
@@ -376,7 +376,9 @@ def test_analytics_make_no_provider_call_and_leave_the_store_unchanged(built, mo
     before = _digest(built)
     st = FootballStore(f"sqlite:///{built}", clock=lambda: S.NOW)
     svc = ResearchService(InMemoryRepository())
-    an = ResearchAnalytics(st, svc, "u", clock=lambda: S.NOW + timedelta(hours=1))
+    an = ResearchAnalytics(
+        st, svc, "u", context=POST_SEAL, clock=lambda: S.NOW + timedelta(hours=1)
+    )
     for fid, raw in ((S.FIX_A, single("A", "home", -0.15)),
                      (S.FIX_B, single("B", "away", 0.10, **UNDER))):  # fmt: skip
         res, ctx = prepare_research(st, fid)

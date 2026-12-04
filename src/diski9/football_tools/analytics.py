@@ -25,10 +25,13 @@ State rules (P9-D4 / P9-D4-R1, D-B1):
   rounding of the starting goals, and the qualitative adjustments.
 * **C** - no numerical analytics.
 
-Security (D-B2, D-B7, section 6 of the CP9.4-B decisions): ownership, seal, revision
-chain, fingerprint, actionable outcome, state, request, active-research isolation and
-eligibility are all checked before any market information is released, and the
-one-time market reveal is recorded before it is returned. The lifecycle repository and
+Security (D-B2, D-B7, section 6 of the CP9.4-B decisions): the trusted
+``ExecutionContext`` is fixed at construction (original research cannot construct the
+service; a conversation may only view scenarios; only the post-seal workflow may compare
+markets and reveal), then ownership, seal, revision chain, fingerprint, actionable
+outcome, state, request, active-research isolation and eligibility are all checked
+before any market information is released, and the one-time market reveal is recorded
+before it is returned. The lifecycle repository and
 service are injected, so this package never imports the backend. Comparisons are
 computed on demand and never persisted (D-B5); only ``revealed_at`` is written.
 """
@@ -63,7 +66,36 @@ from . import envelope as env
 from .store import FootballStore, visible
 
 BASES = ("current", "research_time")
-CALLERS = ("conversation", "post_seal_workflow")  # never the original research execution
+CONTEXT_KINDS = ("conversation", "post_seal_workflow", "original_research")
+# what each trusted execution context may do (original research: nothing at all)
+PERMISSIONS = {
+    "conversation": frozenset({"run_scenario"}),
+    "post_seal_workflow": frozenset({"run_scenario", "market_comparison"}),
+}
+
+
+class AnalyticsRefused(PermissionError):
+    """The analytics service cannot be constructed in this execution context."""
+
+
+@dataclass(frozen=True)
+class ExecutionContext:
+    """Where an analytics call comes from, fixed by the trusted server or worker
+    process that constructs the service - never by model output or tool arguments.
+
+    * ``conversation`` - ``run_scenario`` only (no market data, no reveal);
+    * ``post_seal_workflow`` - ``run_scenario`` and ``market_comparison`` (with the
+      one-time reveal), the application's controlled post-seal path;
+    * ``original_research`` - nothing: the analytics service cannot be constructed.
+    """
+
+    kind: str
+
+    def __post_init__(self):
+        if not isinstance(self.kind, str) or self.kind not in CONTEXT_KINDS:
+            raise ValueError(f"unknown execution context {self.kind!r}")
+
+
 MARKETS = {"1x2": Market.MATCH_RESULT, "btts": Market.BTTS, "ou25": Market.OVER_UNDER_25}
 OUTCOMES = ("home", "draw", "away", "btts_yes", "btts_no", "over", "under")
 
@@ -230,21 +262,51 @@ class ResearchAnalytics:
     ``service`` is the CP9.2 ``ResearchService`` over a repository already bound to the
     principal (RLS in PostgreSQL); ``store`` is the read-only football store."""
 
-    def __init__(self, store: FootballStore, service, principal: str, *, clock=None):
+    def __init__(
+        self,
+        store: FootballStore,
+        service,
+        principal: str,
+        *,
+        context: ExecutionContext,
+        clock=None,
+    ):
+        if not isinstance(context, ExecutionContext):
+            raise AnalyticsRefused("a trusted ExecutionContext is required")
+        if context.kind not in PERMISSIONS:
+            raise AnalyticsRefused("analytics are not available to an original research execution")
+        object.__setattr__(self, "_context", context)
         self.store = store
         self.service = service
         self.principal = str(principal)
         self.clock = clock or store.now
 
-    # --------------------------------------------------------------- shared gate
-    def _gate(self, run_id, caller: str):
-        """(run, error). Nothing about prices is read before this passes."""
-        if caller not in CALLERS:
-            return None, env.fail(
+    def __setattr__(self, name, value):
+        if name == "_context":
+            raise AttributeError("the execution context is fixed at construction")
+        object.__setattr__(self, name, value)
+
+    @property
+    def context(self) -> ExecutionContext:
+        return self._context
+
+    def _permitted(self, operation: str):
+        """Re-checked on every call: None, or the refusal for this context."""
+        ctx = self.__dict__.get("_context")
+        if not isinstance(ctx, ExecutionContext) or operation not in PERMISSIONS.get(ctx.kind, ()):
+            return env.fail(
                 env.REFUSED,
-                "caller_not_permitted",
-                "Post-seal analytics are not available to an original research execution.",
+                "context_not_permitted",
+                "This operation is not available in the current execution context.",
             )
+        return None
+
+    # --------------------------------------------------------------- shared gate
+    def _gate(self, run_id, operation: str):
+        """(run, error). Nothing about prices is read before this passes."""
+        refused = self._permitted(operation)
+        if refused:
+            return None, refused
         try:
             run = self.service.repo.get(run_id)
         except LifecycleError:
@@ -299,10 +361,10 @@ class ResearchAnalytics:
         return out
 
     # --------------------------------------------------------------- run_scenario
-    def run_scenario(self, run_id, *, caller: str = "conversation") -> env.ToolResult:
+    def run_scenario(self, run_id) -> env.ToolResult:
         """Starting vs adjusted goals and probabilities of the sealed proposal(s). No
         market prices, so no reveal."""
-        run, err = self._gate(run_id, caller)
+        run, err = self._gate(run_id, "run_scenario")
         if err:
             return err
         views = [{**label, **sc} for label, sc in self._views(run)]
@@ -341,10 +403,12 @@ class ResearchAnalytics:
         *,
         basis: str = "current",
         markets: tuple[str, ...] | None = None,
-        caller: str = "post_seal_workflow",
     ) -> env.ToolResult:
         """Post-seal market comparison and EV. Records the one-time reveal before any
-        market information is returned."""
+        market information is returned. Only in a ``post_seal_workflow`` context."""
+        refused = self._permitted("market_comparison")
+        if refused:
+            return refused
         if basis not in BASES:
             return env.fail(env.REFUSED, "invalid_parameter", "basis is current or research_time")
         markets = tuple(markets or MARKETS)
@@ -354,7 +418,7 @@ class ResearchAnalytics:
             or len(set(markets)) != len(markets)
         ):
             return env.fail(env.REFUSED, "invalid_parameter", "markets are 1x2, btts and ou25")
-        run, err = self._gate(run_id, caller)
+        run, err = self._gate(run_id, "market_comparison")
         if err:
             return err
         now = self.clock()
@@ -506,7 +570,10 @@ class ResearchAnalytics:
 
 __all__ = [
     "BASES",
-    "CALLERS",
+    "CONTEXT_KINDS",
+    "PERMISSIONS",
+    "AnalyticsRefused",
+    "ExecutionContext",
     "MARKETS",
     "ResearchAnalytics",
     "market_rows",

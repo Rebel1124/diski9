@@ -19,6 +19,8 @@ from diski9.db.schema import bookmakers
 from diski9.football_tools import FootballStore
 from diski9.football_tools.analytics import (
     ATTRIBUTION_LABEL,
+    AnalyticsRefused,
+    ExecutionContext,
     ResearchAnalytics,
     scenario,
 )
@@ -35,6 +37,8 @@ DAY = timedelta(days=1)
 OWNER = "user-owner"
 LATER = S.NOW + timedelta(hours=1)
 UNDER = {"market_assessment": "undercompensated", "market_rationale": "r"}
+POST_SEAL = ExecutionContext("post_seal_workflow")
+CONVERSATION = ExecutionContext("conversation")
 OUTCOMES = {"home", "draw", "away", "btts_yes", "btts_no", "over", "under"}
 
 
@@ -89,12 +93,13 @@ def offsetting(state, **mk):
 class World:
     """One user's lifecycle + analytics over the synthetic store."""
 
-    def __init__(self, store, principal=OWNER, clock=lambda: LATER):
+    def __init__(self, store, principal=OWNER, clock=lambda: LATER, context=None):
+        context = context or POST_SEAL
         self.store = store
         self.repo = InMemoryRepository()
         self.svc = ResearchService(self.repo)
         self.principal = principal
-        self.an = ResearchAnalytics(store, self.svc, principal, clock=clock)
+        self.an = ResearchAnalytics(store, self.svc, principal, context=context, clock=clock)
 
     def run(self, fixture_id, raw, *, provider=None, user=None):
         res, ctx = prepare_research(self.store, fixture_id)
@@ -376,7 +381,6 @@ def test_no_market_data_returns_unavailable_without_reveal(store):
         ({"basis": "yesterday"}, "invalid_parameter"),
         ({"markets": ("1x2", "corners")}, "invalid_parameter"),
         ({"markets": ("1x2", "1x2")}, "invalid_parameter"),
-        ({"caller": "original_research"}, "caller_not_permitted"),
     ],
 )
 def test_invalid_requests_reveal_nothing(store, kw, reason):
@@ -424,7 +428,9 @@ def test_repeated_and_racing_requests_keep_one_reveal(store, monkeypatch):
 def test_other_users_runs_are_not_found(store):
     w = World(store)
     run = a_run(w)
-    intruder = ResearchAnalytics(store, w.svc, "someone-else", clock=lambda: LATER)
+    intruder = ResearchAnalytics(
+        store, w.svc, "someone-else", context=POST_SEAL, clock=lambda: LATER
+    )
     for call in (intruder.run_scenario, intruder.market_comparison):
         assert call(run.id).reason == "run_not_found"
     assert w.repo.get(run.id).revealed_at is None
@@ -519,3 +525,97 @@ def test_legacy_state_b_record_without_an_observation_window(store):
                         completed_at=S.NOW + timedelta(minutes=2))  # fmt: skip
     assert run.outcome.kind == "proposal_accepted", run.outcome.reasons
     assert w.an.market_comparison(run.id).status == "ok"
+
+
+# ------------------------------------------------------------------ execution context
+def test_original_research_cannot_construct_the_service(store):
+    w = World(store)
+    with pytest.raises(AnalyticsRefused):
+        ResearchAnalytics(store, w.svc, OWNER, context=ExecutionContext("original_research"))
+
+
+@pytest.mark.parametrize("bad", [None, "post_seal_workflow", {"kind": "post_seal_workflow"}])
+def test_missing_or_invalid_contexts_fail_closed(store, bad):
+    w = World(store)
+    with pytest.raises(AnalyticsRefused):
+        ResearchAnalytics(store, w.svc, OWNER, context=bad)
+    with pytest.raises(TypeError):
+        ResearchAnalytics(store, w.svc, OWNER)  # no permissive default
+
+
+@pytest.mark.parametrize("kind", ["", "admin", "Post_Seal_Workflow", 3])
+def test_unknown_context_kinds_are_rejected(kind):
+    with pytest.raises(ValueError):
+        ExecutionContext(kind)
+
+
+def test_conversation_may_view_scenarios_but_never_compare_or_reveal(store):
+    w = World(store, context=CONVERSATION)
+    run = a_run(w)
+    assert w.an.run_scenario(run.id).status == "ok"
+    for basis in ("current", "research_time"):
+        r = w.an.market_comparison(run.id, basis=basis)
+        assert r.reason == "context_not_permitted" and r.data is None
+    assert w.repo.get(run.id).revealed_at is None
+
+
+def test_post_seal_workflow_may_compare(store):
+    w = World(store)
+    run = a_run(w)
+    assert w.an.context.kind == "post_seal_workflow"
+    assert w.an.market_comparison(run.id).status == "ok"
+
+
+def test_the_context_cannot_be_changed_after_construction(store):
+    import dataclasses as dc
+
+    w = World(store, context=CONVERSATION)
+    with pytest.raises(AttributeError):
+        w.an._context = POST_SEAL
+    with pytest.raises(AttributeError):
+        w.an.context = POST_SEAL
+    with pytest.raises(dc.FrozenInstanceError):
+        w.an.context.kind = "post_seal_workflow"
+    run = a_run(w)
+    assert w.an.market_comparison(run.id).reason == "context_not_permitted"
+
+
+def test_no_method_accepts_a_caller_or_context_override(store):
+    import inspect
+
+    for method in (ResearchAnalytics.run_scenario, ResearchAnalytics.market_comparison):
+        params = set(inspect.signature(method).parameters)
+        assert not params & {"caller", "context", "kind", "execution_context"}, params
+    w = World(store)
+    run = a_run(w)
+    with pytest.raises(TypeError):
+        w.an.market_comparison(run.id, caller="post_seal_workflow")
+    with pytest.raises(TypeError):
+        w.an.run_scenario(run.id, context=POST_SEAL)
+
+
+def test_original_research_cannot_reach_a_revealed_run_on_another_fixture(store):
+    """While original research on Arsenal v Sunderland runs, a previously revealed
+    Liverpool v Chelsea comparison is unreachable from the research execution."""
+    app = World(store)
+    liverpool = a_run(app)
+    assert app.an.market_comparison(liverpool.id).status == "ok"  # revealed by the app
+    revealed = app.repo.get(liverpool.id).revealed_at
+    res, ctx = prepare_research(store, S.FIX_B)
+    app.svc.start(user_id=OWNER, assistant="lucy", origin="button", context=ctx,
+                  research_input=res.data["research_input"], provider={},
+                  requested_at=S.NOW + timedelta(minutes=5))  # fmt: skip
+    with pytest.raises(AnalyticsRefused):  # the research worker cannot build the service
+        ResearchAnalytics(store, app.svc, OWNER, context=ExecutionContext("original_research"))
+    # the different-fixture run stays available to the application itself
+    assert app.an.market_comparison(liverpool.id, basis="research_time").status == "ok"
+    assert app.repo.get(liverpool.id).revealed_at == revealed
+
+
+def test_permission_is_rechecked_on_every_call(store):
+    w = World(store)
+    run = a_run(w)
+    object.__setattr__(w.an, "_context", None)  # simulated corruption of the internal state
+    for call in (w.an.run_scenario, w.an.market_comparison):
+        assert call(run.id).reason == "context_not_permitted"
+    assert w.repo.get(run.id).revealed_at is None
