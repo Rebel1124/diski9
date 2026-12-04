@@ -1,6 +1,6 @@
 # Phase 9 CP9.4-A: Internal football data access and research input preparation
 
-**Status (4 Dec 2026):** plan accepted with the owner's refinements (P9-CP94A-PLAN-ACCEPT); implemented at `c65f578` (P9-CP94A-IMPL); full integrated CI run #199 passed (§11). Awaiting formal acceptance. CP9.4-B and CP9.4-C are not started.
+**Status (4 Dec 2026): FORMALLY ACCEPTED (P9-CP94A-FINAL-ACCEPT).** Implementation `c65f578` (full CI #199: 3,517 passed), State A refinement `4916c83`, State B observation window and schedule coverage `c47ca58`. The next full integrated CI after CP9.4-C must include all CP9.4-A refinements. CP9.4-B is planned only; CP9.4-C not started.
 
 - Parent records: [`phase9_lucy_design.md`](phase9_lucy_design.md) §7 (amended), [`phase9_cp92_research_framework_design.md`](phase9_cp92_research_framework_design.md) (accepted research framework).
 - Register: [`../product/phase9_decisions.md`](../product/phase9_decisions.md).
@@ -366,3 +366,10 @@ Legacy inputs (no window) and degenerate windows (oldest equal to newest) keep t
 - lint and formatting: clean.
 
 There was no extra full CI run; the next one is due after CP9.4-C.
+
+**Formal acceptance (owner, 4 Dec 2026, P9-CP94A-FINAL-ACCEPT).** CP9.4-A is accepted in its entirety, covering §1–§13 and the test evidence above. Carried forward to CP9.5 evaluation:
+- treatment of stale statistical information;
+- interpretation of incomplete fixture and schedule coverage;
+- State B relative-market reasoning;
+- distinguishing observation timing from actual market incorporation;
+- avoiding unsupported claims about market reactions and event-specific mispricing.
