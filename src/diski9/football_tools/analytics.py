@@ -1,0 +1,514 @@
+"""Deterministic analytics for a sealed research run (Phase 9 CP9.4-B).
+
+Lucy (and later Jenkins) never calculate numbers themselves: everything here reuses
+the existing Diski 9 functions -
+
+* estimated goals and probabilities: ``match_research.calculation.preview`` (the Match
+  Lab arithmetic, pinned to ``lab.breakdown``) and ``screener.goal_model.markets``;
+* market data: ``odds.display.display_consensus`` (fresh, stale or unavailable, exactly
+  as the Match Lab shows it), ``odds.implied`` (break-even = raw 1/odds, market
+  probability = margin-adjusted) and ``odds.value`` (``compare``, ``edge_pp``,
+  ``expected_value``, ``positive_edge``/``positive_ev``, ``edge_text``/``ev_text``).
+
+**Probability edge** (percentage points) is measured against the margin-adjusted
+market probability; **expected value** uses the outcome's consensus decimal odds
+(``odds.value``). Nothing here changes those definitions, the adjustment categories,
+limits, rounding or display precision.
+
+State rules (P9-D4 / P9-D4-R1, D-B1):
+
+* **A** - the independent Goal Model: a model row and an adjusted row.
+* **B** - market-anchored: no independent model edge or EV anywhere; an adjusted
+  difference and EV only when the final estimated goals differ from the starting goals
+  (``Preview.unadjusted``, so offsetting adjustments unlock nothing); the difference is
+  attributed by subtraction to the baseline-vs-market part (labelled by basis), the
+  rounding of the starting goals, and the qualitative adjustments.
+* **C** - no numerical analytics.
+
+Security (D-B2, D-B7, section 6 of the CP9.4-B decisions): ownership, seal, revision
+chain, fingerprint, actionable outcome, state, request, active-research isolation and
+eligibility are all checked before any market information is released, and the
+one-time market reveal is recorded before it is returned. The lifecycle repository and
+service are injected, so this package never imports the backend. Comparisons are
+computed on demand and never persisted (D-B5); only ``revealed_at`` is written.
+"""
+
+from __future__ import annotations
+
+import contextlib
+from dataclasses import dataclass
+
+from sqlalchemy import exists, select
+
+from diski9.api_football.markets import Market
+from diski9.db.schema import fixtures, odds_quotes
+from diski9.match_research import calculation
+from diski9.match_research.framework import SIDES
+from diski9.match_research.lifecycle import LifecycleError
+from diski9.odds.consensus import load_bookmakers
+from diski9.odds.display import display_consensus
+from diski9.odds.value import (
+    MARKET_ORDER,
+    OUTCOME_KEY,
+    compare,
+    edge_pp,
+    edge_text,
+    ev_text,
+    positive_edge,
+    positive_ev,
+)
+from diski9.screener import goal_model, market_fit
+
+from . import envelope as env
+from .store import FootballStore, visible
+
+BASES = ("current", "research_time")
+CALLERS = ("conversation", "post_seal_workflow")  # never the original research execution
+MARKETS = {"1x2": Market.MATCH_RESULT, "btts": Market.BTTS, "ou25": Market.OVER_UNDER_25}
+OUTCOMES = ("home", "draw", "away", "btts_yes", "btts_no", "over", "under")
+
+STATE_B_NOTE = (
+    "Market-anchored: these results come from subjective adjustments to market-implied "
+    "estimated goals. They do not represent an independent Diski 9 statistical edge."
+)
+RECONSTRUCTION_NOTE = (
+    "Reconstructed on demand from the stored price records available for the research "
+    "reference time, with today's bookmaker eligibility and affiliation data. It is not "
+    "the exact market seen at that time (the original research saw no prices) and it can "
+    "change if the stored records or eligibility data change. Historical values are never "
+    "current prices or current opportunities."
+)
+CURRENT_NOTE = (
+    "Current consensus reference odds (median of eligible bookmakers), not an offer from "
+    "any single bookmaker."
+)
+ATTRIBUTION_LABEL = {
+    "reproduced": "fitting_residual",
+    "research_time": "baseline_vs_reconstructed_research_time_market",
+    "current": "baseline_vs_current_market",
+}
+ATTRIBUTION_NOTE = {
+    "fitting_residual": "The research-time consensus reproduces the inputs of the "
+    "original fit exactly, so this is the fit's residual.",
+    "baseline_vs_reconstructed_research_time_market": "The reconstructed research-time "
+    "consensus differs from the inputs of the original fit (for example changed "
+    "eligibility or composition), so this is not a pure fitting residual.",
+    "baseline_vs_current_market": "This may combine the original fit residual, market "
+    "movement since the fit, changed market composition and reconstruction limits; it is "
+    "not pure market movement.",
+}
+
+
+# ============================================================== pure calculations
+def _pp(a: float, b: float) -> float:
+    return edge_pp(a, b)  # (a - b) x 100, the existing definition
+
+
+def scenario(baseline, values: dict) -> dict:
+    """Starting and adjusted estimated goals and probabilities (pure; no market data).
+
+    ``stored`` probabilities are the sealed baseline's own (State A: the Goal Model's;
+    State B: those fitted with the unrounded market-implied goals). ``starting``
+    probabilities are recalculated from the rounded starting goals, so the rounding of
+    the starting goals is never attributed to the qualitative research."""
+    pv = calculation.preview(baseline, values)
+    start_goals = {s: pv.sides[s].base for s in SIDES}
+    starting = goal_model.markets(float(start_goals["home"]), float(start_goals["away"]))
+    stored = dict(pv.baseline_probabilities)
+    return {
+        "state": baseline.state,
+        "unadjusted": pv.unadjusted,
+        "estimated_goals": {
+            s: {
+                "starting": pv.sides[s].base,
+                "match_context": pv.sides[s].context,
+                "categories": pv.sides[s].categories,
+                "adjusted": pv.sides[s].final,
+            }
+            for s in SIDES
+        },
+        "probabilities": {
+            "stored_baseline": stored,
+            "starting_from_rounded_goals": starting,
+            "adjusted": dict(pv.probabilities),
+        },
+        "rounding_effect_pp": {k: _pp(starting[k], stored[k]) for k in OUTCOMES},
+        "label": "proposed scenario (never applied)",
+    }
+
+
+def _value_cells(prob: float, ov) -> dict:
+    return {
+        "probability": prob,
+        "edge_pp": ov.edge,
+        "edge_display": edge_text(ov.edge),
+        "ev": ov.ev,
+        "ev_display": ev_text(ov.ev),
+        "positive_edge": positive_edge(ov.edge),
+        "positive_ev": positive_ev(ov.ev),
+    }
+
+
+def market_rows(state: str, market: Market, dm, sc: dict, attribution: str | None) -> dict:
+    """One market's comparison for one proposal (pure).
+
+    State A: model and adjusted cells. State B: no model cells; adjusted cells and the
+    attribution only when the view is adjusted."""
+    if dm is None or dm.status == "unavailable" or dm.consensus is None:
+        return {
+            "status": "unavailable",
+            "reason": getattr(dm, "reason", None) or "no_consensus",
+            "outcomes": [],
+        }
+    probs = sc["probabilities"]
+    adjusted_cmp = compare(market, probs["adjusted"], dm.consensus)
+    model_cmp = compare(market, probs["stored_baseline"], dm.consensus) if state == "A" else None
+    implied = dm.implied
+    rows = []
+    for i, o in enumerate(MARKET_ORDER[market]):
+        key = OUTCOME_KEY[o]
+        av = adjusted_cmp.outcomes[i] if adjusted_cmp else None
+        price = av.odds if av else None
+        row = {
+            "outcome": key,
+            "consensus_odds": price,
+            "price_valid": av is not None and av.ev is not None,
+            "break_even_probability": float(implied.raw[o])
+            if implied and o in implied.raw
+            else None,
+            "market_probability": av.market_probability if av else None,
+        }
+        if state == "A":
+            mv = model_cmp.outcomes[i]
+            row["model"] = _value_cells(probs["stored_baseline"][key], mv)
+            row["adjusted"] = _value_cells(probs["adjusted"][key], av)
+            row["adjusted_equals_model"] = sc["unadjusted"]
+        elif sc["unadjusted"]:
+            row["adjusted"] = None
+            row["adjusted_unavailable_reason"] = "unadjusted_market_implied_view"
+        else:
+            cells = _value_cells(probs["adjusted"][key], av)
+            cells["total_difference_pp"] = cells.pop("edge_pp")
+            cells["total_difference_display"] = cells.pop("edge_display")
+            cells["positive_difference"] = cells.pop("positive_edge")
+            row["adjusted"] = cells
+            mp = av.market_probability
+            row["attribution_pp"] = (
+                None
+                if mp is None
+                else {
+                    attribution: _pp(probs["stored_baseline"][key], mp),
+                    "rounding_of_starting_goals": sc["rounding_effect_pp"][key],
+                    "qualitative_adjustments": _pp(
+                        probs["adjusted"][key], probs["starting_from_rounded_goals"][key]
+                    ),
+                    "total": _pp(probs["adjusted"][key], mp),
+                }
+            )
+        rows.append(row)
+    return {
+        "status": dm.status,
+        "reason": dm.reason,
+        "complete_outcome_set": bool(adjusted_cmp and adjusted_cmp.complete),
+        "overround": float(implied.overround)
+        if implied and implied.overround is not None
+        else None,
+        "outcomes": rows,
+    }
+
+
+# ============================================================== the service
+@dataclass(frozen=True)
+class _OddsView:  # the attributes ``market_fit.live_fit`` reads (``app.data.OddsView``)
+    markets: dict
+    league_has_odds: bool
+
+
+class ResearchAnalytics:
+    """Post-seal analytics for the trusted principal's own sealed runs.
+
+    ``service`` is the CP9.2 ``ResearchService`` over a repository already bound to the
+    principal (RLS in PostgreSQL); ``store`` is the read-only football store."""
+
+    def __init__(self, store: FootballStore, service, principal: str, *, clock=None):
+        self.store = store
+        self.service = service
+        self.principal = str(principal)
+        self.clock = clock or store.now
+
+    # --------------------------------------------------------------- shared gate
+    def _gate(self, run_id, caller: str):
+        """(run, error). Nothing about prices is read before this passes."""
+        if caller not in CALLERS:
+            return None, env.fail(
+                env.REFUSED,
+                "caller_not_permitted",
+                "Post-seal analytics are not available to an original research execution.",
+            )
+        try:
+            run = self.service.repo.get(run_id)
+        except LifecycleError:
+            run = None
+        if run is None or str(run.user_id) != self.principal:
+            return None, env.fail(env.NOT_FOUND, "run_not_found", "No such research run.")
+        if run.context.baseline.state == "C":
+            return None, env.fail(
+                env.REFUSED,
+                "no_numerical_baseline",
+                "State C research has no numerical baseline or proposal to analyse.",
+            )
+        if not (run.sealed and run.actionable):
+            return None, env.fail(
+                env.REFUSED,
+                "not_actionable",
+                "Only a sealed, accepted numerical proposal can be analysed.",
+            )
+        problems = self.service.verify(run.id)  # seal, fingerprint and revision chain
+        if problems:
+            return None, env.fail(
+                env.REFUSED,
+                "integrity_check_failed",
+                "The research record does not verify; nothing is released.",
+                provenance={"problems": problems},
+            )
+        active = self.service.repo.running_for(
+            self.principal, run.assistant, run.context.fixture_id
+        )
+        if active is not None:
+            return None, env.fail(
+                env.REFUSED,
+                "research_in_progress",
+                "A new research run for this fixture is in progress; post-seal analytics "
+                "wait until it is sealed.",
+            )
+        return run, None
+
+    def _views(self, run) -> list[tuple[dict, dict]]:
+        """(label, scenario) for the original proposal and each approved revision."""
+        b = run.context.baseline
+        out = [({"proposal": "original"}, scenario(b, run.outcome.proposal.values()))]
+        for rev in run.revisions:
+            if rev.decision == "approved":
+                label = {
+                    "proposal": "revision",
+                    "seq": rev.seq,
+                    "decision": rev.decision,
+                    "revised_after_reveal": rev.revised_after_reveal,
+                }
+                out.append((label, scenario(b, rev.proposal.values())))
+        return out
+
+    # --------------------------------------------------------------- run_scenario
+    def run_scenario(self, run_id, *, caller: str = "conversation") -> env.ToolResult:
+        """Starting vs adjusted goals and probabilities of the sealed proposal(s). No
+        market prices, so no reveal."""
+        run, err = self._gate(run_id, caller)
+        if err:
+            return err
+        views = [{**label, **sc} for label, sc in self._views(run)]
+        notes = [STATE_B_NOTE] if run.context.baseline.state == "B" else []
+        return env.ok(
+            {"run_id": run.id, "state": run.context.baseline.state, "views": views},
+            notes=tuple(notes),
+        )
+
+    # --------------------------------------------------------------- comparison
+    def _fixture(self, conn, fixture_id):
+        row = conn.execute(select(fixtures).where(fixtures.c.id == fixture_id)).first()
+        return row if row is not None and visible(row) else None
+
+    def _reproduced(self, run, conn, at) -> bool:
+        """State B: does the consensus at the research time reproduce the inputs of the
+        original fit exactly? (Same fit input identity - methodology, context, fixture
+        and every input probability - as the sealed baseline's stamp.)"""
+        stamp = run.context.baseline.stamp or ""
+        fid = run.context.fixture_id
+        comp = self._fixture(conn, fid).competition_id
+        has = conn.execute(
+            select(
+                exists().where(
+                    odds_quotes.c.fixture_id == fixtures.c.id, fixtures.c.competition_id == comp
+                )
+            )
+        ).scalar()
+        ov = _OddsView(display_consensus(conn, fid, at, books=load_bookmakers(conn)), bool(has))
+        mf = market_fit.live_fit(fid, ov)
+        return bool(mf.reliable and stamp.split("|", 1)[0] == mf.stamp_version)
+
+    def market_comparison(
+        self,
+        run_id,
+        *,
+        basis: str = "current",
+        markets: tuple[str, ...] | None = None,
+        caller: str = "post_seal_workflow",
+    ) -> env.ToolResult:
+        """Post-seal market comparison and EV. Records the one-time reveal before any
+        market information is returned."""
+        if basis not in BASES:
+            return env.fail(env.REFUSED, "invalid_parameter", "basis is current or research_time")
+        markets = tuple(markets or MARKETS)
+        if (
+            not markets
+            or any(m not in MARKETS for m in markets)
+            or len(set(markets)) != len(markets)
+        ):
+            return env.fail(env.REFUSED, "invalid_parameter", "markets are 1x2, btts and ou25")
+        run, err = self._gate(run_id, caller)
+        if err:
+            return err
+        now = self.clock()
+        state = run.context.baseline.state
+        reference = now if basis == "current" else run.context.as_of
+        with self.store.read() as conn:
+            fx = self._fixture(conn, run.context.fixture_id)
+            if fx is None:
+                return env.fail(
+                    env.NOT_FOUND, "fixture_not_found", "The fixture is not research-visible."
+                )
+            if basis == "current" and now >= fx.kickoff_utc:
+                return env.fail(
+                    env.UNAVAILABLE,
+                    "kicked_off",
+                    "The current pre-match comparison is unavailable after kickoff.",
+                )
+            displayed = display_consensus(conn, fx.id, reference, books=load_bookmakers(conn))
+            if state == "B":
+                key = (
+                    "reproduced"
+                    if (basis == "research_time" and self._reproduced(run, conn, reference))
+                    else basis
+                )
+                attribution = ATTRIBUTION_LABEL[key]
+            else:
+                attribution = None
+
+        market_info = {}
+        for m in markets:
+            dm = displayed.get(MARKETS[m])
+            if dm is None or dm.status == "unavailable" or dm.consensus is None:
+                market_info[m] = (dm, None)
+                continue
+            c = dm.consensus
+            market_info[m] = (
+                dm,
+                {
+                    "retrieval_observation_window": {
+                        "oldest": c.oldest_observation,
+                        "latest": c.latest_observation,
+                        "basis": "our_retrieval_observations",
+                    },
+                    "provider_update_times": {
+                        "oldest": c.oldest_provider_updated_at,
+                        "latest": c.provider_updated_at,
+                        "note": "provider feed times, not price changes or retrievals",
+                    },
+                    "independent_sources": c.sources,
+                    "challenge_eligible": dm.challenge_eligible,
+                },
+            )
+        exposes = any(info is not None for _, info in market_info.values())
+        if not exposes:  # no prohibited information would be returned: no reveal
+            return env.fail(
+                env.UNAVAILABLE,
+                "no_market_data",
+                "No consensus prices are available for the requested markets and basis.",
+                data={
+                    m: {"status": "unavailable", "reason": getattr(dm, "reason", None)}
+                    for m, (dm, _) in market_info.items()
+                },
+            )
+
+        # the reveal is recorded BEFORE anything is returned (D-B2)
+        if run.revealed_at is None:
+            # a concurrent request may have recorded it first: re-read either way
+            with contextlib.suppress(LifecycleError):
+                self.service.reveal_market(run.id, at=now)
+            run = self.service.repo.get(run.id)
+            if run.revealed_at is None:
+                return env.fail(
+                    env.REFUSED,
+                    "reveal_not_recorded",
+                    "The market reveal could not be recorded, so no market information is "
+                    "released.",
+                )
+
+        views = []
+        shortlist = []
+        for label, sc in self._views(run):
+            per_market = {}
+            for m, (dm, info) in market_info.items():
+                rows = market_rows(state, MARKETS[m], dm, sc, attribution)
+                current_ok = (
+                    basis == "current"
+                    and info is not None
+                    and dm.status == "fresh"
+                    and dm.challenge_eligible
+                )
+                rows["eligible_for_current_value"] = current_ok
+                rows["eligibility_reason"] = (
+                    "fresh and eligible consensus"
+                    if current_ok
+                    else "historical reference only"
+                    if basis == "research_time"
+                    else "stale or ineligible prices: indicative only"
+                    if info is not None
+                    else rows.get("reason")
+                )
+                for r in rows["outcomes"]:
+                    cells = r.get("adjusted")
+                    if state == "A" and sc["unadjusted"]:
+                        cells = r.get("model")
+                    actionable = bool(
+                        current_ok and cells and cells["positive_ev"] and r["price_valid"]
+                    )
+                    r["actionable_positive_ev"] = actionable
+                    if actionable:
+                        shortlist.append(
+                            {
+                                **label,
+                                "market": m,
+                                "outcome": r["outcome"],
+                                "probability_view": "model"
+                                if state == "A" and sc["unadjusted"]
+                                else "adjusted",
+                                "adjusted_or_model_ev": cells["ev"],
+                            }
+                        )
+                if info is not None:
+                    rows.update(info)
+                per_market[m] = rows
+            views.append({**label, "unadjusted": sc["unadjusted"], "markets": per_market})
+
+        data = {
+            "run_id": run.id,
+            "state": state,
+            "basis": basis,
+            "research_reference_time": run.context.as_of,
+            "market_reference_time": reference,
+            "comparison_executed_at": now,
+            "revealed_at": run.revealed_at,
+            "views": views,
+            "eligible_positive_ev": shortlist,
+        }
+        if state == "B":
+            data["fit_quality"] = run.context.baseline.quality
+            data["attribution_basis"] = attribution
+        notes = [RECONSTRUCTION_NOTE if basis == "research_time" else CURRENT_NOTE]
+        if state == "B":
+            notes += [STATE_B_NOTE, ATTRIBUTION_NOTE[attribution]]
+        return env.ok(
+            data,
+            notes=tuple(notes),
+            provenance={"markets": len(markets), "views": len(views)},
+        )
+
+
+__all__ = [
+    "BASES",
+    "CALLERS",
+    "MARKETS",
+    "ResearchAnalytics",
+    "market_rows",
+    "scenario",
+]

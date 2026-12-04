@@ -38,7 +38,7 @@ from sqlalchemy import Connection, and_, exists, func, or_, select
 
 from diski9.api_football.markets import Market
 from diski9.db.schema import fixtures, odds_quotes, screener_results, teams
-from diski9.match_research.contracts import Baseline
+from diski9.match_research.contracts import Baseline, ResearchContext
 from diski9.match_research.framework import SIDES
 from diski9.match_research.projection import (
     FixtureRef,
@@ -448,6 +448,16 @@ def research_context(store: FootballStore, fixture_id: int) -> env.ToolResult:
         freshness={**fresh, "statistics_verified_at": cached.verified_at},
         notes=tuple(notes),
         provenance={
+            # internal only (never model-facing): the validator's context for the
+            # lifecycle, so a run is started with exactly this baseline (CP9.4-B)
+            "research_context": ResearchContext(
+                fixture_id=row.id,
+                home_team=names[sides["home"]],
+                away_team=names[sides["away"]],
+                kickoff_at=k,
+                as_of=now,
+                baseline=baseline,
+            ),
             "engine_version": ENGINE_VERSION,
             "statistics_calculated_at": cached.calculated_at,
             "odds_markets_considered": len(ov.markets),
@@ -455,4 +465,17 @@ def research_context(store: FootballStore, fixture_id: int) -> env.ToolResult:
     )
 
 
-__all__ = ["LIVE_BASELINE", "cached_payload", "research_context", "statistics_stale"]
+def prepare_research(store: FootballStore, fixture_id: int):
+    """``(result, context)``: the research context tool result and, when it is ``ok``,
+    the matching ``ResearchContext`` for ``lifecycle.ResearchService.start``."""
+    result = research_context(store, fixture_id)
+    return result, result.provenance.get("research_context")
+
+
+__all__ = [
+    "LIVE_BASELINE",
+    "cached_payload",
+    "prepare_research",
+    "research_context",
+    "statistics_stale",
+]

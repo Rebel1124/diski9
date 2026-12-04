@@ -9,6 +9,7 @@ import json
 import socket
 import subprocess
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -340,3 +341,51 @@ def test_model_views_are_json_and_free_of_provenance(built):
         json.dumps(view)
         assert "provenance" not in view
     st.dispose()
+
+
+# ------------------------------------------------------------- CP9.4-B analytics
+def test_analytics_import_loads_no_provider_client_or_forbidden_module():
+    assert _loaded_after("import diski9.football_tools.analytics") == []
+
+
+def test_market_tools_are_not_conversational_tools():
+    import diski9.football_tools as ft
+
+    names = set(ft.CONVERSATIONAL_TOOLS)
+    assert not names & {"market_comparison", "run_scenario", "scenario", "market_rows"}
+
+
+def test_analytics_make_no_provider_call_and_leave_the_store_unchanged(built, monkeypatch):
+    import httpx
+
+    from diski9.api_football import client as provider
+    from diski9.football_tools import FootballStore
+    from diski9.football_tools.analytics import ResearchAnalytics
+    from diski9.football_tools.research_input import prepare_research
+    from diski9.match_research.lifecycle import InMemoryRepository, ResearchService
+    from diski9.match_research.provider import FakeProvider
+    from diski9.screener import cache
+    from tests.test_football_tools_analytics import UNDER, single
+
+    def refuse(*a, **k):
+        raise AssertionError("no provider call, refresh or network access")
+
+    for target, name in ((provider.ApiFootballClient, "get"), (httpx.Client, "send"),
+                         (socket.socket, "connect"), (cache, "refresh")):  # fmt: skip
+        monkeypatch.setattr(target, name, refuse)
+    before = _digest(built)
+    st = FootballStore(f"sqlite:///{built}", clock=lambda: S.NOW)
+    svc = ResearchService(InMemoryRepository())
+    an = ResearchAnalytics(st, svc, "u", clock=lambda: S.NOW + timedelta(hours=1))
+    for fid, raw in ((S.FIX_A, single("A", "home", -0.15)),
+                     (S.FIX_B, single("B", "away", 0.10, **UNDER))):  # fmt: skip
+        res, ctx = prepare_research(st, fid)
+        run = svc.start(user_id="u", assistant="lucy", origin="button", context=ctx,
+                        research_input=res.data["research_input"], provider={},
+                        requested_at=S.NOW)  # fmt: skip
+        run = svc.execute(run.id, FakeProvider(raw), completed_at=S.NOW + timedelta(minutes=2))
+        assert an.run_scenario(run.id).status == "ok"
+        for basis in ("current", "research_time"):
+            assert an.market_comparison(run.id, basis=basis).status == "ok"
+    st.dispose()
+    assert _digest(built) == before
