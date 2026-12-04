@@ -30,16 +30,16 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
 
 from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import DBAPIError
 
-from diski9.match_research import sealing
+from diski9.match_research import budget, sealing
 from diski9.match_research.contracts import Baseline, ResearchContext, parse_proposal
-from diski9.match_research.lifecycle import TERMINAL, LifecycleError, Revision, Run
+from diski9.match_research.lifecycle import TERMINAL, LifecycleError, Revision, Run, summarise
 from diski9.match_research.validation import Outcome
 
 from ..db.engine import transaction
@@ -96,39 +96,42 @@ class PostgresResearchRepository:
 
     # ------------------------------------------------------------------ protocol
     def insert(self, run: Run) -> None:
+        with self._tx() as conn:
+            self._insert(conn, run)
+
+    def _insert(self, conn: Connection, run: Run) -> None:
         if run.user_id != self.user_id:
             raise LifecycleError("a research run belongs to the authenticated user")
         if run.status != "running" or run.revisions or run.revealed_at:
             raise LifecycleError("a research run starts as running")
-        with self._tx() as conn:
-            conn.execute(
-                text(
-                    "INSERT INTO match_research.runs (id, user_id, assistant, origin, "
-                    "fixture_id, kickoff_at, as_of, baseline_state, baseline, research_input, "
-                    "input_fingerprint, methodology_version, policy_version, provider, "
-                    "requested_at) VALUES (:id, :user_id, :assistant, :origin, :fixture_id, "
-                    ":kickoff_at, :as_of, :state, CAST(:baseline AS jsonb), "
-                    "CAST(:research_input AS jsonb), :fp, :mv, :pv, CAST(:provider AS jsonb), "
-                    ":requested_at)"
-                ),
-                {
-                    "id": run.id,
-                    "user_id": run.user_id,
-                    "assistant": run.assistant,
-                    "origin": run.origin,
-                    "fixture_id": run.context.fixture_id,
-                    "kickoff_at": run.context.kickoff_at,
-                    "as_of": run.context.as_of,
-                    "state": run.context.baseline.state,
-                    "baseline": _json(run.context.baseline),
-                    "research_input": json.dumps(run.research_input, sort_keys=True),
-                    "fp": run.input_fingerprint,
-                    "mv": run.methodology_version,
-                    "pv": _policy_version(),
-                    "provider": json.dumps(run.provider, sort_keys=True),
-                    "requested_at": run.requested_at,
-                },
-            )
+        conn.execute(
+            text(
+                "INSERT INTO match_research.runs (id, user_id, assistant, origin, "
+                "fixture_id, kickoff_at, as_of, baseline_state, baseline, research_input, "
+                "input_fingerprint, methodology_version, policy_version, provider, "
+                "requested_at) VALUES (:id, :user_id, :assistant, :origin, :fixture_id, "
+                ":kickoff_at, :as_of, :state, CAST(:baseline AS jsonb), "
+                "CAST(:research_input AS jsonb), :fp, :mv, :pv, CAST(:provider AS jsonb), "
+                ":requested_at)"
+            ),
+            {
+                "id": run.id,
+                "user_id": run.user_id,
+                "assistant": run.assistant,
+                "origin": run.origin,
+                "fixture_id": run.context.fixture_id,
+                "kickoff_at": run.context.kickoff_at,
+                "as_of": run.context.as_of,
+                "state": run.context.baseline.state,
+                "baseline": _json(run.context.baseline),
+                "research_input": json.dumps(run.research_input, sort_keys=True),
+                "fp": run.input_fingerprint,
+                "mv": run.methodology_version,
+                "pv": _policy_version(),
+                "provider": json.dumps(run.provider, sort_keys=True),
+                "requested_at": run.requested_at,
+            },
+        )
 
     def get(self, run_id: str) -> Run:
         with self._tx() as conn:
@@ -224,6 +227,158 @@ class PostgresResearchRepository:
                         "at": datetime.fromisoformat(rev.content["created_at"]),
                     },
                 )
+
+    # ------------------------------------------------------------- CP9.5-B budget
+    # Every budget operation runs in one transaction that first takes the per-owner
+    # advisory lock (transaction-scoped; no privileges needed), so reservations,
+    # settlements and abandoned-run reconciliation for one owner are serialised.
+    # Lock order is always: advisory lock, then row locks.
+    def _lock(self, conn: Connection) -> None:
+        conn.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
+            {"k": "diski9.match_research.budget:" + self.user_id},
+        )
+
+    def _owner(self, user_id) -> None:
+        if str(user_id) != self.user_id:
+            raise LifecycleError("budget operations belong to the authenticated user")
+
+    def _budget_state(self, conn: Connection, r) -> budget.BudgetState:
+        per = budget.periods(r.now, r.config.timezone)
+        one = lambda sql, **kw: conn.execute(text(sql), kw).scalar_one()  # noqa: E731
+        running = [p for (p,) in conn.execute(text(
+            "SELECT provider FROM match_research.runs WHERE status = 'running'"))]  # fmt: skip
+        return budget.BudgetState(
+            month_cap_used=Decimal(one(
+                "SELECT coalesce(sum(cap_relevant_usd), 0) FROM match_research.usage_ledger "
+                "WHERE at >= :a AND at < :b", a=per.month_start, b=per.month_end)),
+            open_reserved=sum((budget.legacy_reserved(p, r.reserved_usd) for p in running),
+                              Decimal(0)),
+            running_investigations=len(running),
+            investigations_today=one(
+                "SELECT count(*) FROM match_research.runs WHERE requested_at >= :a "
+                "AND requested_at < :b", a=per.day_start, b=per.day_end),
+            fact_checks_today=one(
+                "SELECT count(*) FROM match_research.usage_ledger WHERE operation = 'lookup' "
+                "AND units->>'kind' = 'reservation' AND at >= :a AND at < :b",
+                a=per.day_start, b=per.day_end),
+            inflight_fact_checks=one(
+                "SELECT count(*) FROM match_research.usage_ledger r WHERE r.operation = "
+                "'lookup' AND r.units->>'kind' = 'reservation' AND r.at > :since AND NOT "
+                "EXISTS (SELECT 1 FROM match_research.usage_ledger s WHERE s.units->>'kind' "
+                "= 'settlement' AND s.units->>'lookup_id' = r.units->>'lookup_id')",
+                since=r.now - timedelta(seconds=r.config.fact_check_inflight_s)),
+        )  # fmt: skip
+
+    def _settle_row(self, conn: Connection, run_id, settlement, at) -> None:
+        record_usage(
+            conn, user_id=self.user_id, assistant="lucy", run_id=run_id,
+            operation=settlement.operation, provider=settlement.provider,
+            model=settlement.model, units=settlement.ledger_units(),
+            estimated_usd=settlement.estimated_usd, safety_factor=settlement.safety_factor,
+            cap_relevant_usd=settlement.cap_relevant_usd, at=at,
+        )  # fmt: skip
+
+    def _reconcile(self, conn, now, cfg, reconcile, default) -> list[str]:
+        ids = conn.execute(
+            text("SELECT id FROM match_research.runs WHERE status = 'running' "
+                 "AND requested_at <= :t ORDER BY requested_at"),
+            {"t": now - timedelta(seconds=cfg.abandon_after_s)},
+        ).scalars().all()  # fmt: skip
+        done = []
+        for rid in ids:
+            run = self._load(conn, str(rid), lock=True)
+            if run.status != "running":
+                continue
+            settlement = budget.abandoned_settlement(run.provider, default)
+            self._finish(conn, reconcile(run, now=now))
+            self._settle_row(conn, run.id, settlement, now)
+            done.append(run.id)
+        return done
+
+    def reserve_and_insert(self, run: Run, reservation, *, reconcile) -> None:
+        self._owner(run.user_id)
+        with self._tx() as conn:
+            self._lock(conn)
+            self._reconcile(conn, reservation.now, reservation.config, reconcile,
+                            reservation.reserved_usd)  # fmt: skip
+            budget.check(self._budget_state(conn, reservation), reservation)
+            self._insert(conn, run)
+
+    def finish_with_settlement(self, run: Run, settlement, *, at) -> None:
+        """Finalisation and its single settlement row, atomically and exactly once."""
+        with self._tx() as conn:
+            self._lock(conn)
+            old = self._load(conn, run.id, lock=True)
+            if old.status != "running":
+                raise LifecycleError("run is already terminal; it cannot change")
+            self._finish(conn, run)
+            self._settle_row(conn, run.id, settlement, at)
+
+    def reserve_lookup(self, lookup_id, reservation, *, user_id, assistant, reconcile) -> None:
+        self._owner(user_id)
+        with self._tx() as conn:
+            self._lock(conn)
+            used = conn.execute(
+                text("SELECT 1 FROM match_research.usage_ledger WHERE units->>'lookup_id' = :i"),
+                {"i": lookup_id},
+            ).first()
+            if used:
+                raise LifecycleError("fact-check identifier already used")
+            self._reconcile(conn, reservation.now, reservation.config, reconcile,
+                            reservation.reserved_usd)  # fmt: skip
+            budget.check(self._budget_state(conn, reservation), reservation)
+            record_usage(
+                conn, user_id=self.user_id, assistant=assistant, run_id=None,
+                operation="lookup", provider=reservation.provider, model=reservation.model,
+                units=budget.lookup_reservation_units(lookup_id, reservation),
+                estimated_usd=reservation.estimated_usd,
+                safety_factor=reservation.safety_factor,
+                cap_relevant_usd=reservation.reserved_usd, at=reservation.now,
+            )  # fmt: skip
+
+    def settle_lookup(self, lookup_id, settlement, *, user_id, assistant, at) -> bool:
+        """At most one settlement per reserved fact-check (False when already settled)."""
+        self._owner(user_id)
+        with self._tx() as conn:
+            self._lock(conn)
+            kinds = set(conn.execute(
+                text("SELECT units->>'kind' FROM match_research.usage_ledger "
+                     "WHERE units->>'lookup_id' = :i"), {"i": lookup_id}).scalars())  # fmt: skip
+            if "reservation" not in kinds:
+                raise LifecycleError("no reservation for this fact-check")
+            if "settlement" in kinds:
+                return False
+            self._settle_row(conn, None, settlement, at)
+            return True
+
+    def reconcile_abandoned(self, now, config, *, user_id, reconcile, default) -> list[str]:
+        self._owner(user_id)
+        with self._tx() as conn:
+            self._lock(conn)
+            return self._reconcile(conn, now, config, reconcile, default)
+
+    def usage_summary(self, now, config, *, user_id) -> dict:
+        self._owner(user_id)
+        per = budget.periods(now, config.timezone)
+        with self._tx() as conn:
+            rows = [dict(r) for r in conn.execute(text(
+                "SELECT * FROM match_research.usage_ledger WHERE at >= :a AND at < :b"),
+                {"a": per.month_start, "b": per.month_end}).mappings()]  # fmt: skip
+            running = [p for (p,) in conn.execute(text(
+                "SELECT provider FROM match_research.runs WHERE status = 'running'"))]  # fmt: skip
+        return summarise(rows, running, now, config)
+
+    def runs_for_fixture(self, user_id, assistant, fixture_id) -> list[Run]:
+        if str(user_id) != self.user_id:
+            return []
+        with self._tx() as conn:
+            ids = conn.execute(
+                text("SELECT id FROM match_research.runs WHERE assistant = :a "
+                     "AND fixture_id = :f ORDER BY created_at"),
+                {"a": assistant, "f": fixture_id},
+            ).scalars().all()  # fmt: skip
+            return [self._load(conn, str(i)) for i in ids]
 
     # ------------------------------------------------------------------ internals
     def _finish(self, conn: Connection, run: Run) -> None:
@@ -339,13 +494,16 @@ def record_usage(
     safety_factor: Decimal,
     cap_relevant_usd: Decimal,
     basis: str = "estimated",
+    at: datetime | None = None,
 ) -> None:
-    """Insert one usage row (counts and estimated cost only; insert-only table)."""
+    """Insert one usage row (counts and estimated cost only; insert-only table).
+    ``at`` is the application clock (CP9.5-B: budget periods); default the database's."""
     conn.execute(
         text(
             "INSERT INTO match_research.usage_ledger (user_id, assistant, run_id, operation, "
-            "provider, model, units, estimated_usd, safety_factor, cap_relevant_usd, basis) "
-            "VALUES (:u, :a, :r, :op, :p, :m, CAST(:units AS jsonb), :e, :sf, :c, :b)"
+            "provider, model, units, estimated_usd, safety_factor, cap_relevant_usd, basis, at) "
+            "VALUES (:u, :a, :r, :op, :p, :m, CAST(:units AS jsonb), :e, :sf, :c, :b, "
+            "coalesce(CAST(:at AS timestamptz), now()))"
         ),
         {
             "u": str(user_id),
@@ -359,6 +517,7 @@ def record_usage(
             "sf": safety_factor,
             "c": cap_relevant_usd,
             "b": basis,
+            "at": at,
         },
     )
 

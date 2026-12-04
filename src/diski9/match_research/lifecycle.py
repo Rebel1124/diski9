@@ -30,14 +30,23 @@ CP9.2-C database triggers will. No persistence, retries or provider calls of its
 from __future__ import annotations
 
 import copy
+import threading
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Protocol
 from uuid import uuid4
 
-from . import methodology, policy, projection, sealing
-from .contracts import ResearchContext, ResearchProposal
-from .provider import ProviderFailure, ProviderRequest, ProviderResult, ResearchProvider
+from . import budget, methodology, policy, projection, sealing
+from .contracts import Reason, ResearchContext, ResearchProposal
+from .grounding import Grounding
+from .provider import (
+    ObservedTiming,
+    ProviderFailure,
+    ProviderRequest,
+    ProviderResult,
+    ResearchProvider,
+)
 from .schema import output_schema
 from .validation import Outcome, validate
 
@@ -75,6 +84,47 @@ SEALED_FIELDS = (
     "timing",
     "usage",
 )
+# Optional sealed fields (CP9.5-B, D-5B-5): present only on runs that recorded them,
+# covered by the digest when present; legacy records keep their exact shape.
+OPTIONAL_SEALED_FIELDS = ("grounding", "market_exposure")
+TIMING_FIELDS = ("requested_at", "completed_at", "elapsed_s")
+OPTIONAL_TIMING_FIELDS = (
+    "provider_request_started_at",
+    "provider_response_received_at",
+    "provider_ended_at",
+)
+
+
+def record_shape_problems(record: dict) -> list[str]:
+    """Shape problems of a sealed run record: missing or unknown top-level fields,
+    unknown timing fields, malformed optional metadata. Legacy records pass."""
+    problems = []
+    keys = set(record)
+    missing = set(SEALED_FIELDS) - keys
+    unknown = keys - set(SEALED_FIELDS) - set(OPTIONAL_SEALED_FIELDS)
+    if missing:
+        problems.append("sealed record is missing " + ", ".join(sorted(missing)))
+    if unknown:
+        problems.append("sealed record has unknown fields " + ", ".join(sorted(unknown)))
+    timing = record.get("timing")
+    if (
+        not isinstance(timing, dict)
+        or not set(TIMING_FIELDS) <= set(timing)
+        or (set(timing) - set(TIMING_FIELDS) - set(OPTIONAL_TIMING_FIELDS))
+    ):
+        problems.append("sealed timing is malformed")
+    if "grounding" in record:
+        try:
+            Grounding.from_record(record["grounding"])
+        except (ValueError, TypeError):
+            problems.append("sealed grounding metadata is malformed")
+    if "market_exposure" in record:
+        me = record["market_exposure"]
+        if not isinstance(me, dict) or me.get("schema") != "match_research.market_exposure/1":
+            problems.append("sealed market exposure metadata is malformed")
+    return problems
+
+
 REVISION_SEALED_FIELDS = (
     "schema",
     "run_id",
@@ -87,6 +137,47 @@ REVISION_SEALED_FIELDS = (
     "revised_after_reveal",
     "created_at",
 )
+
+
+def _original_grounding(run) -> tuple[Grounding | None, ObservedTiming | None]:
+    """The sealed grounding and observed timing of the original call (None for legacy
+    runs). Revisions are validated against the same complete metadata."""
+    rec = run.record or {}
+    grounding = Grounding.from_record(rec["grounding"]) if "grounding" in rec else None
+    t = rec.get("timing") or {}
+    observed = None
+    if "provider_request_started_at" in t:
+        parse = lambda v: datetime.fromisoformat(v) if v else None  # noqa: E731
+        observed = ObservedTiming(
+            parse(t.get("provider_request_started_at")),
+            parse(t.get("provider_response_received_at")),
+            parse(t.get("provider_ended_at")),
+        )
+    return grounding, observed
+
+
+def _revision_guard(run, proposal, *, grounded: bool) -> list[Reason]:
+    """Revisions adjust numbers; they never revive evidence the original excluded and,
+    for grounded (production) runs, never add or change evidence (new evidence could
+    not be grounded in the original provider call)."""
+    out: list[Reason] = []
+    excluded = {
+        r["where"].split(".", 1)[1]
+        for r in (run.record or {}).get("excluded", [])
+        if str(r.get("where", "")).startswith("evidence.")
+    }
+    used = {ref for c in proposal.categories for f in c.effects for ref in f.evidence_ids}
+    for ref in sorted(used & excluded):
+        out.append(Reason("revision_revives_excluded_evidence", f"evidence.{ref}",
+                          "the original research excluded this evidence"))  # fmt: skip
+    if grounded:
+        original = {e.id: sealing.plain(e) for e in run.outcome.proposal.evidence}
+        for e in proposal.evidence:
+            if original.get(e.id) != sealing.plain(e):
+                out.append(Reason("revision_evidence_changed", f"evidence.{e.id}",
+                                  "a revision of grounded research reuses the original "
+                                  "evidence unchanged"))  # fmt: skip
+    return out
 
 
 class LifecycleError(RuntimeError):
@@ -156,12 +247,23 @@ class Repository(Protocol):
     def update(self, run: Run) -> None: ...
     def running_for(self, user_id: str, assistant: str, fixture_id: int) -> Run | None: ...
 
+    # CP9.5-B budget (production paid paths; all under the per-owner budget lock)
+    def reserve_and_insert(self, run: Run, reservation, *, reconcile) -> None: ...
+    def finish_with_settlement(self, run: Run, settlement, *, at: datetime) -> None: ...
+    def reserve_lookup(self, lookup_id, reservation, *, user_id, assistant, reconcile): ...
+    def settle_lookup(self, lookup_id, settlement, *, user_id, assistant, at) -> bool: ...
+    def reconcile_abandoned(self, now, config, *, user_id, reconcile, default) -> list: ...
+    def usage_summary(self, now: datetime, config, *, user_id) -> dict: ...
+    def runs_for_fixture(self, user_id: str, assistant: str, fixture_id: int) -> list[Run]: ...
+
 
 class InMemoryRepository:
     """Offline store with the immutability rules of the future database."""
 
     def __init__(self):
         self._rows: dict[str, Run] = {}
+        self.ledger: list[dict] = []  # usage_ledger rows (offline mirror)
+        self._lock = threading.RLock()  # the per-owner budget lock (single owner here)
 
     def insert(self, run: Run) -> None:
         if run.id in self._rows:
@@ -219,6 +321,160 @@ class InMemoryRepository:
             raise LifecycleError("a running research has no revisions or reveal")
         self._rows[run.id] = copy.deepcopy(run)
 
+    # ------------------------------------------------------------- CP9.5-B budget
+    def _budget_state(self, user_id, r) -> budget.BudgetState:
+        cfg, now = r.config, r.now
+        per = budget.periods(now, cfg.timezone)
+        mine = [x for x in self._rows.values() if x.user_id == user_id]
+        rows = [x for x in self.ledger if x["user_id"] == user_id]
+        running = [x for x in mine if x.status == "running"]
+        default = r.reserved_usd
+        settled = {x["units"].get("lookup_id") for x in rows
+                   if x["units"].get("kind") == "settlement"}  # fmt: skip
+        return budget.BudgetState(
+            month_cap_used=sum((x["cap_relevant_usd"] for x in rows
+                                if per.month_start <= x["at"] < per.month_end), Decimal(0)),
+            open_reserved=sum((budget.legacy_reserved(x.provider, default) for x in running),
+                              Decimal(0)),
+            running_investigations=len(running),
+            investigations_today=sum(per.day_start <= x.requested_at < per.day_end for x in mine),
+            fact_checks_today=sum(x["operation"] == "lookup"
+                                  and x["units"].get("kind") == "reservation"
+                                  and per.day_start <= x["at"] < per.day_end for x in rows),
+            inflight_fact_checks=sum(
+                x["operation"] == "lookup" and x["units"].get("kind") == "reservation"
+                and x["units"].get("lookup_id") not in settled
+                and x["at"] > now - timedelta(seconds=cfg.fact_check_inflight_s)
+                for x in rows
+            ),
+        )  # fmt: skip
+
+    def _reconcile_locked(self, user_id, now, cfg, reconcile, default) -> list[str]:
+        done = []
+        for x in list(self._rows.values()):
+            if (x.user_id == user_id and x.status == "running"
+                    and (now - x.requested_at).total_seconds() >= cfg.abandon_after_s):  # fmt: skip
+                run = reconcile(copy.deepcopy(x), now=now)
+                self._finish_locked(run, budget.abandoned_settlement(x.provider, default), now)
+                done.append(x.id)
+        return done
+
+    def _ledger_row(self, user_id, assistant, run_id, operation, provider, model, units,
+                    est, sf, cap, at) -> None:  # fmt: skip
+        self.ledger.append({
+            "id": len(self.ledger) + 1, "at": at, "user_id": user_id, "assistant": assistant,
+            "run_id": run_id, "operation": operation, "provider": provider, "model": model,
+            "units": copy.deepcopy(units), "estimated_usd": budget.q6(est),
+            "safety_factor": Decimal(sf), "cap_relevant_usd": budget.q6(cap),
+            "basis": "estimated",
+        })  # fmt: skip
+
+    def _finish_locked(self, run, settlement, at) -> None:
+        old = self._rows.get(run.id)
+        if old is None or old.status != "running":
+            raise LifecycleError("run is already terminal; it cannot change")
+        self._rows[run.id] = copy.deepcopy(run)
+        self._ledger_row(run.user_id, run.assistant, run.id, settlement.operation,
+                         settlement.provider, settlement.model, settlement.ledger_units(),
+                         settlement.estimated_usd, settlement.safety_factor,
+                         settlement.cap_relevant_usd, at)  # fmt: skip
+
+    def reserve_and_insert(self, run, reservation, *, reconcile) -> None:
+        with self._lock:
+            self._reconcile_locked(run.user_id, reservation.now, reservation.config, reconcile,
+                                   reservation.reserved_usd)  # fmt: skip
+            budget.check(self._budget_state(run.user_id, reservation), reservation)
+            if self.running_for(run.user_id, run.assistant, run.context.fixture_id):
+                raise LifecycleError("research for this fixture is already running")
+            self.insert(run)
+
+    def finish_with_settlement(self, run, settlement, *, at) -> None:
+        with self._lock:
+            self._finish_locked(run, settlement, at)
+
+    def reserve_lookup(self, lookup_id, reservation, *, user_id, assistant, reconcile) -> None:
+        with self._lock:
+            if any(x["units"].get("lookup_id") == lookup_id for x in self.ledger):
+                raise LifecycleError("fact-check identifier already used")
+            self._reconcile_locked(user_id, reservation.now, reservation.config, reconcile,
+                                   reservation.reserved_usd)  # fmt: skip
+            budget.check(self._budget_state(user_id, reservation), reservation)
+            units = budget.lookup_reservation_units(lookup_id, reservation)
+            self._ledger_row(user_id, assistant, None, "lookup", reservation.provider,
+                             reservation.model, units, reservation.estimated_usd,
+                             reservation.safety_factor, reservation.reserved_usd,
+                             reservation.now)  # fmt: skip
+
+    def settle_lookup(self, lookup_id, settlement, *, user_id, assistant, at) -> bool:
+        with self._lock:
+            mine = [x for x in self.ledger if x["user_id"] == user_id
+                    and x["units"].get("lookup_id") == lookup_id]  # fmt: skip
+            if not any(x["units"].get("kind") == "reservation" for x in mine):
+                raise LifecycleError("no reservation for this fact-check")
+            if any(x["units"].get("kind") == "settlement" for x in mine):
+                return False  # idempotent: already settled
+            self._ledger_row(user_id, assistant, None, "lookup", settlement.provider,
+                             settlement.model, settlement.ledger_units(),
+                             settlement.estimated_usd, settlement.safety_factor,
+                             settlement.cap_relevant_usd, at)  # fmt: skip
+            return True
+
+    def reconcile_abandoned(self, now, config, *, user_id, reconcile, default) -> list[str]:
+        with self._lock:
+            return self._reconcile_locked(user_id, now, config, reconcile, default)
+
+    def usage_summary(self, now, config, *, user_id) -> dict:
+        with self._lock:
+            running = [x.provider for x in self._rows.values()
+                       if x.user_id == user_id and x.status == "running"]  # fmt: skip
+            return summarise(
+                [x for x in self.ledger if x["user_id"] == user_id], running, now, config
+            )
+
+    def runs_for_fixture(self, user_id, assistant, fixture_id) -> list[Run]:
+        return [copy.deepcopy(x) for x in self._rows.values()
+                if (x.user_id, x.assistant, x.context.fixture_id) == (user_id, assistant,
+                                                                      fixture_id)]  # fmt: skip
+
+
+def summarise(rows: list[dict], running: list[dict], now: datetime, config) -> dict:
+    """Usage summary for one owner and month (application estimates, not invoices)."""
+    per = budget.periods(now, config.timezone)
+    month = [x for x in rows if per.month_start <= x["at"] < per.month_end]
+    settle = [x for x in month if x["units"].get("kind") == "settlement"]
+    by = lambda b: [x for x in settle if x["units"].get("charge_basis") == b]  # noqa: E731
+    total = lambda xs, k: sum((Decimal(x[k]) for x in xs), Decimal(0))  # noqa: E731
+    pre = [x for x in month if x["operation"] == "lookup"
+           and x["units"].get("kind") == "reservation"]  # fmt: skip
+    open_res = sum((budget.legacy_reserved(p, Decimal("0.6")) for p in running), Decimal(0))
+    cap = total(month, "cap_relevant_usd")
+    lookup_unreported = [x for x in by("unreported_reservation") if x["operation"] == "lookup"]
+    research_unreported = [x for x in by("unreported_reservation") if x["operation"] == "research"]
+    return {
+        "basis": "application estimates priced from a versioned table x safety factor; "
+        "not provider invoices; no hard provider billing ceiling is guaranteed",
+        "month_start": per.month_start,
+        "ceiling_usd": config.monthly_ceiling_usd,
+        "settled_estimated_provider_usd": total(by("reported"), "estimated_usd"),
+        "buffered_cap_relevant_usd": cap,
+        "open_investigation_reservations": {"count": len(running), "usd": open_res},
+        "fact_check_precharges": {"count": len(pre), "usd": total(pre, "cap_relevant_usd")},
+        "unreported_charged_at_reservation": {
+            "investigations": len(research_unreported),
+            "investigations_usd": total(research_unreported, "cap_relevant_usd"),
+            "fact_checks": len(lookup_unreported),
+        },
+        "abandoned": {
+            "count": len(by("abandoned")),
+            "usd": total(by("abandoned"), "cap_relevant_usd"),
+        },
+        "exceeded_reservation": sum(bool(x["units"].get("exceeded_reservation")) for x in settle),
+        "not_sent": len(by("not_sent")),
+        "committed_usd": cap + open_res,
+        "headroom_usd": config.monthly_ceiling_usd - cap - open_res,
+        "alerts_reached": [str(a) for a in config.alert_levels_usd if cap + open_res >= a],
+    }
+
 
 @dataclass(frozen=True)
 class CurrentProposal:
@@ -237,7 +493,14 @@ class ResearchService:
         self.repo = repository
 
     # -------------------------------------------------------------- start and finish
-    def start(
+    def start(self, **kwargs) -> Run:
+        run = self._new_run(**kwargs)
+        if self.repo.running_for(run.user_id, run.assistant, run.context.fixture_id):
+            raise LifecycleError("research for this fixture is already running")
+        self.repo.insert(run)
+        return self.repo.get(run.id)
+
+    def _new_run(
         self,
         *,
         user_id: str,
@@ -257,8 +520,6 @@ class ResearchService:
         if research_input.get("baseline", {}).get("state") != context.baseline.state:
             raise LifecycleError("research input baseline state does not match")
         projection.assert_market_free(research_input)
-        if self.repo.running_for(user_id, assistant, context.fixture_id):
-            raise LifecycleError("research for this fixture is already running")
         if any(k in str(provider).lower() for k in ("api_key", "secret", "token=")):
             raise LifecycleError("provider metadata must not contain credentials")
         run = Run(
@@ -273,7 +534,16 @@ class ResearchService:
             provider=dict(provider),
             requested_at=requested_at,
         )
-        self.repo.insert(run)
+        return run
+
+    def start_reserved(self, *, reservation, **kwargs) -> Run:
+        """``start`` for a paid production request (CP9.5-B): the run row is inserted
+        as the budget reservation, atomically with the per-owner lock, abandoned-run
+        reconciliation and limit checks (``budget.BudgetRefused`` when refused). No
+        provider call may happen unless this returns."""
+        run = self._new_run(**kwargs)
+        run.provider = dict(run.provider) | budget.reservation_metadata(reservation)
+        self.repo.reserve_and_insert(run, reservation, reconcile=self.seal_abandoned)
         return self.repo.get(run.id)
 
     def execute(self, run_id: str, provider: ResearchProvider, *, completed_at: datetime) -> Run:
@@ -291,9 +561,23 @@ class ResearchService:
             return self.fail(run_id, failure, completed_at=completed_at)
         return self.complete(run_id, result, completed_at=completed_at)
 
-    def complete(self, run_id: str, result: ProviderResult, *, completed_at: datetime) -> Run:
+    def complete(
+        self,
+        run_id: str,
+        result: ProviderResult,
+        *,
+        completed_at: datetime,
+        require_grounding: bool = False,
+        settlement=None,
+    ) -> Run:
+        """Validate and seal a provider result. ``require_grounding`` (production)
+        substitutes ``Grounding.unavailable()`` when the provider supplied none, so an
+        absent optional field never bypasses grounding."""
         run = self._running(run_id)
-        outcome = validate(result.output, run.context)
+        grounding = result.grounding
+        if grounding is None and require_grounding:
+            grounding = Grounding.unavailable()
+        outcome = validate(result.output, run.context, grounding=grounding, observed=result.timing)
         status = {
             "proposal_accepted": "succeeded",
             "qualitative_accepted": "succeeded",
@@ -308,18 +592,48 @@ class ResearchService:
                 "reason_text": "the findings did not match the research contract",
                 "codes": sorted(outcome.codes()),
             }
-        return self._finish(run, status, outcome, completed_at, result.usage, failure)
+        return self._finish(
+            run, status, outcome, completed_at, result.usage, failure,
+            observed=result.timing, settlement=settlement,
+        )  # fmt: skip
 
-    def fail(self, run_id: str, failure: ProviderFailure, *, completed_at: datetime) -> Run:
+    def fail(
+        self, run_id: str, failure: ProviderFailure, *, completed_at: datetime, settlement=None
+    ) -> Run:
         run = self._running(run_id)
         outcome = Outcome.failed(failure.stage, failure.reason)
-        return self._finish(run, "failed", outcome, completed_at, {}, failure.diagnostics())
+        return self._finish(
+            run, "failed", outcome, completed_at, failure.usage or {}, failure.diagnostics(),
+            observed=failure.timing, settlement=settlement,
+        )  # fmt: skip
 
-    def cancel(self, run_id: str, *, completed_at: datetime) -> Run:
+    def cancel(
+        self,
+        run_id: str,
+        *,
+        completed_at: datetime,
+        settlement=None,
+        observed: ObservedTiming | None = None,
+        usage: dict | None = None,
+    ) -> Run:
         run = self._running(run_id)
         outcome = Outcome.failed("request", "cancelled")
         diag = {"stage": "request", "reason": "cancelled", "reason_text": "cancelled"}
-        return self._finish(run, "cancelled", outcome, completed_at, {}, diag)
+        return self._finish(
+            run, "cancelled", outcome, completed_at, usage or {}, diag,
+            observed=observed, settlement=settlement,
+        )  # fmt: skip
+
+    def seal_abandoned(self, run: Run, *, now: datetime) -> Run:
+        """Seal a run abandoned by a stopped process (no provider call): ``failed`` /
+        ``research_failed``, reason ``abandoned``. Persisted by the repository with
+        its conservative settlement inside the reservation transaction."""
+        if run.status != "running":
+            raise LifecycleError("only a running run can be abandoned")
+        failure = ProviderFailure("request", "abandoned")
+        self._seal(run, "failed", Outcome.failed("request", "abandoned"), now, {},
+                   failure.diagnostics())  # fmt: skip
+        return run
 
     def _running(self, run_id: str) -> Run:
         run = self.repo.get(run_id)
@@ -327,7 +641,18 @@ class ResearchService:
             raise LifecycleError(f"run is already {run.status}; it cannot change")
         return run
 
-    def _finish(self, run, status, outcome, completed_at, usage, failure) -> Run:
+    def _finish(
+        self, run, status, outcome, completed_at, usage, failure, *, observed=None,
+        settlement=None,
+    ) -> Run:  # fmt: skip
+        self._seal(run, status, outcome, completed_at, usage, failure, observed=observed)
+        if settlement is None:
+            self.repo.update(run)
+        else:
+            self.repo.finish_with_settlement(run, settlement, at=completed_at)
+        return self.repo.get(run.id)
+
+    def _seal(self, run, status, outcome, completed_at, usage, failure, *, observed=None):
         b = run.context.baseline
         record = {
             "schema": RUN_SCHEMA,
@@ -383,15 +708,21 @@ class ResearchService:
                 "requested_at": run.requested_at,
                 "completed_at": completed_at,
                 "elapsed_s": round((completed_at - run.requested_at).total_seconds(), 3),
+                # application-observed provider timing (CP9.5-B), only when recorded
+                **(observed.record() if observed is not None else {}),
             },
             "usage": usage or {},
         }
+        if outcome.grounding is not None:
+            record["grounding"] = outcome.grounding
+        if outcome.exposure is not None:
+            record["market_exposure"] = outcome.exposure
         record = sealing.plain(record)
-        assert tuple(record) == SEALED_FIELDS
+        assert tuple(k for k in record if k not in OPTIONAL_SEALED_FIELDS) == SEALED_FIELDS
+        assert not record_shape_problems(record), record_shape_problems(record)
         run.status, run.outcome, run.completed_at = status, outcome, completed_at
         run.record, run.record_hash = record, sealing.digest(record)
-        self.repo.update(run)
-        return self.repo.get(run.id)
+        return run
 
     # ------------------------------------------------------------------ market reveal
     def market_comparison_allowed(self, run_id: str) -> bool:
@@ -435,9 +766,15 @@ class ResearchService:
         if at <= run.completed_at:
             raise LifecycleError("a revision follows the sealed research")
         ctx = replace(run.context, as_of=at)
-        outcome = validate(raw_proposal, ctx)
+        grounding, observed = _original_grounding(run)
+        outcome = validate(raw_proposal, ctx, grounding=grounding, observed=observed)
         if outcome.kind != "proposal_accepted":
             raise RevisionRejected(outcome)
+        guard = _revision_guard(run, outcome.proposal, grounded=grounding is not None)
+        if guard:
+            raise RevisionRejected(
+                Outcome("proposal_rejected", tuple(guard), outcome.flags, None, outcome.findings)
+            )
         seq = len(run.revisions) + 1
         previous = run.revisions[-1].revision_hash if run.revisions else run.record_hash
         content = sealing.plain(
@@ -501,6 +838,7 @@ class ResearchService:
             return problems + ["run is not sealed"]
         if sealing.digest(run.record) != run.record_hash:
             problems.append("run record does not match its seal")
+        problems += record_shape_problems(run.record)
         if run.record.get("input_fingerprint") != run.input_fingerprint:
             problems.append("sealed fingerprint does not match the run")
         previous = run.record_hash

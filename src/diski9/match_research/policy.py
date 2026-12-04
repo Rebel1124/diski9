@@ -162,6 +162,16 @@ TIMING_CLASSES = ("before", "within", "after", "unknown")
 SMALL_CAPPED_TIMING_B = ("before", "within", "unknown")
 
 
+CP95B_RULES = {
+    "grounding": "consulted-only support; annotation-only context; ungrounded excluded; "
+    "unavailable or no_searches metadata fails closed",
+    "timing": "publication after observed response receipt implausible; model retrieved_at "
+    "diagnostic only when observed timing exists",
+    "exposure": "M0-M6 matrix v1",
+    "revisions": "no revival of excluded evidence; grounded runs reuse original evidence",
+}
+
+
 def _version() -> str:
     blob = json.dumps(
         {
@@ -183,6 +193,10 @@ def _version() -> str:
                 )
             ],
             "mechanisms": MECHANISMS,
+            # CP9.5-B (D-5-4, D-5-5, D-5-6): grounding, observed timing and graded
+            # market exposure rules change validation behaviour, so they are part of
+            # the policy identity
+            "cp95b": CP95B_RULES,
         },
         sort_keys=True,
     )

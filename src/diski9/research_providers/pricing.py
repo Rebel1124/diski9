@@ -1,0 +1,58 @@
+"""Versioned price table for research cost estimates (Phase 9 CP9.5-B).
+
+List prices for OpenAI ``gpt-6.2-sol`` on the Standard tier and hosted web search, as
+used and reconciled during the accepted feasibility spike
+(``spikes/lucy/lucy_spike/budget.py``). Every estimate is multiplied by
+``SAFETY_FACTOR`` (1.25) before it counts against the application ceiling.
+``PRICING_VERSION`` is a hash of the table and is recorded with every reservation and
+settlement. These are application estimates, never provider invoices; a price change
+is a new table version and needs owner approval.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from decimal import Decimal
+
+SAFETY_FACTOR = Decimal("1.25")
+PRICES = {
+    "openai_input": Decimal("2.00") / 1_000_000,
+    "openai_cached_input": Decimal("0.10") / 1_000_000,
+    "openai_output": Decimal("10.00") / 1_000_000,
+    "openai_web_search_call": Decimal("10.00") / 1000,
+}
+# Reserved (pessimistic) units. Input includes hosted search content, which the
+# application cannot cap directly: 150k is an allowance for budgeting, not an
+# enforceable provider token ceiling.
+INVESTIGATION_RESERVATION = {
+    "openai_input": 150_000,
+    "openai_output": 6000,
+    "openai_web_search_call": 12,
+}
+FACT_CHECK_RESERVATION = {
+    "openai_input": 40_000,
+    "openai_output": 1500,
+    "openai_web_search_call": 3,
+}
+PRICING_VERSION = hashlib.sha256(
+    json.dumps(
+        {k: str(v) for k, v in PRICES.items()} | {"sf": str(SAFETY_FACTOR)}, sort_keys=True
+    ).encode()  # fmt: skip
+).hexdigest()[:16]
+
+
+def estimate(units: dict) -> Decimal:
+    """List-price USD estimate of usage units (unknown keys are refused)."""
+    total = Decimal(0)
+    for k, q in units.items():
+        if k not in PRICES:
+            raise ValueError(f"unknown usage unit {k!r}")
+        total += PRICES[k] * Decimal(str(q))
+    return total
+
+
+def reservation_amounts(units: dict) -> tuple[Decimal, Decimal]:
+    """(list estimate, cap-relevant reservation) of reserved units."""
+    est = estimate(units)
+    return est.quantize(Decimal("0.000001")), (est * SAFETY_FACTOR).quantize(Decimal("0.000001"))

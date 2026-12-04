@@ -13,6 +13,7 @@ Stages and reason codes are the accepted spike's (``spikes/lucy/lucy_spike/resea
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Protocol
 
 STAGES = (
@@ -41,6 +42,9 @@ REASON_TEXT = {
     "input_changed": "the research inputs changed while it was running",
     "budget": "the local spending limit would have been exceeded",
     "cancelled": "the research was cancelled",
+    "abandoned": "the research did not finish: the service stopped before recording a result",
+    "input_too_large": "the research input was larger than the allowed input budget",
+    "provider_busy": "too many research requests were already running",
     "unexpected": "of an unexpected internal error",
 }
 
@@ -55,11 +59,23 @@ def reason_text(reason: str) -> str:
 class ProviderFailure(RuntimeError):
     """A failed provider call: stage and reason code only (no provider text, no numbers)."""
 
-    def __init__(self, stage: str, reason: str, *, elapsed_s: float = 0.0, searches: int = 0):
+    def __init__(
+        self,
+        stage: str,
+        reason: str,
+        *,
+        elapsed_s: float = 0.0,
+        searches: int = 0,
+        usage: dict | None = None,
+        timing: ObservedTiming | None = None,
+    ):
         if stage not in STAGES:
             raise ValueError(f"unknown stage {stage!r}")
         self.stage, self.reason = stage, reason
         self.elapsed_s, self.searches = round(elapsed_s, 2), searches
+        # usage the provider reported before failing (None when unknown), and the
+        # application-observed timing (CP9.5-B); used for conservative settlement
+        self.usage, self.timing = usage, timing
         super().__init__(f"research failed at stage '{stage}': {reason}")
 
     def diagnostics(self) -> dict:
@@ -81,10 +97,33 @@ class ProviderRequest:
 
 
 @dataclass(frozen=True)
+class ObservedTiming:
+    """Application-observed provider timing (CP9.5-B, D-5-5). Authoritative for when
+    this call ran; it says nothing about when any individual source was retrieved."""
+
+    request_started_at: datetime | None  # None: the request was never sent
+    response_received_at: datetime | None = None  # the final response or answer
+    ended_at: datetime | None = None  # failure, timeout or cancellation time
+
+    def record(self) -> dict:
+        out = {"provider_request_started_at": self.request_started_at}
+        if self.response_received_at is not None:
+            out["provider_response_received_at"] = self.response_received_at
+        if self.ended_at is not None:
+            out["provider_ended_at"] = self.ended_at
+        return out
+
+
+@dataclass(frozen=True)
 class ProviderResult:
     output: Any  # the parsed structured output (never the raw response text)
     usage: dict = field(default_factory=dict)  # tokens, searches, estimated cost
     elapsed_s: float = 0.0
+    # CP9.5-B: grounding metadata (``grounding.Grounding``) and observed timing. None
+    # for legacy and test providers; production entry points never accept None as
+    # "grounded" (they substitute ``Grounding.unavailable()``).
+    grounding: Any = None
+    timing: ObservedTiming | None = None
 
 
 class ResearchProvider(Protocol):
@@ -93,6 +132,9 @@ class ResearchProvider(Protocol):
     settings: dict  # reasoning, tool limits, timeout: never credentials
 
     def research(self, request: ProviderRequest) -> ProviderResult: ...
+
+    # Production providers also accept ``handle=`` (an execution handle for sent
+    # marking, cancellation and stream closure; ``research_providers.workers``).
 
 
 @dataclass
@@ -106,9 +148,13 @@ class FakeProvider:
     model: str = "fake-model"
     settings: dict = field(default_factory=dict)
     calls: list = field(default_factory=list)
+    grounding: Any = None
+    timing: ObservedTiming | None = None
 
-    def research(self, request: ProviderRequest) -> ProviderResult:
+    def research(self, request: ProviderRequest, *, handle=None) -> ProviderResult:
         self.calls.append(request)
+        if handle is not None:
+            handle.mark_sent()
         if self.failure is not None:
             raise self.failure
-        return ProviderResult(self.output, dict(self.usage), 1.0)
+        return ProviderResult(self.output, dict(self.usage), 1.0, self.grounding, self.timing)

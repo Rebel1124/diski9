@@ -29,10 +29,10 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass, field
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from decimal import Decimal
 
-from . import calculation, leakage, policy
+from . import calculation, exposure, leakage, policy
 from .contracts import (
     CategoryAssessment,
     Effect,
@@ -44,6 +44,7 @@ from .contracts import (
     parse_proposal,
 )
 from .framework import CONTEXT_KEY, RESEARCH_KEYS, SIDES, limit, on_step
+from .grounding import ANNOTATED, CONSULTED, Grounding
 
 KINDS = (
     "proposal_accepted",
@@ -65,6 +66,10 @@ class Outcome:
     rejected_proposal: ResearchProposal | None = None  # diagnostics only, never actionable
     preview: calculation.Preview | None = None
     policy_version: str = policy.POLICY_VERSION
+    # CP9.5-B audit metadata (sealed when present): graded market exposure, and the
+    # grounding of the provider call (production research only)
+    exposure: dict | None = None
+    grounding: dict | None = None
 
     @property
     def actionable(self) -> bool:
@@ -105,7 +110,9 @@ def timing_class(baseline, first_public) -> str:
 @dataclass
 class ItemInfo:
     item: EvidenceItem
-    excluded: str | None = None  # post_kickoff, blocked_domain, implausible_date
+    # post_kickoff, published_after_analysis_cutoff, implausible_date, blocked_domain,
+    # ungrounded_source, market_content
+    excluded: str | None = None
     info_time: datetime | None = None  # most recent dated information
     first_public: datetime | None = None  # earliest publication or event date
     cutoff_relation: str = "unknown"  # before / within / after / unknown (evidence, not proof)
@@ -113,6 +120,10 @@ class ItemInfo:
     tier_sources: list[int] = field(default_factory=list)
     class_problem: str | None = None
     capped: list[str] = field(default_factory=list)  # reasons limiting it to Small
+    # sources that may support numbers: all sources (legacy, no grounding) or only
+    # provider-reported consulted sources (CP9.5-B)
+    support: list = field(default_factory=list)
+    weak_provenance: bool = False  # annotation-only: context, never adjustment support
 
     @property
     def undated(self) -> bool:
@@ -127,7 +138,7 @@ class ItemInfo:
         Sources relaying the same original report (``derived_from``) or sharing a
         domain count once: syndication and repeated quotes are not corroboration."""
         keys = set()
-        for s, t in zip(self.item.sources, self.tier_sources, strict=True):
+        for s, t in zip(self.support, self.tier_sources, strict=True):
             if t <= max_tier:
                 keys.add((s.derived_from or "").strip().lower() or leakage.domain(s.url))
         return len(keys)
@@ -141,10 +152,18 @@ def _start_of_day(d, tz) -> datetime:
     return datetime.combine(d, time(0, 0), tzinfo=tz)
 
 
-def _assess(e: EvidenceItem, ctx: ResearchContext, flags: list[Reason]) -> ItemInfo:
+def _assess(
+    e: EvidenceItem,
+    ctx: ResearchContext,
+    flags: list[Reason],
+    grounding: Grounding | None = None,
+    observed=None,
+) -> ItemInfo:
     info = ItemInfo(e)
     tz = ctx.as_of.tzinfo
     published = [s.published_at for s in e.sources if s.published_at is not None]
+    received = getattr(observed, "response_received_at", None)
+    started = getattr(observed, "request_started_at", None)
     for s in e.sources:
         if s.published_at and s.published_at >= ctx.kickoff_at:
             info.excluded = "post_kickoff"
@@ -152,10 +171,44 @@ def _assess(e: EvidenceItem, ctx: ResearchContext, flags: list[Reason]) -> ItemI
             # first available after the analysis cutoff (the research time): never usable,
             # whatever it describes (a new fixture, a rescheduling, team news)
             info.excluded = info.excluded or "published_after_analysis_cutoff"
-        elif s.published_at and s.published_at > s.retrieved_at:
+        elif received is not None and s.published_at and s.published_at > received:
+            # published after the application received the provider's answer
             info.excluded = info.excluded or "implausible_date"
+        elif observed is None and s.published_at and s.published_at > s.retrieved_at:
+            # legacy rule (no application-observed timing): unchanged
+            info.excluded = info.excluded or "implausible_date"
+        if observed is not None:
+            # model-reported retrieval times are unverified diagnostics (D-5-5): they
+            # never exclude otherwise eligible evidence
+            if s.published_at and s.published_at > s.retrieved_at:
+                flags.append(Reason("model_retrieved_at_inconsistent", f"evidence.{e.id}",
+                                    "publication later than the model-reported retrieval "
+                                    "time (unverified)"))  # fmt: skip
+            if (
+                started is not None
+                and received is not None
+                and not (
+                    (started - timedelta(days=1)).date()
+                    <= s.retrieved_at.date()
+                    <= (received + timedelta(days=1)).date()
+                )
+            ):
+                flags.append(Reason("model_retrieved_at_outside_request_window",
+                                    f"evidence.{e.id}",
+                                    "model-reported retrieval time outside the observed "
+                                    "provider request window (unverified)"))  # fmt: skip
         if leakage.blocked(s.url):
             info.excluded = "blocked_domain"
+    if grounding is None:
+        info.support = list(e.sources)
+    else:
+        bases = [grounding.basis(s.url) for s in e.sources]
+        info.support = [s for s, b in zip(e.sources, bases, strict=True) if b == CONSULTED]
+        if e.sources and not info.support:
+            if ANNOTATED in bases:
+                info.weak_provenance = True
+            else:
+                info.excluded = info.excluded or "ungrounded_source"
     if e.event_date and e.event_date > ctx.kickoff_at.date() and not e.scheduled_event:
         info.excluded = info.excluded or "post_kickoff"
     # A past event date is information about when something happened; a future one
@@ -172,7 +225,7 @@ def _assess(e: EvidenceItem, ctx: ResearchContext, flags: list[Reason]) -> ItemI
 
     # credibility: per source, claim-relative; gating uses the stricter of the policy
     # tier and the stated tier, so a stated upgrade is recorded but never relaxes a gate
-    for s in e.sources:
+    for s in info.support:
         t = policy.default_tier(s.publisher_type, e.claim_type)
         if any(
             leakage.domain(s.url) == d or leakage.domain(s.url).endswith("." + d)
@@ -371,7 +424,18 @@ def _band_check(
 
 
 # ------------------------------------------------------------------------- the pipeline
-def validate(raw, ctx: ResearchContext) -> Outcome:
+def validate(
+    raw,
+    ctx: ResearchContext,
+    *,
+    grounding: Grounding | None = None,
+    observed=None,
+) -> Outcome:
+    """``grounding`` (CP9.5-B): the provider call's grounding; None only for legacy and
+    test providers (every source then counts as before). Production callers always
+    pass one (``Grounding.unavailable()`` when the provider reported nothing), so an
+    absent field can never bypass grounding. ``observed``: application-observed
+    provider timing (``provider.ObservedTiming``); None keeps the legacy timing rules."""
     try:
         proposal = parse_proposal(raw)
     except StructureError as exc:
@@ -380,6 +444,9 @@ def validate(raw, ctx: ResearchContext) -> Outcome:
     reasons: list[Reason] = []
     flags: list[Reason] = []
     state = ctx.baseline.state
+    if grounding is not None and not grounding.usable:
+        # fail closed: no consulted-source metadata, no actionable result
+        reasons.append(Reason("grounding_unavailable", "grounding", grounding.metadata_status))
 
     if ctx.as_of >= ctx.kickoff_at:
         reasons.append(Reason("research_after_kickoff", "context", "research is pre-match only"))
@@ -392,7 +459,16 @@ def validate(raw, ctx: ResearchContext) -> Outcome:
             )
         )
 
-    infos = {e.id: _assess(e, ctx, flags) for e in proposal.evidence}
+    infos = {e.id: _assess(e, ctx, flags, grounding, observed) for e in proposal.evidence}
+    exp = exposure.assess_proposal(proposal, state, grounding)
+    for eid in exp.evidence_with_market_content:
+        infos[eid].excluded = infos[eid].excluded or "market_content"
+    reasons += exp.reasons
+    for i in infos.values():
+        if i.weak_provenance:
+            flags.append(Reason("annotation_only_provenance", f"evidence.{i.item.id}",
+                                "sources only in citation annotations: context, not "
+                                "adjustment support"))  # fmt: skip
     excluded = [
         Reason(i.excluded, f"evidence.{i.item.id}", "withheld from findings")
         for i in infos.values()
@@ -540,8 +616,15 @@ def validate(raw, ctx: ResearchContext) -> Outcome:
                 )
         flags += _aggregate_flags(proposal)
 
-    flags += _leakage_flags(proposal)
-
+    flags += exp.flags
+    audit = {
+        # the exposure audit is sealed for production (grounded) runs and whenever
+        # anything was detected; other runs keep the CP9.2 record shape
+        "exposure": exp.record() if grounding is not None or exp.action != "none" else None,
+        "grounding": None
+        if grounding is None
+        else grounding.record(_grounding_bases(grounding, proposal.evidence)),
+    }
     findings = tuple(i.item for i in infos.values() if not i.excluded)
     if reasons:
         return Outcome(
@@ -552,14 +635,29 @@ def validate(raw, ctx: ResearchContext) -> Outcome:
             findings,
             tuple(excluded),
             proposal,
+            **audit,
         )
     if state == "C":
         return Outcome(
-            "qualitative_accepted", (), tuple(flags), proposal, findings, tuple(excluded)
+            "qualitative_accepted",
+            (),
+            tuple(flags),
+            proposal,
+            findings,
+            tuple(excluded),
+            **audit,
         )
     preview = calculation.preview(ctx.baseline, proposal.values())
     return Outcome(
-        "proposal_accepted", (), tuple(flags), proposal, findings, tuple(excluded), None, preview
+        "proposal_accepted",
+        (),
+        tuple(flags),
+        proposal,
+        findings,
+        tuple(excluded),
+        None,
+        preview,
+        **audit,
     )
 
 
@@ -648,6 +746,10 @@ def _effect_checks(
             problems.append(("incorporation_basis_missing", "no basis for baseline incorporation"))
         if i.class_problem:
             problems.append(("class_inconsistent_with_sources", i.class_problem))
+        if i.weak_provenance:
+            problems.append(
+                ("ungrounded_evidence_used", "annotation-only sources cannot support a number")
+            )
         stale = _freshness(i, c.key, ctx)
         if stale:
             problems.append(("stale_evidence_used", stale))
@@ -775,26 +877,10 @@ def _aggregate_flags(proposal: ResearchProposal) -> list[Reason]:
     return out
 
 
-def _leakage_flags(proposal: ResearchProposal) -> list[Reason]:
-    texts = [proposal.summary, proposal.overlap_note, proposal.uncertainty]
-    for c in proposal.categories:
-        texts.append(c.rationale)
-        for f in c.effects:
-            texts += [
-                f.incremental_justification,
-                f.distinct_effect or "",
-                f.magnitude_basis or "",
-                f.exceptional_justification or "",
-            ]
-    urls = []
-    for e in proposal.evidence:
-        texts += [e.claim, e.uncertainty or "", e.applicability_note or ""]
-        urls += [s.url for s in e.sources]
-    scan = leakage.scan("\n".join(t for t in texts if t), urls)
-    if not scan["possible_market_exposure"]:
-        return []
-    detail = ", ".join(scan["phrases"] + scan["blocked_domains_cited"])
-    return [Reason("possible_market_exposure", "proposal", detail)]
+def _grounding_bases(grounding: Grounding, evidence) -> list[dict]:
+    from .grounding import evidence_bases
+
+    return evidence_bases(grounding, evidence)
 
 
 __all__ = ["KINDS", "RESEARCH_KEYS", "Outcome", "validate"]
