@@ -1,6 +1,6 @@
 # Phase 9 CP9.4-C: read-only owner, Weekly Challenge, portfolio and Your View tools
 
-Status: **implemented; full integrated CI #200 passed on `081f887` (3,642 passed, 0 failed, 0 skipped, 0 errors); awaiting formal acceptance**
+Status: **formally accepted (owner, 4 Dec 2026, P9-CP94C-FINAL-ACCEPT; CP9.4 overall P9-CP94-FINAL-ACCEPT).** Final CI baseline: run #201 (ID 47297408143) on `5a53906`, 3,653 passed, 0 failed, 0 skipped, 0 errors. Historical evidence: run #200 on `081f887`, 3,642 passed.
 (owner authorisation 4 Dec 2026, P9-CP94C-PLAN-ACCEPT, decisions D-C1 to D-C8).
 Starting point: HEAD `d9d2101` (CP9.4-B formally accepted), migration head `app_0013`.
 
