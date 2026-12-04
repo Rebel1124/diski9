@@ -147,17 +147,40 @@ produced; the owner's views and the edition baseline are still described.
 
 Each comparison reports:
 
-* `baseline_matches_edition` - the research baseline stamp equals the edition's (None when
-  either is missing); `owner_baseline_matches_edition` likewise for the owner's saved view;
+* `baseline_matches_edition` - **conservative** (State A baseline identity refinement,
+  P9-CP94C-IDENTITY): `true` only for a verified identity match, `false` only for a verified
+  identity mismatch, `null` whenever identity cannot be verified or a baseline is unavailable;
+* `baseline_match_status` - `verified_match`, `verified_mismatch`,
+  `unverified_numerically_equal`, `unverified_numerically_different` or `unknown`;
+* `starting_goals_equal` - descriptive only: whether the rounded starting goals agree, or
+  `null` unless both starting points exist; it never establishes identity;
+* `owner_baseline_matches_edition` - the owner's recorded Your View stamp against the
+  edition's stamp (both recorded or computed from recorded data; unchanged);
 * `reviewable` - a meaningful side-by-side exists (an owner view or an edition baseline);
 * `application_supported` - **always false** in CP9.4-C, with the note that a matching
   baseline is a compatibility check, not permission to apply anything.
 
-For State A the sealed baseline records no Goal Model version, so the research stamp is
-**derived** with the current `GOAL_MODEL_VERSION` and disclosed as
-`stamp_basis: derived_goal_model_<version>`; State B uses the recorded fit stamp
-(`stamp_basis: recorded`). Application eligibility, editability, edition compatibility and
-explicit owner approval are CP9.7.
+**Research baseline identity.** State B runs seal their market-implied fit stamp
+(`identity: recorded`); its fit identity covers the exact input probabilities and the live or
+frozen context, so a live research fit never artificially matches a frozen edition fit.
+Sealed State A runs record **no Goal Model version** (the sealed fields hold the baseline
+goals and probabilities, the input fingerprint, `methodology_version` - a hash of the
+methodology text - and `policy_version`; the screener engine version is internal tool
+provenance only). They are therefore reported as `identity: unverified`, `stamp: null`,
+`goal_model_version_at_research: null` with
+`goal_model_version_unavailable_reason: not_recorded_in_sealed_run`. A stamp built with the
+current Goal Model version is kept only as `descriptive_stamp`, with
+`descriptive_stamp_goal_model_version` and a note that it is not the run's recorded identity;
+it is never used to establish identity. The historical version is not inferred from stored
+probabilities, rounded goals, timestamps, `methodology_version`, `policy_version` or the
+current constant. A Goal Model upgrade therefore cannot give an older run a new identity or a
+positive match with a newer edition that happens to have equal rounded goals (tested with a
+simulated upgrade to 1.2). The side-by-side numerical review is identical whatever the
+identity status. Sealed records, fingerprints and provenance are unchanged.
+
+Application eligibility, editability, edition compatibility, verified model-version
+provenance and explicit owner approval are CP9.7; recording the Goal Model version for new
+State A runs is a CP9.5 planning investigation (P9-CP95-GMV-PROVENANCE).
 
 ## 6. Edition identity and historical integrity (owner section 6)
 
@@ -198,23 +221,31 @@ These come from the PostgreSQL tests; see the CP9.4-C report for a captured run.
   1.32/0.94 with home Squad −0.15 (1.17/0.94). Home: drift −0.08; owner baseline vs edition
   0.00; total −0.18 = drift −0.08 + 0.00 + comparable −0.05 + manual −0.05 + rounding 0.00.
   Squad: owner −0.10, research −0.15, difference −0.05; manual: owner 0.05, research none, not
-  comparable. `baseline_matches_edition: false`, `application_supported: false`.
-* **Matching stamp, non-editable.** The edition froze exactly the research baseline and the
-  owner's rolling submission is final: `baseline_matches_edition: true`, drift 0, and still
+  comparable. `baseline_matches_edition: null`, `baseline_match_status:
+  unverified_numerically_different`, `starting_goals_equal: false`,
   `application_supported: false`.
+* **Equal goals, non-editable (unverified).** The edition froze the same rounded goals as the
+  research baseline and the owner's rolling submission is final: drift 0,
+  `starting_goals_equal: true`, but `baseline_matches_edition: null` with
+  `unverified_numerically_equal` (State A identity is not sealed), and
+  `application_supported: false`.
+* **Simulated Goal Model upgrade.** Run sealed under 1.1, edition frozen under 1.2 with equal
+  rounded goals: `goal_model_version_at_research: null`, `descriptive_stamp` labelled with
+  1.2, `baseline_matches_edition: null`, numbers unchanged, sealed record unchanged.
 * **Rolling submission on an older edition.** Confirmed on edition 3, edition 4 published
   afterwards: the submission, its recorded view and the default comparison all use edition 3
   (`is_latest: false`, `latest_edition: 4`); `edition_basis: "latest"` and `"original"`
   select 4 and 1 explicitly.
 * **State B.** Edition and research baselines are both market-implied with different fit
-  identities: labelled market-anchored, `baseline_matches_edition: false`, decomposition sums
+  identities: labelled market-anchored, `baseline_matches_edition: false`
+  (`verified_mismatch`, two recorded identities), decomposition sums
   exactly.
 * **State C.** Qualitative research: no comparisons; the edition has no frozen baseline
   (`source: none`).
 
 ## 8. Tests
 
-* PostgreSQL (`test_backend_owner_tools.py`, 21): construction (missing, invalid and
+* PostgreSQL (`test_backend_owner_tools.py`, 22 after the identity refinement): construction (missing, invalid and
   `original_research` contexts; missing feature; missing capability; bare user id; frozen
   attributes); parameter surface; per-call re-checks; original research across fixtures after
   a reveal on another run; overview and original/latest/historical edition selection with
@@ -230,7 +261,7 @@ These come from the PostgreSQL tests; see the CP9.4-C report for a captured run.
   invalid requests; database refusal of writes through the tools' engine (a reused writer, a
   raw statement and the CP9.4-B reveal); all six tools in both contexts issue only reads on
   read-only connections and change nothing.
-* Offline (`test_owner_tools_isolation.py`, 13): import isolation with the precise `httpx`
+* Offline (`test_owner_tools_isolation.py`, 23 after the identity refinement): import isolation with the precise `httpx`
   importer; `football_tools` stays backend-free; source rules; adapters execute only
   `select()`; personality-neutral text; the worked example; owner baseline offset; matching
   stamp without permission; clipping and rounding in the residual; market-anchored labels;

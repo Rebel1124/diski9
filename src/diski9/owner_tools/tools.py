@@ -82,6 +82,11 @@ FROZEN_PRICE_NOTE = (
     "Frozen edition reference prices: the consensus recorded when this edition was "
     "published. They are not current prices and not a currently actionable opportunity."
 )
+DESCRIPTIVE_STAMP_NOTE = (
+    "Constructed for description only with the current Goal Model version; it is not the "
+    "research run's recorded identity (the sealed State A baseline records no Goal Model "
+    "version) and is never used to establish baseline identity."
+)
 RECORDED_NOTE = "Recorded at submission and never recalculated with current odds or newer views."
 DERIVED_GOALS_NOTE = (
     "Saved goals are derived from the stored relative adjustments and their original "
@@ -801,16 +806,28 @@ class OwnerTools:
                                    context=self._context).run_scenario(run.id)  # fmt: skip
             if sc.status != env.OK:
                 return sc
-            stamp, basis = b.stamp, "recorded"
-            if b.state == "A":
-                eg = b.estimated_goals
-                stamp = f"{gm.GOAL_MODEL_VERSION}|{fid}|{eg['home']:.2f}|{eg['away']:.2f}"
-                basis = f"derived_goal_model_{gm.GOAL_MODEL_VERSION}"
-            research_info["baseline"] = {
-                "source": b.source, "stamp": stamp, "stamp_basis": basis,
+            baseline = {
+                "source": b.source,
                 "starting": {s: b.estimated_goals[s] for s in ("home", "away")},
                 "information_cutoff": b.information_cutoff,
-            }  # fmt: skip
+            }
+            if b.state == "A":  # no Goal Model version was sealed: identity unverified
+                eg = b.estimated_goals
+                identity, stamp = "unverified", None
+                baseline.update({
+                    "identity": identity,
+                    "stamp": None,
+                    "goal_model_version_at_research": None,
+                    "goal_model_version_unavailable_reason": "not_recorded_in_sealed_run",
+                    "descriptive_stamp":
+                        f"{gm.GOAL_MODEL_VERSION}|{fid}|{eg['home']:.2f}|{eg['away']:.2f}",
+                    "descriptive_stamp_goal_model_version": gm.GOAL_MODEL_VERSION,
+                    "descriptive_stamp_note": DESCRIPTIVE_STAMP_NOTE,
+                })  # fmt: skip
+            else:  # State B: the fit stamp sealed with the run
+                identity, stamp = "recorded", b.stamp
+                baseline.update({"identity": identity, "stamp": stamp})
+            research_info["baseline"] = baseline
             values = {None: run.outcome.proposal.values()}
             values.update({r.seq: r.proposal.values() for r in run.revisions
                            if r.decision == "approved"})  # fmt: skip
@@ -821,6 +838,7 @@ class OwnerTools:
                                                 "revised_after_reveal") if k in v},
                     "research": {
                         "state": b.state,
+                        "identity": identity,
                         "stamp": stamp,
                         "starting": {s: eg[s]["starting"] for s in eg},
                         "adjusted": {s: eg[s]["adjusted"] for s in eg},

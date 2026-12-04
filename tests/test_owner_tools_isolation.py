@@ -119,7 +119,7 @@ def _strip_docstrings(tree):
 
 
 def _is_dict_update(node) -> bool:
-    return isinstance(node.func.value, ast.Name) and node.func.value.id == "values"
+    return isinstance(node.func.value, ast.Name) and node.func.value.id in ("values", "baseline")
 
 
 def test_adapters_execute_only_selects():
@@ -156,13 +156,16 @@ def _owner(base=(1.40, 1.05), squad=-0.10, manual=0.05, ctx=0.0):
 
 
 def _research(start=(Decimal("1.32"), Decimal("0.94")), squad=Decimal("-0.15"), state="A",
-              stamp="1.1|7001|1.32|0.94"):  # fmt: skip
+              stamp=None):  # fmt: skip
+    """State A (default): identity unverified, no stamp (none is sealed). State B: the
+    recorded fit stamp."""
     values = {"context": {"home": Decimal(0), "away": Decimal(0)},
               **{k: {"home": Decimal(0), "away": Decimal(0)} for k in yv.CATEGORY_KEYS}}  # fmt: skip
     values["squad"]["home"] = squad
     return {
         "state": state,
-        "stamp": stamp,
+        "identity": "recorded" if state == "B" else "unverified",
+        "stamp": stamp if state == "B" else None,
         "starting": {"home": start[0], "away": start[1]},
         "adjusted": {"home": start[0] + squad, "away": start[1]},
         "adjustments": C.research_adjustments(values),
@@ -196,7 +199,10 @@ def test_owner_example_state_a():
                             "difference": Decimal("-0.05")}  # fmt: skip
     assert cat["manual"] == {"owner": Decimal("0.05"), "research": None, "comparable": False}
     assert set(cat) == {*C.COMPARABLE, "manual"}
-    assert out["baseline_matches_edition"] is False and out["owner_baseline_matches_edition"]
+    assert out["baseline_matches_edition"] is None  # unverified, never a verified mismatch
+    assert out["baseline_match_status"] == "unverified_numerically_different"
+    assert out["starting_goals_equal"] is False and C.UNVERIFIED_NOTE in out["notes"]
+    assert out["owner_baseline_matches_edition"] is True
     assert out["application_supported"] is False and out["reviewable"] is True
     assert C.APPLICATION_NOTE in out["notes"] and C.MANUAL_NOTE in out["notes"]
     assert C.OWNER_BASELINE_NOTE not in out["notes"] and out["market_anchored"] is False
@@ -213,12 +219,16 @@ def test_owner_baseline_differing_from_the_edition_is_reported_separately():
     assert C.OWNER_BASELINE_NOTE in out["notes"] and out["owner_baseline_matches_edition"] is False
 
 
-def test_matching_stamp_is_not_permission_to_apply():
-    out = C.compare(research=_research(stamp="1.1|7001|1.40|1.05", start=(Decimal("1.40"),
-                                                                          Decimal("1.05"))),
+def test_state_a_numerical_equality_is_never_a_verified_match():
+    """Equal rounded starting goals (even with a same-looking edition stamp) leave State A
+    identity unverified: no positive compatibility, no application."""
+    out = C.compare(research=_research(start=(Decimal("1.40"), Decimal("1.05"))),
                     owner=None, edition={"stamp": "1.1|7001|1.40|1.05",
                                          "starting": {"home": 1.40, "away": 1.05}})  # fmt: skip
-    assert out["baseline_matches_edition"] is True and out["application_supported"] is False
+    assert out["baseline_matches_edition"] is None and out["application_supported"] is False
+    assert out["baseline_match_status"] == "unverified_numerically_equal"
+    assert out["starting_goals_equal"] is True
+    assert out["sides"]["home"]["baseline_drift"] == Decimal("0.00")
     assert out["categories"] is None and out["sides"]["home"]["total_difference"] is None
     assert out["sides"]["home"]["decomposition"] is None and out["reviewable"] is True
 
@@ -226,7 +236,7 @@ def test_matching_stamp_is_not_permission_to_apply():
 def test_clipping_and_rounding_go_to_the_residual():
     owner = owner_for_compare(_owner(base=(9.90, 1.05), manual=0.40))  # clipped at 10.00
     out = C.compare(research=_research(start=(Decimal("9.80"), Decimal("1.05")),
-                                       stamp="1.1|7001|9.80|1.05"), owner=owner, edition=None)  # fmt: skip
+                                       ), owner=owner, edition=None)  # fmt: skip
     h = out["sides"]["home"]
     assert h["owner_saved_goals"] == Decimal("10.00")
     assert h["decomposition"]["rounding_and_limits"] == Decimal("0.20")
@@ -240,6 +250,61 @@ def test_market_implied_baselines_are_labelled_market_anchored():
                     edition={"stamp": "mi1.1:def|7002|1.55|1.10",
                              "starting": {"home": 1.55, "away": 1.10}})  # fmt: skip
     assert out["market_anchored"] is True and C.MARKET_ANCHORED_NOTE in out["notes"]
+    assert out["baseline_matches_edition"] is False  # two recorded identities: verified
+    assert out["baseline_match_status"] == "verified_mismatch"
+    assert out["starting_goals_equal"] is False and C.UNVERIFIED_NOTE not in out["notes"]
+    same = C.compare(research=_research(state="B", stamp="mi1.1:abc|7002|1.60|1.10"), owner=None,
+                     edition={"stamp": "mi1.1:abc|7002|1.60|1.10",
+                              "starting": {"home": 1.60, "away": 1.10}})  # fmt: skip
+    assert same["baseline_matches_edition"] is True
+    assert same["baseline_match_status"] == "verified_match"
+    assert same["application_supported"] is False
+
+
+ED = {"stamp": "1.1|7001|1.40|1.05", "starting": {"home": 1.40, "away": 1.05}}
+
+
+@pytest.mark.parametrize(
+    ("research", "edition", "expected"),
+    [
+        # missing edition baseline or stamp: identity unknown, no numerical claim
+        (_research(), None, (None, "unknown", None)),
+        (_research(), {"stamp": None, "starting": None}, (None, "unknown", None)),
+        (_research(), {"stamp": "1.1|7001|1.40|1.05", "starting": None}, (None, "unknown", None)),
+        (_research(state="B", stamp="mi1.1:a|7|1.0|1.0"), {"stamp": None, "starting": None},
+         (None, "unknown", None)),
+        # missing research starting goals: unknown, never "equal"
+        ({**_research(), "starting": None}, ED, (None, "unknown", None)),
+        # State A: unverified, equality and inequality distinguishable
+        (_research(start=(Decimal("1.40"), Decimal("1.05"))), ED,
+         (None, "unverified_numerically_equal", True)),
+        (_research(), ED, (None, "unverified_numerically_different", False)),
+        # a State A input that carries a stamp is still unverified (identity, not stamp)
+        ({**_research(start=(Decimal("1.40"), Decimal("1.05"))), "stamp": ED["stamp"]}, ED,
+         (None, "unverified_numerically_equal", True)),
+    ],
+)  # fmt: skip
+def test_baseline_match_contract(research, edition, expected):
+    assert C.baseline_match(research, edition) == expected
+    match, status, _ = expected
+    assert status in C.MATCH_STATUSES
+    assert match is None or status.startswith("verified_")
+
+
+def test_nullable_compatibility_is_never_presented_as_a_mismatch():
+    out = C.compare(research=_research(), owner=None, edition=ED)
+    assert out["baseline_matches_edition"] is None
+    assert out["baseline_match_status"] != "verified_mismatch"
+    assert out["application_supported"] is False and out["reviewable"] is True
+
+
+def test_numerical_review_is_unchanged_by_the_identity_contract():
+    """The same numbers whatever the identity: the side-by-side does not depend on it."""
+    owner = owner_for_compare(_owner())
+    a = C.compare(research=_research(), owner=owner, edition=ED)
+    b = C.compare(research={**_research(), "identity": "recorded", "stamp": "x"}, owner=owner,
+                  edition=ED)  # fmt: skip
+    assert a["sides"] == b["sides"] and a["categories"] == b["categories"]
 
 
 @pytest.mark.parametrize("status", [yv.INCOMPATIBLE, yv.NONE])

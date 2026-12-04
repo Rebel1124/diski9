@@ -592,7 +592,12 @@ def test_state_a_live_and_frozen_comparison(engine, store, op):
     d = r.data
     assert d["application_supported"] is False
     base = d["research"]["baseline"]
-    assert d["research"]["state"] == "A" and base["stamp_basis"].startswith("derived_goal_model")
+    assert d["research"]["state"] == "A" and base["identity"] == "unverified"
+    assert base["stamp"] is None and base["goal_model_version_at_research"] is None
+    assert base["goal_model_version_unavailable_reason"] == "not_recorded_in_sealed_run"
+    assert base["descriptive_stamp_goal_model_version"] == gm.GOAL_MODEL_VERSION
+    assert base["descriptive_stamp"].startswith(f"{gm.GOAL_MODEL_VERSION}|{S.FIX_A}|")
+    assert "not the research run's recorded identity" in base["descriptive_stamp_note"]
     rs = base["starting"]
     # live research context: the owner's live view (context +0.10) vs Lucy (squad -0.15)
     live = d["live_research"]["comparisons"][0]
@@ -607,6 +612,7 @@ def test_state_a_live_and_frozen_comparison(engine, store, op):
     assert h["total_difference"] == h["research_adjusted"] - h["owner_saved_goals"]
     assert sum(h["decomposition"].values()) == h["total_difference"]
     assert live["baseline_matches_edition"] is None and live["application_supported"] is False
+    assert live["baseline_match_status"] == "unknown" and live["starting_goals_equal"] is None
     # challenge_edition context: no submission, so the latest edition (edition 1 here)
     ch = d["challenge_edition"]
     assert ch["available"] and ch["edition_basis"] == {"requested": None, "resolved": "latest",
@@ -630,7 +636,10 @@ def test_state_a_live_and_frozen_comparison(engine, store, op):
     assert float(cats["squad"]["research"]) == pytest.approx(-0.15)
     assert cats["manual"] == {"owner": cats["manual"]["owner"], "research": None,
                               "comparable": False}  # fmt: skip
-    assert cmp_["baseline_matches_edition"] is False and cmp_["reviewable"] is True
+    assert cmp_["baseline_matches_edition"] is None and cmp_["reviewable"] is True
+    assert cmp_["baseline_match_status"] == "unverified_numerically_different"
+    assert cmp_["starting_goals_equal"] is False
+    assert cmp_["owner_baseline_matches_edition"] is True  # two recorded stamps: unchanged
     assert any("Review only" in n for n in cmp_["notes"])
     # price-free, and nothing changed (no reveal, no write of any kind)
     keys = {k for _, k, _ in walk(r.model_view())}
@@ -640,8 +649,10 @@ def test_state_a_live_and_frozen_comparison(engine, store, op):
 
 
 def test_matching_baseline_in_a_non_editable_submission_is_still_not_applicable(engine, store, op):
-    """The edition's frozen goals equal the research baseline (same stamp), the owner's
-    rolling submission is final: the stamps match but application stays unsupported."""
+    """The edition's frozen goals equal the research baseline's rounded goals and the
+    owner's rolling submission is final. State A identity cannot be verified (no Goal Model
+    version was sealed), so numerical equality gives no positive match; the numerical
+    review stays available and application stays unsupported."""
     p = lucy(engine)
     res, ctx = prepare_research(store, S.FIX_A)
     eg = ctx.baseline.estimated_goals
@@ -659,12 +670,56 @@ def test_matching_baseline_in_a_non_editable_submission_is_still_not_applicable(
     assert ch["edition_basis"]["resolved"] == "submission"
     assert ch["edition"]["context"] == "submission_frozen_edition"
     cmp_ = ch["comparisons"][0]
-    assert cmp_["baseline_matches_edition"] is True and cmp_["application_supported"] is False
+    assert cmp_["baseline_matches_edition"] is None and cmp_["application_supported"] is False
+    assert cmp_["baseline_match_status"] == "unverified_numerically_equal"
+    assert cmp_["starting_goals_equal"] is True and cmp_["reviewable"] is True
     assert cmp_["sides"]["home"]["baseline_drift"] == 0
     at_sub = ch["owner_view_at_submission"]  # FIX_A was selected; no Your View: fallback
     assert at_sub["recorded"] is True and at_sub["view_kind"] == "fallback"
     assert isinstance(at_sub["position"], int) and at_sub["saved_goals"] is None
     assert web(engine, p).repo.get(run.id).revealed_at is None  # post-seal context: still no reveal
+
+
+def test_simulated_goal_model_upgrade_keeps_the_sealed_identity_unverified(
+    engine, store, op, monkeypatch
+):
+    """A sealed State A run, then a (simulated) Goal Model upgrade to 1.2 and an edition
+    frozen under 1.2 with the same rounded goals: the run's recorded identity stays
+    unknown (never re-labelled 1.2), there is no positive compatibility, the sealed record
+    is untouched, and the numerical review is identical before and after."""
+    p = lucy(engine)
+    res, ctx = prepare_research(store, S.FIX_A)
+    eg = ctx.baseline.estimated_goals
+    mapping = dict(WORLD_MAP)
+    mapping[0] = (S.FIX_A, (float(eg["home"]), float(eg["away"])), False)
+    run = a_run(engine, store, p)  # sealed under Goal Model 1.1 (no version recorded)
+    sealed_hash = web(engine, p).repo.get(run.id).record_hash
+    monkeypatch.setattr(gm, "GOAL_MODEL_VERSION", "1.2")  # the simulated upgrade
+    monkeypatch.setattr(svc, "MODEL_VERSION", "goal-model-1.2")
+    view, _, _ = publish_rolling(engine, op, seed=4428, transform=remap(mapping))
+    assert svc.get_round(engine, view.id).model_version == "goal-model-1.2"
+    t = tools(engine, p, store)
+    after = t.compare_with_research(run.id, round_code=view.code, edition_basis="latest").data
+    base = after["research"]["baseline"]
+    assert base["goal_model_version_at_research"] is None and base["identity"] == "unverified"
+    assert base["stamp"] is None
+    assert base["descriptive_stamp"].startswith("1.2|")  # descriptive only, and labelled
+    assert base["descriptive_stamp_goal_model_version"] == "1.2"
+    ch = after["challenge_edition"]
+    assert ch["frozen_baseline"]["stamp"].startswith("1.2|")
+    cmp_ = ch["comparisons"][0]
+    assert cmp_["baseline_matches_edition"] is None  # equal goals, different eras: no match
+    assert cmp_["baseline_match_status"] == "unverified_numerically_equal"
+    assert cmp_["starting_goals_equal"] is True and cmp_["application_supported"] is False
+    monkeypatch.setattr(gm, "GOAL_MODEL_VERSION", "1.1")  # same comparison, older constant
+    again = t.compare_with_research(run.id, round_code=view.code, edition_basis="latest").data
+    cmp2 = again["challenge_edition"]["comparisons"][0]
+    assert again["research"]["baseline"]["goal_model_version_at_research"] is None
+    assert cmp2["baseline_matches_edition"] is None and cmp2["sides"] == cmp_["sides"]
+    assert cmp2["categories"] == cmp_["categories"]
+    w = web(engine, p)
+    assert w.repo.get(run.id).record_hash == sealed_hash and w.verify(run.id) == []
+    assert w.repo.get(run.id).revealed_at is None
 
 
 def test_submission_basis_uses_the_submission_edition_not_the_latest(engine, store, op):
@@ -699,12 +754,14 @@ def test_state_b_comparison_is_market_anchored(engine, store, op):
     r = tools(engine, p, store).compare_with_research(run.id, round_code=view.code)
     d = r.data
     assert d["research"]["baseline"]["stamp"].startswith("mi")
-    assert d["research"]["baseline"]["stamp_basis"] == "recorded"
+    assert d["research"]["baseline"]["identity"] == "recorded"
+    assert "descriptive_stamp" not in d["research"]["baseline"]
     ch = d["challenge_edition"]
     assert ch["frozen_baseline"]["source"] == "market_implied"
     cmp_ = ch["comparisons"][0]
     assert cmp_["market_anchored"] is True and any("Market-anchored" in n for n in cmp_["notes"])
     assert cmp_["baseline_matches_edition"] is False  # a different fit identity
+    assert cmp_["baseline_match_status"] == "verified_mismatch"  # live vs frozen fit
     a = cmp_["sides"]["away"]
     assert sum(a["decomposition"].values()) == a["total_difference"]
     assert float(cmp_["categories"]["away"]["squad"]["difference"]) == pytest.approx(0.0)

@@ -42,6 +42,18 @@ OWNER_BASELINE_NOTE = (
     "The owner's view was saved against a different baseline from this edition's; that "
     "difference is a baseline difference, not a difference in judgement."
 )
+UNVERIFIED_NOTE = (
+    "The research baseline's model identity was not recorded in the sealed run, so it "
+    "cannot be verified against this edition. Numerical equality of starting goals is "
+    "not proof of identical baseline provenance."
+)
+MATCH_STATUSES = (
+    "verified_match",
+    "verified_mismatch",
+    "unverified_numerically_equal",
+    "unverified_numerically_different",
+    "unknown",
+)
 MARKET_ANCHORED_NOTE = (
     "Market-anchored: a market-implied baseline reflects market prices, not independent "
     "football analysis; differences from it are not an independent statistical edge."
@@ -90,8 +102,11 @@ def _sum(adj: dict, keys) -> Decimal:
 def compare(*, research: dict, owner: dict | None, edition: dict | None) -> dict:
     """One proposal against the owner's view and (optionally) an edition baseline.
 
-    ``research``: ``{"state", "stamp", "starting": {side}, "adjusted": {side},
-    "adjustments": research_adjustments(...)}``.
+    ``research``: ``{"state", "identity", "stamp", "starting": {side},
+    "adjusted": {side}, "adjustments": research_adjustments(...)}``. ``identity`` is
+    ``"recorded"`` (a stamp sealed with the run: State B) or ``"unverified"`` (State A: no
+    model version was sealed, so ``stamp`` is None and no derived stamp is ever used for
+    identity).
     ``owner``: None, or ``{"status", "stamp", "baseline": {side}, "saved_goals": {side},
     "adjustments": owner_adjustments(...)}`` (only views with usable adjustments).
     ``edition``: None, or ``{"stamp", "starting": {side} | None}``.
@@ -158,14 +173,15 @@ def compare(*, research: dict, owner: dict | None, edition: dict | None) -> dict
     )
     if market:
         notes.append(MARKET_ANCHORED_NOTE)
+    match, status, equal = baseline_match(research, edition)
+    if research.get("identity") != "recorded":
+        notes.append(UNVERIFIED_NOTE)
     return {
         "sides": per_side,
         "categories": categories,
-        "baseline_matches_edition": (
-            None
-            if e_stamp is None or research.get("stamp") is None
-            else research["stamp"] == e_stamp
-        ),
+        "baseline_matches_edition": match,
+        "baseline_match_status": status,
+        "starting_goals_equal": equal,
         "owner_baseline_matches_edition": (
             None if e_stamp is None or o_stamp is None else o_stamp == e_stamp
         ),
@@ -176,5 +192,31 @@ def compare(*, research: dict, owner: dict | None, edition: dict | None) -> dict
     }
 
 
-__all__ = ["APPLICATION_NOTE", "COMPARABLE", "compare", "d2", "owner_adjustments",
+def baseline_match(research: dict, edition: dict | None) -> tuple[bool | None, str, bool | None]:
+    """``(baseline_matches_edition, baseline_match_status, starting_goals_equal)``.
+
+    Conservative: ``True``/``False`` only when both identities are recorded (a verified
+    match or mismatch); ``None`` whenever identity cannot be verified or a baseline is
+    unavailable. Numerical equality never establishes identity; it is reported only as
+    the separate descriptive ``starting_goals_equal`` (None unless both starting points
+    exist)."""
+    e_stamp = edition.get("stamp") if edition else None
+    e_start = edition.get("starting") if edition else None
+    r_start = research.get("starting")
+    equal = None
+    if e_start is not None and r_start is not None:
+        equal = all(d2(r_start[s]) == d2(e_start[s]) for s in SIDES)
+    if e_stamp is None or e_start is None:
+        return None, "unknown", equal
+    if research.get("identity") == "recorded" and research.get("stamp") is not None:
+        same = research["stamp"] == e_stamp
+        return same, "verified_match" if same else "verified_mismatch", equal
+    if equal is None:
+        return None, "unknown", None
+    return None, ("unverified_numerically_equal" if equal
+                  else "unverified_numerically_different"), equal  # fmt: skip
+
+
+__all__ = ["APPLICATION_NOTE", "COMPARABLE", "MATCH_STATUSES", "UNVERIFIED_NOTE",
+           "baseline_match", "compare", "d2", "owner_adjustments",
            "research_adjustments"]  # fmt: skip
