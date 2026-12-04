@@ -5,3 +5,4 @@
 {"alerts": [], "errors": [], "new_observations": 3, "pending": [1600379], "requests": 1, "round": "2026-W48", "run_at": "2026-12-01T07:17:05.113252+00:00", "status": "open", "step": "results", "voids": {}}
 {"alerts": [], "errors": [], "new_observations": 0, "pending": [1600379], "requests": 1, "round": "2026-W48", "run_at": "2026-12-02T07:16:18.480144+00:00", "status": "open", "step": "results", "voids": {}}
 {"alerts": [], "errors": [], "new_observations": 0, "pending": [], "requests": 0, "round": "2026-W48", "run_at": "2026-12-03T07:16:57.963127+00:00", "status": "closed", "step": "results", "voids": {"V4": 1}}
+{"attempt": "capture-20261204T060920Z", "daily_remaining": 7463, "errors": {}, "requests": 37, "round": "2026-W49", "run_at": "2026-12-04T06:09:20.669329+00:00", "status": "complete", "step": "capture", "summary": {"eligible_fixtures": 69, "eligible_leagues": 8, "eligible_outcomes": 444, "errors": {}, "opens": true, "window_fixtures": 76}}
