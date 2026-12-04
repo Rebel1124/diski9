@@ -1,6 +1,6 @@
 # Phase 9 CP9.5-B: production research provider, budget and safeguards
 
-Status: **implemented, awaiting owner acceptance** (authorised 4 Dec 2026,
+Status: **conditionally accepted (owner, 4 Dec 2026, P9-CP95B-FINAL-ACCEPT)**; full integrated CI for the refined implementation (`b72c19f`) outstanding until the end of CP9.5-C1. Originally (authorised 4 Dec 2026,
 P9-CP95B-PLAN-ACCEPT). Starting point `428c5b4`; migration head `app_0013` unchanged (no
 migration, table, grant or service added). CP9.5-C and every live or paid evaluation remain
 unauthorised. No provider, API-Football or network call was made during development or tests.
@@ -155,6 +155,12 @@ and policy versions; accepted sealed outcome; usable production grounding; integ
 completed at most 6 hours ago. Candidates carry their flags, exclusions, exposure record,
 grounding status and qualifications, are marked `option_only`, and never replace an
 explicit fresh request (`investigate` never consults reuse).
+
+**Refinement (`b72c19f`, P9-CP95B-REUSE-REFINE).** Eligibility also re-validates the sealed
+proposal with the existing validator: original context, cutoff, exclusions, State B
+window, sealed grounding and provider timing, with evidence age measured at the reuse time
+(`validate(..., freshness_at=now)`). A run whose evidence has gone stale is refused
+(`revalidation_failed`, with the triggering codes) but remains valid historical research.
 
 ## 9. Worker separation (F)
 
