@@ -280,7 +280,9 @@ def _assess(
     return info
 
 
-def _freshness(info: ItemInfo, key: str, ctx: ResearchContext) -> str | None:
+def _freshness(
+    info: ItemInfo, key: str, ctx: ResearchContext, freshness_at: datetime | None = None
+) -> str | None:
     """None if fresh or demonstrably applicable; otherwise a reason it cannot support."""
     e = info.item
     if e.claim_type == "weather":
@@ -309,7 +311,7 @@ def _freshness(info: ItemInfo, key: str, ctx: ResearchContext) -> str | None:
         return "scheduled fixture more than 14 days after kickoff"
     if window is None or info.undated:
         return None  # undated evidence is capped at Small instead
-    if ctx.as_of - info.info_time <= window:
+    if (freshness_at or ctx.as_of) - info.info_time <= window:
         return None
     if e.applicability_note:
         return None  # dated but demonstrably applicable
@@ -430,12 +432,16 @@ def validate(
     *,
     grounding: Grounding | None = None,
     observed=None,
+    freshness_at: datetime | None = None,
 ) -> Outcome:
     """``grounding`` (CP9.5-B): the provider call's grounding; None only for legacy and
     test providers (every source then counts as before). Production callers always
     pass one (``Grounding.unavailable()`` when the provider reported nothing), so an
     absent field can never bypass grounding. ``observed``: application-observed
-    provider timing (``provider.ObservedTiming``); None keeps the legacy timing rules."""
+    provider timing (``provider.ObservedTiming``); None keeps the legacy timing rules.
+    ``freshness_at`` (CP9.5-B reuse refinement): measure evidence age for the freshness
+    guidelines at this time instead of ``ctx.as_of``; every cutoff, exclusion, timing and
+    schedule-known rule stays anchored at ``ctx.as_of``. None: unchanged behaviour."""
     try:
         proposal = parse_proposal(raw)
     except StructureError as exc:
@@ -559,7 +565,9 @@ def validate(
                     )
                 )
         for i, f in enumerate(c.effects):
-            reasons += _effect_checks(c, f, f"{where}.effects[{i}]", infos, proposal, ctx)
+            reasons += _effect_checks(
+                c, f, f"{where}.effects[{i}]", infos, proposal, ctx, freshness_at
+            )
 
     # cross-category double counting: per event and team (D8)
     if numeric:
@@ -668,6 +676,7 @@ def _effect_checks(
     infos: dict,
     proposal: ResearchProposal,
     ctx: ResearchContext,
+    freshness_at: datetime | None = None,
 ) -> list[Reason]:
     out: list[Reason] = []
     if f.value == 0:
@@ -750,7 +759,7 @@ def _effect_checks(
             problems.append(
                 ("ungrounded_evidence_used", "annotation-only sources cannot support a number")
             )
-        stale = _freshness(i, c.key, ctx)
+        stale = _freshness(i, c.key, ctx, freshness_at)
         if stale:
             problems.append(("stale_evidence_used", stale))
         for code, text in problems:

@@ -36,7 +36,12 @@ from datetime import datetime, timedelta
 from diski9.football_tools.research_input import prepare_research
 from diski9.match_research import policy, sealing
 from diski9.match_research.grounding import Grounding
-from diski9.match_research.lifecycle import ResearchService, methodology_version
+from diski9.match_research.lifecycle import (
+    ResearchService,
+    _original_grounding,
+    methodology_version,
+)
+from diski9.match_research.validation import validate
 
 from .settings import TrustedOwner
 
@@ -116,7 +121,37 @@ def assess(run, svc: ResearchService, research_input: dict, ctx, now: datetime,
         why.append("methodology_changed")
     if rec.get("policy_version") != policy.POLICY_VERSION:
         why.append("policy_changed")
+    why += revalidation_problems(run, now)
     return why
+
+
+def revalidation_problems(run, now: datetime) -> list[str]:
+    """Current reuse eligibility under the existing validator (CP9.5-B refinement).
+
+    The sealed proposal is validated again with the run's **original** context (research
+    cutoff, State B observation window, schedule-known and availability rules), its
+    sealed grounding and provider timing, and the current policy, measuring only evidence
+    age against ``now`` (``freshness_at``). Read-only: nothing is resealed, written or
+    changed, and a run that becomes unsuitable for current reuse remains valid historical
+    research. Eligible only when the current outcome still matches the sealed outcome,
+    every previously usable finding is still usable and the exclusions are unchanged
+    (excluded evidence never becomes eligible). State C has no adjustments, so evidence
+    age cannot change its outcome; the six-hour maximum and freshness note still apply."""
+    rec = run.record or {}
+    if rec.get("proposal") is None:
+        return []
+    grounding, observed = _original_grounding(run)
+    current = validate(rec["proposal"], run.context, grounding=grounding, observed=observed,
+                       freshness_at=now)  # fmt: skip
+    codes = sorted(current.codes())
+    findings_then = {f["id"] for f in rec.get("findings", [])}
+    findings_now = {f.id for f in current.findings}
+    excluded_then = {(r["code"], r["where"]) for r in rec.get("excluded", [])}
+    excluded_now = {(r.code, r.where) for r in current.excluded}
+    if (current.kind != rec.get("outcome_kind") or not findings_then <= findings_now
+            or excluded_now != excluded_then):  # fmt: skip
+        return ["revalidation_failed"] + [f"revalidation:{c}" for c in codes]
+    return []
 
 
 def _qualifications(rec: dict) -> list[str]:
@@ -168,4 +203,11 @@ def reuse_candidate(rt, *, owner: TrustedOwner, fixture_id: int) -> ReuseResult:
     return out
 
 
-__all__ = ["REUSE_WINDOW", "ReuseResult", "assess", "reuse_candidate", "reuse_digest"]
+__all__ = [
+    "REUSE_WINDOW",
+    "ReuseResult",
+    "assess",
+    "reuse_candidate",
+    "reuse_digest",
+    "revalidation_problems",
+]

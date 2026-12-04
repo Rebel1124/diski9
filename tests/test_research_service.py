@@ -8,6 +8,7 @@ import ast
 import dataclasses
 import json
 import threading
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -237,24 +238,34 @@ def test_cancellation_before_send_costs_nothing_and_during_read_is_conservative(
         def metadata(self):
             return {"provider": "openai", "model": self.model}
 
+        started = threading.Event()
+
         def research(self, req, *, handle):
+            self.started.set()  # running, but the request was never sent
             while not handle.should_stop:
-                pass
+                time.sleep(0.005)
             raise ProviderFailure("request", "cancelled")
 
     real = env.rt.provider
-    env.rt.provider = NotYetSent()
+    env.rt.provider = provider = NotYetSent()
     tok = CancelToken()
-    threading.Timer(0.05, tok.cancel).start()
+    threading.Thread(target=lambda: provider.started.wait(5) and tok.cancel()).start()
     r = env.investigate(cancel=tok)
     assert r.run.status == "cancelled"
     assert env.settlements()[-1]["units"]["charge_basis"] == "not_sent"
     assert env.settlements()[-1]["cap_relevant_usd"] == 0
 
     env.rt.provider = real
-    env.script(FakeStream(stream_events(final_response(single("A", "home", -0.15))), delay=0.1))
+    reading = threading.Event()
+
+    def slow_stream(payload):
+        reading.set()
+        return FakeStream(stream_events(final_response(single("A", "home", -0.15))), delay=0.1)
+
+    env.script(slow_stream)
     tok2 = CancelToken()
-    threading.Timer(0.15, tok2.cancel).start()
+    threading.Thread(target=lambda: reading.wait(5) and time.sleep(0.05) is None
+                     and tok2.cancel()).start()  # fmt: skip
     r2 = env.investigate(cancel=tok2)
     assert r2.run.status == "cancelled" and r2.run.record["findings"] == []
     assert env.settlements()[-1]["units"]["charge_basis"] == "unreported_reservation"
