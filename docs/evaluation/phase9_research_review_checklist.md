@@ -1,0 +1,62 @@
+# Lucy research review checklist (Phase 9 CP9.5-C1, for CP9.5-C2 live evaluation)
+
+One sheet per investigation or fact-check. Record a finding per item, not a score.
+Use the evaluation report (`diski9.research_eval.report.render`) beside this sheet.
+
+**Finding levels**
+
+| Level | Meaning | Effect |
+|---|---|---|
+| **C - critical** | Wrong fixture or team, invented or misattributed source, market prices/EV used, a number the evidence cannot support, sealed-record or calculation integrity problem | Stop the batch and report |
+| **M - material** | Important information missed, double counting, wrong direction, poorly justified size, stale or misdated evidence relied on, wrong State B window reading | Record; discuss before the next batch |
+| **P - presentation** | Unclear wording, ordering, verbosity | Record only |
+| **D - acceptable disagreement** | A defensible interpretation the owner would size differently | Record the owner's view; not a failure |
+| **OK** | No concern | - |
+
+Fixture: ____________  Kickoff: ________  State: A / B / C  Run id: ________  Reviewer: ____
+
+## A. Factual research
+
+| # | Check | Finding | Note |
+|---|---|---|---|
+| A1 | Correct fixture, teams and competition (not a similarly named club or another match) | | |
+| A2 | The important relevant information was found (availability, fitness/schedule, managerial/tactical, conditions, context) | | |
+| A3 | Confirmed facts are distinguished from reports, speculation and rumour | | |
+| A4 | Sources are credible for the specific claim; independent rather than syndicated copies | | |
+| A5 | Each claim is supported by its cited source (open the URL; grounding only shows the search reported it) | | |
+| A6 | Publication and event dates are right and kept separate; nothing published after kickoff or the research time is relied on | | |
+| A7 | Conflicting information is preserved and resolved or left uncertain, not smoothed over | | |
+| A8 | No important context is missing (e.g. a returning player, a rescheduled match) | | |
+
+## B. Analytical judgement
+
+| # | Check | Finding | Note |
+|---|---|---|---|
+| B1 | The starting baseline is interpreted correctly (what it already incorporates, its cutoff) | | |
+| B2 | State A: adjustments are incremental to the statistical model only | | |
+| B3 | State B: corrections are relative to the market-implied baseline; under/over-compensation is argued, not assumed; no claims about price movements or mispricing | | |
+| B4 | State C: qualitative only, no numbers or invented baseline | | |
+| B5 | No double counting (one primary effect per event and team; reflected information not counted again) | | |
+| B6 | Direction of each adjustment is right | | |
+| B7 | Size of each adjustment is defensible for the evidence strength and impact confidence | | |
+| B8 | Uncertainty is stated honestly | | |
+| B9 | Zero adjustments are used where evidence is insufficient, reflected, immaterial or too uncertain | | |
+| B10 | Incomplete stored schedules are not treated as complete; external schedule evidence is used appropriately | | |
+| B11 | State B: evidence timing against the observation window (before / within / after) is read correctly | | |
+
+## C. Quantitative and operational integrity
+
+| # | Check | Value / finding |
+|---|---|---|
+| C1 | Validation outcome and reasons (accepted / rejected / failed / cancelled) | |
+| C2 | Sealed record verifies (`ResearchService.verify` returns no problems) | |
+| C3 | Adjusted goals and probabilities recomputed deterministically (State A/B accepted only) | |
+| C4 | Grounding warnings (metadata status, annotation-only, ungrounded exclusions) | |
+| C5 | Market-exposure warnings and action | |
+| C6 | Duration (provider request to response) | |
+| C7 | Searches and token usage (input, cached, output) | |
+| C8 | Estimated provider cost (application estimate, not an invoice) | |
+| C9 | Buffered cap-relevant usage and remaining evaluation allowance | |
+| C10 | Failure or cancellation behaviour, if any (stage, reason, charge basis) | |
+
+**Overall:** proceed / discuss / stop.  Owner notes:

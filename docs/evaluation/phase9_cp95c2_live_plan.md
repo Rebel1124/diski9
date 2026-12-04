@@ -1,0 +1,112 @@
+# CP9.5-C2 live evaluation plan (prepared in CP9.5-C1; NOT approved, NOT executed)
+
+Nothing in this plan is authorised. The owner separately approves at the C2 gate the
+evaluation budget, the fixtures and questions, and each batch. No request has been
+prepared or sent, and no live client has been built.
+
+**Precondition:** a successful full integrated CI run covering the CP9.5-B reuse
+refinement and CP9.5-C1 (mandatory before C2).
+
+## 1. Sequence (provisional)
+
+| Batch | State A | State B | State C | Fact-checks | Owner review |
+|---|---|---|---|---|---|
+| 1 | 2 | 1 | 1 | 2 | Full checklist review before batch 2 |
+| 2 | 2 | 2 | 1 | 3 | Review before batch 3 |
+| 3 | 1 | 1 | 1 | 3 | Final review |
+| **Total** | **5** | **4** | **3** | **8** | |
+
+One request at a time (one running investigation per owner; one fact-check in flight).
+No paid retry and no automatic replacement request: a failed, refused or stopped request
+is reported, and any repeat is a new owner decision.
+
+## 2. Fixture and question selection
+
+* The owner approves real upcoming fixtures and the factual questions. Nothing is
+  preselected by calling a provider.
+* Candidate fixtures come from stored, authorised data only:
+  `diski9.research_eval.survey.survey(store)` opens the football store read-only, lists
+  research-visible upcoming fixtures and reports each one's baseline state as the
+  existing builder (`prepare_research`) yields it now. It makes no provider, API-Football
+  or network call, triggers no ingestion or recalculation and returns no prices.
+* State A: a valid cached Goal Model estimate with matching provenance. State B: no
+  usable model estimate but a reliable stored market fit. State C: neither. Baseline
+  states are never manipulated (no forced fallback, no altered cache) to fill the
+  allocation. If the stored data offers too few State B or State C fixtures in the
+  window, the limitation is reported and the allocation is reduced or deferred.
+
+## 3. Dry run before each batch
+
+`diski9.research_eval.dry_run.DryRun` runs the production workflow with a scripted
+client for each approved fixture and question (input preparation, reservation, worker,
+parsing, grounding, exposure, validation, sealing, settlement, report). It builds no real
+client, reads no credentials or enable setting and makes no paid call. It checks that
+each fixture's input builds, its state is as expected and the report renders.
+
+## 4. Budget proposal (not approved expenditure)
+
+Implemented pricing (`research_providers/pricing.py`, `PRICING_VERSION e8d3a6d993aa451e`):
+`gpt-6.2-sol` Standard tier input US$2.00 / 1M, cached input US$0.10 / 1M, output
+US$10.00 / 1M, web search US$10.00 / 1,000 calls; every estimate x 1.25.
+
+| Item | Investigation | Fact-check |
+|---|---|---|
+| Reserved units | 150k input, 6,000 output, 12 searches | 40k input, 1,500 output, 3 searches |
+| Maximum reservation (cap-relevant) | **US$0.60** (US$0.48 list) | **US$0.15625** (US$0.125 list) |
+| Expected cost (spike-observed range, buffered) | about US$0.14-0.32 | about US$0.09-0.10, but the pre-charge US$0.15625 is always cap-relevant |
+| Charged when usage is reported | estimate x 1.25 in full (even above the reservation) | pre-charge, plus any excess above it |
+| Charged when usage is missing after sending | full reservation | the pre-charge |
+| Never sent | US$0 | the pre-charge stays (conservative) |
+
+**Cumulative exposure (maximum reservations):** batch 1 US$2.7125, batch 2 US$3.46875,
+batch 3 US$2.26875; total **US$8.45**.
+
+**Simulated cap-relevant totals** (`dry_run.simulate_programme`, sequential, implemented
+settlement rules):
+
+| Scenario | Completed | Cap-relevant | Note |
+|---|---|---|---|
+| Low (spike lower range) | 20 of 20 | about US$2.98 | |
+| High (spike upper range) | 20 of 20 | about US$5.08 | |
+| Worst: every usage unreported | 17 of 20 | about US$7.98 | the stop refuses the last three batch 3 fact-checks |
+
+**Proposed limits:** evaluation cap US$10.00, local stop US$8.00 (both proposed, not
+approved). The US$50 monthly application ceiling is not the evaluation budget and is not
+raised or relied on.
+
+**Before every request** the operator (or a small C2 runner, if approved) reads
+`usage_summary` and allows the request only if evaluation cap-relevant usage since the
+evaluation started + open reservations + this request's reservation <= US$8.00
+(`dry_run.allowance_allows`). Otherwise the programme stops and is reported; the budget
+is never increased automatically to finish the cases.
+
+**Existing month-to-date usage and open reservations** must be read from
+`usage_summary` at the start of C2 (they are not known from this environment). Any
+existing usage counts towards the application ceiling but not towards the evaluation
+allowance, which is measured from the evaluation's own ledger rows.
+
+**Missing usage and overruns:** unknown usage after sending is charged at the full
+reservation; reported usage above a reservation is recorded in full and flagged
+`exceeded_reservation`, and later requests are refused once the stop is reached.
+
+**Provider-side limitations:** these are application estimates, not invoices; hosted
+search can add input tokens beyond the application's control; local cancellation does
+not stop provider-side processing or billing; the provider project's own spending limit
+remains the external backstop. Reconcile against the provider's usage page after each
+batch.
+
+## 5. Stopping conditions
+
+* Evaluation allowance would be exceeded (above).
+* Any critical checklist finding (wrong fixture, invented source, market content used,
+  unsupported number, integrity problem).
+* Repeated provider failures or timeouts in a batch (more than one), or any unexpected
+  charge basis.
+* Any sign that a live request could have been retried or duplicated.
+
+## 6. What C2 will and will not show
+
+Live runs show how the actual model researches these fixtures and how the adapter
+behaves against the live service (unverified until then). They do not establish
+predictive accuracy; findings are judged per item with the checklist, and there is no
+aggregate score.

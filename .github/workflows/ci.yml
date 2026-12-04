@@ -76,7 +76,10 @@ jobs:
           enable-cache: true
 
       - name: Install dependencies
-        run: uv sync --frozen --extra server
+        # `lucy` (Phase 9 CP9.5-C1): the pinned OpenAI SDK for the offline adapter/SDK
+        # compatibility test (mock transport only; no key, network or paid call). The
+        # default installation (no extras) is unchanged.
+        run: uv sync --frozen --extra server --extra lucy
 
       - name: Lint
         run: uv run ruff check .
