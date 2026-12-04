@@ -1,6 +1,6 @@
 # Phase 9 CP9.4-A: Internal football data access and research input preparation
 
-**Status (4 Dec 2026):** plan accepted with the owner's refinements (P9-CP94A-PLAN-ACCEPT); implemented (P9-CP94A-IMPL), awaiting the full integrated CI and formal acceptance. CP9.4-B and CP9.4-C are not started.
+**Status (4 Dec 2026):** plan accepted with the owner's refinements (P9-CP94A-PLAN-ACCEPT); implemented at `c65f578` (P9-CP94A-IMPL); full integrated CI run #199 passed (§11). Awaiting formal acceptance. CP9.4-B and CP9.4-C are not started.
 
 - Parent records: [`phase9_lucy_design.md`](phase9_lucy_design.md) §7 (amended), [`phase9_cp92_research_framework_design.md`](phase9_cp92_research_framework_design.md) (accepted research framework).
 - Register: [`../product/phase9_decisions.md`](../product/phase9_decisions.md).
@@ -192,3 +192,18 @@ Two queries are copied rather than imported, because their modules import the pr
 
 - **CP9.4-B** reuses `FootballStore`, the lazy provider package and `odds.value` (now provider-free on import) for the post-seal comparison and EV, and the sealed run's fingerprint.
 - **CP9.4-C** needs the app database (owner-scoped principal, RLS). It must also settle the live research baseline versus published edition baseline question (§5).
+
+## 11. Verification results
+
+**Targeted, before the push (local):**
+- new football tools tests: 72 passed;
+- the full non-PostgreSQL suite: 2,360 passed and 1 failed. The failure is `test_gunicorn_serves_the_wsgi_entry_point`, because the optional `server` extra (Gunicorn) is not installed locally. CI installs it and the test passed in run #199;
+- the 10 PostgreSQL backend files that touch the changed modules: 178 passed (disposable PostgreSQL 16, since removed);
+- offline spike suite: 391 passed;
+- ruff check and format: clean (685 files).
+
+**Full integrated CI, run #199** (https://github.com/Rebel1124/diski9/actions/runs/47255496314), commit `c65f5781dc289e32d7b451ab9595a7f97bb65476`:
+- Full scope: lint, formatting, the competition schema migration, the real Supabase Auth server and the test suite (PostgreSQL, real Supabase Auth, browser) all succeeded.
+- 3,517 collected: 3,517 passed, 0 failed, 0 skipped, 0 errors, no pytest warnings summary.
+- The hardware-dependent AVX512F test was not skipped on this run, because the runner CPU supported it.
+- Test-step runtime 3,199.06 s (53:19). The job ran 02:57:14 to 03:52:01 UTC (about 55 minutes) against the 75-minute timeout, which remains appropriate.
