@@ -241,6 +241,7 @@ def research_context(store: FootballStore, fixture_id: int) -> env.ToolResult:
         ov = live_odds_view(conn, fixture_id, comp, now)
         r = with_live_starting_point(payload, ov)
         sp = starting_point(r)
+        window_end = None  # State B only
         if sp is None:
             # the Goal Model's own reason, plus a neutral market statement: the Match
             # Lab's market message names bookmakers and prices, which original research
@@ -251,27 +252,37 @@ def research_context(store: FootballStore, fixture_id: int) -> env.ToolResult:
             cutoff, unavailable = datetime.fromisoformat(payload["cutoff"]), None
         else:
             used = [_FIT_MARKETS[k] for k in sp.get("markets_used") or () if k in _FIT_MARKETS]
-            # capture time: our latest retrieval that saw a contributing price of the
-            # markets the fit used (``display_consensus`` sets ``snapshot_at`` to the
-            # request time for fresh markets, so it is not used here)
-            stamps = [
-                ov.markets[m].consensus.latest_observation
+            # observation window (P9-CP94A-WINDOW): the oldest and newest of OUR
+            # retrievals that saw a contributing price, over the markets the accepted fit
+            # used and the bookmaker groups that contributed to them. Provider update
+            # times are not used; ``snapshot_at`` is the request time for fresh markets.
+            cons = [
+                ov.markets[m].consensus
                 for m in used
                 if m in ov.markets and ov.markets[m].consensus is not None
             ]
-            cutoff, unavailable = max((s for s in stamps if s), default=None), None
+            oldest = [c.oldest_observation for c in cons]
+            newest = [c.latest_observation for c in cons]
+            complete = bool(cons) and len(cons) == len(used) and all(oldest) and all(newest)
+            cutoff = min(oldest) if complete else None
+            window_end = max(newest) if complete else None
+            unavailable = None
             if cutoff is None:
                 return env.fail(
                     env.UNAVAILABLE,
                     "baseline_invalid",
-                    "The market-implied baseline has no capture time; no research context.",
+                    "The market-implied baseline has no complete observation window; no "
+                    "research context.",
                     data={"baseline_condition": "invalid"},
                     coverage=coverage,
                     freshness=fresh,
                 )
         try:
             baseline = Baseline.from_starting_point(
-                sp, information_cutoff=cutoff, unavailable_reason=unavailable
+                sp,
+                information_cutoff=cutoff,
+                unavailable_reason=unavailable,
+                observation_window_end=window_end,
             )
         except (KeyError, TypeError, ValueError):
             return env.fail(

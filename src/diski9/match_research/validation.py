@@ -82,13 +82,33 @@ class Outcome:
 
 
 # ------------------------------------------------------------------ evidence assessment
+def timing_class(baseline, first_public) -> str:
+    """When evidence first became public relative to the baseline's information time.
+
+    Evidence, not proof, in every case. Without an observation window (State A, or a
+    legacy or degenerate State B window) the single cutoff applies as before: earlier
+    is ``before``, at or after is ``after``. With a State B window whose newest
+    observation is later than its oldest (P9-CP94A-WINDOW): earlier than the oldest is
+    ``before``; from the oldest to the newest, both endpoints included, is ``within``;
+    later than the newest is ``after``. Undated evidence is ``unknown``."""
+    start = baseline.information_cutoff
+    if not start or not first_public:
+        return "unknown"
+    end = baseline.observation_window_end
+    if baseline.state == "B" and end is not None and end > start:
+        if first_public < start:
+            return "before"
+        return "within" if first_public <= end else "after"
+    return "before" if first_public < start else "after"
+
+
 @dataclass
 class ItemInfo:
     item: EvidenceItem
     excluded: str | None = None  # post_kickoff, blocked_domain, implausible_date
     info_time: datetime | None = None  # most recent dated information
     first_public: datetime | None = None  # earliest publication or event date
-    cutoff_relation: str = "unknown"  # before / after / unknown (evidence, not proof)
+    cutoff_relation: str = "unknown"  # before / within / after / unknown (evidence, not proof)
     tier: int = 4  # gating tier (the stricter of policy and stated)
     tier_sources: list[int] = field(default_factory=list)
     class_problem: str | None = None
@@ -148,9 +168,7 @@ def _assess(e: EvidenceItem, ctx: ResearchContext, flags: list[Reason]) -> ItemI
     info.info_time = max(times) if times else None
     firsts = list(published) + ([_start_of_day(past_event, tz)] if past_event else [])
     info.first_public = min(firsts) if firsts else None
-    cutoff = ctx.baseline.information_cutoff
-    if cutoff and info.first_public:
-        info.cutoff_relation = "before" if info.first_public < cutoff else "after"
+    info.cutoff_relation = timing_class(ctx.baseline, info.first_public)
 
     # credibility: per source, claim-relative; gating uses the stricter of the policy
     # tier and the stated tier, so a stated upgrade is recorded but never relaxes a gate
@@ -201,6 +219,8 @@ def _assess(e: EvidenceItem, ctx: ResearchContext, flags: list[Reason]) -> ItemI
         info.capped.append("undated evidence")
     if ctx.baseline.state == "B" and info.cutoff_relation == "before":
         info.capped.append("State B evidence predating market-price capture")
+    if ctx.baseline.state == "B" and info.cutoff_relation == "within":
+        info.capped.append("State B evidence published within the market observation window")
     if ctx.baseline.state == "B" and e.baseline_incorporation == "reflected":
         # a relative correction of information the market has already priced
         info.capped.append("State B correction of information the market already reflects")

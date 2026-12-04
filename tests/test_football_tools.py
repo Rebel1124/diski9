@@ -648,3 +648,90 @@ def test_methodology_change_versions_new_runs_only():
 
     versions = {s: lifecycle.methodology_version(s) for s in ("A", "B", "C")}
     assert len(set(versions.values())) == 3 and all(len(v) == 16 for v in versions.values())
+
+
+# ------------------------------------------------------------------ observation window
+def _shifted_view(monkeypatch, shifts, stale=()):
+    """Wrap the real live odds view: per market, move our retrieval observations
+    (oldest, newest) by the given hours; mark some markets stale (not contributing)."""
+    import dataclasses
+
+    from diski9.api_football.markets import Market
+    from diski9.football_tools import research_input as ri
+
+    real = ri.live_odds_view
+
+    def view(conn, fid, comp, now):
+        ov = real(conn, fid, comp, now)
+        markets = dict(ov.markets)
+        for key, (old_h, new_h) in shifts.items():
+            m = Market(key)
+            dm = markets[m]
+            cons = dataclasses.replace(
+                dm.consensus,
+                oldest_observation=now - timedelta(hours=old_h),
+                latest_observation=now - timedelta(hours=new_h),
+            )
+            markets[m] = dataclasses.replace(dm, consensus=cons)
+        for key in stale:
+            markets[Market(key)] = dataclasses.replace(markets[Market(key)], status="stale")
+        return dataclasses.replace(ov, markets=markets)
+
+    monkeypatch.setattr(ri, "live_odds_view", view)
+
+
+def test_window_spans_all_contributing_markets(store, monkeypatch):
+    _shifted_view(monkeypatch, {"1X2": (5, 2), "BTTS": (6, 1), "OU25": (3, 1.5)})
+    d = research_context(store, S.FIX_B).data
+    b = d["research_input"]["baseline"]
+    assert b["captured_at"] == (S.NOW - timedelta(hours=6)).isoformat()  # oldest overall
+    assert b["observation_window"]["end"] == (S.NOW - timedelta(hours=1)).isoformat()
+    assert b["observation_window"]["basis"] == "our_retrieval_observations"
+    assert d["research_input"]["information_cutoff"] == b["captured_at"]
+
+
+def test_non_contributing_markets_are_excluded_from_the_window(store, monkeypatch):
+    # BTTS is stale, so the fit uses 1X2 and OU25 only; its 9-hour-old observation and
+    # its newer one must not shape the window
+    _shifted_view(monkeypatch, {"1X2": (5, 2), "BTTS": (9, 0.5), "OU25": (3, 1.5)},
+                  stale=("BTTS",))  # fmt: skip
+    b = research_context(store, S.FIX_B).data["research_input"]["baseline"]
+    assert b["captured_at"] == (S.NOW - timedelta(hours=5)).isoformat()
+    assert b["observation_window"]["end"] == (S.NOW - timedelta(hours=1.5)).isoformat()
+
+
+def test_missing_observation_times_make_the_baseline_invalid(store, monkeypatch):
+    import dataclasses
+
+    from diski9.api_football.markets import Market
+    from diski9.football_tools import research_input as ri
+
+    real = ri.live_odds_view
+
+    def view(conn, fid, comp, now):
+        ov = real(conn, fid, comp, now)
+        markets = dict(ov.markets)
+        dm = markets[Market.MATCH_RESULT]
+        markets[Market.MATCH_RESULT] = dataclasses.replace(
+            dm, consensus=dataclasses.replace(dm.consensus, oldest_observation=None)
+        )
+        return dataclasses.replace(ov, markets=markets)
+
+    monkeypatch.setattr(ri, "live_odds_view", view)
+    r = research_context(store, S.FIX_B)
+    assert r.reason == "baseline_invalid" and r.data["baseline_condition"] == "invalid"
+
+
+def test_single_retrieval_gives_a_degenerate_window(store):
+    b = research_context(store, S.FIX_B).data["research_input"]["baseline"]
+    w = b["observation_window"]
+    assert w["start"] == w["end"] == b["captured_at"] == (S.NOW - timedelta(hours=1)).isoformat()
+
+
+def test_window_never_exposes_market_information(store, monkeypatch):
+    _shifted_view(monkeypatch, {"1X2": (5, 2), "BTTS": (6, 1), "OU25": (3, 1.5)})
+    ri = research_context(store, S.FIX_B).data["research_input"]
+    assert not set(_keys(ri)) & MARKET_KEYS
+    text = json.dumps(ri).lower()
+    for banned in ("bookmaker", "decimal_odds", "consensus", "provider_updated", "2.10"):
+        assert banned not in text

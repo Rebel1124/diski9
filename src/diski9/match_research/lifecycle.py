@@ -346,6 +346,13 @@ class ResearchService:
                 "stamp": b.stamp,
                 "information_cutoff": b.information_cutoff,
                 "quality": b.quality,
+                # the State B observation window end, only when present: legacy runs keep
+                # the record shape (and seal) they were sealed with (P9-CP94A-WINDOW)
+                **(
+                    {"observation_window_end": b.observation_window_end}
+                    if b.observation_window_end is not None
+                    else {}
+                ),
             },
             "input_fingerprint": run.input_fingerprint,
             "methodology_version": run.methodology_version,

@@ -154,6 +154,14 @@ def at_least(level: str, minimum: str) -> bool:
     return CONFIDENCE.index(level) >= CONFIDENCE.index(minimum)
 
 
+# State B evidence timing against the market observation window (CP9.4-A,
+# P9-CP94A-WINDOW). "before" and "within" (endpoints inclusive) and undated evidence
+# support at most Small; part of the policy version so validation behaviour is
+# identifiable from a run's sealed policy_version.
+TIMING_CLASSES = ("before", "within", "after", "unknown")
+SMALL_CAPPED_TIMING_B = ("before", "within", "unknown")
+
+
 def _version() -> str:
     blob = json.dumps(
         {
@@ -163,6 +171,7 @@ def _version() -> str:
             "fresh": {k: v and v.total_seconds() for k, v in FRESHNESS.items()},
             "weather": WEATHER_FRESHNESS.total_seconds(),
             "lookahead": SCHEDULE_LOOKAHEAD.total_seconds(),
+            "timing_b": [TIMING_CLASSES, SMALL_CAPPED_TIMING_B],
             "bands": [[b, str(u)] for b, u in BANDS],
             "aggregate": [
                 str(x)

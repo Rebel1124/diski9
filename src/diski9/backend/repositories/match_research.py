@@ -54,6 +54,7 @@ def _json(obj) -> str:
 def _baseline(d: dict) -> Baseline:
     eg = d.get("estimated_goals")
     cutoff = d.get("information_cutoff")
+    window_end = d.get("observation_window_end")  # absent on rows stored before CP9.4-A
     return Baseline(
         d["state"],
         d.get("source"),
@@ -64,6 +65,7 @@ def _baseline(d: dict) -> Baseline:
         datetime.fromisoformat(cutoff) if cutoff else None,
         d.get("quality"),
         d.get("unavailable_reason"),
+        datetime.fromisoformat(window_end) if window_end else None,
     )
 
 

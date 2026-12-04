@@ -94,6 +94,38 @@ _STATISTICS_SUBJECT = {
 }
 
 
+# State B observation window (CP9.4-A, P9-CP94A-WINDOW).
+OBSERVATION_WINDOW_GUIDANCE = (
+    "Market observation window (State B): captured_at is the oldest, and "
+    "observation_window.end (when given) the newest, of our own retrievals that saw the "
+    "prices behind the baseline. These are retrieval times, not provider update times: a "
+    "price retrieved after an announcement may carry an earlier provider update time. "
+    "Neither timestamp proves when, or whether, information was incorporated into the "
+    "market, and they reveal no market reaction, price movement or event-specific market "
+    "impact. Classify each piece of evidence by when it first became public: before the "
+    "window (generally presumed reflected, possibly inaccurately or excessively); within "
+    "the window, both ends included (incorporation uncertain: neither definitely "
+    "reflected nor definitely absent); after the window (may support an incremental "
+    "adjustment once relevance, materiality and incorporation are assessed); or undated "
+    "(timing unknown). Evidence before or within the window, and undated evidence, "
+    "supports at most 0.25. Uncertainty about an item's timing or incorporation is not "
+    "the same as uncertainty about the overall relative-market assessment: a non-zero "
+    "adjustment still needs market_assessment undercompensated or overcompensated with a "
+    "defensible market_rationale, and where no defensible relative assessment can be made "
+    "the adjustment is 0.00 (market_incorporation_uncertain). A later capture reference "
+    "never allows a larger adjustment."
+)
+
+SCHEDULE_COVERAGE_GUIDANCE = (
+    "Schedule coverage: when stored_data.coverage.complete_schedule is false, the "
+    "schedules list stored fixtures only, not the team's complete real-world schedule "
+    "(domestic cups, European and other competitions may be missing). A missing fixture "
+    "is not proof that a team did not play, had extra rest or faced no congestion; rest "
+    "between listed fixtures is rest between stored fixtures, not confirmed actual rest. "
+    "Do not reconstruct or invent missing fixtures."
+)
+
+
 def stored_statistics_guidance(state: str) -> str:
     """How to read ``stored_data.coverage.statistics_condition`` (personality-neutral)."""
     return (
@@ -151,8 +183,8 @@ def methodology_text(state: str) -> str:
         "0.50 strong evidence, medium impact confidence and a magnitude basis; up to 1.00 "
         "corroborated or confirmed evidence with a detailed magnitude basis; above 1.00 "
         "only for confirmed material circumstances, declared exceptional with an explicit "
-        "justification. Uncertain, undated or pre-capture (State B) evidence supports at "
-        "most 0.25.",
+        "justification. Uncertain, undated or pre-capture (State B) evidence, and State B "
+        "evidence published within the market observation window, supports at most 0.25.",
         "Double counting: give each piece of evidence an event_key for the underlying "
         "event. One event may inform several categories, but only one effect per team is "
         "primary; any further effect must be distinct_incremental and say what is "
@@ -164,5 +196,8 @@ def methodology_text(state: str) -> str:
         "actual venue and kickoff. Older evidence needs an applicability note.",
         "Use only information published before kickoff. Cite every factual claim.",
         stored_statistics_guidance(state),
+        SCHEDULE_COVERAGE_GUIDANCE,
     ]
+    if state == "B":
+        lines.append(OBSERVATION_WINDOW_GUIDANCE)
     return "\n".join(lines)

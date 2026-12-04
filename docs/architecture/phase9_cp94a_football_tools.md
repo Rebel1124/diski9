@@ -245,7 +245,7 @@ And it says never to request or initiate a refresh or ingestion.
 - the `incorporation_contrary_to_dates` flag;
 - the `market_assessment_contrary_to_timing` flag.
 
-Under the current rules, window evidence would count as post-capture and lose its Small cap, which the owner ruled out. Retaining both timestamps safely therefore needs a CP9.2 contract, validation and methodology change. That change has been proposed to the owner and **not implemented**: the capture reference is unchanged (the newest contributing observation).
+Under the current rules, window evidence would count as post-capture and lose its Small cap, which the owner ruled out. Retaining both timestamps safely therefore needs a CP9.2 contract, validation and methodology change. That change was proposed to the owner and later approved and implemented (§13).
 
 **Tests added:**
 - competition-specific staleness;
@@ -261,3 +261,108 @@ Under the current rules, window evidence would count as post-capture and lose it
 - lint and formatting: clean.
 
 As agreed, there was no additional full CI run for this refinement; the next one is due after CP9.4-C.
+
+## 13. State B market observation window (owner-approved, 4 Dec 2026, P9-CP94A-WINDOW)
+
+This is a narrow, backward-compatible change to the CP9.2 contract, projection, validation and methodology.
+
+**Contract (`Baseline`).**
+- New optional field `observation_window_end`, for State B only.
+- With the field set:
+  - `information_cutoff` (shown as `captured_at`) is the **oldest** of our own retrieval observations that contributed to the accepted fit;
+  - `observation_window_end` is the **newest**.
+- The window covers only the markets the fit used and, within them, only the contributing bookmaker groups: `MarketConsensus.oldest_observation` and `latest_observation` per market. Markets the fit did not use are excluded.
+- Provider update timestamps are never used. A price retrieved after an announcement may carry an earlier provider update time.
+- Invalid windows are rejected, never corrected:
+  - the end precedes the start;
+  - the oldest observation is missing;
+  - a timestamp is not timezone-aware;
+  - a window is given for State A or C;
+  - either observation is later than the research time (rejected by the projection).
+- In the tools, a missing observation time makes the baseline `invalid`.
+
+**Research view.** State B gains `observation_window`: `{start, end, basis: "our_retrieval_observations", note}`. The note states that neither timestamp proves incorporation. No prices, bookmakers, residuals or provider times are added.
+
+**Timing classes** (`validation.timing_class`):
+
+| Class | When |
+|---|---|
+| `before` | earlier than the oldest observation |
+| `within` | from the oldest to the newest, **both endpoints included** |
+| `after` | later than the newest |
+| `unknown` | undated |
+
+Legacy inputs (no window) and degenerate windows (oldest equal to newest) keep the single-timestamp rule: earlier is `before`; at or after is `after`. State A is untouched.
+
+**Validation rules:**
+
+| Rule | Behaviour with a window |
+|---|---|
+| Small cap (0.25) | `before`, `within` (new reason "State B evidence published within the market observation window") and undated evidence |
+| `incorporation_contrary_to_dates` | `before` only |
+| `market_assessment_contrary_to_timing` | still requires all cited evidence to be `after` the newest observation |
+
+**What is preserved:**
+- **No limit relaxed:** every evidence time keeps the same maximum it had when the newest observation was the single capture time (tested).
+- **Relative-market rules unchanged:**
+  - a non-zero value needs an undercompensated or overcompensated assessment and a rationale;
+  - "appropriate" or "uncertain" requires 0.00.
+- **Policy version:** `policy.TIMING_CLASSES` and `SMALL_CAPPED_TIMING_B` are part of `POLICY_VERSION`. A run's sealed `policy_version` therefore identifies its validation behaviour.
+
+**Methodology.**
+- **State B:** a new observation-window passage covering:
+  - retrieval versus provider times;
+  - no incorporation, price movement or market impact inferred from timestamps;
+  - the four timing classes and the Small cap;
+  - timing and incorporation uncertainty kept distinct from uncertainty about the overall relative assessment;
+  - zero (with `market_incorporation_uncertain`) when no defensible assessment exists;
+  - a later reference never allowing a larger adjustment.
+- **All states:** the shared band sentence now names within-window evidence, and a schedule-coverage passage was added:
+  - stored fixtures only;
+  - a missing fixture is not proof of no match, extra rest or no congestion;
+  - rest between stored fixtures is not confirmed actual rest;
+  - missing fixtures are not to be reconstructed.
+
+**Compatibility:**
+- **Legacy fingerprints:** inputs without the window keep their canonical form and fingerprints. Values computed with the pre-CP9.4-A code (`5b9cc36`) are pinned in a test for States A, B and C.
+- **Legacy validation:** behaviour without the window is unchanged.
+- **Sealed records:**
+  - include `observation_window_end` only when it is present, so legacy records keep their shape and still verify;
+  - repository rows stored before the field load unchanged;
+  - no record was rewritten or resealed.
+- **New runs:** new State B runs carry the new input shape, methodology version and policy version.
+- **Untouched:** market eligibility, consensus, market fitting, shared odds code, migrations and Match Lab.
+
+**Tests:**
+- `tests/test_match_research_window.py` (31):
+  - timing classes and every boundary;
+  - degenerate and legacy windows;
+  - the Small cap, including a rejected 0.30 within the window;
+  - after-window evidence;
+  - undated evidence;
+  - no relaxation;
+  - the zero requirements;
+  - both warnings;
+  - invalid windows;
+  - observations later than the research time;
+  - the market-free view;
+  - pinned legacy fingerprints and validation;
+  - sealing and verification with and without a window;
+  - repository loading;
+  - the policy version;
+  - the methodology passages.
+- Football tools (5 new):
+  - a window spanning several markets with different times;
+  - exclusion of a market that did not contribute;
+  - missing observation times;
+  - a degenerate single-retrieval window;
+  - market-information isolation.
+
+**Results:**
+- football tools: 68 passed (82 with the isolation suite);
+- CP9.2, odds, market-fit and Match Lab regressions: 604 passed;
+- PostgreSQL research persistence: 43 passed (disposable PostgreSQL 16, since removed);
+- offline spike suite: 391 passed;
+- lint and formatting: clean.
+
+There was no extra full CI run; the next one is due after CP9.4-C.

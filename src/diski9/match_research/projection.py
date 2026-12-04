@@ -171,6 +171,10 @@ def build_research_input(
         raise InputError("research is pre-match only")
     if coverage is not None and not isinstance(coverage, dict):
         raise InputError("coverage must be a mapping")
+    if baseline.observation_window_end is not None and (
+        baseline.observation_window_end > as_of or baseline.information_cutoff > as_of
+    ):  # a new-shape State B window must lie before the research time; never corrected
+        raise InputError("market observations later than the research time")
     data = {
         "input_version": INPUT_VERSION,
         "as_of": as_of,

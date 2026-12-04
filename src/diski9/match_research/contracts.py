@@ -55,6 +55,12 @@ class Baseline:
     State A: Diski 9 Goal Model. State B: market-implied estimated goals (a reliable
     fit), with its capture time as ``information_cutoff``. State C: none.
     Prices, consensus, bookmakers and fit residuals are never kept here.
+
+    ``observation_window_end`` (State B only, optional; CP9.4-A, P9-CP94A-WINDOW): with
+    it, ``information_cutoff`` is the **oldest** and this the **newest** of our own
+    retrieval observations that contributed to the accepted fit (never provider update
+    times). Neither proves market incorporation. Without it (legacy inputs), the single
+    capture time behaves exactly as before.
     """
 
     state: str
@@ -66,10 +72,22 @@ class Baseline:
     information_cutoff: datetime | None
     quality: str | None = None
     unavailable_reason: str | None = None
+    observation_window_end: datetime | None = None
 
     def __post_init__(self):
         if self.state not in STATES:
             raise ValueError(f"unknown baseline state {self.state!r}")
+        end = self.observation_window_end
+        if end is not None:  # invalid windows are rejected, never corrected
+            if self.state != "B":
+                raise ValueError("an observation window applies to State B only")
+            start = self.information_cutoff
+            if start is None:
+                raise ValueError("an observation window needs its oldest observation")
+            if end.tzinfo is None or start.tzinfo is None:
+                raise ValueError("observation times must be timezone-aware")
+            if end < start:
+                raise ValueError("observation window end precedes its start")
         numeric = self.estimated_goals is not None
         if (self.state == "C") == numeric:
             raise ValueError("estimated goals are required in states A and B and absent in C")
@@ -89,6 +107,7 @@ class Baseline:
         *,
         information_cutoff: datetime | None,
         unavailable_reason: str | None = None,
+        observation_window_end: datetime | None = None,
     ) -> Baseline:
         """Build from ``lab.starting_point(r)`` (the dict, or None for State C).
         Rounds estimated goals to 0.01 exactly as ``lab.baseline_rounded``. Only
@@ -108,6 +127,7 @@ class Baseline:
             sp.get("stamp"),
             information_cutoff,
             sp.get("quality"),
+            observation_window_end=observation_window_end,
         )
 
     def research_view(self) -> dict[str, Any]:
@@ -129,7 +149,7 @@ class Baseline:
                 "information_cutoff": cutoff,
                 "incorporates": BASELINE_INCORPORATES["A"],
             }
-        return {
+        view = {
             "state": "B",
             "source": "Market-implied estimated goals",
             "estimated_goals": eg,
@@ -142,7 +162,21 @@ class Baseline:
                 "deliberately not provided."
             ),
         }
+        if self.observation_window_end is not None:  # absent: the legacy shape, unchanged
+            view["observation_window"] = {
+                "start": cutoff,
+                "end": self.observation_window_end.isoformat(),
+                "basis": "our_retrieval_observations",
+                "note": OBSERVATION_WINDOW_NOTE,
+            }
+        return view
 
+
+OBSERVATION_WINDOW_NOTE = (
+    "Oldest and newest of our own retrievals that saw the prices used; not provider "
+    "update times. Neither proves when, or whether, information was incorporated into "
+    "the market."
+)
 
 BASELINE_INCORPORATES = {
     "A": (
