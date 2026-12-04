@@ -1,6 +1,6 @@
 # Phase 9 CP9.4-B: Deterministic analytics, post-seal market comparison and EV
 
-**Status (4 Dec 2026):** plan and decisions D-B1 to D-B8 accepted with refinements (P9-CP94B-PLAN-ACCEPT); implemented (P9-CP94B-IMPL) and awaiting formal acceptance. CP9.4-C is not started. The full integrated CI after CP9.4-C is mandatory.
+**Status (4 Dec 2026): FORMALLY ACCEPTED (P9-CP94B-FINAL-ACCEPT).** Implementation `f047f37`; security refinement (trusted execution context) `bc100cb`. The full integrated CI after CP9.4-C is mandatory and must cover CP9.4-A and CP9.4-B. CP9.4-C is planned only.
 
 - Parent records: [`phase9_cp94a_football_tools.md`](phase9_cp94a_football_tools.md), [`phase9_cp92_research_framework_design.md`](phase9_cp92_research_framework_design.md), [`phase9_lucy_design.md`](phase9_lucy_design.md) §9 (D-4).
 - Register: [`../product/phase9_decisions.md`](../product/phase9_decisions.md).
@@ -137,11 +137,31 @@ Each outcome reports `price_valid`, `break_even_probability` and `market_probabi
 - The repository and service are injected, so `football_tools` never imports the backend.
 - No SQL text, no privileged access, no browser-supplied identity.
 
-**Database role for the reveal.** The accepted `app_0013` grants give `UPDATE (revealed_at)` to `diski9_app` (the web role), not to `diski9_research`.
+**Database roles (D-B7 as amended and approved, 4 Dec 2026).**
+- The research worker uses its existing restricted `diski9_research` role and never holds `diski9_app` credentials.
+- The trusted application service performs authorised post-seal comparisons with the injected, owner-scoped `diski9_app` repository.
+- The service fails closed if the reveal cannot be recorded.
+- No new grants, roles, migrations or privileged access.
+
+The accepted `app_0013` grants give `UPDATE (revealed_at)` to `diski9_app` (the web role), not to `diski9_research`.
 - The service is role-agnostic and fails closed.
 - With a repository on `diski9_research` the reveal is refused by the database and no prices are released (tested).
 - The comparison must therefore run with a `diski9_app` repository, as the existing CP9.2 reveal tests already do.
 - No grant was changed.
+
+**Execution context (security refinement `bc100cb`).**
+- `ResearchAnalytics` requires an immutable `ExecutionContext`, supplied by the trusted server or worker process. It has no default and rejects missing, unknown or invalid values.
+
+| Context | `run_scenario` | `market_comparison` and reveal |
+|---|---|---|
+| `conversation` | permitted | refused (`context_not_permitted`) |
+| `post_seal_workflow` | permitted | permitted, subject to every safeguard |
+| `original_research` | service construction refused | service construction refused |
+
+- No method accepts a caller or context argument, so model output cannot select or elevate the context.
+- The context cannot be replaced after construction, and permission is re-checked on every call.
+- A legitimate conversational request for a comparison is routed by the application through its trusted post-seal workflow.
+- The same-fixture in-progress refusal remains as an additional safeguard.
 
 **Isolation boundary (mandatory for CP9.5 and CP9.6).**
 - The original research execution must never have the post-seal tools.
@@ -184,3 +204,33 @@ Comparisons are computed on demand. Only `revealed_at` is persisted. There is no
 - lint and formatting: clean.
 
 There was no full CI run, as agreed (targeted testing; the next full integrated CI follows CP9.4-C).
+
+## 11. Future integration acceptance requirements (CP9.5 and CP9.6)
+
+These are recorded here and are not CP9.4-B scope:
+
+1. Original structured research receives no analytics, market comparison or private owner tools.
+2. Execution contexts are constructed by trusted server-side orchestration.
+3. Model-generated tool arguments cannot select or elevate execution privileges.
+4. Research-worker credentials remain separate from application credentials.
+5. Tool registration and dispatch preserve the isolation boundary, including access to previously revealed runs on different fixtures.
+
+## 12. Security refinement and formal acceptance
+
+**Refinement tests:**
+- service construction refused under original research;
+- missing and invalid contexts refused;
+- conversation refused comparison and reveal on both bases;
+- the post-seal workflow permitted;
+- the context immutable;
+- no override parameters;
+- a revealed run on another fixture unreachable from original research;
+- permission re-checked on every call.
+
+**Results:**
+- analytics and isolation: 60 passed;
+- PostgreSQL research persistence and analytics: 47 passed (disposable PostgreSQL 16, since removed);
+- CP9.2 lifecycle and football tools: 283 passed;
+- lint and formatting: clean.
+
+**Formal acceptance (owner, 4 Dec 2026, P9-CP94B-FINAL-ACCEPT).** Implementation `f047f37` and refinement `bc100cb` are accepted, together with the D-B7 amendment.
