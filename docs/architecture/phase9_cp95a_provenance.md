@@ -1,7 +1,8 @@
 # Phase 9 CP9.5-A: State A Goal Model provenance
 
-Status: **implemented, awaiting owner acceptance** (authorised 4 Dec 2026, D-5-1 as
-refined; P9-CP95-GMV-PROVENANCE). Starting point `7b1d480`; migration head `app_0013`
+Status: **formally accepted (owner, 4 Dec 2026, P9-CP95A-FINAL-ACCEPT)**; implementation
+commit `057d24c` (authorised 4 Dec 2026, D-5-1 as refined; P9-CP95-GMV-PROVENANCE). Full
+integrated CI is deferred to the end of CP9.5-B and will cover CP9.5-A and CP9.5-B. Starting point `7b1d480`; migration head `app_0013`
 unchanged. CP9.5-B and CP9.5-C are not started.
 
 ## 1. Findings
@@ -147,5 +148,20 @@ Rules:
   insufficient; reuse eligibility must also compare the sealed baseline provenance
   (State A version, parameter hash and stamp; State B fit stamp). No reuse is implemented.
 * **CP9.7:** application compatibility may rely on verified recorded-stamp identity for new
-  runs; full parameter verification against editions would need editions to record their
-  parameter hash (a separate, approved change; not proposed now).
+  runs, but a verified recorded-stamp match is not verified full model-configuration
+  identity: consumers must read `identity_scope` and `model_configuration_status`, never
+  `baseline_matches_edition` or `verified_match` alone. **P9-CP97-EDITION-PARAMS:** CP9.7
+  planning must investigate populating the existing `round_snapshots.params_hash` for newly
+  published editions (authoritative provenance at publication, immutable snapshot and
+  edition rules, backward compatibility, application requirements, whether the field
+  suffices without a migration). No historical edition is populated retrospectively; no
+  publication, stamp-format or edition-contract change is authorised now.
+* **Version discipline:** any change to Goal Model parameters or formulas requires an
+  appropriate Goal Model version change; the parameter hash does not identify formula
+  changes.
+
+## 7. Acceptance
+
+Formally accepted by the owner on 4 Dec 2026 (P9-CP95A-FINAL-ACCEPT): implementation
+`057d24c`, the targeted test results in section 5 and the limitations above. No migration;
+`application_supported` remains false.
