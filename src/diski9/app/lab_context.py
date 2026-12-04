@@ -28,6 +28,9 @@ from dataclasses import dataclass
 
 from diski9.screener import goal_model as gm
 from diski9.screener import market_fit
+from diski9.screener.starting_point import (  # noqa: F401  (re-exported, D-A6)
+    with_live_starting_point,
+)
 
 
 @dataclass
@@ -122,20 +125,6 @@ def frozen_market_payload(r: dict, snap, fid: int) -> dict:
     if mf.reliable:
         out["_starting_point"] = market_fit.payload(mf)
         out["_model_context"] = mf.stamp()
-    else:
-        out["_starting_point_unavailable"] = mf.message
-    return out
-
-
-def with_live_starting_point(r: dict, ov) -> dict:
-    """The live payload, with the market-implied starting point when the Goal Model
-    has no prediction (fitted on demand from the latest fresh consensus)."""
-    if (r.get("goal_model") or {}).get("available"):
-        return r
-    out = dict(r)
-    mf = market_fit.live_fit(out["fixture"]["id"], ov)
-    if mf.reliable:
-        out["_starting_point"] = market_fit.payload(mf)
     else:
         out["_starting_point_unavailable"] = mf.message
     return out

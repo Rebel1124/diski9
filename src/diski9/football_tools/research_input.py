@@ -1,0 +1,433 @@
+"""The structured-research context of one fixture (CP9.4-A).
+
+A controlled internal service for the research workflow, not a conversational tool.
+It maps the stored data onto the accepted CP9.2 structures and calls the unchanged
+``match_research.projection.build_research_input`` and ``fingerprint``; it adds no
+parallel research format and cannot reach market comparison or EV (CP9.4-B, after
+the seal only).
+
+**Baseline (live research baseline, D-A6).** The same provider-free State A/B/C
+selection the Match Lab uses (``screener.starting_point``) over the same inputs:
+
+* the cached Engine 3.0 payload of the current engine version (State A when its
+  Goal Model prediction is available), never recomputed or refreshed here;
+* otherwise the market-implied fit from the latest fresh consensus
+  (``screener.market_fit.live_fit`` over ``odds.display.display_consensus``), State B;
+* otherwise State C.
+
+Baseline conditions: ``valid``; ``stale`` - the Match Lab rule (fixtures of the
+competition were updated after the cached statistics were last verified): usable,
+as in the Match Lab, and disclosed; ``invalid`` - no cached statistics of the current
+engine version (the Match Lab does not show such a fixture) or a payload that fails
+the baseline contract: no research context; ``unavailable`` - no numerical baseline
+(State C), qualitative research and factual statistics only.
+
+Published Weekly Challenge editions keep their own frozen baselines; this service
+always uses the live research baseline and says so (CP9.4-C / CP9.7 question).
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from sqlalchemy import Connection, and_, exists, func, or_, select
+
+from diski9.api_football.markets import Market
+from diski9.db.schema import fixtures, odds_quotes, screener_results, teams
+from diski9.match_research.contracts import Baseline
+from diski9.match_research.framework import SIDES
+from diski9.match_research.projection import (
+    FixtureRef,
+    Form,
+    Freshness,
+    HeadToHead,
+    InputError,
+    Position,
+    ScheduleEntry,
+    assert_market_free,
+    build_research_input,
+    fingerprint,
+)
+from diski9.odds.consensus import load_bookmakers
+from diski9.odds.display import display_consensus
+from diski9.screener.engine import ENGINE_VERSION
+from diski9.screener.starting_point import starting_point, with_live_starting_point
+
+from . import envelope as env
+from .store import (
+    EXCLUDED_STATUS_REASONS,
+    FINAL_STATUSES,
+    UPCOMING_STATUSES,
+    FootballStore,
+    competition_names,
+    coverage_block,
+    freshness_block,
+    latest_standings,
+    visible,
+)
+
+SCHEDULE_DAYS = 14
+H2H_LIMIT = 6
+LIVE_BASELINE = "live_research_baseline"
+NO_MARKET_BASELINE = "No reliable market-implied baseline is available."
+_FIT_MARKETS = {"1x2": Market.MATCH_RESULT, "btts": Market.BTTS, "ou25": Market.OVER_UNDER_25}
+
+
+@dataclass(frozen=True)
+class _OddsView:  # the two attributes ``market_fit.live_fit`` reads (``app.data.OddsView``)
+    markets: dict
+    league_has_odds: bool
+
+
+def cached_payload(conn: Connection, fixture_id: int):
+    """The active cached Engine result of the current engine version (the row the
+    Match Lab reads through ``screener.cache.cached``), or None."""
+    t = screener_results
+    return conn.execute(
+        select(t.c.payload, t.c.calculated_at, t.c.verified_at).where(
+            t.c.fixture_id == fixture_id,
+            t.c.basis == "overall",
+            t.c.engine_version == ENGINE_VERSION,
+            t.c.superseded_at.is_(None),
+        )
+    ).first()
+
+
+def _other_version_exists(conn: Connection, fixture_id: int) -> bool:
+    t = screener_results
+    return conn.execute(
+        select(
+            exists().where(
+                t.c.fixture_id == fixture_id,
+                t.c.engine_version != ENGINE_VERSION,
+                t.c.superseded_at.is_(None),
+            )
+        )
+    ).scalar()
+
+
+def statistics_stale(conn: Connection, competition_id: int, verified_at) -> bool:
+    """The Match Lab staleness rule (``app.data.Snapshot.stale``) for one fixture:
+    fixtures of its competition were ingested after its statistics were verified."""
+    updated = conn.execute(
+        select(func.max(fixtures.c.updated_at)).where(fixtures.c.competition_id == competition_id)
+    ).scalar()
+    return bool(verified_at and updated and updated > verified_at)
+
+
+def live_odds_view(conn: Connection, fixture_id: int, competition_id: int, now) -> _OddsView:
+    """The same latest display consensus the Match Lab passes to ``live_fit``."""
+    has_odds = conn.execute(
+        select(
+            exists().where(
+                odds_quotes.c.fixture_id == fixtures.c.id,
+                fixtures.c.competition_id == competition_id,
+            )
+        )
+    ).scalar()
+    markets = display_consensus(conn, fixture_id, now, books=load_bookmakers(conn))
+    return _OddsView(markets, bool(has_odds))
+
+
+def _payload_valid(r: dict) -> bool:
+    g = r.get("goal_model") or {}
+    if not g.get("available"):
+        return True
+    eg, probs = g.get("estimated_goals") or {}, g.get("probabilities")
+    try:
+        return (
+            set(eg) >= set(SIDES)
+            and all(math.isfinite(float(eg[s])) and float(eg[s]) > 0 for s in SIDES)
+            and isinstance(probs, dict)
+            and bool(probs)
+        )
+    except (TypeError, ValueError):
+        return False
+
+
+def _schedule_status(row) -> str:
+    s = row.status_short
+    if s in FINAL_STATUSES and row.is_final:
+        return "played"
+    if s in ("PST", "SUSP", "INT"):
+        return "postponed"
+    if s in EXCLUDED_STATUS_REASONS:
+        return EXCLUDED_STATUS_REASONS[s]
+    return "scheduled" if s in UPCOMING_STATUSES else "unknown"
+
+
+def _form(payload: dict, side: str) -> Form:
+    matches = ((payload.get("teams") or {}).get(side) or {}).get("form", {}).get("matches") or []
+    goals = [tuple(int(x) for x in m["score"].split("-")) for m in matches]
+    return Form(
+        results=tuple(m["result"] for m in matches),
+        goals_for=sum(g[0] for g in goals),
+        goals_against=sum(g[1] for g in goals),
+        matches=len(matches),
+    )
+
+
+def _names(conn: Connection, ids) -> dict[int, str]:
+    return dict(conn.execute(select(teams.c.id, teams.c.name).where(teams.c.id.in_(ids))).all())
+
+
+def research_context(store: FootballStore, fixture_id: int) -> env.ToolResult:
+    """The market-free CP9.2 research input for one upcoming fixture, as of now."""
+    if not isinstance(fixture_id, int):
+        return env.fail(env.REFUSED, "invalid_parameter", "fixture_id must be an integer")
+    now = store.now()
+    with store.read() as conn:
+        row = conn.execute(select(fixtures).where(fixtures.c.id == fixture_id)).first()
+        if row is None or not visible(row):
+            return env.fail(
+                env.NOT_FOUND, "fixture_not_found", "No research-visible fixture has that id."
+            )
+        if row.status_short in EXCLUDED_STATUS_REASONS:
+            return env.fail(
+                env.REFUSED,
+                f"fixture_{EXCLUDED_STATUS_REASONS[row.status_short]}",
+                "Research is only available for a scheduled, upcoming fixture.",
+            )
+        if row.kickoff_utc <= now or row.status_short not in UPCOMING_STATUSES:
+            return env.fail(env.REFUSED, "not_pre_match", "Research is pre-match only.")
+        comp = row.competition_id
+        coverage = coverage_block(conn, [comp])
+        fresh = freshness_block(conn, [comp])
+        cached = cached_payload(conn, fixture_id)
+        if cached is None:
+            invalid = _other_version_exists(conn, fixture_id)
+            return env.fail(
+                env.UNAVAILABLE,
+                "baseline_invalid" if invalid else "statistics_not_cached",
+                "The fixture's statistics were calculated with an earlier method; research "
+                "waits for the next scheduled recalculation."
+                if invalid
+                else "No statistics are cached for this fixture yet.",
+                data={"baseline_condition": "invalid" if invalid else "unavailable"},
+                coverage=coverage,
+                freshness=fresh,
+            )
+        payload = json.loads(cached.payload)
+        if not _payload_valid(payload):
+            return env.fail(
+                env.UNAVAILABLE,
+                "baseline_invalid",
+                "The cached baseline fails its integrity checks; no research context.",
+                data={"baseline_condition": "invalid"},
+                coverage=coverage,
+                freshness=fresh,
+            )
+        stale = statistics_stale(conn, comp, cached.verified_at)
+        ov = live_odds_view(conn, fixture_id, comp, now)
+        r = with_live_starting_point(payload, ov)
+        sp = starting_point(r)
+        if sp is None:
+            # the Goal Model's own reason, plus a neutral market statement: the Match
+            # Lab's market message names bookmakers and prices, which original research
+            # never sees (State C stays qualitative)
+            reasons = [(payload.get("goal_model") or {}).get("message"), NO_MARKET_BASELINE]
+            cutoff, unavailable = None, " ".join(m for m in reasons if m)
+        elif sp["source"] == "model":
+            cutoff, unavailable = datetime.fromisoformat(payload["cutoff"]), None
+        else:
+            used = [_FIT_MARKETS[k] for k in sp.get("markets_used") or () if k in _FIT_MARKETS]
+            # capture time: our latest retrieval that saw a contributing price of the
+            # markets the fit used (``display_consensus`` sets ``snapshot_at`` to the
+            # request time for fresh markets, so it is not used here)
+            stamps = [
+                ov.markets[m].consensus.latest_observation
+                for m in used
+                if m in ov.markets and ov.markets[m].consensus is not None
+            ]
+            cutoff, unavailable = max((s for s in stamps if s), default=None), None
+            if cutoff is None:
+                return env.fail(
+                    env.UNAVAILABLE,
+                    "baseline_invalid",
+                    "The market-implied baseline has no capture time; no research context.",
+                    data={"baseline_condition": "invalid"},
+                    coverage=coverage,
+                    freshness=fresh,
+                )
+        try:
+            baseline = Baseline.from_starting_point(
+                sp, information_cutoff=cutoff, unavailable_reason=unavailable
+            )
+        except (KeyError, TypeError, ValueError):
+            return env.fail(
+                env.UNAVAILABLE,
+                "baseline_invalid",
+                "The baseline fails the research contract; no research context.",
+                data={"baseline_condition": "invalid"},
+                coverage=coverage,
+                freshness=fresh,
+            )
+        state = baseline.state
+        condition = (
+            "unavailable" if state == "C" else ("stale" if stale and state == "A" else "valid")
+        )
+
+        k = row.kickoff_utc
+        span = timedelta(days=SCHEDULE_DAYS)
+        sides = {"home": row.home_team_id, "away": row.away_team_id}
+        nearby = [
+            x
+            for x in conn.execute(
+                select(fixtures).where(
+                    or_(*(fixtures.c.home_team_id == t for t in sides.values()),
+                        *(fixtures.c.away_team_id == t for t in sides.values())),
+                    fixtures.c.kickoff_utc >= k - span,
+                    fixtures.c.kickoff_utc <= k + span,
+                    fixtures.c.id != row.id,
+                )
+            ).all()
+            if visible(x)
+        ]  # fmt: skip
+        pair = or_(
+            and_(
+                fixtures.c.home_team_id == sides["home"], fixtures.c.away_team_id == sides["away"]
+            ),
+            and_(
+                fixtures.c.home_team_id == sides["away"], fixtures.c.away_team_id == sides["home"]
+            ),
+        )
+        h2h_rows = [
+            x
+            for x in conn.execute(
+                select(fixtures)
+                .where(pair, fixtures.c.is_final.is_(True), fixtures.c.kickoff_utc < now)
+                .order_by(fixtures.c.kickoff_utc.desc(), fixtures.c.id.desc())
+            ).all()
+            if visible(x)
+        ][:H2H_LIMIT]
+        ids = {*sides.values()} | {
+            t for x in nearby + h2h_rows for t in (x.home_team_id, x.away_team_id)
+        }
+        names = _names(conn, ids)
+        comps = competition_names(conn, {comp} | {x.competition_id for x in nearby + h2h_rows})
+        table = latest_standings(conn, comp, row.season, now)
+
+    schedule = []
+    for side, tid in sides.items():
+        for x in nearby:
+            if tid not in (x.home_team_id, x.away_team_id):
+                continue
+            home = x.home_team_id == tid
+            status = _schedule_status(x)
+            result = None
+            if status == "played":
+                gf, ga = (x.ft_home, x.ft_away) if home else (x.ft_away, x.ft_home)
+                result = f"{gf}-{ga}"
+            schedule.append(
+                ScheduleEntry(
+                    team=side,
+                    fixture_id=x.id,
+                    kickoff_at=x.kickoff_utc,
+                    opponent=names.get(x.away_team_id if home else x.home_team_id, "?"),
+                    venue="neutral"
+                    if x.venue_classification == "neutral"
+                    else ("home" if home else "away"),
+                    competition=comps.get(x.competition_id, str(x.competition_id)),
+                    known_at=x.first_seen_at,
+                    status=status,
+                    extra_time=x.et_home is not None,
+                    result=result,
+                )
+            )
+    positions = None
+    if all(sides[s] in table for s in SIDES):
+        positions = {
+            s: Position(
+                rank=table[sides[s]]["rank"],
+                played=table[sides[s]]["played"],
+                points=table[sides[s]]["points"],
+                teams=len(table),
+            )
+            for s in SIDES
+        }
+    head_to_head = tuple(
+        HeadToHead(
+            played_on=x.kickoff_utc.date(),
+            home_team=names[x.home_team_id],
+            away_team=names[x.away_team_id],
+            home_goals=x.ft_home,
+            away_goals=x.ft_away,
+            competition=comps.get(x.competition_id, str(x.competition_id)),
+        )
+        for x in h2h_rows
+    )
+    research_coverage = {
+        "schedule_scope": "stored_fixtures_only",
+        "complete_schedule": False,
+        "not_included": coverage["not_included"],
+        "rest_and_congestion": "stored_fixtures_only_real_schedule_may_be_busier",
+        "absence_of_records_is_not_evidence": True,
+        "competitions_searched": sorted({comps[c] for c in comps}),
+        "seasons_stored": {c["competition"]: c["seasons_stored"] for c in coverage["competitions"]},
+        "positions": "official_snapshot" if positions else "unavailable",
+        "statistics_condition": "stale" if stale else "current",
+        "baseline_kind": LIVE_BASELINE,
+    }
+    try:
+        research_input = build_research_input(
+            FixtureRef(
+                fixture_id=row.id,
+                competition_id=comp,
+                competition=comps.get(comp, str(comp)),
+                home_team=names[sides["home"]],
+                away_team=names[sides["away"]],
+                kickoff_at=k,
+                venue=row.venue_name,
+            ),
+            baseline,
+            now,
+            freshness=Freshness(fresh["latest_result_kickoff"], fresh["latest_fixture_ingestion"]),
+            form={s: _form(payload, s) for s in SIDES},
+            positions=positions,
+            head_to_head=head_to_head,
+            schedule=tuple(schedule),
+            coverage=research_coverage,
+        )
+    except InputError as e:
+        return env.fail(env.REFUSED, "input_rejected", str(e))
+    assert_market_free(research_input)
+    data = {
+        "fixture_id": row.id,
+        "state": state,
+        "baseline_condition": condition,
+        "baseline_source": {
+            "kind": LIVE_BASELINE,
+            "source": research_input["baseline"].get("source"),
+            "information_cutoff": research_input["information_cutoff"],
+            "stamp": baseline.stamp,
+        },
+        "research_input": research_input,
+        "fingerprint": fingerprint(research_input),
+    }
+    notes = [
+        "Live research baseline: a published Weekly Challenge edition keeps its own frozen "
+        "baseline, which this context does not use.",
+        "Schedules list stored fixtures only and are not a team's complete schedule.",
+    ]
+    if condition == "stale":
+        notes.append(
+            "New fixture data arrived after these statistics were last verified (the Match "
+            "Lab shows the same warning); they are used as the Match Lab uses them."
+        )
+    return env.ok(
+        data,
+        coverage=coverage,
+        freshness={**fresh, "statistics_verified_at": cached.verified_at},
+        notes=tuple(notes),
+        provenance={
+            "engine_version": ENGINE_VERSION,
+            "statistics_calculated_at": cached.calculated_at,
+            "odds_markets_considered": len(ov.markets),
+        },
+    )
+
+
+__all__ = ["LIVE_BASELINE", "cached_payload", "research_context", "statistics_stale"]

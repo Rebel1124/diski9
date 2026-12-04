@@ -54,6 +54,10 @@ from diski9.odds.value import (
     sign_class,
 )
 from diski9.screener import goal_model as gm
+from diski9.screener.starting_point import (  # noqa: F401  (re-exported, D-A6)
+    MODEL_SOURCE_LABEL,
+    starting_point,
+)
 
 from . import education, scoreline
 from .data import LEAGUE_SHORT, MARKET_KEYS, MARKET_OF, OddsView, ScreenerData, goals2, pct1
@@ -130,29 +134,7 @@ def new_state() -> dict:
     }
 
 
-MODEL_SOURCE_LABEL = "Diski 9 Goal Model"
 MARKET_SOURCE_LABEL = "Market-implied Model"
-
-
-def starting_point(r: dict | None) -> dict | None:
-    """The fixture's single quantitative starting point (Phase 8 State A/B/C), chosen
-    automatically: the independent Goal Model when it is available (State A),
-    otherwise a reliable market-implied fit attached by ``lab_context`` (State B),
-    otherwise None (State C). Never both, never a selector."""
-    if not r:
-        return None
-    g = r.get("goal_model") or {}
-    if g.get("available"):
-        return {
-            "source": "model",
-            "label": MODEL_SOURCE_LABEL,
-            "estimated_goals": g["estimated_goals"],
-            "probabilities": g["probabilities"],
-        }
-    sp = r.get("_starting_point")
-    if sp and sp.get("estimated_goals"):
-        return sp
-    return None
 
 
 def is_market_implied(r: dict | None) -> bool:

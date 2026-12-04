@@ -1,0 +1,194 @@
+# Phase 9 CP9.4-A: Internal football data access and research input preparation
+
+**Status (4 Dec 2026):** plan accepted with the owner's refinements (P9-CP94A-PLAN-ACCEPT); implemented (P9-CP94A-IMPL), awaiting the full integrated CI and formal acceptance. CP9.4-B and CP9.4-C are not started.
+
+- Parent records: [`phase9_lucy_design.md`](phase9_lucy_design.md) §7 (amended), [`phase9_cp92_research_framework_design.md`](phase9_cp92_research_framework_design.md) (accepted research framework).
+- Register: [`../product/phase9_decisions.md`](../product/phase9_decisions.md).
+- Package: `src/diski9/football_tools/` (personality-neutral, D-A2).
+
+## 1. Scope
+
+**In scope:**
+- reliable, bounded, read-only access to the stored football data, for conversational football questions and for structured single-match research;
+- the market-free CP9.2 research input for one fixture, built with the accepted projection, contracts and fingerprint.
+
+**Not in scope:**
+- market comparison and EV (CP9.4-B);
+- portfolio and Your View tools (CP9.4-C);
+- web research (CP9.5);
+- live LLM or voice integration, UI, Jenkins-specific work;
+- migrations, app-database access, new ingestion, production changes.
+
+## 2. Decisions (owner, 4 Dec 2026)
+
+| Id | Decision | Implementation |
+|---|---|---|
+| D-A1 | Lazy loading of the API-Football client (option 1) | `diski9/api_football/__init__.py` resolves its public names on first use (PEP 562). `diski9.api_football.markets` (pure enums) imports without the client, `httpx`, the rate limiter or the provider settings. Public imports, identity, `isinstance` and monkeypatching are unchanged. |
+| D-A2 | Personality-neutral package `diski9.football_tools` | One package, one envelope, shared contracts, for Lucy and later Jenkins. |
+| D-A3 | Exclude European fixtures while the switches are off; label incomplete schedule coverage | The research-visibility gate everywhere; machine-readable coverage in every answer and in the research input (§6). |
+| D-A4 | Research as of now; bounded historical facts; no replay engine, backtesting or table reconstruction | Historical answers are labelled "as currently recorded" (§7). |
+| D-A5 | Small curated alias list; fuzzy or ambiguous matches need confirmation | `resolve.ALIASES`; `ambiguous` status with candidates; never a silent first pick. |
+| D-A6 | Cached Engine 3.0 payload for State A; valid / stale / invalid / unavailable; existing Match Lab rules; one shared State A/B/C implementation | `screener/starting_point.py` (§5). |
+| D-A7 | Full integrated CI after CP9.4-A, and again after CP9.4-C | Recorded at closure. |
+| D-A8 | Amend the architecture and register | This record, Lucy design §7 note, register rows. |
+
+## 3. Architecture
+
+```
+diski9.football_tools
+├── envelope.py        ToolResult: status, data, reason, coverage, freshness, notes; internal provenance
+├── store.py           FootballStore (SQLite mode=ro + query_only), visibility gate, coverage, freshness
+├── resolve.py         resolve_team, resolve_fixture (aliases, confirmation, context)
+├── facts.py           team_matches, head_to_head, standings, fixture_facts, store_coverage
+└── research_input.py  research_context (controlled internal service, not conversational)
+
+reuses (provider-free):
+  screener.starting_point   State A/B/C selection, shared with the Match Lab
+  screener.engine.ENGINE_VERSION, screener_results (the cache the Match Lab reads)
+  screener.market_fit.live_fit, odds.display.display_consensus, odds.consensus.load_bookmakers
+  match_research.projection / contracts / sealing (unchanged, plus the optional coverage field)
+  leagues.research_visible, db.schema
+```
+
+**Provider-free reuse path (D-A8).** This amends Lucy design §7.1. The tools do not reuse `app.data.ScreenerData.detail` or `app.lab.starting_point`, because:
+- `app/data.py` imports `ingestion.reference`, which imports the provider client;
+- `app.lab` imports Dash.
+
+Instead the tools reuse the provider-free functions those modules are built on:
+- the screener cache rows;
+- `market_fit.live_fit` over `display_consensus`;
+- the State A/B/C selection, moved verbatim into `screener/starting_point.py` and re-exported unchanged by `app.lab` and `app.lab_context`.
+
+Two queries are copied rather than imported, because their modules import the provider client. Parity tests keep each copy identical to its original:
+
+| Copied query | Original |
+|---|---|
+| `store.latest_standings` | `ingestion.reference.latest_standings` |
+| the status constants | `ingestion.classify` |
+
+## 4. Tool contracts
+
+**Envelope.**
+- Status is one of five values: `ok`, `unavailable`, `ambiguous`, `not_found`, `refused`.
+- **Staleness is not a status.** It is reported in `freshness` metadata and as a baseline `condition`, so a stale but usable answer is `ok` and says it is stale.
+- Any non-`ok` result carries a `reason` code and a message.
+- `model_view()` is the form an assistant sees. It never contains the internal `provenance`.
+
+| Tool | Parameters (bounded) | Returns |
+|---|---|---|
+| `resolve_team` | `query` | `ok` (match: id, name, code, alias), `ambiguous` (several, or fuzzy needing confirmation), `not_found` |
+| `resolve_fixture` | `query`, `context_fixture_id?` | one upcoming research-visible fixture within 60 days; `ambiguous` if several fixtures or a fuzzy team |
+| `team_matches` | `team_id`, `direction` previous/upcoming, `limit` 1–20, `days` 1–400, `competition_id?`, `venue?`, `as_of?` | played matches, unplayed fixtures in the same period (postponed, result not recorded), derived summary and form, rest days from stored fixtures |
+| `head_to_head` | `team_a`, `team_b`, `limit` 1–10, `as_of?` | stored finished meetings and a derived summary; `unavailable` when none are stored |
+| `standings` | `competition_id`, `season?`, `team_id?`, `as_of?` | latest official snapshot retrieved at or before `as_of`, with its retrieval time |
+| `fixture_facts` | `fixture_id` | kickoff, status, venue and classification; both teams' stored 14-day schedules and rest days |
+| `store_coverage` | — | per competition: seasons, latest result, latest result recorded, latest ingestion, standings retrieval time |
+| `research_context` (internal) | `fixture_id` | state, baseline condition, live baseline source, market-free research input, fingerprint |
+
+**Other rules:**
+- **Visibility.** Every fixture-bearing path applies `leagues.research_visible`: resolution, facts, schedules, head-to-head, standings and research. A team that plays only in a hidden competition cannot be resolved.
+- **Typed parameters.** Integers are required where identifiers are expected. No SQL text is ever accepted.
+
+## 5. State A/B/C baseline (D-A6)
+
+**Selection.** `screener.starting_point` is the single authoritative implementation, used by both the Match Lab and the tools.
+
+**Inputs, the same ones the Match Lab uses:**
+- **Cached Engine payload:** the active row of the current `ENGINE_VERSION`. State A when its Goal Model prediction is available.
+- **Market fit:** otherwise `market_fit.live_fit` over the latest display consensus. State B when the fit is reliable; the existing freshness and three-group rules apply unchanged.
+- **Neither:** State C.
+
+**Conditions:**
+
+| Condition | When | Result |
+|---|---|---|
+| `valid` | State A or B under the rules above | research context |
+| `stale` | State A, and fixtures of the competition were updated after the statistics were last verified (the Match Lab's own banner rule, scoped to the fixture's competition) | research context, as in the Match Lab, with a disclosure note and `statistics_condition: stale` in the input coverage |
+| `invalid` | only a cached row of an earlier engine version (the Match Lab hides such fixtures); a payload failing integrity checks; a State B fit with no capture time | `unavailable`, `baseline_invalid`, no research context |
+| `unavailable` | no numerical baseline (State C) | research context, qualitative only; factual statistics stay available |
+
+**Never triggered by a request:** a refresh, a recalculation or an ingestion. A missing cache row returns `statistics_not_cached`.
+
+**State B capture time.** The latest verified observation (`latest_observation`) of the markets the fit used. `display_consensus` sets `snapshot_at` to the request time for fresh markets, so that field is not used.
+
+**State C reason text.** The Goal Model's reason plus a neutral sentence ("No reliable market-implied baseline is available."). The Match Lab's market message names bookmakers and prices, which original research never sees.
+
+**Live research baseline.** Research always uses the live research baseline and labels it `live_research_baseline`. A published Weekly Challenge edition keeps its own frozen baseline. Whether a Lucy proposal must match that published baseline is recorded for CP9.4-C and CP9.7. Editions, frozen data, saved goals and Your View are unchanged.
+
+## 6. Coverage, freshness and schedules (D-A3)
+
+**Coverage block in every answer:**
+- competitions searched and seasons stored;
+- `not_included`: domestic cups, European competitions, international matches, friendlies, competitions not ingested;
+- `not_stored`: players, squads, injuries, suspensions, line-ups, scorers, shot xG;
+- `complete_schedule: false`;
+- `absence_of_records_is_not_evidence: true`;
+- `historical_basis: as_currently_recorded`.
+
+**Freshness block.** Source-data times only, never the time of the request:
+- latest result kickoff and the time it was recorded;
+- latest fixture update;
+- latest completed fixture ingestion;
+- standings retrieval and provider-update times.
+
+**Rest days and congestion.**
+- Rest is labelled `basis: stored_fixtures_only` and `confirmed_actual_rest: false`.
+- Missing competitions can only make the real schedule busier and rest shorter.
+- "No stored matches" returns `unavailable` with a message that this does not mean none were played.
+
+**Research input refinement (narrow, backward compatible).**
+- `build_research_input` gains an optional `coverage` mapping, placed at `stored_data.coverage` only when given.
+- Inputs built without it, and their fingerprints, are unchanged, and `INPUT_VERSION` is unchanged.
+- The market-free check covers the coverage block too.
+- The tools always supply it. It includes:
+  - `schedule_scope: stored_fixtures_only`;
+  - `rest_and_congestion: stored_fixtures_only_real_schedule_may_be_busier`;
+  - `statistics_condition`;
+  - `baseline_kind: live_research_baseline`.
+- The CP9.2 methodology text is unchanged.
+
+## 7. Historical limitations (D-A4)
+
+**What is reconstructable as known at an earlier time:**
+- standings, via the snapshots retrieved before that time;
+- the existing projection rule that drops schedule entries first recorded after the research time.
+
+**What is not.** Fixture rows are overwritten in place, so:
+- the history of rescheduled kickoffs, status changes and corrected scores is lost;
+- `result_recorded_at` and `first_seen_at` do not restore earlier values.
+
+**Consequences:**
+- Historical answers are labelled "as currently recorded, not a reconstruction".
+- There is no replay engine, backtesting or table reconstruction.
+
+## 8. Isolation and read-only enforcement
+
+| Safeguard | Enforced by | Test |
+|---|---|---|
+| Read-only store | SQLite `mode=ro` URI plus `PRAGMA query_only`; writes fail even with `query_only` switched off; the file is never created or migrated | `test_every_connection_is_read_only_in_sqlite`, `test_the_store_never_creates_or_migrates_a_file`; store digest unchanged after every tool runs |
+| No provider client on the import path | lazy package init; only `diski9.api_football.markets` is imported | subprocess import tests (package, enums, readers, every tool executed) |
+| No provider call, refresh or ingestion at runtime | no code path; patched `ApiFootballClient.get`, `httpx` send, `socket.connect`, `cache.refresh`, `forecasts.record` all refuse | `test_tools_make_no_provider_call_refresh_or_ingestion`: zero calls, `ingestion_runs` and `screener_results` counts unchanged |
+| No write path in source | AST scan: allowlisted SQLAlchemy imports only, no table insert/update/delete, no forbidden imports | `test_package_source_has_no_provider_ingestion_or_write_path` |
+| Provider compatibility | public names, identity, star import, monkeypatching | `test_public_provider_imports_are_unchanged`, `test_star_import_and_monkeypatching_still_work`; ingestion still loads the client |
+
+## 9. Tests
+
+**Files:**
+- `tests/football_tools_store.py`: a deterministic synthetic store built with the real migrations, fixture ingestion, odds reconciliation and cache refresh.
+- `tests/test_football_tools.py`.
+- `tests/test_football_tools_isolation.py`.
+
+**Coverage:**
+- golden State A, B and C fixtures;
+- parity with the Match Lab path (`ScreenerData` → `lab_context` → `lab.starting_point`), cached payloads, standings and status constants;
+- resolution, including ambiguous, fuzzy, alias, code and contextual references, and hidden competitions;
+- the switch rule;
+- facts, coverage, rest days, the 14-day schedules and entries first recorded after the research time;
+- stale, invalid, uncached and corrupt baselines;
+- the market-free check, fingerprint reproducibility, and the backward-compatible coverage field;
+- the isolation guards in §8.
+
+## 10. Dependencies for CP9.4-B and CP9.4-C
+
+- **CP9.4-B** reuses `FootballStore`, the lazy provider package and `odds.value` (now provider-free on import) for the post-seal comparison and EV, and the sealed run's fingerprint.
+- **CP9.4-C** needs the app database (owner-scoped principal, RLS). It must also settle the live research baseline versus published edition baseline question (§5).

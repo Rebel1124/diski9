@@ -14,6 +14,8 @@ is allowlisted:
 * the previous and upcoming 14-day schedules of both teams, as known at the research
   time: entries first recorded after the research time are dropped, and when a
   fixture was rescheduled the latest version known at the research time is used.
+* optionally (CP9.4-A), a machine-readable coverage statement under
+  ``stored_data.coverage``: what the stored data does and does not cover.
 
 ``fingerprint`` is a SHA-256 of the canonical input, binding a run to exactly what it
 saw. ``assert_market_free`` re-checks the assembled input (defence in depth).
@@ -156,10 +158,19 @@ def build_research_input(
     positions: dict[str, Position] | None = None,
     head_to_head: tuple[HeadToHead, ...] = (),
     schedule: tuple[ScheduleEntry, ...] = (),
+    coverage: dict | None = None,
 ) -> dict:
-    """The exact, market-free analytical input for one research run."""
+    """The exact, market-free analytical input for one research run.
+
+    ``coverage`` (CP9.4-A, D-A3; optional and backward compatible) is a
+    machine-readable statement of what the stored data covers, for example that the
+    schedules list stored fixtures only and are not a team's complete real-world
+    schedule. It is placed at ``stored_data.coverage`` only when given, so inputs
+    built without it, and their fingerprints, are unchanged."""
     if as_of >= fixture.kickoff_at:
         raise InputError("research is pre-match only")
+    if coverage is not None and not isinstance(coverage, dict):
+        raise InputError("coverage must be a mapping")
     data = {
         "input_version": INPUT_VERSION,
         "as_of": as_of,
@@ -183,6 +194,8 @@ def build_research_input(
         "head_to_head": [vars(h) for h in head_to_head if h.played_on < as_of.date()],
         "schedule": _schedule(schedule, fixture, as_of),
     }
+    if coverage is not None:
+        data["stored_data"]["coverage"] = coverage
     out = sealing.plain(data)
     assert_market_free(out)
     return out
