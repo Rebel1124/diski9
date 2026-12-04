@@ -178,5 +178,8 @@ pass). `POLICY_VERSION` and methodology versions change for new runs only.
 
 ## 11. Evidence
 
-See the decision register (P9-CP95B-IMPL, P9-CP95B-CI) for test counts, the implementation
-commit and the full integrated CI run.
+Implementation commit `def6bff`. Targeted tests: 64 + 25 + 34 offline and 12 PostgreSQL
+(all new); full offline suite 2,622 passed locally; PostgreSQL regressions 128; spike 391.
+Full integrated CI run #202 (ID 47376175902) on `def6bff`: success, 3,818 passed, 0 failed,
+0 errors, 1 hardware skip (SkylakeX/AVX512F kernel, runner CPU), test step 61 min 48 s.
+Register rows P9-CP95B-IMPL and P9-CP95B-CI.
