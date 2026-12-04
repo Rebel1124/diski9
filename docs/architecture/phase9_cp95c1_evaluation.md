@@ -1,6 +1,6 @@
 # Phase 9 CP9.5-C1: offline research evaluation
 
-Status: **implemented, awaiting owner acceptance** (authorised 4 Dec 2026). No live client,
+Status: **formally accepted (owner, 4 Dec 2026, P9-CP95C1-FINAL-ACCEPT)**; implementation `c1271a5`, CI evidence `5d478c1`. Scripted validator evaluation is not live LLM research quality; the offline SDK tests are not live endpoint compatibility. No live client,
 credential, paid call, API-Football call or ingestion. CP9.5-C2 is prepared, not run.
 
 ## 1. What was built (reusing CP9.2, CP9.4 and CP9.5-B; no new framework or validator)

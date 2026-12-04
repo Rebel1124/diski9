@@ -1,6 +1,6 @@
 # Phase 9 CP9.5-B: production research provider, budget and safeguards
 
-Status: **conditionally accepted (owner, 4 Dec 2026, P9-CP95B-FINAL-ACCEPT)**; full integrated CI for the refined implementation (`b72c19f`) outstanding until the end of CP9.5-C1. Originally (authorised 4 Dec 2026,
+Status: **formally accepted (owner, 4 Dec 2026, P9-CP95B-ACCEPT-UNCONDITIONAL; CI run #203 on `c1271a5` covered the refinement)**. Historical: conditionally accepted (P9-CP95B-FINAL-ACCEPT); full integrated CI for the refined implementation (`b72c19f`) outstanding until the end of CP9.5-C1. Originally (authorised 4 Dec 2026,
 P9-CP95B-PLAN-ACCEPT). Starting point `428c5b4`; migration head `app_0013` unchanged (no
 migration, table, grant or service added). CP9.5-C and every live or paid evaluation remain
 unauthorised. No provider, API-Football or network call was made during development or tests.
