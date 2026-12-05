@@ -199,10 +199,36 @@ def resolve(service, data, fixture_id, universe: str | None, published=None) -> 
                 snap.snapshot_at,
                 frozen_odds(snap, fid),
             )
-    live = with_live_starting_point(r, ov)
+    from diski9.screener import market_baseline  # Phase 8 CP4R: fresh or historical State B
+
+    live = market_baseline.with_baseline(r, lambda: data.market_baseline(fid))
     live = live if live is not r else dict(r)
+    _describe_baseline(live, data)
     live["_context"] = {"kind": "live", "updated_at": data.snapshot().cache_calculated_at}
     return LabContext("live", fid, str(fid), live)
+
+
+def _describe_baseline(r: dict, data) -> None:
+    """Local, readable times of a live market-implied starting point (CP4R), formatted
+    with the app's time zone and the snapshot's clock (never the system clock)."""
+    sp = r.get("_starting_point")
+    if not sp or sp.get("source") != "market" or not sp.get("freshness"):
+        return
+    now = data.snapshot().loaded_at
+    seen = sp.get("seen_latest")
+    hours = None
+    if seen:
+        from datetime import datetime
+
+        hours = (now - datetime.fromisoformat(seen)).total_seconds() / 3600
+    r["_starting_point"] = {
+        **sp,
+        "seen_local": data.local(seen) if seen else None,
+        "provider_local": data.local(sp.get("provider_latest"))
+        if sp.get("provider_latest")
+        else None,
+        "age_hours": hours,
+    }
 
 
 def _rolling(rv) -> bool:

@@ -623,16 +623,94 @@ NO_EDGE_NOTE = (
 
 def source_line(r: dict) -> html.Div | None:
     """'Starting point: Diski 9 Goal Model' / 'Market-implied Model' above the
-    estimated goals (State A/B), or nothing (State C)."""
+    estimated goals (State A/B), or nothing (State C). A historical market-implied
+    starting point (CP4R) carries a 'Historical' tag and the time its prices were seen."""
     sp = starting_point(r)
     if sp is None:
         return None
+    historical = sp.get("source") == "market" and sp.get("freshness") == "historical"
     return html.Div(
         [
             html.Span("Starting point: ", className="muted small"),
             html.Strong(sp["label"], className=f"lab-source {sp['source']}"),
+            pill("Historical", "warn subtle lab-historical") if historical else None,
+            html.P(historical_note(sp), className="small stale-note lab-historical-note")
+            if historical
+            else None,
         ],
         className="lab-source-line",
+    )
+
+
+def _age_text(hours) -> str:
+    if hours is None:
+        return ""
+    if hours < 1:
+        return " (under 1 h ago)"
+    if hours < 48:
+        return f" ({hours:.0f} h ago)"
+    return f" ({hours / 24:.0f} days ago)"
+
+
+def historical_note(sp: dict) -> str:
+    """The warning under a historical market-implied starting point (CP4R)."""
+    seen = sp.get("seen_local") or "an earlier retrieval"
+    return (
+        f"Based on the last reliable market prices, seen by Diski 9 {seen}"
+        f"{_age_text(sp.get('age_hours'))}. Current prices may differ."
+    )
+
+
+FIT_OUTCOME_LABELS = {
+    "HOME": "Home", "DRAW": "Draw", "AWAY": "Away", "BTTS_YES": "Yes", "BTTS_NO": "No",
+    "OVER_2_5": "Over 2.5", "UNDER_2_5": "Under 2.5",
+}  # fmt: skip
+FIT_MARKET_LABELS = {"1x2": "Match Result", "btts": "Both Teams to Score", "ou25": "Over/Under 2.5"}
+PROVIDER_TIME_NOTE = (
+    "Seen by Diski 9 is when our own collection last saw these prices. Provider update is "
+    "when the data provider last refreshed its record; it is not necessarily when a "
+    "bookmaker changed a price."
+)
+
+
+def fit_prices_details(sp: dict) -> html.Details | None:
+    """The prices behind a live market-implied estimate (CP4R), in the starting-point
+    details: consensus reference odds per market used, the number of independent
+    bookmaker groups and both timestamps. Historical estimates say plainly that the
+    bookmaker card shows the latest prices, which did not produce this estimate."""
+    rows = sp.get("fit_markets")
+    if not rows:
+        return None
+    historical = sp.get("freshness") == "historical"
+    items = [
+        html.Li(
+            f"{FIT_MARKET_LABELS.get(m['key'], m['key'])}: "
+            + " · ".join(
+                f"{FIT_OUTCOME_LABELS.get(o, o)} {float(v):.2f}" for o, v in m["odds"].items()
+            )
+            + f" ({m['groups']} independent bookmaker groups)"
+        )
+        for m in rows
+    ]
+    times = (
+        f"Seen by Diski 9: {sp.get('seen_local') or '—'} · "
+        f"Provider update: {sp.get('provider_local') or '—'}"
+    )
+    lead = (
+        "This estimate was fitted from the prices of that earlier snapshot. The bookmaker "
+        "card shows the latest available reference prices, which did not produce it."
+        if historical
+        else "This estimate was fitted from these current reference prices."
+    )
+    return html.Details(
+        [
+            html.Summary("Prices behind this estimate"),
+            html.P(lead, className="muted small"),
+            html.Ul(items, className="small fit-prices"),
+            html.P(times, className="muted small"),
+            html.P(PROVIDER_TIME_NOTE, className="muted small"),
+        ],
+        className="acc fit-prices-details",
     )
 
 
@@ -687,6 +765,7 @@ def _market_baseline(r: dict, market: str, head) -> html.Div:
                 className="muted small",
             ),
             html.P(FIT_CAVEAT, className="muted small"),
+            None if frozen else fit_prices_details(sp),
             html.P(
                 "Fitted from the latest published Weekly Challenge prices."
                 if (r.get("_context") or {}).get("rolling")

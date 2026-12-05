@@ -145,6 +145,8 @@ class Snapshot:
     fixtures_updated_at: datetime | None
     leagues: dict[int, str] = field(default_factory=dict)
     outdated_rows: int = 0  # active cache rows from another engine version
+    # Phase 8 CP4R: market-implied baselines resolved on demand for this snapshot's time
+    baselines: dict = field(default_factory=dict)
 
     @property
     def stale(self) -> bool:
@@ -523,6 +525,22 @@ class ScreenerData:
         return dm.status, " · ".join(
             f"{float(adj[o]) * 100:.0f}%" for o in MARKET_OUTCOME_ORDER[market]
         )
+
+    def market_baseline(self, fixture_id: int):
+        """Phase 8 CP4R: the fixture's market-implied baseline (fresh, historical or
+        unavailable) at this snapshot's time, resolved once per snapshot and fixture
+        (``screener.market_baseline``). Read-only."""
+        from diski9.screener import market_baseline
+
+        snap = self.snapshot()
+        hit = snap.baselines.get(fixture_id)
+        if hit is None:
+            with self.engine.connect() as conn:
+                hit = market_baseline.resolve(
+                    conn, fixture_id, snap.loaded_at, view=snap.odds.get(fixture_id)
+                )
+            snap.baselines[fixture_id] = hit
+        return hit
 
     def detail(
         self, fixture_id: int, basis: str = "overall"

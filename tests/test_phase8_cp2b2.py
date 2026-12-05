@@ -245,9 +245,13 @@ def test_state_b_from_fresh_european_prices(euro, monkeypatch):
 
 @pytest.mark.parametrize(
     ("fid", "reason"),
-    [(UCL_C, "no_odds"), (UCL_STALE, "stale"), (UCL_FEW, "insufficient_groups"),
+    [(UCL_C, "no_odds"), (UCL_FEW, "insufficient_groups"),
      (UCL_NOGOALS, "missing_goals_market")],
 )  # fmt: skip
+# Phase 8 CP4R (owner-approved, P8-CP4R): (UCL_STALE, "stale") moved out of State C. Its
+# prices were reliable 40 hours ago, so it keeps a *historical* State B; time alone no
+# longer removes a reliable market-implied starting point
+# (test_stale_prices_keep_a_historical_state_b below).
 def test_state_c_with_the_production_reasons(euro, monkeypatch, fid, reason):
     enable(monkeypatch, 2)
     lc, page = _detail(_data(euro), fid)
@@ -256,6 +260,23 @@ def test_state_c_with_the_production_reasons(euro, monkeypatch, fid, reason):
     assert mf.REASONS[reason] in text, text
     assert "Adjustments need a model baseline." in text and "lab-reset" not in _ids(page)
     assert "Starting point:" not in text and gm.UEFA_MESSAGE in text
+
+
+def test_stale_prices_keep_a_historical_state_b(euro, monkeypatch):
+    """CP4R: the reliable fit of the 40-hour-old snapshot remains the starting point,
+    labelled historical, with Your View; the latest-prices card stays stale."""
+    enable(monkeypatch, 2)
+    lc, page = _detail(_data(euro), UCL_STALE)
+    sp = lab.starting_point(lc.r)
+    assert sp["source"] == "market" and sp["context"] == "live"
+    assert sp["freshness"] == "historical" and sp["quality"] in ("good", "approximate")
+    text = _text(page)
+    for s in ("Market-implied Model", "Historical", "Current prices may differ.",
+              "Prices behind this estimate", lab.FIT_CAVEAT, lab.NO_EDGE_NOTE):  # fmt: skip
+        assert s in text, s
+    assert "Your value check" not in text  # still no edge or EV from market-implied values
+    assert "lab-reset" in _ids(page)  # Your View from the historical starting point
+    assert lab.model_context(lc.r).startswith(f"mi{mf.FIT_VERSION}:")
 
 
 def test_your_view_on_a_european_fixture_is_the_existing_research_view(euro, monkeypatch):

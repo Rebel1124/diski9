@@ -88,13 +88,15 @@ def _label(snap, data, fid) -> str:
 
 
 def _live_stamp(data):
-    from diski9.app import lab, lab_context
+    from diski9.app import lab
 
     def stamp(fid: int):
         r, ov, _ = data.detail(fid)
         if r is None:
             return None
-        r = lab_context.with_live_starting_point(r, ov)  # State B: market-implied stamp
+        from diski9.screener import market_baseline  # CP4R: fresh or historical State B
+
+        r = market_baseline.with_baseline(r, lambda: data.market_baseline(fid))
         if lab.starting_point(r) is None:
             return None
         return lab.model_context(r)

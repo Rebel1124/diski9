@@ -683,6 +683,9 @@ def _market_card(
                             html.P(STALE_NOTE, className="small stale-note")
                             if dm.status == "stale"
                             else None,
+                            html.P(PROVIDER_TIME_NOTE, className="muted small provider-note")
+                            if not frozen
+                            else None,
                         ],
                         className="market-side",
                     ),
@@ -787,11 +790,18 @@ def _ago(hours: float | None) -> str:
     return "under 1 h ago" if hours < 1 else f"{hours:.0f} h ago"
 
 
+PROVIDER_TIME_NOTE = (
+    "Seen by Diski 9 is when our collection last saw these prices; the provider update is "
+    "when the data provider last refreshed its record, not necessarily when a bookmaker "
+    "changed a price."
+)
+
+
 def freshness_text(dm, data: ScreenerData) -> str:
     """Separates Diski 9's own verification time from the provider's feed time."""
     mc = dm.consensus
     now = data.snapshot().loaded_at
-    checked = f"checked by Diski 9 {data.local(mc.latest_observation)} ({_ago(dm.age_hours)})"
+    checked = f"seen by Diski 9 {data.local(mc.latest_observation)} ({_ago(dm.age_hours)})"
     provider_age = (
         (now - mc.provider_updated_at).total_seconds() / 3600 if mc.provider_updated_at else None
     )
