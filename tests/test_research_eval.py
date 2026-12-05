@@ -195,7 +195,7 @@ def test_explanation_facts_come_from_the_real_comparison(case):
 
 
 def test_explanation_cases_cover_the_agreed_set():
-    assert len(explanations.CASES) == 13
+    assert len(explanations.CASES) == 14  # CP9.5-D: E14
     for c in explanations.CASES:
         assert c.required and c.prohibited and (c.facts or c.evidence)
 

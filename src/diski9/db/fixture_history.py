@@ -162,8 +162,7 @@ class FixtureHistory:
 
 
 def _tag(identity: Identity, since: datetime) -> str:
-    comp, season, home, away = identity
-    return f"{comp}:{season}:{home}:{away}@{since.isoformat()}"
+    return matchup.identity_tag(identity, since)
 
 
 def payload_identity(payload: dict) -> Identity | None:
@@ -175,6 +174,29 @@ def payload_identity(payload: dict) -> Identity | None:
                 int(t["home"]["team_id"]), int(t["away"]["team_id"]))  # fmt: skip
     except (KeyError, TypeError, ValueError):
         return None
+
+
+def payload_current(payload: dict, hist: FixtureHistory, verified_at: datetime | None) -> bool:
+    """Whether a cached Screener payload belongs to the fixture's **current matchup
+    period** (CP9.5-D cached-forecast verification, register P9-CP95D-CACHE).
+
+    Matching the current team ids is necessary but not sufficient: after a return to an
+    earlier pairing (or a competition or season reassignment and back) a payload computed
+    in the earlier period records the same identity. The payload must also have been
+    computed or re-verified by a cache refresh at or after the start of the current
+    period (``verified_at >= identity_since``). A refresh recomputes from the current
+    fixture row and only re-verifies a row whose full content hash is unchanged, so such
+    a row is the current period's own result, not a numerical coincidence. A refresh in
+    the same instant as the recorded change follows it (store, then refresh). When the
+    identity has held throughout (``identity_since`` is None) the identity check alone
+    applies, exactly as before."""
+    mine = payload_identity(payload)
+    if mine is None:
+        return hist.identity_since() is None  # unchanged rule for unrecorded payloads
+    if mine != hist.current:
+        return False
+    since = hist.identity_since()
+    return since is None or (verified_at is not None and verified_at >= since)
 
 
 def current_identities(conn: Connection, fixture_ids) -> dict[int, Identity]:
@@ -268,5 +290,6 @@ __all__ = [
     "last_change_at",
     "load",
     "observed_before_change",
+    "payload_current",
     "payload_identity",
 ]

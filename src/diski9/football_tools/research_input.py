@@ -6,14 +6,24 @@ It maps the stored data onto the accepted CP9.2 structures and calls the unchang
 parallel research format and cannot reach market comparison or EV (CP9.4-B, after
 the seal only).
 
-**Baseline (live research baseline, D-A6).** The same provider-free State A/B/C
-selection the Match Lab uses (``screener.starting_point``) over the same inputs:
+**Baseline (live research baseline, D-A6; CP9.5-D).** The same provider-free State
+A/B/C selection the Match Lab uses over the same inputs:
 
 * the cached Engine 3.0 payload of the current engine version (State A when its
-  Goal Model prediction is available), never recomputed or refreshed here;
-* otherwise the market-implied fit from the latest fresh consensus
-  (``screener.market_fit.live_fit`` over ``odds.display.display_consensus``), State B;
-* otherwise State C.
+  Goal Model prediction is available), never recomputed or refreshed here, and only
+  when it belongs to the fixture's current matchup period
+  (``db.fixture_history.payload_current``);
+* otherwise a reliable fresh **or historical** market-implied fit from the shared
+  resolver ``screener.market_baseline.resolve`` (Option 1B identity window, quality,
+  kickoff and search safeguards), State B, with its original observation window;
+* otherwise State C, with the resolver's reason code (``no_odds`` and
+  ``no_reliable_fit`` are genuine; others are disclosed);
+* prices that cannot be attributed to the current pairing (``matchup_unverified``) are
+  refused, never turned into State C.
+
+Every baseline records its verified matchup (``MatchupProvenance``) under the
+``research.stamp/2`` contract: the stamp carries the period's marker when the identity
+history starts late (the Your View context stamp format, P8-IDENT).
 
 Baseline conditions: ``valid``; ``stale`` - State A whose competition's fixture data
 changed after its cached statistics were last verified (competition-specific, an
@@ -38,12 +48,13 @@ from sqlalchemy import Connection, and_, exists, func, or_, select
 
 from diski9.api_football.markets import Market
 from diski9.db.fixture_history import load as load_history
-from diski9.db.fixture_history import payload_identity
+from diski9.db.fixture_history import payload_current, payload_identity
 from diski9.db.schema import fixtures, odds_quotes, screener_results, teams
 from diski9.match_research.contracts import (
     MODEL_VERSION_RE,
     PARAMS_HASH_RE,
     Baseline,
+    MatchupProvenance,
     ResearchContext,
 )
 from diski9.match_research.framework import SIDES
@@ -62,8 +73,9 @@ from diski9.match_research.projection import (
 from diski9.odds.consensus import load_bookmakers
 from diski9.odds.display import display_consensus
 from diski9.screener import goal_model as gm
+from diski9.screener import market_baseline
 from diski9.screener.engine import ENGINE_VERSION
-from diski9.screener.starting_point import starting_point, with_live_starting_point
+from diski9.screener.starting_point import starting_point
 
 from . import envelope as env
 from .store import (
@@ -82,6 +94,13 @@ SCHEDULE_DAYS = 14
 H2H_LIMIT = 6
 LIVE_BASELINE = "live_research_baseline"
 NO_MARKET_BASELINE = "No reliable market-implied baseline is available."
+# neutral State C wording per resolver reason (no prices, bookmakers or payouts)
+NEUTRAL_UNAVAILABLE = {
+    market_baseline.HISTORY_UNCERTAIN: "No reliable market-implied baseline could be "
+    "confirmed from the stored history.",
+    market_baseline.SEARCH_LIMIT: "No reliable market-implied baseline was found in the "
+    "history searched; older history was not searched.",
+}
 # Disclosures when stored fixture data in the competition changed after the cached
 # statistics were last verified (competition-specific rule, P9-CP94A-REFINE).
 STALE_NOTE = {
@@ -265,45 +284,58 @@ def research_context(store: FootballStore, fixture_id: int) -> env.ToolResult:
                 coverage=coverage,
                 freshness=fresh,
             )
-        # P8-IDENT temporary Lucy boundary (until CP9.5-D): the cached baseline must have
-        # been computed for the fixture's current matchup, and a fixture whose matchup
-        # identity history starts late (teams, home/away order, competition or season
-        # changed, or changed before migration 0005) is refused - never researched from an
-        # earlier matchup's baseline, never reused across matchup periods, never turned
-        # into State C.
+        # CP9.5-D (replaces the temporary P8-IDENT boundary): the cached payload must
+        # belong to the fixture's current matchup period - the same identity, and
+        # computed or re-verified by a cache refresh within the period
+        # (``fixture_history.payload_current``; a return to an earlier pairing is not
+        # enough). Otherwise the baseline is invalid until the next scheduled refresh:
+        # never relabelled, never replaced by another state.
         hist = load_history(conn, fixture_id)
-        if payload_identity(payload) != hist.current:
+        if payload_identity(payload) != hist.current or not payload_current(
+            payload, hist, cached.verified_at
+        ):
             return env.fail(
                 env.UNAVAILABLE,
                 "baseline_invalid",
-                "The cached baseline was calculated for a different matchup; research waits "
-                "for the next scheduled recalculation.",
+                "The cached baseline was calculated for a different matchup or an earlier "
+                "pairing of these teams; research waits for the next scheduled recalculation.",
                 data={"baseline_condition": "invalid"},
                 coverage=coverage,
                 freshness=fresh,
             )
-        if hist.marker() is not None:
-            return env.fail(
-                env.UNAVAILABLE,
-                "matchup_unverified",
-                "This fixture's teams, home and away order, competition or season have changed "
-                "(or changed before they were recorded). Research for it is not available "
-                "until matchup-verified research inputs are introduced.",
-                data={"baseline_condition": "unavailable", "matchup_cause": hist.identity_cause()},
-                coverage=coverage,
-                freshness=fresh,
-            )
+        matchup = MatchupProvenance.from_history(hist)
         stale = statistics_stale(conn, comp, cached.verified_at)
         ov = live_odds_view(conn, fixture_id, comp, now)
-        r = with_live_starting_point(payload, ov)
+        resolved = None  # State B/C: the shared resolver's result
+        if (payload.get("goal_model") or {}).get("available"):
+            r = payload  # State A has priority; no market lookup
+        else:
+            # the one shared fresh-then-historical resolver (Option 1B identity window,
+            # quality, kickoff and search safeguards); no competing resolver
+            resolved = market_baseline.resolve(conn, fixture_id, now, view=ov)
+            if resolved.reason == market_baseline.MATCHUP_UNVERIFIED:
+                return env.fail(
+                    env.UNAVAILABLE,
+                    "matchup_unverified",
+                    "The stored prices for this match cannot be confirmed to belong to the "
+                    "current pairing of teams, so no research baseline can be established "
+                    "until prices are observed for the current pairing.",
+                    data={"baseline_condition": "invalid", "matchup_cause": hist.identity_cause()},
+                    coverage=coverage,
+                    freshness=fresh,
+                )
+            r = market_baseline.with_baseline(payload, resolved)
         sp = starting_point(r)
         window_end = None  # State B only
         provenance = None  # State A only
+        code = None  # State C only
         if sp is None:
             # the Goal Model's own reason, plus a neutral market statement: the Match
             # Lab's market message names bookmakers and prices, which original research
             # never sees (State C stays qualitative)
-            reasons = [(payload.get("goal_model") or {}).get("message"), NO_MARKET_BASELINE]
+            code = resolved.reason if resolved is not None else None
+            market_text = NEUTRAL_UNAVAILABLE.get(code, NO_MARKET_BASELINE)
+            reasons = [(payload.get("goal_model") or {}).get("message"), market_text]
             cutoff, unavailable = None, " ".join(m for m in reasons if m)
         elif sp["source"] == "model":
             cutoff, unavailable = datetime.fromisoformat(payload["cutoff"]), None
@@ -323,21 +355,15 @@ def research_context(store: FootballStore, fixture_id: int) -> env.ToolResult:
                 )
             provenance = (*prov, row.id)
         else:
-            used = [_FIT_MARKETS[k] for k in sp.get("markets_used") or () if k in _FIT_MARKETS]
-            # observation window (P9-CP94A-WINDOW): the oldest and newest of OUR
-            # retrievals that saw a contributing price, over the markets the accepted fit
-            # used and the bookmaker groups that contributed to them. Provider update
-            # times are not used; ``snapshot_at`` is the request time for fresh markets.
-            cons = [
-                ov.markets[m].consensus
-                for m in used
-                if m in ov.markets and ov.markets[m].consensus is not None
-            ]
-            oldest = [c.oldest_observation for c in cons]
-            newest = [c.latest_observation for c in cons]
-            complete = bool(cons) and len(cons) == len(used) and all(oldest) and all(newest)
-            cutoff = min(oldest) if complete else None
-            window_end = max(newest) if complete else None
+            # the ORIGINAL observation window of the selected fit (P9-CP94A-WINDOW,
+            # CP9.5-D): the oldest and newest of OUR retrievals that saw a contributing
+            # price, over the markets and groups the accepted fit used - at the
+            # reconstructed retrieval for a historical fit, never a later retrieval.
+            # Provider update times are not used.
+            fms = resolved.markets
+            complete = bool(fms) and all(m.seen_oldest and m.seen_latest for m in fms)
+            cutoff = min(m.seen_oldest for m in fms) if complete else None
+            window_end = max(m.seen_latest for m in fms) if complete else None
             unavailable = None
             if cutoff is None:
                 return env.fail(
@@ -356,6 +382,8 @@ def research_context(store: FootballStore, fixture_id: int) -> env.ToolResult:
                 unavailable_reason=unavailable,
                 observation_window_end=window_end,
                 model_provenance=provenance,
+                matchup=matchup,
+                unavailable_code=code,
             )
         except (KeyError, TypeError, ValueError):
             return env.fail(
@@ -504,6 +532,12 @@ def research_context(store: FootballStore, fixture_id: int) -> env.ToolResult:
             "source": research_input["baseline"].get("source"),
             "information_cutoff": research_input["information_cutoff"],
             "stamp": baseline.stamp,
+            # CP9.5-D: the stamp contract, matchup marker, State B freshness and whether
+            # the baseline's own prices could support a current market comparison
+            "stamp_contract": baseline.stamp_contract,
+            "matchup_marker": baseline.matchup_marker,
+            "freshness": baseline.freshness,
+            "current_market_actionable": baseline.current_market_actionable,
         },
         "research_input": research_input,
         "fingerprint": fingerprint(research_input),

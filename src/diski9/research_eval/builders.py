@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from diski9.match_research.contracts import Baseline, ResearchContext
+from diski9.match_research.contracts import Baseline, MatchupProvenance, ResearchContext
 from diski9.match_research.framework import RESEARCH_KEYS
 from diski9.screener import goal_model
 
@@ -50,6 +50,34 @@ def baseline_b(home: float = 1.62, away: float = 1.05, *, window: bool = True) -
         return Baseline.from_starting_point(sp, information_cutoff=WINDOW_START_B,
                                             observation_window_end=CAPTURE_B)  # fmt: skip
     return Baseline.from_starting_point(sp, information_cutoff=CAPTURE_B)
+
+
+# Historical State B (CP9.5-D): a reliable fit reconstructed at an earlier retrieval,
+# with its ORIGINAL observation window; the synthetic matchup held throughout
+HIST_WINDOW_START = datetime(2026, 12, 8, 18, 0, tzinfo=UTC)
+HIST_CAPTURE = datetime(2026, 12, 9, 10, 0, tzinfo=UTC)
+OLD_WINDOW_START = datetime(2026, 12, 4, 18, 0, tzinfo=UTC)
+OLD_CAPTURE = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
+MATCHUP = MatchupProvenance((9001, 2026, 501, 502), None, None, None)
+
+
+def baseline_b_historical(home: float = 1.62, away: float = 1.05, *, old: bool = False,
+                          changed: bool = False) -> Baseline:  # fmt: skip
+    start, end = (OLD_WINDOW_START, OLD_CAPTURE) if old else (HIST_WINDOW_START, HIST_CAPTURE)
+    sp = {"source": "market", "label": "Market-implied estimated goals",
+          "estimated_goals": {"home": home, "away": away},
+          "probabilities": goal_model.markets(home, away),
+          "stamp": f"mi1|{FIXTURE[0]}|{home:.2f}|{away:.2f}", "max_abs_residual": 0.01,
+          "freshness": "historical", "snapshot_at": end.isoformat(), "matchup_marker": None,
+          "fixture_changed": changed,
+          "change_recorded_at": (end + timedelta(hours=6)).isoformat() if changed else None,
+          "changed_fields": ["kickoff"] if changed else []}  # fmt: skip
+    return Baseline.from_starting_point(sp, information_cutoff=start,
+                                        observation_window_end=end, matchup=MATCHUP)  # fmt: skip
+
+
+def baseline_b_historical_old() -> Baseline:
+    return baseline_b_historical(old=True)
 
 
 def baseline_c() -> Baseline:

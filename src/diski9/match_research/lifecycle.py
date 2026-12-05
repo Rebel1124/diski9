@@ -484,6 +484,30 @@ class CurrentProposal:
     proposal: ResearchProposal
 
 
+def cp95d_provenance(b) -> dict:
+    """The sealed CP9.5-D baseline provenance of a ``research.stamp/2`` baseline."""
+    out = {
+        "stamp_contract": b.stamp_contract,
+        "matchup": {
+            "identity": list(b.matchup.identity),
+            "since": b.matchup.since,
+            "cause": b.matchup.cause,
+            "marker": b.matchup.marker,
+        },
+    }
+    if b.state == "B":
+        out.update(
+            freshness=b.freshness,
+            snapshot_at=b.snapshot_at,
+            fixture_changed=bool(b.fixture_changed),
+            change_recorded_at=b.change_recorded_at,
+            changed_fields=list(b.changed_fields or ()),
+        )
+    if b.state == "C":
+        out["unavailable_code"] = b.unavailable_code
+    return out
+
+
 def methodology_version(state: str) -> str:
     return sealing.digest(methodology.methodology_text(state))[:16]
 
@@ -685,6 +709,10 @@ class ResearchService:
                     if b.model_version is not None
                     else {}
                 ),
+                # CP9.5-D identity provenance (research.stamp/2), only when recorded: runs
+                # sealed before CP9.5-D keep their record shape and seal, and are never
+                # given an identity they did not record
+                **(cp95d_provenance(b) if b.matchup is not None else {}),
             },
             "input_fingerprint": run.input_fingerprint,
             "methodology_version": run.methodology_version,

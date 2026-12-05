@@ -1,4 +1,7 @@
-# CP9.5-D implementation plan (reconciled with Option 1B and P8-IDENT; not implemented)
+# CP9.5-D implementation plan (reconciled with Option 1B and P8-IDENT)
+
+**Status: implemented** (P9-CP95D-IMPL); see `phase9_cp95d_historical_research.md`. The plan
+below is kept as written.
 
 Register: P9-CP95D-PLAN. Earlier requirements are kept in full: P9-CP95D-CARRY,
 P9-CP95D-OPT1B, the CP9.5-C2 sequence and INTEGRITY-REVIEW-1-SCOPE.

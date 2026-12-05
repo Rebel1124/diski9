@@ -270,7 +270,12 @@ def build_live_snapshot(
     from sqlalchemy import select
 
     from diski9.api_football.markets import Market
-    from diski9.db.fixture_history import last_change_at, observed_before_change, payload_identity
+    from diski9.db.fixture_history import (
+        last_change_at,
+        observed_before_change,
+        payload_current,
+        payload_identity,
+    )
     from diski9.db.fixture_history import load as load_history
     from diski9.db.schema import fixtures as fx_table
     from diski9.db.schema import teams as teams_table
@@ -300,6 +305,7 @@ def build_live_snapshot(
     with engine.connect() as conn:
         books = load_bookmakers(conn)
         payloads = {r["fixture"]["id"]: r for r in cache.cached(conn, "overall")}
+        verified = cache.verified_times(conn, "overall")
         allowed = set(odds_competitions())
         if competitions is not None:
             allowed &= {int(c) for c in competitions}
@@ -328,12 +334,17 @@ def build_live_snapshot(
             if kickoff <= as_of:
                 continue  # already started
             identity = (row.competition_id, row.season, row.home_team_id, row.away_team_id)
-            if payload is not None and payload_identity(payload) != identity:
-                # never freeze another matchup's teams or estimated goals: treated as a
-                # missing payload until the cache refresh recomputes it
+            hist = load_history(conn, row.id)
+            if payload is not None and (
+                payload_identity(payload) != identity
+                or not payload_current(payload, hist, verified.get(row.id))
+            ):
+                # never freeze another matchup's (or an earlier matchup period's) teams
+                # or estimated goals: treated as a missing payload until the cache
+                # refresh recomputes or re-verifies it (CP9.5-D, P9-CP95D-CACHE)
                 diag["fixtures_with_stale_screener_payload"] += 1
                 payload = None
-            mark = load_history(conn, row.id).marker()
+            mark = hist.marker()
             if payload is None:  # cache not refreshed since the fixture was ingested
                 diag["fixtures_without_screener_payload"] += 1
                 if include_unpriced:  # R5: a member without outcomes until it is cached

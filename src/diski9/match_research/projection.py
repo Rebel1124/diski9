@@ -175,6 +175,10 @@ def build_research_input(
         baseline.observation_window_end > as_of or baseline.information_cutoff > as_of
     ):  # a new-shape State B window must lie before the research time; never corrected
         raise InputError("market observations later than the research time")
+    if baseline.snapshot_at is not None and baseline.snapshot_at > as_of:
+        raise InputError("a historical snapshot later than the research time")
+    if baseline.change_recorded_at is not None and baseline.change_recorded_at > as_of:
+        raise InputError("a fixture change recorded after the research time")
     data = {
         "input_version": INPUT_VERSION,
         "as_of": as_of,
@@ -187,7 +191,7 @@ def build_research_input(
             "kickoff_at": fixture.kickoff_at,
             "venue": fixture.venue,
         },
-        "baseline": baseline.research_view(),
+        "baseline": baseline.research_view(as_of),
         "information_cutoff": baseline.information_cutoff,
         "stored_data": {
             "latest_result_kickoff": freshness.latest_result_kickoff,

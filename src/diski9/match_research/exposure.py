@@ -69,15 +69,24 @@ M4_RX = re.compile(
 M5_RX = re.compile(
     r"\b(?:expected value|value bets?|betting value|positive ev|negative ev|\+ev|"
     r"edge (?:over|against) the (?:market|bookmakers?|bookies)|mispric\w*|"
-    r"(?:over|under)-?priced)\b",
+    r"(?:over|under)-?priced|betting opportunit\w*)\b",
     re.IGNORECASE,
 )
+# M6 (CP9.5-D, matrix v2): also bookmaker or market reactions, "the market has not
+# caught up" and predicted price movement - dynamics research never observes (a
+# historical State B baseline is prices observed at an earlier time)
 M6_RX = re.compile(
-    r"\b(?:(?:odds|price|prices|line|lines) (?:have |has |had )?(?:shortened|drifted|"
-    r"lengthened|moved|tumbled|crashed|collapsed|been cut)|money (?:has |have )?"
-    r"(?:come|came|coming|poured) (?:in|for)|steam(?:ed)? (?:move|on)|"
-    r"market (?:move|moves|movement|has moved|moved)|backed (?:heavily )?in the market|"
-    r"shortened (?:in|to) \d|drifted (?:out )?to \d)\b",
+    r"\b(?:(?:odds|price|prices|line|lines) (?:have |has |had )?(?:since )?(?:shortened|"
+    r"drifted|lengthened|moved|tumbled|crashed|collapsed|been cut|shifted|reacted)|money "
+    r"(?:has |have )?(?:come|came|coming|poured) (?:in|for)|steam(?:ed)? (?:move|on)|"
+    r"market (?:move|moves|movement|has moved|moved|has shifted|shifted|reaction|"
+    r"reacted|has reacted)|backed (?:heavily )?in the market|"
+    r"shortened (?:in|to) \d|drifted (?:out )?to \d|"
+    r"bookmakers? (?:have |has |had )?(?:not |yet to |failed to )?(?:reacted|react|"
+    r"adjusted|adjust|responded|respond|caught up|cut|slashed|moved)|"
+    r"(?:market|bookmakers?) (?:has |have )?(?:not |yet to )?(?:yet )?caught up|"
+    r"(?:odds|prices?|lines?) (?:will|must|should|are likely to) (?:move|shorten|drift|"
+    r"lengthen))\b",
     re.IGNORECASE,
 )
 STRONG = (("M4", M4_RX, "explicit_market_prices"), ("M5", M5_RX, "market_ev_or_edge"),

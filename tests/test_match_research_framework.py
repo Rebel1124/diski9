@@ -193,7 +193,8 @@ def test_policy_version_is_stable_and_short():
 
 # ---------------------------------------------------------- dependency isolation
 STDLIB = set(sys.stdlib_module_names)
-ALLOWED = {"diski9.screener.goal_model"}
+# CP9.5-D: the shared matchup identity rule (pure; checked below to stay stdlib-only)
+ALLOWED = {"diski9.screener.goal_model", "diski9.matchup"}
 
 
 def _imports(path: Path) -> set[str]:
@@ -215,6 +216,11 @@ def test_package_imports_only_stdlib_and_the_goal_model():
             if top in STDLIB or mod in ALLOWED or mod == "diski9.screener":
                 continue
             pytest.fail(f"{path.name} imports {mod}")
+
+
+def test_the_shared_matchup_module_stays_stdlib_only():
+    path = PKG.parent / "matchup.py"
+    assert {m.split(".")[0] for m in _imports(path)} <= STDLIB
 
 
 def test_importing_the_package_loads_no_forbidden_modules():

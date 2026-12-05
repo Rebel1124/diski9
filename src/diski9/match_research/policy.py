@@ -172,6 +172,17 @@ CP95B_RULES = {
 }
 
 
+CP95D_RULES = {
+    "identity": "research.stamp/2: verified matchup period, marker in the stamp method field, "
+    "stamp fixture equals the research fixture",
+    "historical_b": "historical State B uses its original observation window; identical "
+    "timing classes and caps; not a current market",
+    # exposure matrix v2: M5/M6 also cover bookmaker-reaction, "market has not caught
+    # up", predicted price movement and betting-opportunity claims (exposure.py)
+    "exposure": "M0-M6 matrix v2",
+}
+
+
 def _version() -> str:
     blob = json.dumps(
         {
@@ -197,6 +208,9 @@ def _version() -> str:
             # market exposure rules change validation behaviour, so they are part of
             # the policy identity
             "cp95b": CP95B_RULES,
+            # CP9.5-D: identity contract, historical State B and unsupported market
+            # claims change validation behaviour
+            "cp95d": CP95D_RULES,
         },
         sort_keys=True,
     )

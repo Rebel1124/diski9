@@ -85,7 +85,8 @@ def seal_run(store, raw=None, *, legacy=False):
     assert res.status == "ok", res
     if legacy:  # the shape of every State A run sealed before CP9.5-A
         ctx = dataclasses.replace(ctx, baseline=dataclasses.replace(
-            ctx.baseline, model_version=None, model_params_hash=None, stamp=None))  # fmt: skip
+            ctx.baseline, model_version=None, model_params_hash=None, stamp=None,
+            matchup=None))  # fmt: skip
     svc = ResearchService(InMemoryRepository())
     run = svc.start(user_id="u", assistant="lucy", origin="button", context=ctx,
                     research_input=res.data["research_input"], provider={"provider": "fake"},
@@ -191,8 +192,11 @@ def test_contract_validates_provenance(store):
 
 def test_research_projection_is_unchanged(store):
     b = prepare_research(store, S.FIX_A)[1].baseline
-    legacy = dataclasses.replace(b, model_version=None, model_params_hash=None, stamp=None)
-    assert b.research_view() == legacy.research_view()
+    legacy = dataclasses.replace(b, model_version=None, model_params_hash=None, stamp=None,
+                                 matchup=None)  # fmt: skip
+    view = b.research_view()
+    assert view.pop("matchup")["verified"] is True  # CP9.5-D: the verified matchup only
+    assert view == legacy.research_view()
     assert "model_version" not in json.dumps(b.research_view())
 
 

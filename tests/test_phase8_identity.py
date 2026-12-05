@@ -385,6 +385,17 @@ def _payload_for(conn, home, away):
             "goal_model": {"available": True}}  # fmt: skip
 
 
+def _record_refresh(conn, at):
+    """An active cache row for FID verified at ``at`` (what a cache refresh records)."""
+    from diski9.db.schema import screener_results
+    from diski9.screener.engine import ENGINE_VERSION
+
+    conn.execute(screener_results.insert().values(
+        fixture_id=FID, basis="overall", engine_version=ENGINE_VERSION, as_of=at, cutoff=at,
+        calculated_at=at, verified_at=at, inputs_hash="0" * 64, limited_data=False,
+        payload="{}"))  # fmt: skip
+
+
 def test_a_cached_forecast_for_another_matchup_is_never_used(store):
     from diski9.app.data import _identity_gate
 
@@ -393,7 +404,13 @@ def test_a_cached_forecast_for_another_matchup_is_never_used(store):
     ingest(store, T0 + H, 20, 10)  # before the next cache refresh
     results = {"overall": {FID: _payload_for(store, 10, 20)}}
     assert _identity_gate(store, results) == 1 and FID not in results["overall"]
-    # the refreshed payload is computed for the current matchup and is used again
+    # the refreshed payload is computed for the current matchup and is used again. Since
+    # CP9.5-D (P9-CP95D-CACHE) "refreshed" must be recorded: a cache refresh within the
+    # current matchup period (verified_at at or after its start); without it the payload
+    # cannot be told apart from an earlier period's forecast of the same pairing
+    results = {"overall": {FID: _payload_for(store, 20, 10)}}
+    assert _identity_gate(store, results) == 1  # no refresh recorded in this period
+    _record_refresh(store, T0 + 2 * H)
     results = {"overall": {FID: _payload_for(store, 20, 10)}}
     assert _identity_gate(store, results) == 0 and FID in results["overall"]
 

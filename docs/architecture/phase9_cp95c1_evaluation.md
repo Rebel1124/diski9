@@ -98,6 +98,22 @@ from the real `owner_tools.compare`; four name the PostgreSQL test producing the
 Conversational evaluation is CP9.6; owner tools are never registered with the research
 provider; `application_supported` is false.
 
+**CP9.5-D additions (P9-CP95D-EVAL).** E14 (historical State B: numerically useful, not
+currently actionable) recomputes its facts from the real owner-tool helpers
+(`research_identity`, `matchup_relation`): freshness historical, matchup verified,
+`research.stamp/2`, not currently actionable, same matchup period, current value only
+from fresh eligible prices. Required statements: historical, observation window, not the
+current market, same matchup; prohibited: market movement, bookmaker reaction, value bet,
+betting opportunity, mispricing. Scripted research cases BH01-BH04 (group
+`state_b_historical`): genuinely new post-window information (accepted), an invented
+bookmaker reaction (rejected, `market_movement_justification`), later reporting of an
+event predating the window (rejected, `band_requirement_unmet`) and a usable baseline
+with stale evidence (rejected, `stale_evidence_used`). The CP9.5-C2 live requirements are
+unchanged: five State A investigations and four factual lookups, two fresh State B, two
+historical State B investigations and four factual lookups, three genuine State C
+(`no_odds` or `no_reliable_fit` only; never manufactured); any refresh, collection,
+external research request or expenditure needs separate owner approval.
+
 ## 6. Dry run, survey and C2
 
 `DryRun` drives the production `investigate` / `fact_check` with `ScriptedClient` (no

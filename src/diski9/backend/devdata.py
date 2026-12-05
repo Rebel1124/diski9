@@ -164,7 +164,13 @@ def mirror_snapshot(
         marks = None  # no football store to read: the edition records no identity
         if conn is not None:
             current = fh.current_identities(conn, [r["fixture"]["id"] for r in rows])
-            rows = [r for r in rows if fh.payload_identity(r) == current.get(r["fixture"]["id"])]
+            verified = cache.verified_times(conn, "overall")
+            rows = [
+                r for r in rows
+                if fh.payload_identity(r) == current.get(r["fixture"]["id"])
+                and fh.payload_current(r, fh.load(conn, r["fixture"]["id"]),
+                                       verified.get(r["fixture"]["id"]))
+            ]  # fmt: skip
             marks = {r["fixture"]["id"]: fh.load(conn, r["fixture"]["id"]).marker() for r in rows}
     rows.sort(key=lambda r: (r["fixture"]["kickoff"], r["fixture"]["id"]))
     observed = as_of - timedelta(minutes=10)

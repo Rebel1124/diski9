@@ -150,6 +150,21 @@ def cached(
     return [json.loads(r.payload) for r in conn.execute(q)]
 
 
+def verified_times(conn: Connection, basis: Basis = "overall") -> dict[int, datetime]:
+    """``{fixture_id: verified_at}`` of the active rows of the current engine version:
+    the last refresh that computed or confirmed each cached result (CP9.5-D)."""
+    t = screener_results
+    return dict(
+        conn.execute(
+            select(t.c.fixture_id, t.c.verified_at).where(
+                t.c.basis == basis,
+                t.c.engine_version == ENGINE_VERSION,
+                t.c.superseded_at.is_(None),
+            )
+        ).all()
+    )
+
+
 def upcoming_fixture_ids(
     conn: Connection, competition_ids: Iterable[int], start: datetime, end: datetime
 ) -> list[int]:

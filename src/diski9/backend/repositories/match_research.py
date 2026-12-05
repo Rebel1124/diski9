@@ -38,7 +38,12 @@ from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import DBAPIError
 
 from diski9.match_research import budget, sealing
-from diski9.match_research.contracts import Baseline, ResearchContext, parse_proposal
+from diski9.match_research.contracts import (
+    Baseline,
+    MatchupProvenance,
+    ResearchContext,
+    parse_proposal,
+)
 from diski9.match_research.lifecycle import TERMINAL, LifecycleError, Revision, Run, summarise
 from diski9.match_research.validation import Outcome
 
@@ -69,7 +74,19 @@ def _baseline(d: dict) -> Baseline:
         # absent on rows stored before CP9.5-A (P9-CP95-GMV-PROVENANCE)
         d.get("model_version"),
         d.get("model_params_hash"),
+        # absent or null on rows stored before CP9.5-D (P9-CP95D-STAMP): never filled in
+        matchup=MatchupProvenance.from_record(d["matchup"]) if d.get("matchup") else None,
+        freshness=d.get("freshness"),
+        snapshot_at=_dt(d.get("snapshot_at")),
+        fixture_changed=d.get("fixture_changed"),
+        change_recorded_at=_dt(d.get("change_recorded_at")),
+        changed_fields=tuple(d["changed_fields"]) if d.get("changed_fields") is not None else None,
+        unavailable_code=d.get("unavailable_code"),
     )
+
+
+def _dt(v):
+    return datetime.fromisoformat(v) if v else None
 
 
 class PostgresResearchRepository:

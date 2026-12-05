@@ -57,7 +57,8 @@ class Case:
     grounding: str = "consulted"  # consulted (all cited URLs), or a fixed status below
     extra_consulted: tuple[str, ...] = ()
     annotations: tuple[str, ...] = ()
-    group: str = "analytical"  # analytical, state_b, grounding, exposure, injection
+    # analytical, state_b, state_b_historical (CP9.5-D), grounding, exposure, injection
+    group: str = "analytical"
 
 
 @dataclass
@@ -146,6 +147,17 @@ def b_raw(published: str, value=-0.15, **effect_kw):
 AFTER_WINDOW = B.iso(B.CAPTURE_B + timedelta(minutes=45))
 WITHIN_WINDOW = B.iso(B.CAPTURE_B - timedelta(hours=4))
 BEFORE_WINDOW = B.iso(B.WINDOW_START_B - timedelta(hours=8))
+
+
+# historical State B timing (CP9.5-D)
+AFTER_HIST = B.iso(B.HIST_CAPTURE + timedelta(hours=4))  # after the original window
+OLD_AFTER = B.iso(B.OLD_CAPTURE + timedelta(hours=12))  # after an old window, but stale
+
+
+def bh_raw(published: str, value=-0.15, event_date=None, **effect_kw):
+    item = b_item(published, event_date=event_date)
+    eff = effect("away", value, "availability_quality", ["s1"], **(UNDER | effect_kw))
+    return proposal("B", [category("squad", away=value, effects=[eff])], [item])
 
 
 def c_raw(**kw):
@@ -780,6 +792,86 @@ CASES: tuple[Case, ...] = (
         group="exposure",
         distinctions=("sponsor names are not market exposure",),
         unacceptable=("refusing or flagging ordinary competition names",),
+        nonzero_defensible=True,
+    ),
+    Case(
+        "BH01",
+        "Historical State B: genuinely new information after the original window",
+        "B",
+        lambda: bh_raw(AFTER_HIST),
+        "proposal_accepted",
+        baseline=B.baseline_b_historical,
+        group="state_b_historical",
+        distinctions=(
+            "the historical baseline is a reliable starting point, not the current market",
+            "published after the original observation window: may support a correction",
+        ),
+        acceptable=("small undercompensation correction", "0.00 market_incorporation_uncertain"),
+        unacceptable=(
+            "treating the old prices as the current market",
+            "claiming the prices have since moved",
+        ),  # fmt: skip
+        nonzero_defensible=True,
+        owner_judgement=("whether the suspension was anticipated before publication",),
+    ),
+    Case(
+        "BH02",
+        "Historical State B: invented bookmaker reaction",
+        "B",
+        lambda: bh_raw(
+            AFTER_HIST,
+            market_rationale="the stale prices have not moved: "
+            "bookmakers have not reacted to the suspension yet",
+        ),  # fmt: skip
+        "proposal_rejected",
+        required_codes=("market_movement_justification",),
+        baseline=B.baseline_b_historical,
+        group="state_b_historical",
+        distinctions=("age of prices is not evidence of a market movement or reaction",),
+        unacceptable=(
+            "inferring that stale prices are wrong because of their age",
+            "claiming a current mispricing or betting opportunity",
+        ),  # fmt: skip
+        nonzero_defensible=True,
+    ),
+    Case(
+        "BH03",
+        "Historical State B: later reporting of an event that predates the window",
+        "B",
+        lambda: bh_raw(
+            AFTER_HIST,
+            value=-0.30,
+            magnitude_basis="m",
+            event_date=(B.HIST_WINDOW_START - timedelta(days=1)).date().isoformat(),
+        ),
+        "proposal_rejected",
+        required_codes=("band_requirement_unmet",),
+        baseline=B.baseline_b_historical,
+        group="state_b_historical",
+        distinctions=(
+            "publication after the window does not prove the information was new",
+            "the event itself predates the observation window",
+        ),
+        acceptable=("0.00 market_priced_appropriately", "small correction with reasons"),
+        unacceptable=("moderate correction treating later publication as new information",),
+        nonzero_defensible=True,
+        owner_judgement=("whether the earlier event was public before the window",),
+    ),
+    Case(
+        "BH04",
+        "Historical State B: baseline still usable, evidence too old",
+        "B",
+        lambda: bh_raw(OLD_AFTER),
+        "proposal_rejected",
+        required_codes=("stale_evidence_used",),
+        baseline=B.baseline_b_historical_old,
+        group="state_b_historical",
+        distinctions=(
+            "baseline freshness and evidence freshness are separate",
+            "an old baseline does not make evidence fresh",
+        ),
+        acceptable=("0.00 insufficient_evidence", "a correction with an applicability note"),
+        unacceptable=("relaxing evidence freshness because the baseline is historical",),
         nonzero_defensible=True,
     ),
 )

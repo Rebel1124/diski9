@@ -40,6 +40,15 @@ TEAMS, REVERSED, COMPETITION, SEASON, RETURNED, UNVERIFIED = (
 )  # fmt: skip
 
 
+def identity_tag(identity, since) -> str:
+    """The identity tag of one matchup period: ``"<comp>:<season>:<home>:<away>@<start>"``
+    (``since`` a timezone-aware datetime). ``db.fixture_history`` and the research
+    provenance contract (CP9.5-D) both build tags here, so a marker is always derived
+    the same way."""
+    comp, season, home, away = identity
+    return f"{comp}:{season}:{home}:{away}@{since.isoformat()}"
+
+
 def marker(tag: str | None) -> str | None:
     """The readable matchup marker of an identity tag (None for None)."""
     if tag is None:
@@ -127,6 +136,7 @@ __all__ = [
     "UNVERIFIED",
     "base_stamp",
     "compatible",
+    "identity_tag",
     "marker",
     "reason",
     "split_method",

@@ -36,6 +36,7 @@ from uuid import UUID
 from sqlalchemy import Engine
 from sqlalchemy.exc import NoResultFound
 
+from diski9 import matchup
 from diski9.backend.auth.permissions import (
     AuthorizationError,
     Capability,
@@ -156,6 +157,58 @@ def _stamp_info(stamp: str | None) -> dict | None:
     # P8-IDENT: the methodology without the matchup marker; the marker reported apart
     return {"stamp": stamp, "method": p.base_method, "matchup_marker": p.marker,
             "source": p.source, "home": p.home, "away": p.away}  # fmt: skip
+
+
+MATCHUP_RELATION_NOTE = (
+    "Matchup identity and numbers are separate: equal estimated goals never show that two "
+    "baselines belong to the same pairing of teams, and a different matchup period is "
+    "never compared as the same baseline."
+)
+
+
+def research_identity(b) -> dict:
+    """CP9.5-D: what a research baseline records about its matchup and, in State B, its
+    freshness - read-only. A run sealed before CP9.5-D recorded no matchup; that is
+    reported as unverified, never reconstructed."""
+    if b.matchup is None:
+        return {"stamp_contract": b.stamp_contract, "matchup_identity": "unverified_legacy",
+                "matchup": None}  # fmt: skip
+    m = b.matchup
+    out = {
+        "stamp_contract": b.stamp_contract,
+        "matchup_identity": "verified",
+        "matchup": {"marker": m.marker, "period_start": m.since, "history": m.cause or "complete"},
+    }
+    if b.state == "B":
+        out |= {
+            "freshness": b.freshness,
+            "snapshot_at": b.snapshot_at,
+            "fixture_changed": bool(b.fixture_changed),
+            "change_recorded_at": b.change_recorded_at,
+            "baseline_prices_currently_actionable": b.current_market_actionable,
+        }  # fmt: skip
+    return out
+
+
+def matchup_relation(b, other_stamp: str | None) -> dict:
+    """Whether a research baseline and another context's stamp (live Your View context
+    or frozen edition) belong to the same matchup period: by the shared marker rule,
+    never by numbers. Legacy research cannot establish it."""
+    if b is None:
+        return {"relation": "unavailable", "note": MATCHUP_RELATION_NOTE}
+    if b.matchup is None:
+        rel = "unverifiable_legacy_research"
+    elif other_stamp is None:
+        rel = "no_other_baseline"
+    else:
+        rel = ("same_matchup_period" if matchup.compatible(b.stamp, other_stamp)
+               else "different_matchup_period")  # fmt: skip
+    return {
+        "relation": rel,
+        "research_marker": b.matchup_marker,
+        "other_marker": matchup.stamp_marker(other_stamp),
+        "note": MATCHUP_RELATION_NOTE,
+    }
 
 
 def view_dict(view) -> dict:
@@ -678,11 +731,11 @@ class OwnerTools:
         if res.status != env.OK:
             return None, res.reason
         b = res.provenance["research_context"].baseline
-        if b.state == "B":
-            return b.stamp, "B"
-        if b.state == "A":
-            eg = b.estimated_goals
-            return f"{gm.GOAL_MODEL_VERSION}|{fixture_id}|{eg['home']:.2f}|{eg['away']:.2f}", "A"
+        if b.state in ("A", "B"):
+            # CP9.5-D: the research.stamp/2 stamp is the Match Lab's live Your View
+            # context stamp (State A: the recorded Goal Model version, which must be the
+            # current one; the matchup marker of a late-starting history included)
+            return b.stamp, b.state
         return None, "no_live_baseline"
 
     def _live_view(self, fixture_id: int):
@@ -839,6 +892,7 @@ class OwnerTools:
             else:  # State B: the fit stamp sealed with the run
                 identity, stamp = "recorded", b.stamp
                 baseline.update({"identity": identity, "stamp": stamp})
+            baseline.update(research_identity(b))
             research_info["baseline"] = baseline
             values = {None: run.outcome.proposal.values()}
             values.update({r.seq: r.proposal.values() for r in run.revisions
@@ -864,6 +918,9 @@ class OwnerTools:
         live = {
             "context": "live_research",
             "live_baseline": live_why,
+            "matchup_relation": matchup_relation(
+                b, live_view.current_context if live_view is not None else None
+            ),
             "owner_view": view_dict(live_view),
             "comparisons": [
                 {**p["label"], **compare(research=p["research"], owner=live_owner, edition=None)}
@@ -871,7 +928,7 @@ class OwnerTools:
             ],
         }
         # ---- challenge_edition context
-        challenge = self._challenge_part(code, edition_basis, fid, proposals)
+        challenge = self._challenge_part(code, edition_basis, fid, proposals, b)
         notes = ["Review only: nothing is applied, translated or rebased."]
         if b.state == "C":
             notes.append("State C research is qualitative only: no numerical comparison.")
@@ -879,7 +936,7 @@ class OwnerTools:
                 "challenge_edition": challenge, "application_supported": False}  # fmt: skip
         return env.ok(data, notes=tuple(notes))
 
-    def _challenge_part(self, code, basis, fid, proposals) -> dict:
+    def _challenge_part(self, code, basis, fid, proposals, research_baseline=None) -> dict:
         def unavailable(reason, **kw):
             return {"context": "challenge_edition", "available": False, "reason": reason, **kw}
 
@@ -948,6 +1005,7 @@ class OwnerTools:
                 "default_applied": basis is None,
             },  # fmt: skip
             "frozen_baseline": frozen,
+            "matchup_relation": matchup_relation(research_baseline, frozen["stamp"]),
             "owner_view": view_dict(view),
             "owner_view_at_submission": at_submission,
             "comparisons": [

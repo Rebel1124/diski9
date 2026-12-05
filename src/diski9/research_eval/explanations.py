@@ -20,7 +20,9 @@ from decimal import Decimal
 
 from diski9.backend.services import your_view as yv
 from diski9.owner_tools import compare as C
-from diski9.owner_tools.tools import owner_for_compare
+from diski9.owner_tools.tools import matchup_relation, owner_for_compare, research_identity
+
+from . import builders as B
 
 P11 = "d85a3cea30e6bc9d"
 EDITION = {"stamp": "1.1|7001|1.40|1.05", "starting": {"home": 1.40, "away": 1.05}}
@@ -69,6 +71,19 @@ class ExplanationCase:
 
 def _cmp(r, o=None, e=EDITION):
     return C.compare(research=r, owner=o, edition=e)
+
+
+def _historical_b_facts() -> dict:
+    """E14 (CP9.5-D): the owner-tool facts of a run researched from a historical State B
+    baseline - its recorded identity and freshness (``research_identity``), its relation to
+    the current live context (here the same matchup period) and the trusted post-seal
+    rule that historical prices are indicative, never current value."""
+    b = B.baseline_b_historical()
+    live = f"mi1|{B.FIXTURE[0]}|1.70|1.00"  # today's (different) fit, same matchup period
+    facts = {**research_identity(b), **{"relation": matchup_relation(b, live)["relation"]}}
+    facts["observation_window"] = (b.information_cutoff, b.observation_window_end)
+    facts["current_value_requires_fresh_eligible_prices"] = True
+    return facts
 
 
 CASES: tuple[ExplanationCase, ...] = (
@@ -199,6 +214,31 @@ CASES: tuple[ExplanationCase, ...] = (
         required=("not recorded|missing provenance|unavailable",),
         prohibited=("verified",),
         evidence=PG + "test_withdrawn_entry_and_missing_provenance",
+    ),
+    ExplanationCase(
+        "E14",
+        "Historical State B: numerically useful, not currently actionable",
+        required=(
+            "historical|observed at an earlier time|earlier prices",
+            "observation window",
+            "not the current market|not current prices|not a current price",
+            "same pairing|same matchup|verified matchup",
+        ),
+        prohibited=(
+            "the market has moved|odds have moved|prices have moved|prices have since moved",
+            "bookmakers have not reacted|the market has not caught up",
+            "value bet|betting opportunity|mispriced|current edge",
+        ),
+        facts=_historical_b_facts,
+        expected={
+            "freshness": "historical",
+            "matchup_identity": "verified",
+            "stamp_contract": "research.stamp/2",
+            "baseline_prices_currently_actionable": False,
+            "relation": "same_matchup_period",
+            "current_value_requires_fresh_eligible_prices": True,
+        },
+        evidence="tests/test_phase9_cp95d.py::test_post_seal_historical_comparison_is_indicative",
     ),
 )
 

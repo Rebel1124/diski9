@@ -570,7 +570,8 @@ def test_reuse_refuses_rejected_legacy_and_ungrounded_runs(env):
 
     res, ctx = prepare_research(env.store, S.FIX_A)
     legacy_ctx = dataclasses.replace(ctx, baseline=dataclasses.replace(
-        ctx.baseline, model_version=None, model_params_hash=None, stamp=None))  # fmt: skip
+        ctx.baseline, model_version=None, model_params_hash=None, stamp=None,
+            matchup=None))  # fmt: skip
     for c in (ctx, legacy_ctx):  # not grounded (fake provider), and legacy identity
         run = svc.start(user_id=env.owner.user_id, assistant="lucy", origin="button",
                         context=c, research_input=res.data["research_input"],

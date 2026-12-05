@@ -43,12 +43,14 @@ from dataclasses import dataclass
 
 from sqlalchemy import exists, select
 
+from diski9 import matchup
 from diski9.api_football.markets import Market
+from diski9.db import fixture_history
 from diski9.db.schema import fixtures, odds_quotes
 from diski9.match_research import calculation
 from diski9.match_research.framework import SIDES
 from diski9.match_research.lifecycle import LifecycleError
-from diski9.odds.consensus import load_bookmakers
+from diski9.odds.consensus import ConsensusRules, load_bookmakers
 from diski9.odds.display import display_consensus
 from diski9.odds.value import (
     MARKET_ORDER,
@@ -60,7 +62,7 @@ from diski9.odds.value import (
     positive_edge,
     positive_ev,
 )
-from diski9.screener import goal_model, market_fit
+from diski9.screener import goal_model, market_baseline, market_fit
 
 from . import envelope as env
 from .store import FootballStore, visible
@@ -113,6 +115,12 @@ RECONSTRUCTION_NOTE = (
 CURRENT_NOTE = (
     "Current consensus reference odds (median of eligible bookmakers), not an offer from "
     "any single bookmaker."
+)
+HISTORICAL_BASELINE_NOTE = (
+    "The research started from a historical market-implied baseline (prices observed at "
+    "an earlier time). Comparisons with it are indicative: they are not verified current "
+    "prices and do not establish a current betting opportunity. Only fresh, eligible "
+    "current consensus prices can support current value."
 )
 ATTRIBUTION_LABEL = {
     "reproduced": "fitting_residual",
@@ -383,19 +391,50 @@ class ResearchAnalytics:
         """State B: does the consensus at the research time reproduce the inputs of the
         original fit exactly? (Same fit input identity - methodology, context, fixture
         and every input probability - as the sealed baseline's stamp.)"""
-        stamp = run.context.baseline.stamp or ""
+        b = run.context.baseline
+        # the numerical baseline stamp without a matchup marker (CP9.5-D: the marker is
+        # a separate Your View layer, never part of the fit's input identity)
+        stamp = matchup.base_stamp(b.stamp) or ""
         fid = run.context.fixture_id
-        comp = self._fixture(conn, fid).competition_id
-        has = conn.execute(
-            select(
-                exists().where(
-                    odds_quotes.c.fixture_id == fixtures.c.id, fixtures.c.competition_id == comp
+        books = load_bookmakers(conn)
+        # the fit's input identity includes the matchup tag of a late-starting history
+        # (Option 1B); the sealed period's tag, never the current one
+        tag = (
+            matchup.identity_tag(b.matchup.identity, b.matchup.since)
+            if b.matchup is not None and b.matchup.since is not None
+            else None
+        )
+        if b.snapshot_at is not None:
+            # a historical fit: reproduced at its own snapshot retrieval (point in time,
+            # nothing observed later), not at the research time
+            ov = market_baseline.point_in_time_view(conn, fid, b.snapshot_at,
+                                                    ConsensusRules(), books)  # fmt: skip
+        else:
+            comp = self._fixture(conn, fid).competition_id
+            has = conn.execute(
+                select(
+                    exists().where(
+                        odds_quotes.c.fixture_id == fixtures.c.id,
+                        fixtures.c.competition_id == comp,
+                    )
                 )
-            )
-        ).scalar()
-        ov = _OddsView(display_consensus(conn, fid, at, books=load_bookmakers(conn)), bool(has))
-        mf = market_fit.live_fit(fid, ov)
+            ).scalar()
+            ov = _OddsView(display_consensus(conn, fid, at, books=books), bool(has))
+        mf = market_fit.live_fit(fid, ov, identity=tag)
         return bool(mf.reliable and stamp.split("|", 1)[0] == mf.stamp_version)
+
+    def _matchup_changed(self, run, conn) -> bool:
+        """CP9.5-D (P9-CP95D-POSTSEAL): the fixture's matchup changed after the research
+        (a new matchup period started after its research time), or a sealed matchup
+        marker differs from the current one. Then a current comparison would set the
+        research against another pairing's market, so it is refused. Legacy runs (no
+        recorded matchup) are judged by the period start alone."""
+        hist = fixture_history.load(conn, run.context.fixture_id)
+        since = hist.identity_since()
+        if since is not None and since > run.context.as_of:
+            return True
+        b = run.context.baseline
+        return b.matchup is not None and b.matchup.marker != hist.marker()
 
     def market_comparison(
         self,
@@ -435,6 +474,13 @@ class ResearchAnalytics:
                     env.UNAVAILABLE,
                     "kicked_off",
                     "The current pre-match comparison is unavailable after kickoff.",
+                )
+            if basis == "current" and self._matchup_changed(run, conn):
+                return env.fail(
+                    env.REFUSED,
+                    "matchup_changed",
+                    "The fixture's pairing of teams, competition or season changed after "
+                    "this research, so it is not compared with the current market.",
                 )
             displayed = display_consensus(conn, fx.id, reference, books=load_bookmakers(conn))
             if state == "B":
@@ -558,9 +604,21 @@ class ResearchAnalytics:
         if state == "B":
             data["fit_quality"] = run.context.baseline.quality
             data["attribution_basis"] = attribution
+            # CP9.5-D: historical comparison provenance - the baseline's own freshness,
+            # snapshot and whether its prices were ever currently actionable
+            b = run.context.baseline
+            data["baseline_provenance"] = {
+                "stamp_contract": b.stamp_contract,
+                "freshness": b.freshness,
+                "snapshot_at": b.snapshot_at,
+                "fixture_changed": b.fixture_changed,
+                "baseline_prices_currently_actionable": b.current_market_actionable,
+            }
         notes = [RECONSTRUCTION_NOTE if basis == "research_time" else CURRENT_NOTE]
         if state == "B":
             notes += [STATE_B_NOTE, ATTRIBUTION_NOTE[attribution]]
+            if run.context.baseline.freshness == "historical":
+                notes.append(HISTORICAL_BASELINE_NOTE)
         return env.ok(
             data,
             notes=tuple(notes),

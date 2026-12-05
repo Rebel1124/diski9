@@ -19,7 +19,9 @@ Every candidate must pass all of: same authenticated owner and assistant; same f
 and unchanged kickoff; the fixture currently eligible (pre-match, research input
 buildable now); the same baseline state; identical sealed provenance (State A: Goal
 Model version, parameter hash and stamp, so legacy runs without recorded provenance are
-ineligible; State B: fit stamp, information cutoff and observation-window end); equal
+ineligible; State B: fit stamp, information cutoff and observation-window end; CP9.5-D:
+the recorded matchup period, fresh/historical status, snapshot and fixture-change
+disclosure, so runs sealed without a recorded matchup are ineligible); equal
 reuse-equivalence digest; current methodology and policy versions; an accepted sealed
 outcome (``proposal_accepted`` or State C ``qualitative_accepted``); production
 grounding recorded and usable; integrity verification; completed at most six hours ago.
@@ -53,10 +55,25 @@ FRESHNESS_NOTE = (
 )
 
 
+# Volatile display metadata excluded from equivalence (CP9.5-D, P9-CP95D-REUSE): the age
+# of a State B baseline's newest observation at the request time. It is fully determined
+# by the research time (``as_of``, already excluded) and the observation window end, which
+# stays in the digest; the material fresh/historical status, snapshot time, window,
+# fixture-change disclosure and matchup provenance all stay in the digest.
+VOLATILE_BASELINE_PATHS = (("baseline", "baseline_freshness", "age_hours_at_request"),)
+
+
 def reuse_digest(research_input: dict) -> str:
-    """Reuse-equivalence digest: the canonical input without its top-level ``as_of``."""
+    """Reuse-equivalence digest: the canonical input without its top-level ``as_of`` and
+    the volatile baseline age (:data:`VOLATILE_BASELINE_PATHS`)."""
     data = copy.deepcopy(research_input)
     data.pop("as_of", None)
+    for path in VOLATILE_BASELINE_PATHS:
+        node = data
+        for key in path[:-1]:
+            node = node.get(key) if isinstance(node, dict) else None
+        if isinstance(node, dict):
+            node.pop(path[-1], None)
     return sealing.digest(data)
 
 
@@ -85,6 +102,32 @@ def _provenance_problems(rec_baseline: dict, current) -> list[str]:
                "end": rec_baseline.get("observation_window_end")}  # fmt: skip
         if cur != rec:
             out.append("market_fit_provenance_changed")
+    out += _identity_problems(rec_baseline, current)
+    return out
+
+
+def _identity_problems(rec_baseline: dict, current) -> list[str]:
+    """CP9.5-D (P9-CP95D-REUSE): reuse never crosses matchups, matchup periods, fresh and
+    historical State B, different snapshots or a different fixture-change disclosure.
+    A run sealed before CP9.5-D recorded no matchup, so it cannot establish that it
+    belongs to the current period: it is not reusable (its record is unchanged)."""
+    if current.matchup is None:
+        return []
+    if rec_baseline.get("stamp_contract") is None or rec_baseline.get("matchup") is None:
+        return ["legacy_unverified_matchup"]
+    from diski9.match_research.lifecycle import cp95d_provenance
+
+    now = sealing.plain(cp95d_provenance(current))
+    then = {k: rec_baseline.get(k) for k in now}
+    out = []
+    if then.get("stamp_contract") != now["stamp_contract"] or then.get("matchup") != now["matchup"]:
+        out.append("matchup_period_changed")
+    b_keys = ("freshness", "snapshot_at")
+    if any(then.get(k) != now.get(k) for k in b_keys if k in now):
+        out.append("baseline_freshness_changed")
+    c_keys = ("fixture_changed", "change_recorded_at", "changed_fields")
+    if any(then.get(k) != now.get(k) for k in c_keys if k in now):
+        out.append("fixture_change_disclosure_changed")
     return out
 
 

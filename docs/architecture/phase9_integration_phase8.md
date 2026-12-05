@@ -67,3 +67,11 @@ The owner formally accepted this integration on 5 Dec 2026: CI 207 as the Phase 
 closing baseline and CI 208 (4,015 passed) as the integrated Phase 9 baseline, together
 with the corrections and the temporary boundary above. CP9.5-D, which replaces that
 boundary, is authorised.
+
+## Boundary replaced by CP9.5-D (P9-CP95D-IDENT)
+
+The temporary refusal of late-starting identities is replaced by the permanent
+identity-aware research contract (`phase9_cp95d_historical_research.md`). A stale cached
+baseline (another matchup or an earlier period of the same pairing) is still
+`baseline_invalid`; prices that cannot be attributed to the current pairing are
+`matchup_unverified`.

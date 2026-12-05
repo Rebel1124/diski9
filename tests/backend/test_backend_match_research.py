@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import sys
 import threading
@@ -52,6 +53,10 @@ def now():
 def ctx_for(baseline, as_of):
     kickoff = as_of + timedelta(days=1)
     fixture = int(uuid.uuid4().int % 10**9)
+    if baseline.stamp:  # CP9.5-D: a stamp must name the research context's own fixture
+        parts = baseline.stamp.split("|")
+        parts[1] = str(fixture)
+        baseline = dataclasses.replace(baseline, stamp="|".join(parts))
     return ResearchContext(fixture, "Harbour City", "Ridgeway Rovers", kickoff, as_of, baseline)
 
 

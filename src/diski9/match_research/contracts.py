@@ -23,6 +23,8 @@ from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+import diski9.matchup as _matchup
+
 from . import policy
 from .framework import EVIDENCE_CLASSES, RESEARCH_KEYS, SIDES
 
@@ -64,6 +66,71 @@ class StructureError(ValueError):
 
 
 # ------------------------------------------------------------- application-built inputs
+# Research stamp contracts (CP9.5-D, register P9-CP95D-STAMP). A baseline without a
+# recorded matchup provenance is read under its original contract (``research.stamp/1``,
+# unchanged meaning: ``<method>|<fixture>|<home>|<away>``). A baseline recording its
+# verified matchup (``Baseline.matchup``) uses ``research.stamp/2``: the same four fields,
+# with the readable matchup marker appended to the method field only when the fixture's
+# identity history starts late (``diski9.matchup``; the Your View context stamp format).
+STAMP_V1, STAMP_V2 = "research.stamp/1", "research.stamp/2"
+IDENTITY_CAUSES = ("identity_changed", "history_unrecorded")
+FRESHNESS = ("fresh", "historical")
+# State C reasons that mean no reliable numerical starting point genuinely exists
+# (``screener.market_baseline``); other recorded reasons are disclosed, never upgraded
+GENUINE_C_REASONS = ("no_odds", "no_reliable_fit")
+
+
+@dataclass(frozen=True)
+class MatchupProvenance:
+    """The verified matchup a research baseline belongs to (CP9.5-D, application-built).
+
+    ``identity``: ``(competition, season, home team, away team)`` as recorded by
+    ``fixture_versions``. ``since``: the start of the current uninterrupted matchup
+    period, or None when the identity has held for the fixture's whole recorded life.
+    ``cause``: why the history starts late (``identity_changed`` or
+    ``history_unrecorded``), None with ``since``. ``marker``: the readable marker of the
+    period, derived (and checked here) from identity and ``since`` by the one shared
+    rule in ``diski9.matchup`` - never an independent definition, never accepted as
+    given. The matchup is separate from the Goal Model version, the parameter hash, the
+    fixture id and the numerical estimated goals."""
+
+    identity: tuple[int, int, int, int]
+    since: datetime | None
+    cause: str | None
+    marker: str | None
+
+    def __post_init__(self):
+        ident = self.identity
+        if not (
+            isinstance(ident, tuple)
+            and len(ident) == 4
+            and all(isinstance(x, int) and not isinstance(x, bool) and x > 0 for x in ident)
+        ):
+            raise ValueError("matchup identity is four positive integers")
+        if self.since is None:
+            if self.cause is not None or self.marker is not None:
+                raise ValueError("a matchup verified throughout has no cause or marker")
+            return
+        if self.since.tzinfo is None:
+            raise ValueError("the matchup period start must be timezone-aware")
+        if self.cause not in IDENTITY_CAUSES:
+            raise ValueError("a late-starting matchup history needs its cause")
+        if self.marker != _matchup.marker(_matchup.identity_tag(ident, self.since)):
+            raise ValueError("the matchup marker does not match the identity and period start")
+
+    @classmethod
+    def from_history(cls, hist) -> MatchupProvenance:
+        """From ``db.fixture_history.FixtureHistory`` (duck-typed: no database import)."""
+        return cls(tuple(hist.current), hist.identity_since(), hist.identity_cause(),
+                   hist.marker())  # fmt: skip
+
+    @classmethod
+    def from_record(cls, d: dict) -> MatchupProvenance:
+        since = d.get("since")
+        return cls(tuple(d["identity"]), datetime.fromisoformat(since) if since else None,
+                   d.get("cause"), d.get("marker"))  # fmt: skip
+
+
 @dataclass(frozen=True)
 class Baseline:
     """The fixture's quantitative starting point.
@@ -84,6 +151,22 @@ class Baseline:
     ``stamp`` (``version|fixture|home|away``, the Match Lab / Your View format). Sealed
     with the run when present; never shown to the research model. Runs recorded before
     CP9.5-A carry neither, and their identity stays unverified.
+
+    CP9.5-D (P9-CP95D-*; all optional, so earlier baselines keep their exact meaning):
+
+    * ``matchup`` - the verified :class:`MatchupProvenance`. Present: stamp contract
+      ``research.stamp/2`` (checked: fixture field, canonical goals and the marker).
+      Absent: the original contract; the matchup identity stays unverified.
+    * ``freshness`` (State B) - ``fresh`` (today's consensus) or ``historical`` (a
+      reliable fit reconstructed at an earlier retrieval, ``snapshot_at``). The original
+      observation window of that fit is kept in ``information_cutoff`` and
+      ``observation_window_end``; no later retrieval time is ever substituted.
+    * ``fixture_changed`` / ``change_recorded_at`` / ``changed_fields`` (State B) - the
+      fixture changed (as recorded by Diski 9) after the oldest observation behind the
+      fit. A recorded change time is when Diski 9 stored it, never when it happened or
+      when the market learned of it.
+    * ``unavailable_code`` (State C) - the resolver's reason code; only
+      :data:`GENUINE_C_REASONS` mean that no reliable numerical starting point exists.
     """
 
     state: str
@@ -98,11 +181,37 @@ class Baseline:
     observation_window_end: datetime | None = None
     model_version: str | None = None
     model_params_hash: str | None = None
+    matchup: MatchupProvenance | None = None
+    freshness: str | None = None
+    snapshot_at: datetime | None = None
+    fixture_changed: bool | None = None
+    change_recorded_at: datetime | None = None
+    changed_fields: tuple[str, ...] | None = None
+    unavailable_code: str | None = None
+
+    @property
+    def stamp_contract(self) -> str:
+        return STAMP_V2 if self.matchup is not None else STAMP_V1
+
+    @property
+    def matchup_marker(self) -> str | None:
+        return self.matchup.marker if self.matchup is not None else None
+
+    @property
+    def current_market_actionable(self) -> bool | None:
+        """Whether the baseline's own prices could support a *current* market
+        comparison (State B): fresh and observed after the last recorded fixture change.
+        Research usefulness is separate: a historical or pre-change fit remains a valid
+        numerical starting point. None outside State B or for legacy baselines."""
+        if self.state != "B" or self.freshness is None:
+            return None
+        return self.freshness == "fresh" and not self.fixture_changed
 
     def __post_init__(self):
         if self.state not in STATES:
             raise ValueError(f"unknown baseline state {self.state!r}")
         self._check_model_provenance()
+        self._check_cp95d()
         end = self.observation_window_end
         if end is not None:  # invalid windows are rejected, never corrected
             if self.state != "B":
@@ -144,9 +253,13 @@ class Baseline:
         parts = (self.stamp or "").split("|")
         eg = self.estimated_goals or {}
         home, away = stamp_goals(eg.get("home")), stamp_goals(eg.get("away"))
+        # the method field names the Goal Model version; under research.stamp/2 a
+        # matchup marker may follow it (checked in _check_cp95d). Under the original
+        # contract the field is exactly the version, so a marker is never read as one.
+        method = _matchup.split_method(parts[0])[0] if self.matchup is not None else parts[0]
         if (
             len(parts) != 4
-            or parts[0] != v
+            or method != v
             or not parts[1].isdigit()
             or home is None
             or away is None
@@ -154,6 +267,67 @@ class Baseline:
             or parts[3] != away
         ):
             raise ValueError("the recorded stamp must name the model version and baseline goals")
+
+    def _check_cp95d(self) -> None:
+        """CP9.5-D fields: the right state, well-formed, consistent; invalid values are
+        rejected, never corrected. Under ``research.stamp/2`` the stamp must have the four
+        fields, a numeric fixture field, the canonical two-place goals of this baseline
+        and exactly the recorded matchup marker."""
+        b_only = (self.freshness, self.snapshot_at, self.fixture_changed,
+                  self.change_recorded_at, self.changed_fields)  # fmt: skip
+        if self.state != "B" and any(x is not None for x in b_only):
+            raise ValueError("freshness and fixture-change provenance apply to State B only")
+        if self.unavailable_code is not None and self.state != "C":
+            raise ValueError("an unavailability code applies to State C only")
+        if self.freshness is not None and self.freshness not in FRESHNESS:
+            raise ValueError("State B freshness is fresh or historical")
+        if (self.freshness == "historical") != (self.snapshot_at is not None):
+            raise ValueError("a historical State B fit records its snapshot time (and only it)")
+        if self.snapshot_at is not None:
+            if self.snapshot_at.tzinfo is None:
+                raise ValueError("the snapshot time must be timezone-aware")
+            end = self.observation_window_end or self.information_cutoff
+            if end is None or end > self.snapshot_at:
+                raise ValueError("a historical fit's observations cannot follow its snapshot")
+        if self.fixture_changed is not None and not isinstance(self.fixture_changed, bool):
+            raise ValueError("fixture_changed is a boolean")
+        if self.fixture_changed:
+            if self.change_recorded_at is None or self.change_recorded_at.tzinfo is None:
+                raise ValueError("a fixture change records its (aware) recording time")
+            if self.changed_fields is not None and not set(self.changed_fields) <= {
+                "kickoff", "venue"}:  # fmt: skip
+                raise ValueError("changed fields are kickoff and venue")
+        elif self.change_recorded_at is not None or self.changed_fields:
+            raise ValueError("fixture-change details need fixture_changed")
+        if self.matchup is None:
+            if self.state != "C" and _matchup.stamp_marker(self.stamp) is not None:
+                raise ValueError("a matchup marker needs the recorded matchup provenance")
+            return
+        if not isinstance(self.matchup, MatchupProvenance):
+            raise ValueError("matchup provenance has the wrong type")
+        if self.state == "C":
+            return
+        if self.state == "A" and self.model_version is None:
+            raise ValueError("research.stamp/2 State A records its Goal Model provenance")
+        if self.state == "B" and self.freshness is None:
+            raise ValueError("research.stamp/2 State B records its freshness")
+        parts = (self.stamp or "").split("|")
+        eg = self.estimated_goals or {}
+        if (
+            len(parts) != 4
+            or not parts[1].isdigit()
+            or parts[2] != stamp_goals(eg.get("home"))
+            or parts[3] != stamp_goals(eg.get("away"))
+        ):
+            raise ValueError("research.stamp/2 names the fixture and the baseline goals")
+        base, mark = _matchup.split_method(parts[0])
+        if not base or mark != self.matchup.marker:
+            raise ValueError("research.stamp/2 carries exactly the recorded matchup marker")
+
+    def stamp_fixture(self) -> int | None:
+        """The fixture id the stamp names (its second field), or None."""
+        parts = (self.stamp or "").split("|")
+        return int(parts[1]) if len(parts) == 4 and parts[1].isdigit() else None
 
     @classmethod
     def from_starting_point(
@@ -164,12 +338,21 @@ class Baseline:
         unavailable_reason: str | None = None,
         observation_window_end: datetime | None = None,
         model_provenance: tuple[str, str, int] | None = None,
+        matchup: MatchupProvenance | None = None,
+        unavailable_code: str | None = None,
     ) -> Baseline:
         """Build from ``lab.starting_point(r)`` (the dict, or None for State C).
         Rounds estimated goals to 0.01 exactly as ``lab.baseline_rounded``. Only
-        allowlisted keys are read, so consensus prices never enter."""
+        allowlisted keys are read, so consensus prices never enter.
+
+        With ``matchup`` (CP9.5-D) the baseline uses ``research.stamp/2``: the stamp
+        gains the period's marker (none when the identity held throughout), and a State B
+        starting point from ``screener.market_baseline`` contributes its freshness,
+        snapshot time and fixture-change disclosure (allowlisted keys only). A State B
+        starting point whose own recorded marker differs from ``matchup`` is refused."""
         if not sp:
-            return cls("C", None, None, None, None, None, None, None, unavailable_reason)
+            return cls("C", None, None, None, None, None, None, None, unavailable_reason,
+                       matchup=matchup, unavailable_code=unavailable_code)  # fmt: skip
         source = sp["source"]
         state = {"model": "A", "market": "B"}[source]
         eg = {s: Decimal(str(round(float(sp["estimated_goals"][s]), 2))) for s in SIDES}
@@ -178,6 +361,25 @@ class Baseline:
         if model_provenance is not None:  # State A: (version, params hash, fixture id)
             version, params, fixture_id = model_provenance
             stamp = f"{version}|{fixture_id}|{stamp_goals(eg['home'])}|{stamp_goals(eg['away'])}"
+        extra: dict[str, Any] = {}
+        if matchup is not None:
+            if state == "B":
+                if sp.get("matchup_marker") != matchup.marker:
+                    raise ValueError("the starting point belongs to another matchup period")
+                freshness = sp.get("freshness")
+                snap = sp.get("snapshot_at")
+                changed = bool(sp.get("fixture_changed"))
+                rec = sp.get("change_recorded_at")
+                extra = {
+                    "freshness": freshness,
+                    "snapshot_at": datetime.fromisoformat(snap)
+                    if freshness == "historical" and snap
+                    else None,
+                    "fixture_changed": changed,
+                    "change_recorded_at": datetime.fromisoformat(rec) if changed and rec else None,
+                    "changed_fields": tuple(sp.get("changed_fields") or ()) if changed else None,
+                }
+            stamp = _matchup.with_marker(stamp, matchup.marker)
         return cls(
             state,
             source,
@@ -190,20 +392,36 @@ class Baseline:
             observation_window_end=observation_window_end,
             model_version=version,
             model_params_hash=params,
+            matchup=matchup,
+            **extra,
         )
 
-    def research_view(self) -> dict[str, Any]:
+    def research_view(self, as_of: datetime | None = None) -> dict[str, Any]:
         """The baseline as given to qualitative research (allowlist per state, D9).
 
         A: model estimated goals and probabilities. B: the derived market-implied
         estimated goals only, labelled, with quality, capture time and limitations; no
-        prices, payouts, bookmakers, probabilities or EV. C: no numbers."""
+        prices, payouts, bookmakers, probabilities or EV. C: no numbers.
+
+        CP9.5-D: a baseline recording its matchup (``research.stamp/2``) adds the
+        verified matchup period, and in State B its freshness, snapshot time, the age of
+        the newest observation at the research time (``as_of``; volatile, outside the
+        reuse equivalence), the recorded fixture-change disclosure and whether its own
+        prices could support a current market comparison. Baselines without it keep the
+        exact legacy view."""
         cutoff = self.information_cutoff.isoformat() if self.information_cutoff else None
         if self.state == "C":
-            return {"state": "C", "numerical_baseline": None, "reason": self.unavailable_reason}
+            view = {"state": "C", "numerical_baseline": None, "reason": self.unavailable_reason}
+            if self.matchup is not None:
+                view["numerical_baseline_unavailable"] = {
+                    "code": self.unavailable_code,
+                    "genuine": self.unavailable_code in GENUINE_C_REASONS,
+                }
+                view["matchup"] = self._matchup_view()
+            return view
         eg = {s: str(self.estimated_goals[s]) for s in SIDES}
         if self.state == "A":
-            return {
+            view = {
                 "state": "A",
                 "source": "Diski 9 Goal Model",
                 "estimated_goals": eg,
@@ -211,6 +429,9 @@ class Baseline:
                 "information_cutoff": cutoff,
                 "incorporates": BASELINE_INCORPORATES["A"],
             }
+            if self.matchup is not None:
+                view["matchup"] = self._matchup_view()
+            return view
         view = {
             "state": "B",
             "source": "Market-implied estimated goals",
@@ -231,13 +452,68 @@ class Baseline:
                 "basis": "our_retrieval_observations",
                 "note": OBSERVATION_WINDOW_NOTE,
             }
+        if self.matchup is not None:
+            newest = self.observation_window_end or self.information_cutoff
+            view["matchup"] = self._matchup_view()
+            view["baseline_freshness"] = {
+                "status": self.freshness,
+                "snapshot_captured_at": self.snapshot_at.isoformat() if self.snapshot_at else None,
+                "age_hours_at_request": round((as_of - newest).total_seconds() / 3600, 1)
+                if as_of is not None and newest is not None
+                else None,
+                "note": HISTORICAL_NOTE if self.freshness == "historical" else FRESH_NOTE,
+            }
+            view["fixture_change"] = {
+                "changed_after_observations": bool(self.fixture_changed),
+                "recorded_at": self.change_recorded_at.isoformat()
+                if self.change_recorded_at
+                else None,
+                "fields": list(self.changed_fields) if self.changed_fields else [],
+                "note": RECORDED_CHANGE_NOTE,
+            }
+            view["current_market_comparison"] = {
+                "baseline_prices_currently_actionable": bool(self.current_market_actionable),
+                "note": ACTIONABILITY_NOTE,
+            }
         return view
+
+    def _matchup_view(self) -> dict[str, Any]:
+        m = self.matchup
+        return {
+            "verified": True,
+            "period_start": m.since.isoformat() if m.since else None,
+            "history": m.cause or "complete",
+            "note": MATCHUP_NOTE,
+        }
 
 
 OBSERVATION_WINDOW_NOTE = (
     "Oldest and newest of our own retrievals that saw the prices used; not provider "
     "update times. Neither proves when, or whether, information was incorporated into "
     "the market."
+)
+
+MATCHUP_NOTE = (
+    "The baseline belongs to the current pairing of these teams in this competition and "
+    "season. period_start, when given, is when Diski 9 recorded the current pairing; "
+    "anything that concerned an earlier pairing is not part of this baseline."
+)
+FRESH_NOTE = "Fitted from today's qualifying prices."
+HISTORICAL_NOTE = (
+    "Historical: fitted from prices observed at an earlier time (the observation window). "
+    "It is a reliable numerical starting point, not a representation of the current "
+    "market. Do not assume that the prices have since moved or that they are inaccurate "
+    "because of their age, and do not infer any market movement, market reaction or "
+    "current mispricing."
+)
+RECORDED_CHANGE_NOTE = (
+    "recorded_at is when Diski 9 stored the fixture change, not when it happened, was "
+    "announced or was taken into account by the market."
+)
+ACTIONABILITY_NOTE = (
+    "Whether these prices could support a current market comparison (fresh and observed "
+    "after the last recorded fixture change). It does not affect the baseline's use as a "
+    "research starting point and establishes no betting opportunity."
 )
 
 BASELINE_INCORPORATES = {
@@ -269,6 +545,13 @@ class ResearchContext:
         for t in (self.kickoff_at, self.as_of):
             if t.tzinfo is None:
                 raise ValueError("research times must be timezone-aware")
+        # CP9.5-D (P9-CP95D-STAMP): a stamp naming a fixture must name this one
+        named = self.baseline.stamp_fixture()
+        if named is not None and named != self.fixture_id:
+            raise ValueError("the baseline stamp names another fixture")
+        b = self.baseline
+        if b.stamp_contract == STAMP_V2 and b.state != "C" and named is None:
+            raise ValueError("research.stamp/2 names its fixture")
 
 
 # --------------------------------------------------------------- research output types

@@ -116,6 +116,29 @@ OBSERVATION_WINDOW_GUIDANCE = (
     "never allows a larger adjustment."
 )
 
+# Historical State B and identity (CP9.5-D, P9-CP95D-METHOD).
+HISTORICAL_BASELINE_GUIDANCE = (
+    "Baseline freshness (State B): baseline_freshness.status is fresh (today's prices) or "
+    "historical (prices observed at an earlier time; observation_window and "
+    "snapshot_captured_at say when). A historical baseline is a reliable numerical "
+    "starting point, not a representation of the current market: adjust relative to it "
+    "exactly as to a fresh one, with the same evidence standards, limits and timing "
+    "rules. Do not assume that stale prices have moved, that they are inaccurate because "
+    "of their age, or that bookmakers have failed to take particular information into "
+    "account; do not claim any market movement, bookmaker reaction, current mispricing, "
+    "value bet or betting opportunity (such statements are rejected). Describe what the "
+    "baseline is presumed to reflect, not how prices moved. Information published after "
+    "the observation window may be genuinely new, a later confirmation of something "
+    "already available, later reporting of an earlier event, or already anticipated: "
+    "decide which before treating it as not reflected, and prefer uncertain and 0.00 "
+    "where you cannot tell. Baseline age and evidence age are separate: an old baseline "
+    "does not make evidence fresh, and fresh evidence does not refresh the baseline. "
+    "fixture_change.recorded_at is when Diski 9 stored a fixture change, not when it "
+    "happened or when the market learned of it. "
+    "current_market_comparison.baseline_prices_currently_actionable says nothing about "
+    "research value and establishes no betting opportunity."
+)
+
 SCHEDULE_COVERAGE_GUIDANCE = (
     "Schedule coverage: when stored_data.coverage.complete_schedule is false, the "
     "schedules list stored fixtures only, not the team's complete real-world schedule "
@@ -215,4 +238,5 @@ def methodology_text(state: str) -> str:
     ]
     if state == "B":
         lines.append(OBSERVATION_WINDOW_GUIDANCE)
+        lines.append(HISTORICAL_BASELINE_GUIDANCE)
     return "\n".join(lines)

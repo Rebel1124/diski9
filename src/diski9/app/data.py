@@ -187,19 +187,23 @@ def _identity_gate(conn, results: dict[str, dict[int, dict]]) -> int:
     again once the next cache refresh recomputes it - never with the earlier matchup's
     teams, form or estimated goals, and never with another state standing in for it.
     A payload that does not record its identity is kept only while the fixture's
-    identity has held throughout its stored life."""
+    identity has held throughout its stored life. Since CP9.5-D (P9-CP95D-CACHE) a
+    payload of the current identity must also have been computed or re-verified within
+    the fixture's current matchup period (``fixture_history.payload_current``)."""
     from diski9.db import fixture_history as fh
 
     ids = {fid for rows in results.values() for fid in rows}
     current = fh.current_identities(conn, ids)
+    verified = cache.verified_times(conn, "overall")
     drop = set()
     for rows in results.values():
         for fid, r in rows.items():
             mine = fh.payload_identity(r)
-            if mine is None:
-                if fid not in current or fh.load(conn, fid).identity_since() is not None:
-                    drop.add(fid)
-            elif current.get(fid) != mine:
+            if fid not in current or (mine is not None and current[fid] != mine):
+                drop.add(fid)
+            elif not fh.payload_current(r, fh.load(conn, fid), verified.get(fid)):
+                # CP9.5-D: same teams, but computed in an earlier matchup period (a
+                # return to an earlier pairing before the next refresh)
                 drop.add(fid)
     for rows in results.values():
         for fid in drop:
