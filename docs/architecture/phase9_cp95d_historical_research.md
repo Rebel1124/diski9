@@ -1,5 +1,8 @@
 # CP9.5-D: matchup-verified historical research inputs
 
+**Status: formally accepted** (P9-CP95D-ACCEPT, 5 Dec 2026; CI 210, 4,063 passed). All
+contracts, safeguards and limitations below are preserved as accepted.
+
 Register: P9-CP95D-IMPL and the decisions below. Plan: `phase9_cp95d_plan.md`
 (P9-CP95D-PLAN). Authorised by P9-ACCEPT-INTEG.
 
