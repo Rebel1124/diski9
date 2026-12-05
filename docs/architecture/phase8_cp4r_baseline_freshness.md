@@ -82,3 +82,16 @@ Challenge fits (`frozen` context) can never match.
 Results are cached per fixture, latest retrieval, kick-off, rules, limit and methodology,
 and per app snapshot; only fixtures without a Goal Model estimate are resolved, when
 their Match Lab opens.
+
+## Browser verification (5 Dec 2026; 390, 768 and 1280 px; no horizontal scroll, no page errors)
+
+| Basis | Store and clock | Evidence |
+|---|---|---|
+| Fresh State B, historical replay | Disposable copy of the real CP4B store; controlled test clock 4 Dec 23:15 UTC (stored observation 23:10) | Arsenal v Real Madrid, AC Milan v Sunderland: Market-implied Model, no Historical tag, "Prices behind this estimate" (current prices), bookmaker card Fresh with "seen by Diski 9" and provider update, Your View available |
+| Naturally stale State B, actual time | Same copy; real clock 5 Dec 03:10 UTC, after the provider-time expiry (03:06-03:08 UTC) | Same fixtures: Historical tag, "Based on the last reliable market prices, seen by Diski 9 Sat 05 Dec, 01:10 (4 h ago). Current prices may differ.", estimated goals and probabilities retained, fit prices (9/7/7 groups) with "the bookmaker card shows the latest available reference prices, which did not produce it", bookmaker card Stale with both timestamps, Your View available |
+| Synthetic deterministic cases | `tests/test_phase8_cp2b2.py` store in a disposable file; test clock; test-process-only hooks | Fresh and historical State B; State C with no odds ("No bookmaker prices are available for this match."); State C with prices but no reliable fit ("never supported a reliable…" + "Fewer than 3 independent bookmaker groups…", reference prices shown); Screener "stale odds" / "Prices stale · Not ranked"; saved Your View unchanged from fresh to historical ("Adjusted by you"); after a new snapshot with other prices, R3 "The starting point for this match has changed since you saved Your View…" |
+
+European switches were enabled only inside the isolated verification processes; no committed
+enablement, no API-Football request, no change to stored data. Weekly Challenge exclusion is
+evidenced by the unchanged pool tests and the CP4B validation (0 European fixtures in any pool);
+the research week shown (30 Nov-6 Dec) does not include European matchday 6.
