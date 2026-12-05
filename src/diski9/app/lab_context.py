@@ -228,6 +228,10 @@ def _describe_baseline(r: dict, data) -> None:
         if sp.get("provider_latest")
         else None,
         "age_hours": hours,
+        # Option 1B: when Diski 9 recorded the fixture change (not when it happened)
+        "change_local": data.local(sp.get("change_recorded_at"))
+        if sp.get("change_recorded_at")
+        else None,
     }
 
 

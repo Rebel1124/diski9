@@ -200,6 +200,41 @@ Index("ix_fixtures_home_kickoff", fixtures.c.home_team_id, fixtures.c.kickoff_ut
 Index("ix_fixtures_away_kickoff", fixtures.c.away_team_id, fixtures.c.kickoff_utc)
 Index("ix_fixtures_status_kickoff", fixtures.c.status_short, fixtures.c.kickoff_utc)
 
+# Phase 8 Option 1B (P8-OPT1B): append-only record of the fixture details Diski 9 has
+# stored. One row is written *by database triggers* (migration 0005) in the same
+# statement as every fixture insert and every content change, so a fixture can never
+# change without its version, and a failed version write undoes the fixture write.
+# ``recorded_at`` is when Diski 9 stored the details (the fixture's ``updated_at``), not
+# when the real-world change happened, was announced, or reached the market. Rows are
+# immutable (UPDATE/DELETE abort). Ordered by (recorded_at, id); ids only grow.
+fixture_versions = Table(
+    "fixture_versions",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("fixture_id", Integer, ForeignKey("fixtures.id"), nullable=False),
+    Column("recorded_at", UTCDateTime, nullable=False, comment="When Diski 9 stored it"),
+    Column(
+        "origin",
+        String(20),
+        nullable=False,
+        comment="insert | change | migration_unchanged | migration_changed",
+    ),
+    Column("competition_id", Integer, nullable=False),
+    Column("season", Integer, nullable=False),
+    Column("home_team_id", Integer, nullable=False),
+    Column("away_team_id", Integer, nullable=False),
+    Column("kickoff_utc", UTCDateTime, nullable=False),
+    Column("venue_id", Integer, nullable=True),
+    Column("venue_name", String(160), nullable=True),
+    Column("status_short", String(6), nullable=False),
+    Column("content_hash", String(64), nullable=False),
+    CheckConstraint(
+        "origin IN ('insert','change','migration_unchanged','migration_changed')",
+        name="valid_origin",
+    ),
+)
+Index("ix_fixture_versions_fixture", fixture_versions.c.fixture_id, fixture_versions.c.id)
+
 neutral_venue_overrides = Table(
     "neutral_venue_overrides",
     metadata,

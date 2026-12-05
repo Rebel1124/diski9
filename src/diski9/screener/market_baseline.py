@@ -39,6 +39,18 @@ Unavailable outcomes are distinguished: ``no_odds`` (no prices ever observed),
 cannot confirm it), ``search_limit`` (the newest :data:`LIMIT` retrievals searched,
 older ones not: not proof that none qualified) and ``fixture_started``. Invalid or
 corrupt data is not State C: errors propagate.
+
+Option 1B (owner-approved refinement, register P8-OPT1B; supersedes the CP4C blanket
+``fixture_changed`` retirement): a reliable fit is retained through temporal expiry and
+through kick-off, venue, status-wording and other cosmetic changes, **provided the
+matchup identity is verified** (``db.fixture_history``): only retrievals made while the
+current ordered pair of teams, competition and season was recorded - within the latest
+unbroken run of that identity, never bridging a different identity or an unrecorded
+past - are used, and every observation contributing to the fit must lie in that run.
+Otherwise ``matchup_unverified``. When the fixture changed after the fit's prices were
+observed, the result carries a disclosure (``fixture_changed``; the specific kick-off or
+venue change only where the recorded versions establish it). Change times are when
+Diski 9 recorded the change, not when it happened or reached the market.
 """
 
 from __future__ import annotations
@@ -52,6 +64,7 @@ from decimal import Decimal
 from sqlalchemy import Connection, distinct, exists, func, select
 
 from diski9.api_football.markets import Market, Outcome
+from diski9.db import fixture_history
 from diski9.db.schema import fixtures, odds_fixture_observations, odds_quotes
 from diski9.odds.consensus import ConsensusRules, fixture_consensus, load_bookmakers
 from diski9.odds.display import DisplayedMarket, display_consensus
@@ -66,7 +79,7 @@ HISTORY_UNCERTAIN = "history_uncertain"
 SEARCH_LIMIT = "search_limit"
 FIXTURE_STARTED = "fixture_started"
 FIXTURE_NOT_SCHEDULED = "fixture_not_scheduled"
-FIXTURE_CHANGED = "fixture_changed"
+MATCHUP_UNVERIFIED = "matchup_unverified"
 SCHEDULED = ("NS", "TBD")  # the statuses the research list admits (screener.cache)
 
 KEYS = {"1x2": Market.MATCH_RESULT, "btts": Market.BTTS, "ou25": Market.OVER_UNDER_25}
@@ -94,9 +107,9 @@ MESSAGES = {
         "The match is not currently scheduled (for example postponed, suspended or "
         "cancelled), so no market-implied estimate is shown."
     ),
-    FIXTURE_CHANGED: (
-        "The match details changed (for example a new kick-off time) after the last "
-        "reliable prices were seen, so those earlier prices are not used."
+    MATCHUP_UNVERIFIED: (
+        "The earlier prices for this match cannot be confirmed to belong to the current "
+        "pairing of teams, so they are not used."
     ),
 }
 
@@ -130,6 +143,10 @@ class MarketBaseline:
     uncertain: tuple[datetime, ...] = ()  # snapshots that may have qualified (unconfirmed)
     newer_uncertain: bool = False  # a newer snapshot than the one used is unconfirmed
     diagnostics: dict = field(default_factory=dict)
+    # Option 1B: the fixture changed (as recorded by Diski 9) after the fit's prices
+    fixture_changed: bool = False
+    changed_fields: tuple[str, ...] | None = None  # "kickoff"/"venue" when established
+    change_recorded_at: datetime | None = None
 
     @property
     def reliable(self) -> bool:
@@ -169,6 +186,9 @@ class MarketBaseline:
             "provider_oldest": _iso(provider[0]),
             "provider_latest": _iso(provider[1]),
             "newer_uncertain": self.newer_uncertain,
+            "fixture_changed": self.fixture_changed,
+            "changed_fields": list(self.changed_fields) if self.changed_fields else [],
+            "change_recorded_at": _iso(self.change_recorded_at),
             "fit_markets": [
                 {
                     "key": m.key,
@@ -344,19 +364,20 @@ def resolve(
             fixtures.c.kickoff_utc,
             fixtures.c.competition_id,
             fixtures.c.status_short,
-            fixtures.c.first_seen_at,
-            fixtures.c.updated_at,
         ).where(fixtures.c.id == fixture_id)
     ).one()
     if fx.status_short not in SCHEDULED:
         # eligibility is judged now, before any (cached) fit: a postponed, suspended,
         # cancelled or finished match never shows a market-implied starting point
         return MarketBaseline(fixture_id, UNAVAILABLE, now, reason=FIXTURE_NOT_SCHEDULED)
-    # the last provider-reported change to the fixture after its first ingestion (kick-off,
-    # status, venue, round...; no kick-off history is stored). Prices observed before it
-    # may describe the match as it was then, so historical snapshots start after it.
-    changed_at = fx.updated_at if fx.updated_at and fx.first_seen_at and (
-        fx.updated_at > fx.first_seen_at) else None  # fmt: skip
+    # Option 1B: the matchup identity (ordered teams, competition, season) is verified
+    # from the recorded fixture versions; only observations made strictly after
+    # ``since`` (the start of the latest unbroken run of the current identity; None =
+    # the whole stored life) may contribute. Kick-off, venue and wording changes never
+    # restrict this.
+    hist = fixture_history.load(conn, fixture_id)
+    since = hist.identity_since()
+    tag = hist.identity_tag()  # None unless the identity history starts late
     if view is None:
         has = conn.execute(
             select(
@@ -367,26 +388,32 @@ def resolve(
             )
         ).scalar()
         view = _View(display_consensus(conn, fixture_id, now, rules, books), bool(has))
-    live = market_fit.live_fit(fixture_id, view)
+    live = market_fit.live_fit(fixture_id, view, identity=tag)
+    live_reason = live.reason
     if live.reliable:
-        return MarketBaseline(fixture_id, FRESH, now, live, None, _fit_markets(live, view.markets))
+        if _observed_after(live, view.markets, since):
+            fresh = MarketBaseline(
+                fixture_id, FRESH, now, live, None, _fit_markets(live, view.markets)
+            )
+            return _disclose(fresh, hist, now)
+        live_reason = MATCHUP_UNVERIFIED  # today's prices predate the current identity
     if fx.kickoff_utc <= now:
         return MarketBaseline(
-            fixture_id, UNAVAILABLE, now, reason=FIXTURE_STARTED, current_reason=live.reason
+            fixture_id, UNAVAILABLE, now, reason=FIXTURE_STARTED, current_reason=live_reason
         )
     where = [
         odds_fixture_observations.c.fixture_id == fixture_id,
         odds_fixture_observations.c.retrieved_at <= now,
         odds_fixture_observations.c.retrieved_at < fx.kickoff_utc,
     ]
-    before_change = 0
-    if changed_at is not None:
-        before_change = conn.execute(
+    before_identity = 0
+    if since is not None:
+        before_identity = conn.execute(
             select(func.count(distinct(odds_fixture_observations.c.retrieved_at))).where(
-                *where, odds_fixture_observations.c.retrieved_at < changed_at
+                *where, odds_fixture_observations.c.retrieved_at <= since
             )
         ).scalar()
-        where.append(odds_fixture_observations.c.retrieved_at >= changed_at)
+        where.append(odds_fixture_observations.c.retrieved_at > since)
     times = [
         r[0]
         for r in conn.execute(
@@ -399,29 +426,58 @@ def resolve(
     ]
     rules_id = (rules.max_quote_age, rules.min_bookmakers,
                 tuple(sorted(rules.min_bookmakers_by_competition.items())))  # fmt: skip
-    # immutable inputs of the search only; freshness (the live check above), kick-off and
-    # status are re-judged on every call before the cache is consulted
-    key = (fixture_id, times[0] if times else None, fx.kickoff_utc, changed_at,
-           before_change, limit, rules_id, market_fit.methodology_fingerprint())  # fmt: skip
+    # immutable inputs of the search only; freshness (the live check above), kick-off,
+    # status and the change disclosure are re-judged on every call before/after the cache
+    key = (fixture_id, times[0] if times else None, fx.kickoff_utc, since, before_identity,
+           tag, limit, rules_id, market_fit.methodology_fingerprint())  # fmt: skip
     with _lock:
         hit = _cache.get(key)
         if hit is not None:
             _cache.move_to_end(key)
     if hit is not None:
-        return _reissue(hit, now, live.reason)
-    result = _search(conn, fixture_id, now, times, limit, rules, books, live.reason)
-    if result.reason in (NO_RELIABLE_FIT, NO_ODDS) and before_change:
+        return _disclose(_reissue(hit, now, live_reason), hist, now)
+    result = _search(conn, fixture_id, now, times, limit, rules, books, live_reason, tag, since)
+    rejected = result.diagnostics.get("identity_rejected", 0)
+    if result.reason in (NO_RELIABLE_FIT, NO_ODDS) and (before_identity or rejected):
         from dataclasses import replace
 
-        diag = {**result.diagnostics, "snapshots_before_change": before_change,
-                "changed_at": changed_at.isoformat()}  # fmt: skip
-        result = replace(result, reason=FIXTURE_CHANGED, diagnostics=diag)
+        diag = {**result.diagnostics, "snapshots_before_identity": before_identity,
+                "identity_since": _iso(since), "cause": hist.identity_cause()}  # fmt: skip
+        result = replace(result, reason=MATCHUP_UNVERIFIED, diagnostics=diag)
     with _lock:
         _cache[key] = result
         _cache.move_to_end(key)
         while len(_cache) > CACHE_SIZE:
             _cache.popitem(last=False)
-    return result
+    return _disclose(result, hist, now)
+
+
+def _observed_after(fit: market_fit.MarketFit, markets: dict, since: datetime | None) -> bool:
+    """Every observation contributing to the fit (the oldest of each market used) was
+    made strictly after ``since`` - not merely the latest retrieval."""
+    if since is None:
+        return True
+    for key in fit.markets_used:
+        mc = markets[KEYS[key]].consensus
+        if mc is None or mc.oldest_observation is None or mc.oldest_observation <= since:
+            return False
+    return True
+
+
+def _disclose(mb: MarketBaseline, hist, now: datetime) -> MarketBaseline:
+    """Adds the Option 1B disclosure when the fixture changed (as recorded by Diski 9, no
+    later than ``now``) at or after the oldest observation behind the fit. The specific
+    kick-off or venue change is named only when the recorded versions establish it."""
+    if not mb.reliable:
+        return mb
+    from dataclasses import replace
+
+    oldest = mb.seen_window[0] or mb.snapshot_at
+    changed = hist.last_change_at(now)
+    if not fixture_history.observed_before_change(oldest, changed):
+        return replace(mb, fixture_changed=False, changed_fields=None, change_recorded_at=None)
+    return replace(mb, fixture_changed=True, changed_fields=hist.changed_fields(oldest, now),
+                   change_recorded_at=changed)  # fmt: skip
 
 
 def _reissue(hit: MarketBaseline, now: datetime, current_reason) -> MarketBaseline:
@@ -430,13 +486,18 @@ def _reissue(hit: MarketBaseline, now: datetime, current_reason) -> MarketBaseli
     return replace(hit, evaluated_at=now, current_reason=current_reason)
 
 
-def _search(conn, fixture_id, now, times, limit, rules, books, current_reason) -> MarketBaseline:
+def _search(conn, fixture_id, now, times, limit, rules, books, current_reason, tag=None,
+            since=None) -> MarketBaseline:  # fmt: skip
     exhausted = len(times) > limit
     times = times[:limit]
     uncertain: list[datetime] = []
+    identity_rejected = 0
     for i, t in enumerate(times, 1):
         view = point_in_time_view(conn, fixture_id, t, rules, books)
-        fit = market_fit.live_fit(fixture_id, view)
+        fit = market_fit.live_fit(fixture_id, view, identity=tag)
+        if fit.reliable and not _observed_after(fit, view.markets, since):
+            identity_rejected += 1  # an observation behind it predates the identity
+            continue
         if fit.reliable:
             return MarketBaseline(
                 fixture_id, HISTORICAL, now, fit, t, _fit_markets(fit, view.markets),
@@ -460,7 +521,7 @@ def _search(conn, fixture_id, now, times, limit, rules, books, current_reason) -
     return MarketBaseline(
         fixture_id, UNAVAILABLE, now, reason=reason, current_reason=current_reason,
         scanned=len(times), uncertain=tuple(uncertain),
-        diagnostics={"search_exhausted": exhausted},
+        diagnostics={"search_exhausted": exhausted, "identity_rejected": identity_rejected},
     )  # fmt: skip
 
 
@@ -496,13 +557,13 @@ def with_baseline(r: dict, baseline) -> dict:
 
 
 __all__ = [
-    "FIXTURE_CHANGED",
     "FIXTURE_NOT_SCHEDULED",
     "FIXTURE_STARTED",
     "FRESH",
     "HISTORICAL",
     "HISTORY_UNCERTAIN",
     "LIMIT",
+    "MATCHUP_UNVERIFIED",
     "MESSAGES",
     "NO_ODDS",
     "NO_RELIABLE_FIT",

@@ -21,7 +21,7 @@ from diski9.api_football.markets import Market, Outcome
 from diski9.db.schema import competitions, fixtures, odds_quotes, screener_results
 from diski9.ingestion.reference import latest_standings
 from diski9.odds.consensus import load_bookmakers
-from diski9.odds.display import DisplayedMarket, display_consensus
+from diski9.odds.display import FIXTURE_CHANGE_NOTE, DisplayedMarket, display_consensus
 from diski9.odds.value import (
     MarketValue,
     OutcomeValue,
@@ -388,7 +388,7 @@ class ScreenerData:
         if ov is None:
             return False
         dm = ov.markets[MARKET_OF[market]]
-        adj = dm.implied.margin_adjusted if (dm.status == "fresh" and dm.implied) else None
+        adj = dm.implied.margin_adjusted if (dm.actionable and dm.implied) else None
         if not adj:
             return False
         return any(
@@ -406,7 +406,8 @@ class ScreenerData:
         if ov is None:
             return None
         dm = ov.markets[MARKET_OF[market]]
-        if dm.status == "unavailable" or (fresh_only and dm.status != "fresh"):
+        # Option 1B: prices observed before a recorded fixture change are not actionable
+        if dm.status == "unavailable" or (fresh_only and not dm.actionable):
             return None
         return compare(MARKET_OF[market], gm["probabilities"], dm.consensus)
 
@@ -464,6 +465,11 @@ class ScreenerData:
         )
         if status == "stale":
             cell.update(main="Prices stale", sub="Not ranked")
+            return cell
+        dm = ov.markets[MARKET_OF[market]] if ov is not None else None
+        if dm is not None and dm.pre_change:  # Option 1B: fresh but not actionable
+            cell.update(main="Fixture changed", sub="Not ranked", pre_change=True)
+            cell["title"] += " " + FIXTURE_CHANGE_NOTE
             return cell
         mv, pick = self.value_pick(market, r, mode, threshold)
         model_ok = bool((r.get("goal_model") or {}).get("available"))

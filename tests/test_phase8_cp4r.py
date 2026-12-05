@@ -237,18 +237,25 @@ def _ingest(conn, at, status="NS", kickoff=KICK):
     store_fixtures(conn, [fixture_item(FID, 10, 20, status=status, kickoff=kickoff)], lambda: at)
 
 
-def test_kickoff_change_retires_snapshots_observed_before_it(store):
+def test_kickoff_change_keeps_the_historical_fit_with_a_disclosure(store):
+    """Option 1B (P8-OPT1B, owner-approved; replaces the CP4C expectation that a kick-off
+    change retires earlier snapshots as ``fixture_changed``): the fit is retained, with
+    its stamp, and the change is disclosed; new prices then take over."""
     collect(store, T0, three(), T0 - H)
     collect(store, T0 + 30 * H, three(lh=2.0, la=1.0), T0 + 29 * H)
-    assert resolve(store, T0 + 60 * H).snapshot_at == T0 + 30 * H
+    before = resolve(store, T0 + 60 * H)
+    assert before.snapshot_at == T0 + 30 * H and not before.fixture_changed
     _ingest(store, T0 + 40 * H, kickoff=KICK + 168 * H)  # rescheduled a week later
     moved = resolve(store, T0 + 60 * H)
-    assert moved.status == mb.UNAVAILABLE and moved.reason == mb.FIXTURE_CHANGED
-    assert moved.diagnostics["snapshots_before_change"] == 2
-    assert "match details changed" in mb.unavailable_text(moved)
+    assert moved.status == mb.HISTORICAL and moved.snapshot_at == T0 + 30 * H
+    assert moved.fit.stamp() == before.fit.stamp()  # same matchup, same numbers
+    assert moved.fixture_changed and moved.changed_fields == ("kickoff",)
+    assert moved.change_recorded_at == T0 + 40 * H
+    assert moved.payload()["fixture_changed"] and moved.payload()["changed_fields"] == ["kickoff"]
     collect(store, T0 + 45 * H, three(lh=1.7, la=1.2), T0 + 44 * H)  # priced again after it
     again = resolve(store, T0 + 80 * H)
     assert again.status == mb.HISTORICAL and again.snapshot_at == T0 + 45 * H
+    assert not again.fixture_changed
 
 
 def test_started_and_unscheduled_matches_have_no_market_baseline(store):
@@ -260,8 +267,12 @@ def test_started_and_unscheduled_matches_have_no_market_baseline(store):
         _ingest(store, T0 + 31 * H, status=status)
         r = mb.resolve(store, FID, T0 + 32 * H)
         assert r.status == mb.UNAVAILABLE and r.reason == mb.FIXTURE_NOT_SCHEDULED, status
-    _ingest(store, T0 + 33 * H, status="NS")  # rescheduled (a change): earlier prices retired
-    assert mb.resolve(store, FID, T0 + 34 * H).reason == mb.FIXTURE_CHANGED
+    # legitimately rescheduled (Option 1B, replacing the CP4C ``fixture_changed``
+    # expectation): the same matchup's last reliable fit returns, with a disclosure
+    _ingest(store, T0 + 33 * H, status="NS")
+    back = mb.resolve(store, FID, T0 + 34 * H)
+    assert back.status == mb.HISTORICAL and back.snapshot_at == T0 and back.fixture_changed
+    assert back.changed_fields == ()  # a status change only: no kick-off or venue named
 
 
 # ------------------------------------------------------------ cache invalidation
@@ -388,21 +399,23 @@ def test_stale_prices_stay_non_actionable_and_the_cp4b_rule_stays_fresh_only(sto
 
 
 def test_screener_never_ranks_stale_prices(populated):  # noqa: F811
-    """Ranking and value cells keep using fresh prices only (CP4R changes nothing)."""
-    from datetime import UTC, datetime
-
+    """Ranking and value cells keep using fresh prices only (CP4R changes nothing).
+    Option 1B review: the earlier version of this test used a clock after every kick-off
+    and the wrong market key, so its loop never ran; it now checks a real stale row."""
     from diski9.app.data import ScreenerData
 
     from .test_app import EPL_FIX
 
-    d = ScreenerData(populated, ttl_seconds=0, clock=lambda: datetime(2026, 12, 30, tzinfo=UTC))
+    d = ScreenerData(populated, ttl_seconds=0, clock=lambda: T0 + 30 * H)
     snap = d.snapshot(force=True)
+    checked = 0
     for r in snap.results["overall"].values():
         ov = snap.odds.get(r["fixture"]["id"])
         if ov and ov.markets[Market.MATCH_RESULT].status == "stale":
-            assert d.market_value("1x2", r) is None
-            assert d.value_cell("1x2", r, "edge")["main"] == "Prices stale"
-    assert EPL_FIX
+            assert d.market_value("1X2", r) is None
+            assert d.value_cell("1X2", r, "edge")["main"] == "Prices stale"
+            checked += 1
+    assert checked >= 1 and EPL_FIX in snap.results["overall"]
 
 
 from .test_app import populated  # noqa: E402,F401  (fixture)

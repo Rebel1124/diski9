@@ -31,6 +31,7 @@ from typing import Any
 from dash import dcc, html
 
 from diski9.api_football.markets import Outcome
+from diski9.odds.display import FIXTURE_CHANGE_NOTE
 from diski9.odds.value import (
     MarketValue,
     compare,
@@ -637,6 +638,9 @@ def source_line(r: dict) -> html.Div | None:
             html.P(historical_note(sp), className="small stale-note lab-historical-note")
             if historical
             else None,
+            html.P(fixture_change_note(sp), className="small stale-note lab-fixture-change-note")
+            if sp.get("source") == "market" and sp.get("fixture_changed")
+            else None,
         ],
         className="lab-source-line",
     )
@@ -659,6 +663,30 @@ def historical_note(sp: dict) -> str:
         f"Based on the last reliable market prices, seen by Diski 9 {seen}"
         f"{_age_text(sp.get('age_hours'))}. Current prices may differ."
     )
+
+
+def fixture_change_note(sp: dict) -> str:
+    """Option 1B: the concise disclosure under a market-implied starting point whose
+    prices were observed before a recorded fixture change. A specific change is named
+    only when the recorded fixture versions establish it."""
+    fields = set(sp.get("changed_fields") or ())
+    what = {
+        frozenset({"kickoff"}): "The kick-off time has",
+        frozenset({"venue"}): "The venue has",
+        frozenset({"kickoff", "venue"}): "The kick-off time and venue have",
+    }.get(frozenset(fields))
+    if what is None:
+        return FIXTURE_CHANGE_NOTE
+    return (
+        f"{what} changed since these prices were observed. The market may not reflect the "
+        "latest circumstances."
+    )
+
+
+FIXTURE_CHANGE_TIME_NOTE = (
+    "This is when Diski 9 recorded the change, not necessarily when it happened or when "
+    "bookmakers knew of it."
+)
 
 
 FIT_OUTCOME_LABELS = {
@@ -709,6 +737,13 @@ def fit_prices_details(sp: dict) -> html.Details | None:
             html.Ul(items, className="small fit-prices"),
             html.P(times, className="muted small"),
             html.P(PROVIDER_TIME_NOTE, className="muted small"),
+            html.P(
+                f"Fixture change recorded by Diski 9: {sp.get('change_local') or '—'}. "
+                + FIXTURE_CHANGE_TIME_NOTE,
+                className="muted small fit-change-time",
+            )
+            if sp.get("fixture_changed")
+            else None,
         ],
         className="acc fit-prices-details",
     )
@@ -1707,6 +1742,11 @@ def model_comparison(market: str, ov: OddsView | None, base: dict) -> html.Div:
             "These prices are stale and may no longer be available; the Match Lab "
             "does not rank stale prices."
         )
+    elif dm.pre_change:
+        notes.append(
+            "These prices were observed before the fixture details last changed, so this "
+            "comparison is indicative only and is not ranked."
+        )
     notes.append(
         "Differences show where the model and the market disagree; they are not "
         "betting advice and not proof that the market is wrong."
@@ -1852,6 +1892,14 @@ def value_check(market: str, ov: OddsView | None, base: dict, mine: dict | None)
         notes.append(
             html.P(
                 "Based on stale prices that may no longer be available.",
+                className="small stale-note",
+            )
+        )
+    elif dm is not None and dm.pre_change:
+        notes.append(
+            html.P(
+                "Based on prices observed before the fixture details last changed; "
+                "indicative only.",
                 className="small stale-note",
             )
         )

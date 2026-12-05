@@ -254,6 +254,7 @@ def build_live_snapshot(
     from sqlalchemy import select
 
     from diski9.api_football.markets import Market
+    from diski9.db.fixture_history import last_change_at, observed_before_change
     from diski9.db.schema import fixtures as fx_table
     from diski9.db.schema import teams as teams_table
     from diski9.ingestion.classify import UPCOMING_STATUSES
@@ -320,10 +321,22 @@ def build_live_snapshot(
             # identical to challenge_consensus (strict, no stale fallback), but keeps the
             # exclusion reasons so the UI can explain an unavailable round
             consensus = fixture_consensus(conn, row.id, as_of, books=books)
+            # Option 1B (P8-OPT1B): prices observed at or before the fixture's last recorded
+            # change are not eligible until a retrieval after it
+            changed = last_change_at(conn, row.id, as_of)
             chosen = []
             for m in (Market.MATCH_RESULT, Market.BTTS, Market.OVER_UNDER_25):
                 mc = consensus.get(m)
                 diag["markets_checked"] += 1
+                if (
+                    mc is not None
+                    and mc.challenge_eligible
+                    and observed_before_change(mc.oldest_observation, changed)
+                ):
+                    diag["exclusions"]["observed_before_fixture_change"] = (
+                        diag["exclusions"].get("observed_before_fixture_change", 0) + 1
+                    )
+                    continue
                 if mc is None or not mc.challenge_eligible:
                     for reason, n in ((mc.exclusions if mc else {}) or {"no_prices": 1}).items():
                         diag["exclusions"][reason] = diag["exclusions"].get(reason, 0) + n

@@ -12,6 +12,12 @@ Statuses per market:
                    quotes from different collection times are never combined.
 * ``unavailable``  no valid consensus has ever been observed before kickoff.
 
+**Fixture changes (Phase 8 Option 1B, P8-OPT1B).** A displayed consensus that includes
+an observation made at or before the fixture's last recorded change (kick-off, venue,
+status, teams, wording; ``db.fixture_history``) keeps its freshness status and stays
+visible, but is flagged ``pre_change`` and is not ``actionable``: no current edge, EV,
+ranking, shortlist or new Challenge eligibility until a retrieval after the change.
+
 **Display status is not Challenge eligibility.** ``challenge_eligible`` is
 true only for a *fresh* consensus that meets the strict Challenge rules.
 Challenge snapshots must use :func:`challenge_consensus`, which evaluates the
@@ -20,13 +26,14 @@ strict rules at the snapshot time and has no stale fallback.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Literal
 
 from sqlalchemy import Connection, select
 
 from diski9.api_football.markets import Market
+from diski9.db.fixture_history import last_change_at, observed_before_change
 from diski9.db.schema import fixtures, odds_fixture_observations
 
 from .consensus import (
@@ -39,6 +46,10 @@ from .consensus import (
 from .implied import ImpliedProbabilities, implied
 
 Status = Literal["fresh", "stale", "unavailable"]
+FIXTURE_CHANGE_NOTE = (
+    "Fixture details have changed since these prices were observed. The market may not "
+    "reflect the latest circumstances."
+)
 MAX_LOOKBACK_SNAPSHOTS = 500
 
 
@@ -51,6 +62,14 @@ class DisplayedMarket:
     snapshot_at: datetime | None  # retrieval time of the displayed snapshot
     age_hours: float | None  # now - latest verified observation of the displayed prices
     reason: str | None = None  # why unavailable / why stale
+    # Option 1B: includes an observation made at or before the last recorded fixture change
+    pre_change: bool = False
+
+    @property
+    def actionable(self) -> bool:
+        """Usable for current market comparisons (edge, EV, ranking, shortlists): fresh
+        and observed entirely after the fixture's last recorded change."""
+        return self.status == "fresh" and self.consensus is not None and not self.pre_change
 
     @property
     def challenge_eligible(self) -> bool:
@@ -117,6 +136,13 @@ def display_consensus(
         out[market] = DisplayedMarket(
             market, "unavailable", None, None, None, None, _unavailable_reason(current[market])
         )
+    changed = last_change_at(conn, fixture_id, now)
+    if changed is not None:
+        for market, dm in out.items():
+            if dm.consensus is not None and observed_before_change(
+                dm.consensus.oldest_observation, changed
+            ):
+                out[market] = replace(dm, pre_change=True)
     return {m: out[m] for m in Market}
 
 
@@ -131,10 +157,20 @@ def challenge_consensus(
 
     Strict rules only (fresh quotes, eligible independent bookmakers, complete
     market, minimum independent sources, pre-kickoff). There is deliberately no
-    stale fallback: a market that is not eligible returns None.
+    stale fallback: a market that is not eligible returns None. Option 1B: nor is a
+    consensus that includes an observation made at or before the fixture's last
+    recorded change (known at ``snapshot_time``).
     """
     result = fixture_consensus(conn, fixture_id, snapshot_time, rules, books)
-    return {m: (mc if mc.challenge_eligible else None) for m, mc in result.items()}
+    changed = last_change_at(conn, fixture_id, snapshot_time)
+    return {
+        m: (
+            mc
+            if mc.challenge_eligible and not observed_before_change(mc.oldest_observation, changed)
+            else None
+        )
+        for m, mc in result.items()
+    }
 
 
 def _age(now: datetime, observed: datetime | None) -> float | None:

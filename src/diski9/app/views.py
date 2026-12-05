@@ -26,6 +26,7 @@ from typing import Any
 from dash import html
 
 from diski9.api_football.markets import Market
+from diski9.odds.display import FIXTURE_CHANGE_NOTE
 
 from .data import (
     MARKET_OUTCOME_ORDER,
@@ -682,6 +683,9 @@ def _market_card(
                             else None,
                             html.P(STALE_NOTE, className="small stale-note")
                             if dm.status == "stale"
+                            else None,
+                            html.P(FIXTURE_CHANGE_NOTE, className="small stale-note fixture-change")
+                            if dm.pre_change and not frozen
                             else None,
                             html.P(PROVIDER_TIME_NOTE, className="muted small provider-note")
                             if not frozen

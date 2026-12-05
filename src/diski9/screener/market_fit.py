@@ -189,19 +189,25 @@ class MarketFit:
 
 
 # --------------------------------------------------------------- identity
-def input_id(context: str, fixture_id, inputs: proto.MarketInputs) -> str:
+def input_id(
+    context: str, fixture_id, inputs: proto.MarketInputs, identity: str | None = None
+) -> str:
     """Deterministic identity of one fit: methodology, context, fixture and the
     exact input probabilities (full float precision; never rounded estimates or a
-    timestamp)."""
-    blob = json.dumps(
-        [
-            methodology_fingerprint(),
-            context,
-            str(fixture_id),
-            {m: [repr(float(x)) for x in v] for m, v in sorted(inputs.available().items())},
-        ],
-        separators=(",", ":"),
-    )
+    timestamp). Option 1B (P8-OPT1B): ``identity`` is the recorded matchup identity
+    when the fixture's identity history does not start at its first sighting
+    (``db.fixture_history.FixtureHistory.identity_tag``), so equal numbers from a
+    different matchup never share an identity or a Your View stamp. ``None`` - the
+    usual case - leaves every existing identity and stamp unchanged."""
+    parts = [
+        methodology_fingerprint(),
+        context,
+        str(fixture_id),
+        {m: [repr(float(x)) for x in v] for m, v in sorted(inputs.available().items())},
+    ]
+    if identity is not None:
+        parts.append({"matchup": identity})
+    blob = json.dumps(parts, separators=(",", ":"))
     return hashlib.sha256(blob.encode()).hexdigest()
 
 
@@ -353,9 +359,11 @@ def _run(context: str, fid, inputs: proto.MarketInputs, iid: str) -> MarketFit:
     )
 
 
-def fit_inputs(context: str, fixture_id, inputs: proto.MarketInputs) -> MarketFit:
+def fit_inputs(
+    context: str, fixture_id, inputs: proto.MarketInputs, identity: str | None = None
+) -> MarketFit:
     """Fit (or reuse) one fixture's validated inputs."""
-    iid = input_id(context, fixture_id, inputs)
+    iid = input_id(context, fixture_id, inputs, identity)
     with _lock:
         hit = _cache.get(iid)
         if hit is not None:
@@ -387,7 +395,7 @@ def _rule(present: dict[str, tuple], problems: dict[str, str]) -> str | None:
 
 
 # --------------------------------------------------------------- live fits
-def live_fit(fixture_id, odds_view) -> MarketFit:
+def live_fit(fixture_id, odds_view, identity: str | None = None) -> MarketFit:
     """State B for All Upcoming Fixtures and general Match Lab research, from the
     latest display consensus (``app.data.OddsView``): only markets that are fresh
     now and priced by at least three independent bookmaker groups."""
@@ -421,7 +429,7 @@ def live_fit(fixture_id, odds_view) -> MarketFit:
     inputs = proto.MarketInputs(present.get("1x2"), present.get("btts"), present.get("ou25"))
     if reason:
         return _rejected(LIVE, fixture_id, reason, used=tuple(present))
-    return fit_inputs(LIVE, fixture_id, inputs)
+    return fit_inputs(LIVE, fixture_id, inputs, identity)
 
 
 # ------------------------------------------------------------- frozen fits

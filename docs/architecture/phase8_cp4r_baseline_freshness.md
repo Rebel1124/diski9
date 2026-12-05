@@ -118,3 +118,16 @@ the research week shown (30 Nov-6 Dec) does not include European matchday 6.
   fit prices, Stale reference card, both timestamps, Your View; domestic State A unchanged.
   Controlled test clock Mon 7 Dec 08:00 UTC (research week only) - Screener lists the UCL
   matchday-6 rows as "No model · Prices stale · Not ranked"; no edge or EV.
+
+## Option 1B refinement (owner-approved, 5 Dec 2026)
+
+The CP4C fixture-change rule above has been superseded: earlier snapshots are no longer
+retired because a fixture changed. A reliable fit is now kept through kick-off, venue and
+cosmetic changes, as long as the matchup identity (ordered teams, competition, season)
+is verified from the new append-only `fixture_versions` record. When it can't be
+verified the result is `matchup_unverified`. A change made after the prices were
+observed is disclosed, and those pre-change prices are not actionable until a
+retrieval after the change. The status gate (`fixture_not_scheduled`) is unchanged.
+The CP4C text above is kept as history. See
+[phase8_option1b_fixture_versions.md](phase8_option1b_fixture_versions.md) (register
+P8-OPT1B).
