@@ -36,6 +36,22 @@ from diski9.match_research.projection import MARKET_KEYS, InputError, build_rese
 
 from . import football_tools_store as S
 
+
+@pytest.fixture(autouse=True)
+def _ucl_research_switch_off(monkeypatch):
+    """These tests use the Champions League as the hidden competition. Since CP4C
+    (P8-CP4C-ENABLE) the owner has enabled it for research, so the precondition is set
+    explicitly here: its switch off in this module only (the production switch is
+    unchanged and is exercised by the visibility test)."""
+    import dataclasses
+
+    from diski9 import leagues
+
+    off = {**leagues.EUROPEAN_COMPETITIONS}
+    off[2] = dataclasses.replace(off[2], research_enabled=False)
+    monkeypatch.setattr(leagues, "EUROPEAN_COMPETITIONS", off)
+
+
 DAY = timedelta(days=1)
 
 
@@ -570,7 +586,7 @@ def test_visibility_follows_the_owner_switch_not_a_hardcoded_list(store, monkeyp
 
     from diski9 import leagues
 
-    assert all(not c.research_enabled for c in leagues.EUROPEAN_COMPETITIONS.values())
+    assert not leagues.EUROPEAN_COMPETITIONS[S.UCL].research_enabled  # switched off here
     assert resolve_fixture(store, str(S.FIX_UCL)).status == "not_found"
     on = {**leagues.EUROPEAN_COMPETITIONS}
     on[S.UCL] = dataclasses.replace(on[S.UCL], research_enabled=True)

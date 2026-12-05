@@ -20,6 +20,22 @@ from diski9.db.schema import ingestion_runs, screener_results, teams
 
 from . import football_tools_store as S
 
+
+@pytest.fixture(autouse=True)
+def _ucl_research_switch_off(monkeypatch):
+    """These tests use the Champions League as the hidden competition. Since CP4C
+    (P8-CP4C-ENABLE) the owner has enabled it for research, so the precondition is set
+    explicitly here: its switch off in this module only (the production switch is
+    unchanged and is exercised by the visibility test)."""
+    import dataclasses
+
+    from diski9 import leagues
+
+    off = {**leagues.EUROPEAN_COMPETITIONS}
+    off[2] = dataclasses.replace(off[2], research_enabled=False)
+    monkeypatch.setattr(leagues, "EUROPEAN_COMPETITIONS", off)
+
+
 SRC = Path(__file__).resolve().parents[1] / "src" / "diski9"
 PACKAGE = SRC / "football_tools"
 FORBIDDEN_PREFIXES = (

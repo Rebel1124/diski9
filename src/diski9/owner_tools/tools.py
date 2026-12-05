@@ -153,8 +153,9 @@ def _stamp_info(stamp: str | None) -> dict | None:
     p = yv.parse_stamp(stamp)
     if p is None:
         return None
-    return {"stamp": stamp, "method": p.method, "source": p.source, "home": p.home,
-            "away": p.away}  # fmt: skip
+    # P8-IDENT: the methodology without the matchup marker; the marker reported apart
+    return {"stamp": stamp, "method": p.base_method, "matchup_marker": p.marker,
+            "source": p.source, "home": p.home, "away": p.away}  # fmt: skip
 
 
 def view_dict(view) -> dict:

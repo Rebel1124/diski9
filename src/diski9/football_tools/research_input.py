@@ -37,6 +37,8 @@ from datetime import datetime, timedelta
 from sqlalchemy import Connection, and_, exists, func, or_, select
 
 from diski9.api_football.markets import Market
+from diski9.db.fixture_history import load as load_history
+from diski9.db.fixture_history import payload_identity
 from diski9.db.schema import fixtures, odds_quotes, screener_results, teams
 from diski9.match_research.contracts import (
     MODEL_VERSION_RE,
@@ -260,6 +262,34 @@ def research_context(store: FootballStore, fixture_id: int) -> env.ToolResult:
                 "baseline_invalid",
                 "The cached baseline fails its integrity checks; no research context.",
                 data={"baseline_condition": "invalid"},
+                coverage=coverage,
+                freshness=fresh,
+            )
+        # P8-IDENT temporary Lucy boundary (until CP9.5-D): the cached baseline must have
+        # been computed for the fixture's current matchup, and a fixture whose matchup
+        # identity history starts late (teams, home/away order, competition or season
+        # changed, or changed before migration 0005) is refused - never researched from an
+        # earlier matchup's baseline, never reused across matchup periods, never turned
+        # into State C.
+        hist = load_history(conn, fixture_id)
+        if payload_identity(payload) != hist.current:
+            return env.fail(
+                env.UNAVAILABLE,
+                "baseline_invalid",
+                "The cached baseline was calculated for a different matchup; research waits "
+                "for the next scheduled recalculation.",
+                data={"baseline_condition": "invalid"},
+                coverage=coverage,
+                freshness=fresh,
+            )
+        if hist.marker() is not None:
+            return env.fail(
+                env.UNAVAILABLE,
+                "matchup_unverified",
+                "This fixture's teams, home and away order, competition or season have changed "
+                "(or changed before they were recorded). Research for it is not available "
+                "until matchup-verified research inputs are introduced.",
+                data={"baseline_condition": "unavailable", "matchup_cause": hist.identity_cause()},
                 coverage=coverage,
                 freshness=fresh,
             )
