@@ -95,3 +95,26 @@ European switches were enabled only inside the isolated verification processes; 
 enablement, no API-Football request, no change to stored data. Weekly Challenge exclusion is
 evidenced by the unchanged pool tests and the CP4B validation (0 European fixtures in any pool);
 the research week shown (30 Nov-6 Dec) does not include European matchday 6.
+
+## CP4C targeted verification and permanent enablement (5 Dec 2026)
+
+* **Cache:** freshness, kick-off and status are re-judged on every call before a cached
+  search result is used; the cache key holds only immutable search inputs (fixture, latest
+  retrieval, kick-off, last fixture change, rules, limit, methodology). Tests:
+  `test_cached_results_never_keep_a_fresh_label_across_either_boundary`,
+  `test_observation_boundary_with_a_recent_provider_time`,
+  `test_new_observations_and_new_inputs_replace_the_cached_result`,
+  `test_started_and_unscheduled_matches_have_no_market_baseline`,
+  `test_kickoff_change_retires_snapshots_observed_before_it`,
+  `test_app_snapshots_resolve_again_after_each_reload` (one app snapshot keeps one clock; a
+  reload re-resolves).
+* **Scoped corrections:** State B only for scheduled fixtures (NS/TBD; otherwise
+  `fixture_not_scheduled`); snapshots observed before the fixture's last provider-reported
+  change after first ingestion are not reused (`fixture_changed`). No kick-off history is
+  stored, so any such change retires earlier snapshots conservatively.
+* **Enablement:** `research_enabled=True` for both competitions. Browser (permanent
+  configuration, no in-process switch change, real CP4B data copy, 390/768/1280): real
+  clock - Champions League and Europa League Match Lab historical State B with tag, note,
+  fit prices, Stale reference card, both timestamps, Your View; domestic State A unchanged.
+  Controlled test clock Mon 7 Dec 08:00 UTC (research week only) - Screener lists the UCL
+  matchday-6 rows as "No model · Prices stale · Not ranked"; no edge or EV.

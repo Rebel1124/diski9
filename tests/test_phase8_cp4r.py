@@ -15,11 +15,9 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import update
 
 from diski9.api_football.markets import Market, Outcome
 from diski9.app import lab
-from diski9.db.schema import fixtures
 from diski9.odds.collect import OddsPage, reconcile_pages
 from diski9.odds.consensus import ConsensusRules, fixture_consensus
 from diski9.odds.display import challenge_consensus, display_consensus
@@ -232,19 +230,85 @@ def test_search_bound_exhaustion_is_not_proof_of_absence(store):
 
 
 # ------------------------------------------------------------ kick-off and state C
-def test_kickoff_changes_and_started_matches(store):
+def _ingest(conn, at, status="NS", kickoff=KICK):
+    """The production fixture upsert at ``at`` (a provider-reported change bumps updated_at)."""
+    from diski9.ingestion.fixtures import store_fixtures
+
+    store_fixtures(conn, [fixture_item(FID, 10, 20, status=status, kickoff=kickoff)], lambda: at)
+
+
+def test_kickoff_change_retires_snapshots_observed_before_it(store):
     collect(store, T0, three(), T0 - H)
     collect(store, T0 + 30 * H, three(lh=2.0, la=1.0), T0 + 29 * H)
-    later = resolve(store, T0 + 60 * H)
-    assert later.status == mb.HISTORICAL and later.snapshot_at == T0 + 30 * H
-    # kick-off postponed by a week: the pre-kickoff snapshots stay valid
-    store.execute(update(fixtures).where(fixtures.c.id == FID).values(kickoff_utc=KICK + 168 * H))
-    postponed = resolve(store, T0 + 60 * H)
-    assert postponed.status == mb.HISTORICAL and postponed.snapshot_at == T0 + 30 * H
-    # kick-off brought forward to before "now": the match has started, no State B
-    store.execute(update(fixtures).where(fixtures.c.id == FID).values(kickoff_utc=T0 + 50 * H))
-    started = resolve(store, T0 + 60 * H)
+    assert resolve(store, T0 + 60 * H).snapshot_at == T0 + 30 * H
+    _ingest(store, T0 + 40 * H, kickoff=KICK + 168 * H)  # rescheduled a week later
+    moved = resolve(store, T0 + 60 * H)
+    assert moved.status == mb.UNAVAILABLE and moved.reason == mb.FIXTURE_CHANGED
+    assert moved.diagnostics["snapshots_before_change"] == 2
+    assert "match details changed" in mb.unavailable_text(moved)
+    collect(store, T0 + 45 * H, three(lh=1.7, la=1.2), T0 + 44 * H)  # priced again after it
+    again = resolve(store, T0 + 80 * H)
+    assert again.status == mb.HISTORICAL and again.snapshot_at == T0 + 45 * H
+
+
+def test_started_and_unscheduled_matches_have_no_market_baseline(store):
+    collect(store, T0, three(), T0 - H)
+    assert resolve(store, T0 + 30 * H).status == mb.HISTORICAL
+    started = mb.resolve(store, FID, KICK + H)  # kick-off reached (cache not cleared)
     assert started.status == mb.UNAVAILABLE and started.reason == mb.FIXTURE_STARTED
+    for status in ("PST", "SUSP", "CANC"):
+        _ingest(store, T0 + 31 * H, status=status)
+        r = mb.resolve(store, FID, T0 + 32 * H)
+        assert r.status == mb.UNAVAILABLE and r.reason == mb.FIXTURE_NOT_SCHEDULED, status
+    _ingest(store, T0 + 33 * H, status="NS")  # rescheduled (a change): earlier prices retired
+    assert mb.resolve(store, FID, T0 + 34 * H).reason == mb.FIXTURE_CHANGED
+
+
+# ------------------------------------------------------------ cache invalidation
+def test_cached_results_never_keep_a_fresh_label_across_either_boundary(store):
+    """No cache is cleared here: freshness is re-judged on every call."""
+    collect(store, T0, three(), T0 - H)  # provider boundary T0+23h, observation T0+24h
+    assert mb.resolve(store, FID, T0 + 2 * H).status == mb.FRESH
+    assert mb.resolve(store, FID, T0 + 23 * H).status == mb.FRESH  # exactly 24 h: fresh
+    past_provider = mb.resolve(store, FID, T0 + 23 * H + timedelta(minutes=1))
+    assert past_provider.status == mb.HISTORICAL and past_provider.snapshot_at == T0
+    assert mb.resolve(store, FID, T0 + 2 * H).status == mb.FRESH  # still judged at its time
+
+
+def test_observation_boundary_with_a_recent_provider_time(store):
+    collect(store, T0, three(), T0)  # provider time = retrieval: observation decides
+    assert mb.resolve(store, FID, T0 + 24 * H).status == mb.FRESH
+    assert mb.resolve(store, FID, T0 + 24 * H + timedelta(minutes=1)).status == mb.HISTORICAL
+
+
+def test_new_observations_and_new_inputs_replace_the_cached_result(store):
+    collect(store, T0, three(), T0 - H)
+    hist = mb.resolve(store, FID, T0 + 30 * H)
+    collect(store, T0 + 31 * H, three(), T0 + 30 * H)  # same prices observed again
+    fresh = mb.resolve(store, FID, T0 + 32 * H)
+    assert fresh.status == mb.FRESH and fresh.fit.stamp() == hist.fit.stamp()
+    collect(store, T0 + 33 * H, three(lh=2.1, la=0.9), T0 + 32 * H)  # inputs change
+    newer = mb.resolve(store, FID, T0 + 70 * H)
+    assert newer.status == mb.HISTORICAL and newer.snapshot_at == T0 + 33 * H
+    assert newer.fit.stamp() != hist.fit.stamp()  # identity follows the inputs
+    assert newer.evaluated_at == T0 + 70 * H
+
+
+def test_app_snapshots_resolve_again_after_each_reload(populated):  # noqa: F811
+    from datetime import UTC, datetime
+
+    from diski9.app.data import ScreenerData
+
+    from .test_app import EPL_FIX
+
+    clock = [datetime(2026, 11, 15, 22, tzinfo=UTC)]
+    d = ScreenerData(populated, ttl_seconds=3600, clock=lambda: clock[0])
+    first = d.market_baseline(EPL_FIX)
+    assert d.snapshot().baselines[EPL_FIX] is first  # reused within one snapshot
+    clock[0] = datetime(2026, 11, 16, 23, tzinfo=UTC)
+    d.snapshot(force=True)
+    second = d.market_baseline(EPL_FIX)
+    assert second is not first and second.evaluated_at == clock[0]
 
 
 def test_state_c_reasons(store):

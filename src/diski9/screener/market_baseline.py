@@ -49,7 +49,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import Connection, exists, select
+from sqlalchemy import Connection, distinct, exists, func, select
 
 from diski9.api_football.markets import Market, Outcome
 from diski9.db.schema import fixtures, odds_fixture_observations, odds_quotes
@@ -65,6 +65,9 @@ NO_RELIABLE_FIT = "no_reliable_fit"
 HISTORY_UNCERTAIN = "history_uncertain"
 SEARCH_LIMIT = "search_limit"
 FIXTURE_STARTED = "fixture_started"
+FIXTURE_NOT_SCHEDULED = "fixture_not_scheduled"
+FIXTURE_CHANGED = "fixture_changed"
+SCHEDULED = ("NS", "TBD")  # the statuses the research list admits (screener.cache)
 
 KEYS = {"1x2": Market.MATCH_RESULT, "btts": Market.BTTS, "ou25": Market.OVER_UNDER_25}
 OUTCOMES = {
@@ -87,6 +90,14 @@ MESSAGES = {
         "snapshots; older snapshots were not searched."
     ),
     FIXTURE_STARTED: "The match has started; pre-match prices are no longer used.",
+    FIXTURE_NOT_SCHEDULED: (
+        "The match is not currently scheduled (for example postponed, suspended or "
+        "cancelled), so no market-implied estimate is shown."
+    ),
+    FIXTURE_CHANGED: (
+        "The match details changed (for example a new kick-off time) after the last "
+        "reliable prices were seen, so those earlier prices are not used."
+    ),
 }
 
 
@@ -329,8 +340,23 @@ def resolve(
     rules = rules or ConsensusRules()
     books = books if books is not None else load_bookmakers(conn)
     fx = conn.execute(
-        select(fixtures.c.kickoff_utc, fixtures.c.competition_id).where(fixtures.c.id == fixture_id)
+        select(
+            fixtures.c.kickoff_utc,
+            fixtures.c.competition_id,
+            fixtures.c.status_short,
+            fixtures.c.first_seen_at,
+            fixtures.c.updated_at,
+        ).where(fixtures.c.id == fixture_id)
     ).one()
+    if fx.status_short not in SCHEDULED:
+        # eligibility is judged now, before any (cached) fit: a postponed, suspended,
+        # cancelled or finished match never shows a market-implied starting point
+        return MarketBaseline(fixture_id, UNAVAILABLE, now, reason=FIXTURE_NOT_SCHEDULED)
+    # the last provider-reported change to the fixture after its first ingestion (kick-off,
+    # status, venue, round...; no kick-off history is stored). Prices observed before it
+    # may describe the match as it was then, so historical snapshots start after it.
+    changed_at = fx.updated_at if fx.updated_at and fx.first_seen_at and (
+        fx.updated_at > fx.first_seen_at) else None  # fmt: skip
     if view is None:
         has = conn.execute(
             select(
@@ -348,15 +374,24 @@ def resolve(
         return MarketBaseline(
             fixture_id, UNAVAILABLE, now, reason=FIXTURE_STARTED, current_reason=live.reason
         )
+    where = [
+        odds_fixture_observations.c.fixture_id == fixture_id,
+        odds_fixture_observations.c.retrieved_at <= now,
+        odds_fixture_observations.c.retrieved_at < fx.kickoff_utc,
+    ]
+    before_change = 0
+    if changed_at is not None:
+        before_change = conn.execute(
+            select(func.count(distinct(odds_fixture_observations.c.retrieved_at))).where(
+                *where, odds_fixture_observations.c.retrieved_at < changed_at
+            )
+        ).scalar()
+        where.append(odds_fixture_observations.c.retrieved_at >= changed_at)
     times = [
         r[0]
         for r in conn.execute(
             select(odds_fixture_observations.c.retrieved_at)
-            .where(
-                odds_fixture_observations.c.fixture_id == fixture_id,
-                odds_fixture_observations.c.retrieved_at <= now,
-                odds_fixture_observations.c.retrieved_at < fx.kickoff_utc,
-            )
+            .where(*where)
             .distinct()
             .order_by(odds_fixture_observations.c.retrieved_at.desc())
             .limit(limit + 1)
@@ -364,8 +399,10 @@ def resolve(
     ]
     rules_id = (rules.max_quote_age, rules.min_bookmakers,
                 tuple(sorted(rules.min_bookmakers_by_competition.items())))  # fmt: skip
-    key = (fixture_id, times[0] if times else None, fx.kickoff_utc, limit, rules_id,
-           market_fit.methodology_fingerprint())  # fmt: skip
+    # immutable inputs of the search only; freshness (the live check above), kick-off and
+    # status are re-judged on every call before the cache is consulted
+    key = (fixture_id, times[0] if times else None, fx.kickoff_utc, changed_at,
+           before_change, limit, rules_id, market_fit.methodology_fingerprint())  # fmt: skip
     with _lock:
         hit = _cache.get(key)
         if hit is not None:
@@ -373,6 +410,12 @@ def resolve(
     if hit is not None:
         return _reissue(hit, now, live.reason)
     result = _search(conn, fixture_id, now, times, limit, rules, books, live.reason)
+    if result.reason in (NO_RELIABLE_FIT, NO_ODDS) and before_change:
+        from dataclasses import replace
+
+        diag = {**result.diagnostics, "snapshots_before_change": before_change,
+                "changed_at": changed_at.isoformat()}  # fmt: skip
+        result = replace(result, reason=FIXTURE_CHANGED, diagnostics=diag)
     with _lock:
         _cache[key] = result
         _cache.move_to_end(key)
@@ -453,6 +496,8 @@ def with_baseline(r: dict, baseline) -> dict:
 
 
 __all__ = [
+    "FIXTURE_CHANGED",
+    "FIXTURE_NOT_SCHEDULED",
     "FIXTURE_STARTED",
     "FRESH",
     "HISTORICAL",
