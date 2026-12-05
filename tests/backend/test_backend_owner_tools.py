@@ -181,7 +181,7 @@ def legacy(ctx):
     """The context as a run sealed before CP9.5-A saw it: no Goal Model provenance and no
     State A stamp (the shape of every historical State A record)."""
     b = dataclasses.replace(ctx.baseline, model_version=None, model_params_hash=None,
-                            stamp=None, matchup=None)  # fmt: skip  (and no CP9.5-D matchup)
+                            stamp=None, matchup=None)  # fmt: skip
     return dataclasses.replace(ctx, baseline=b)
 
 

@@ -30,6 +30,13 @@ temporary P8-IDENT boundary (P9-INTEG-P8).
    be attributed to the current pairing), research is **refused** with that reason. It
    is never turned into State C.
 
+**Owner decision (P9-CP95D-REFUSAL, 5 Dec 2026):** this explicit refusal of unverifiable
+matchup contexts is approved. Five outcomes stay distinct everywhere (input construction,
+evaluation, reuse, owner tools, post-seal comparisons): valid State A; reliable fresh
+State B; reliable historical State B; genuine State C (`no_odds`, `no_reliable_fit`);
+explicit refusal of invalid, incompatible or unverifiable contexts (`baseline_invalid`,
+`matchup_unverified`, and post-seal `matchup_changed`).
+
 A valid historical State B is never converted into State C. A corrupt or incompatible
 baseline is never presented as ordinary unavailability.
 
