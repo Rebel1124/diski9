@@ -65,7 +65,8 @@ def _snapshot(live: Path) -> dict:
 def test_backup_is_verified_checksummed_private_and_self_contained(live, backups):
     before = _snapshot(live)
     res = backup_store(live, backups)
-    assert res.verification.ok and res.verification.store_version == "0004"
+    # P8-OPT1B: the store head is migration 0005 (fixture versions)
+    assert res.verification.ok and res.verification.store_version == "0005"
     assert stat.S_IMODE(res.file.stat().st_mode) == 0o600
     assert stat.S_IMODE(res.manifest.stat().st_mode) == 0o600
     m = json.loads(res.manifest.read_text())

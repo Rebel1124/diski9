@@ -160,14 +160,22 @@ def resolve(service, data, fixture_id, universe: str | None, published=None) -> 
             except KeyError:
                 fx = None
         if fx is not None:
+            from diski9.backend.services import your_view as yv
+
+            version = rv.model_version if rv else f"goal-model-{gm.GOAL_MODEL_VERSION}"
+            # the server's stamp for this context (with the edition's matchup marker)
+            stamp = yv.frozen_context(snap, fid, version or "")
             if fx.estimated_goals is not None:
-                version = rv.model_version if rv else f"goal-model-{gm.GOAL_MODEL_VERSION}"
-                version = (version or "").removeprefix("goal-model-")
-                h, a = (round(x, 2) for x in fx.estimated_goals)
-                stamp = f"{version}|{fid}|{h:.2f}|{a:.2f}"
                 fr = frozen_payload(r, fx.estimated_goals, stamp)
             else:
                 fr = frozen_market_payload(r, snap, fid)
+                if fr.get("_model_context"):
+                    fr["_model_context"] = stamp
+            recorded, mark = snap.matchup_marker(fid)
+            constant = recorded or not rolling or _round_constant(service, rv, fid)
+            fr["_matchup"] = {**(_matchup_of(data, fid) or _unknown_matchup()),
+                              "marker": mark, "recorded": recorded,
+                              "round_constant": constant}  # fmt: skip
             fr["_context"] = {
                 "kind": "round",
                 "round": snap.round_id,
@@ -188,10 +196,64 @@ def resolve(service, data, fixture_id, universe: str | None, published=None) -> 
                 snap.snapshot_at,
                 frozen_odds(snap, fid),
             )
-    live = with_live_starting_point(r, ov)
+    from diski9.screener import market_baseline  # Phase 8 CP4R: fresh or historical State B
+
+    live = market_baseline.with_baseline(r, lambda: data.market_baseline(fid))
     live = live if live is not r else dict(r)
+    _describe_baseline(live, data)
+    # P8-IDENT: the recorded matchup identity of this fixture (Your View compatibility)
+    live["_matchup"] = _matchup_of(data, fid) or _unknown_matchup()
     live["_context"] = {"kind": "live", "updated_at": data.snapshot().cache_calculated_at}
     return LabContext("live", fid, str(fid), live)
+
+
+def _round_constant(service, rv, fid: int) -> bool:
+    """Editions stored before P8-IDENT: whether the round's editions all record the same
+    teams and competition for the fixture (the server's rule); False when unknown."""
+    from diski9.backend.services import your_view as yv
+
+    b = getattr(service, "backend", None)
+    try:
+        return bool(b is not None and yv.round_matchup_constant(b.engine, rv.id, fid))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _matchup_of(data, fid: int) -> dict | None:
+    fn = getattr(data, "matchup", None)
+    return fn(fid) if callable(fn) else None
+
+
+def _unknown_matchup() -> dict:
+    """No recorded identity could be read: nothing saved can be confirmed for it."""
+    return {"marker": None, "recorded": False, "identity": None, "periods": [], "cause": None}
+
+
+def _describe_baseline(r: dict, data) -> None:
+    """Local, readable times of a live market-implied starting point (CP4R), formatted
+    with the app's time zone and the snapshot's clock (never the system clock)."""
+    sp = r.get("_starting_point")
+    if not sp or sp.get("source") != "market" or not sp.get("freshness"):
+        return
+    now = data.snapshot().loaded_at
+    seen = sp.get("seen_latest")
+    hours = None
+    if seen:
+        from datetime import datetime
+
+        hours = (now - datetime.fromisoformat(seen)).total_seconds() / 3600
+    r["_starting_point"] = {
+        **sp,
+        "seen_local": data.local(seen) if seen else None,
+        "provider_local": data.local(sp.get("provider_latest"))
+        if sp.get("provider_latest")
+        else None,
+        "age_hours": hours,
+        # Option 1B: when Diski 9 recorded the fixture change (not when it happened)
+        "change_local": data.local(sp.get("change_recorded_at"))
+        if sp.get("change_recorded_at")
+        else None,
+    }
 
 
 def _rolling(rv) -> bool:

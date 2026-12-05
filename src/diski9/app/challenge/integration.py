@@ -35,14 +35,21 @@ def rolling_personal(snap, lab_store) -> dict[tuple, float]:
     never changes it and never discards it. The round's own view is used where saved,
     otherwise the participant's research view for the fixture (carried, as the server
     does). The same estimate the Match Lab shows and the review records."""
+    from diski9 import matchup
     from diski9.app.lab_context import frozen_key
 
     out: dict[tuple, float] = {}
     stamps = lab_store.get(lab.CONTEXT_KEY) or {}
     for f in snap.fixtures:
+        recorded, mark = snap.matchup_marker(f.fixture_id)
         for key in (frozen_key(snap.round_id, f.fixture_id), str(f.fixture_id)):
             stored, parts = lab_store.get(key), lab._stamp_parts(stamps.get(key))
             if not stored or parts is None or parts[1] != str(f.fixture_id):
+                continue
+            # P8-IDENT: only a view of the edition's matchup period enters the portfolio;
+            # a research view needs an edition that records matchup identity
+            research = key == str(f.fixture_id)
+            if (research and not recorded) or matchup.stamp_marker(stamps.get(key)) != mark:
                 continue
             base = {"home": round(parts[2], 2), "away": round(parts[3], 2)}
             state = lab.normalise_state(stored, base)
@@ -78,6 +85,11 @@ def personal_probabilities(data, snap, lab_store, *, rolling: bool = False) -> d
         if not stored:
             continue
         stamp = stamps.get(key) or ""
+        from diski9 import matchup
+
+        if matchup.stamp_marker(stamp) != snap.matchup_marker(f.fixture_id)[1]:
+            continue  # P8-IDENT: made for another matchup period of this fixture
+        stamp = matchup.base_stamp(stamp) or ""
         if f.estimated_goals is not None:
             base = {
                 "home": round(f.estimated_goals[0], 2),

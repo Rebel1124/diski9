@@ -45,7 +45,7 @@ from diski9.screener import market_fit as mf
 from .factories import T0, fixture_item, odds_item
 from .test_app import APP_NOW, EXTRA, populated  # noqa: F401  (fixture)
 from .test_phase8_cp2b1 import _add_state_b_odds, _book, _ids, _text
-from .test_phase8_cp2b2 import UCL_C, enable, euro  # noqa: F401  (fixture)
+from .test_phase8_cp2b2 import UCL_C, disable, enable, euro  # noqa: F401  (fixture)
 
 SAST = ZoneInfo("Africa/Johannesburg")
 NO_NEW_NOTICE = None
@@ -125,6 +125,8 @@ OURS = {OUT_DOM, OUT_UEL, INC_MIDNIGHT, INC_DOM, INC_UCL, INC_QUAL}
 def test_research_week_across_the_sunday_to_monday_boundary(boundary, monkeypatch, european):
     if european:
         enable(monkeypatch, 2, 3)
+    else:
+        disable(monkeypatch, 2, 3)  # CP4C: both on in the code; the off case stays tested
     outgoing = {OUT_DOM, OUT_UEL} if european else {OUT_DOM}
     incoming = {INC_DOM, INC_UCL} if european else {INC_DOM}
     # production reuse (five minutes): one snapshot, loaded on Sunday afternoon and kept

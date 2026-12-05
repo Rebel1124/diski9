@@ -1426,7 +1426,10 @@ def fixture_card(market: str, row: dict, selected: int | None) -> html.Button:
     if row["odds_status"] == "stale":
         bottom.append(pill("stale odds", "warn subtle"))
     v = row.get("value")
-    if v and v["status"] == "fresh" and v["main"] not in (None, "—"):
+    if v and v.get("pre_change"):  # Option 1B: fresh prices observed before a change
+        bottom.append(html.Span("Fixture changed · Not ranked", className="small muted",
+                                title=v.get("title")))  # fmt: skip
+    elif v and v["status"] == "fresh" and v["main"] not in (None, "—"):
         label = "Best EV" if v["mode"] == "ev" else "Edge"
         text = f"{label}: {v['main']}" + (f" · {v['sub']}" if v["sub"] else "")
         bottom.append(

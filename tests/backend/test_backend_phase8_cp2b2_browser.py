@@ -263,7 +263,7 @@ def test_european_research_rows_and_match_lab(stack, monkeypatch, signed_in):
 
 
 def test_nothing_european_shows_while_switched_off(stack, monkeypatch):
-    enable(monkeypatch, False)  # the shipped default, data ingested and cached anyway
+    enable(monkeypatch, False)  # switched off for this test (CP4C: on in the code); data cached
     out = _run(stack, False, check_lab=False)
     assert out["errors"] == [], out["errors"]
     for w, r in out["runs"].items():

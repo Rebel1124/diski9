@@ -69,6 +69,15 @@ def enable(monkeypatch, *ids):
                             dataclasses.replace(cfg, research_enabled=True))  # fmt: skip
 
 
+def disable(monkeypatch, *ids):
+    """Switch a competition off for a test only (CP4C: both are on in the code), so the
+    acceptance gate itself stays tested: cached or priced data alone never shows it."""
+    for cid in ids:
+        cfg = leagues.EUROPEAN_COMPETITIONS[cid]
+        monkeypatch.setitem(leagues.EUROPEAN_COMPETITIONS, cid,
+                            dataclasses.replace(cfg, research_enabled=False))  # fmt: skip
+
+
 def _iso(dt):
     return dt.isoformat()
 
@@ -143,9 +152,10 @@ def test_european_registry_is_separate_and_off_until_accepted():
     assert frozenset(leagues.EUROPEAN_COMPETITIONS) == gm.UEFA_COMPETITIONS  # never modelled
     assert [c.short for c in leagues.EUROPEAN_COMPETITIONS.values()] == ["UCL", "UEL"]
     assert (LEAGUE_SHORT[2], LEAGUE_SHORT[3]) == ("UCL", "UEL")
-    # pending the 7 Dec validation and the owner's decision (P8-EURO-VIS)
-    assert leagues.european_research_competitions() == []
-    assert not any(c.research_enabled for c in leagues.EUROPEAN_COMPETITIONS.values())
+    # CP4C (owner-approved amendment, P8-CP4C-ENABLE): both accepted for research after
+    # the CP4B validation; research only - the domestic registries above are unchanged
+    assert leagues.european_research_competitions() == [2, 3]
+    assert all(c.research_enabled for c in leagues.EUROPEAN_COMPETITIONS.values())
 
 
 def test_main_stage_allowlist_is_exact():
@@ -159,6 +169,9 @@ def test_main_stage_allowlist_is_exact():
 
 
 def test_research_visible_rules(monkeypatch):
+    assert leagues.research_visible(2, "League Stage - 6")  # accepted (CP4C)
+    assert not leagues.research_visible(2, "3rd Qualifying Round")  # stages still exact
+    disable(monkeypatch, 2, 3)  # the switch itself still gates each competition
     assert leagues.research_visible(39, "Regular Season - 3")
     assert leagues.research_visible(288, None)  # domestic: the stage is not checked here
     assert not leagues.research_visible(2, "League Stage - 6")  # not yet accepted
@@ -177,6 +190,7 @@ def test_cache_scope_follows_acceptance_and_stage(euro, monkeypatch):
         with euro.connect() as conn:
             return set(cache.research_fixture_ids(conn, T0, T0 + 30 * DAY))
 
+    disable(monkeypatch, 2, 3)  # the gate with both switches off
     domestic = scope()
     assert not domestic & EURO_IDS and EPL_FIX in domestic
     enable(monkeypatch, 2)
@@ -186,6 +200,7 @@ def test_cache_scope_follows_acceptance_and_stage(euro, monkeypatch):
 
 
 def test_cached_data_alone_never_makes_a_competition_visible(euro, monkeypatch):
+    disable(monkeypatch, 2, 3)  # the gate with both switches off
     shown = _visible(euro)
     assert not shown & EURO_IDS and EPL_FIX in shown  # cached and priced, yet hidden
     enable(monkeypatch, 2)  # the Champions League accepted, the Europa League not
@@ -201,6 +216,7 @@ def test_research_rows_labels_and_weekly_count(euro, monkeypatch):
     from types import SimpleNamespace
 
     snap = SimpleNamespace(fixtures=(), is_demo=False)
+    disable(monkeypatch, 2, 3)  # the count without the European competitions (CP4C: on)
     before = pages.week_fixture_count(_data(euro), APP_NOW, snap)
     enable(monkeypatch, 2, 3)
     d = _data(euro)
@@ -245,9 +261,13 @@ def test_state_b_from_fresh_european_prices(euro, monkeypatch):
 
 @pytest.mark.parametrize(
     ("fid", "reason"),
-    [(UCL_C, "no_odds"), (UCL_STALE, "stale"), (UCL_FEW, "insufficient_groups"),
+    [(UCL_C, "no_odds"), (UCL_FEW, "insufficient_groups"),
      (UCL_NOGOALS, "missing_goals_market")],
 )  # fmt: skip
+# Phase 8 CP4R (owner-approved, P8-CP4R): (UCL_STALE, "stale") moved out of State C. Its
+# prices were reliable 40 hours ago, so it keeps a *historical* State B; time alone no
+# longer removes a reliable market-implied starting point
+# (test_stale_prices_keep_a_historical_state_b below).
 def test_state_c_with_the_production_reasons(euro, monkeypatch, fid, reason):
     enable(monkeypatch, 2)
     lc, page = _detail(_data(euro), fid)
@@ -256,6 +276,23 @@ def test_state_c_with_the_production_reasons(euro, monkeypatch, fid, reason):
     assert mf.REASONS[reason] in text, text
     assert "Adjustments need a model baseline." in text and "lab-reset" not in _ids(page)
     assert "Starting point:" not in text and gm.UEFA_MESSAGE in text
+
+
+def test_stale_prices_keep_a_historical_state_b(euro, monkeypatch):
+    """CP4R: the reliable fit of the 40-hour-old snapshot remains the starting point,
+    labelled historical, with Your View; the latest-prices card stays stale."""
+    enable(monkeypatch, 2)
+    lc, page = _detail(_data(euro), UCL_STALE)
+    sp = lab.starting_point(lc.r)
+    assert sp["source"] == "market" and sp["context"] == "live"
+    assert sp["freshness"] == "historical" and sp["quality"] in ("good", "approximate")
+    text = _text(page)
+    for s in ("Market-implied Model", "Historical", "Current prices may differ.",
+              "Prices behind this estimate", lab.FIT_CAVEAT, lab.NO_EDGE_NOTE):  # fmt: skip
+        assert s in text, s
+    assert "Your value check" not in text  # still no edge or EV from market-implied values
+    assert "lab-reset" in _ids(page)  # Your View from the historical starting point
+    assert lab.model_context(lc.r).startswith(f"mi{mf.FIT_VERSION}:")
 
 
 def test_your_view_on_a_european_fixture_is_the_existing_research_view(euro, monkeypatch):
@@ -394,13 +431,14 @@ def test_a_changed_kickoff_keeps_a_valid_identity(euro):
 
 
 def test_excluded_stage_check_never_passes_with_the_competition_off(euro, monkeypatch):
-    """Off (the committed default): the check is not run and the thresholds are not
-    met. Enabled inside this process only: both stored excluded-stage fixtures (third
+    """Off (switched off here; CP4C enabled both in the code): the check is not run and
+    the thresholds are not met. Enabled inside this process only: both stored excluded-stage fixtures (third
     qualifying round, an unknown name) are examined and none is visible; a gate that
     let them through is caught."""
     from diski9.research import european_validation as ev
 
     exp = _expected(euro, MD6)
+    disable(monkeypatch, 2, 3)
     off = ev.evaluate(euro, 2, APP_NOW, exp, config=CFG)
     assert not off.stage_check_run and not off.checks()["no_excluded_stage_visible"]
     assert "not run (competition not enabled)" in ev.report_markdown([off])

@@ -114,6 +114,7 @@ def dev_snapshot(
         tuple(outs),
         DEV_NOTE,
         {"development": True, "seed": seed},
+        matchup={},  # synthetic fixtures: no recorded identity changes
     )
 
 
@@ -156,6 +157,15 @@ def mirror_snapshot(
         rows = [
             r for r in cache.cached(conn, "overall") if (r.get("goal_model") or {}).get("available")
         ]
+        # P8-IDENT: only payloads computed for the fixture's current matchup, and the
+        # recorded matchup markers of the mirrored fixtures
+        from diski9.db import fixture_history as fh
+
+        marks = None  # no football store to read: the edition records no identity
+        if conn is not None:
+            current = fh.current_identities(conn, [r["fixture"]["id"] for r in rows])
+            rows = [r for r in rows if fh.payload_identity(r) == current.get(r["fixture"]["id"])]
+            marks = {r["fixture"]["id"]: fh.load(conn, r["fixture"]["id"]).marker() for r in rows}
     rows.sort(key=lambda r: (r["fixture"]["kickoff"], r["fixture"]["id"]))
     observed = as_of - timedelta(minutes=10)
     fx, outs = [], []
@@ -223,4 +233,7 @@ def mirror_snapshot(
         tuple(outs),
         MIRROR_NOTE,
         {"development": True, "mirror": True, "seed": seed},
+        matchup=None
+        if marks is None
+        else {f.fixture_id: marks[f.fixture_id] for f in fx if marks.get(f.fixture_id)},
     )

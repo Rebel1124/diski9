@@ -30,6 +30,7 @@ from typing import Any
 
 from dash import dcc, html
 
+from diski9 import matchup
 from diski9.api_football.markets import Outcome
 from diski9.match_research.framework import (
     ADJUST_MAX,
@@ -44,6 +45,7 @@ from diski9.match_research.framework import (
     SIDES,
     SLIDER_STEP,
 )
+from diski9.odds.display import FIXTURE_CHANGE_NOTE
 from diski9.odds.value import (
     MarketValue,
     compare,
@@ -163,12 +165,42 @@ def model_context(r: dict) -> str:
       the exact market probabilities, so it never matches a Goal Model stamp, the
       other context, or a fit from different prices."""
     if r.get("_model_context"):  # a frozen Weekly Challenge baseline (lab_context)
-        return r["_model_context"]
+        return r["_model_context"]  # already carries the edition's matchup marker
     sp = starting_point(r)
     if sp and sp["source"] == "market":
-        return sp["stamp"]
-    b = baseline_rounded(r)
-    return f"{gm.GOAL_MODEL_VERSION}|{r['fixture']['id']}|{b['home']:.2f}|{b['away']:.2f}"
+        base = sp["stamp"]
+    else:
+        b = baseline_rounded(r)
+        base = f"{gm.GOAL_MODEL_VERSION}|{r['fixture']['id']}|{b['home']:.2f}|{b['away']:.2f}"
+    # P8-IDENT: the matchup marker, only when the fixture's identity history starts late
+    return matchup.with_marker(base, current_marker(r))
+
+
+def current_marker(r: dict | None) -> str | None:
+    """The matchup marker of the context shown (P8-IDENT), with or without a baseline:
+    the edition's (frozen), the recorded context's (``lab_context``) or, for a payload
+    built without one, the market-implied starting point's own."""
+    if not r:
+        return None
+    if r.get("_model_context"):
+        return matchup.stamp_marker(r["_model_context"])
+    if r.get("_matchup") is not None:
+        return r["_matchup"].get("marker")
+    sp = r.get("_starting_point") or {}
+    return sp.get("matchup_marker")
+
+
+def matchup_compatible(stamp: str | None, r: dict | None) -> bool:
+    """Whether a view saved against ``stamp`` belongs to the matchup period of the
+    context shown (``diski9.matchup``): equal markers, in a context that records matchup
+    identity (a Weekly Challenge edition stored before P8-IDENT qualifies only while
+    the round's editions all record the same teams and competition). A payload without
+    a recorded context (built outside ``lab_context``) is judged by the stamps alone."""
+    if stamp is None or r is None:
+        return False
+    mc = r.get("_matchup")
+    recorded = True if mc is None else bool(mc.get("recorded") or mc.get("round_constant"))
+    return recorded and matchup.stamp_marker(stamp) == current_marker(r)
 
 
 # The model-context stamp format, identical to the server's validation
@@ -206,6 +238,8 @@ def preserved_estimate(lab: dict | None, fid, r: dict | None) -> dict | None:
         return None
     if starting_point(r) is not None and stamp == model_context(r):
         return None
+    if not matchup_compatible(stamp, r):
+        return None  # P8-IDENT: another matchup's estimate is never carried over
     parts = _stamp_parts(stamp)
     if parts is None or parts[1] != str((r.get("fixture") or {}).get("id")):
         return None
@@ -232,6 +266,12 @@ def stored_adjustment(lab: dict | None, fid, r: dict | None) -> dict | None:
     if not lab or fid is None:
         return None
     stored = lab.get(str(fid))
+    if stored is not None and r is not None and (is_research_key(fid) or r.get("_preserve")):
+        stamp = (lab.get(CONTEXT_KEY) or {}).get(str(fid))
+        if stamp is not None and not matchup_compatible(stamp, r):
+            # P8-IDENT: saved for another (or an unverifiable) matchup - kept in the store,
+            # never applied, never re-expressed; Your View starts from the current baseline
+            return None
     if stored is None or r is None or starting_point(r) is None:
         return stored
     stamp = (lab.get(CONTEXT_KEY) or {}).get(str(fid))
@@ -266,6 +306,9 @@ def adjustment_notice(lab: dict | None, fid, r: dict | None) -> str | None:
     context). The earlier numbers are never reinterpreted against the new baseline."""
     if not lab or fid is None or r is None:
         return None
+    other = _matchup_notice(lab, fid, r)
+    if other is not None:
+        return other
     kept = preserved_estimate(lab, fid, r)
     if kept is not None:
         sp = starting_point(r)
@@ -313,7 +356,7 @@ def adjustment_notice(lab: dict | None, fid, r: dict | None) -> str | None:
         why = "the Market-implied Model's methodology version has changed"
     elif before == "market":
         why = "the bookmaker prices behind the market-implied estimate have changed"
-    elif was.split("|", 1)[0] != now.split("|", 1)[0]:
+    elif matchup.base_stamp(was).split("|", 1)[0] != matchup.base_stamp(now).split("|", 1)[0]:
         why = "the Goal Model version has changed"
     else:
         why = "the model's estimated goals for this match have changed"
@@ -321,6 +364,82 @@ def adjustment_notice(lab: dict | None, fid, r: dict | None) -> str | None:
         f"Your earlier adjustments for this match are not applied because {why}. They were "
         "made against a different starting point; adjusting again starts from the current one."
     )
+
+
+WAS_GOALS_KEY = "_wasg"  # {key: {"home", "away"}} of an account view not applied (P8-IDENT)
+
+MATCHUP_NOTICES = {
+    matchup.TEAMS: "Your saved view was for a different pairing of teams and is not applied.",
+    matchup.REVERSED: (
+        "Your saved view was for a different pairing of teams (home and away were the "
+        "other way round) and is not applied."
+    ),
+    matchup.COMPETITION: (
+        "Your saved view was made when this match was listed in a different competition "
+        "and is not applied."
+    ),
+    matchup.SEASON: (
+        "Your saved view was made when this match was listed in a different season and "
+        "is not applied."
+    ),
+    matchup.RETURNED: (
+        "Your saved view was made before this match's teams were changed and later changed "
+        "back, so it is not applied."
+    ),
+    matchup.UNVERIFIED: (
+        "We cannot confirm that your saved view belongs to the current matchup. It has not "
+        "been applied."
+    ),
+}
+
+
+def matchup_reason(stamp: str, r: dict) -> str:
+    """Why a view saved against ``stamp`` is not applied (``diski9.matchup`` keys), from
+    the fixture's recorded periods; ``unverified`` whenever they cannot say."""
+    mc = r.get("_matchup") or {}
+    periods = mc.get("periods") or []
+    current = mc.get("identity")
+    if current is None:
+        return matchup.UNVERIFIED
+    here = current_marker(r)
+    if r.get("_model_context"):  # a round edition: its own recorded period
+        for p in periods:
+            if p["marker"] == here or (here is None and p["complete"]):
+                current = p["identity"]
+                break
+    return matchup.reason(matchup.stamp_marker(stamp), tuple(current), periods)
+
+
+def _matchup_notice(lab: dict, fid, r: dict) -> str | None:
+    """The notice for a saved view of another (or an unverifiable) matchup: why it is not
+    applied and, when known, the earlier estimate it keeps - shown as inactive."""
+    if not (is_research_key(fid) or r.get("_preserve")):
+        return None
+    key = str(fid)
+    stamp, goals = (lab.get(CONTEXT_KEY) or {}).get(key), None
+    stored = lab.get(key)
+    if stored is not None and stamp is not None:
+        parts = _stamp_parts(stamp)
+        state = normalise_state(stored, {"home": parts[2], "away": parts[3]} if parts else None)
+        if not has_adjustment(state):
+            stamp = None
+        elif parts is not None:
+            b = breakdown({"home": round(parts[2], 2), "away": round(parts[3], 2)}, state)
+            goals = {"home": b["home"]["final"], "away": b["away"]["final"]}
+    else:
+        stamp = None
+    if stamp is None:
+        stamp = (lab.get(WAS_KEY) or {}).get(key)
+        goals = (lab.get(WAS_GOALS_KEY) or {}).get(key)
+    if stamp is None or matchup_compatible(stamp, r):
+        return None
+    text = MATCHUP_NOTICES[matchup_reason(stamp, r)]
+    if goals:
+        text += (
+            f" Your earlier estimate ({goals['home']:.2f}–{goals['away']:.2f} goals) is kept "
+            "but not used; adjusting starts from the current starting point."
+        )
+    return text
 
 
 def store_adjustment(lab: dict | None, fid, r: dict, state: dict | None,
@@ -336,12 +455,13 @@ def store_adjustment(lab: dict | None, fid, r: dict, state: dict | None,
     else:
         lab[str(fid)] = state
         stamps[str(fid)] = stamp or model_context(r)
-        was = dict(lab.get(WAS_KEY) or {})
-        if was.pop(str(fid), None) is not None:
-            if was:
-                lab[WAS_KEY] = was
-            else:
-                lab.pop(WAS_KEY, None)
+        for k in (WAS_KEY, WAS_GOALS_KEY):
+            was = dict(lab.get(k) or {})
+            if was.pop(str(fid), None) is not None:
+                if was:
+                    lab[k] = was
+                else:
+                    lab.pop(k, None)
     if stamps:
         lab[CONTEXT_KEY] = stamps
     else:
@@ -533,16 +653,128 @@ NO_EDGE_NOTE = (
 
 def source_line(r: dict) -> html.Div | None:
     """'Starting point: Diski 9 Goal Model' / 'Market-implied Model' above the
-    estimated goals (State A/B), or nothing (State C)."""
+    estimated goals (State A/B), or nothing (State C). A historical market-implied
+    starting point (CP4R) carries a 'Historical' tag and the time its prices were seen."""
     sp = starting_point(r)
     if sp is None:
         return None
+    historical = sp.get("source") == "market" and sp.get("freshness") == "historical"
     return html.Div(
         [
             html.Span("Starting point: ", className="muted small"),
             html.Strong(sp["label"], className=f"lab-source {sp['source']}"),
+            pill("Historical", "warn subtle lab-historical") if historical else None,
+            html.P(historical_note(sp), className="small stale-note lab-historical-note")
+            if historical
+            else None,
+            html.P(fixture_change_note(sp), className="small stale-note lab-fixture-change-note")
+            if sp.get("source") == "market" and sp.get("fixture_changed")
+            else None,
         ],
         className="lab-source-line",
+    )
+
+
+def _age_text(hours) -> str:
+    if hours is None:
+        return ""
+    if hours < 1:
+        return " (under 1 h ago)"
+    if hours < 48:
+        return f" ({hours:.0f} h ago)"
+    return f" ({hours / 24:.0f} days ago)"
+
+
+def historical_note(sp: dict) -> str:
+    """The warning under a historical market-implied starting point (CP4R)."""
+    seen = sp.get("seen_local") or "an earlier retrieval"
+    return (
+        f"Based on the last reliable market prices, seen by Diski 9 {seen}"
+        f"{_age_text(sp.get('age_hours'))}. Current prices may differ."
+    )
+
+
+def fixture_change_note(sp: dict) -> str:
+    """Option 1B: the concise disclosure under a market-implied starting point whose
+    prices were observed before a recorded fixture change. A specific change is named
+    only when the recorded fixture versions establish it."""
+    fields = set(sp.get("changed_fields") or ())
+    what = {
+        frozenset({"kickoff"}): "The kick-off time has",
+        frozenset({"venue"}): "The venue has",
+        frozenset({"kickoff", "venue"}): "The kick-off time and venue have",
+    }.get(frozenset(fields))
+    if what is None:
+        return FIXTURE_CHANGE_NOTE
+    return (
+        f"{what} changed since these prices were observed. The market may not reflect the "
+        "latest circumstances."
+    )
+
+
+FIXTURE_CHANGE_TIME_NOTE = (
+    "This is when Diski 9 recorded the change, not necessarily when it happened or when "
+    "bookmakers knew of it."
+)
+
+
+FIT_OUTCOME_LABELS = {
+    "HOME": "Home", "DRAW": "Draw", "AWAY": "Away", "BTTS_YES": "Yes", "BTTS_NO": "No",
+    "OVER_2_5": "Over 2.5", "UNDER_2_5": "Under 2.5",
+}  # fmt: skip
+FIT_MARKET_LABELS = {"1x2": "Match Result", "btts": "Both Teams to Score", "ou25": "Over/Under 2.5"}
+PROVIDER_TIME_NOTE = (
+    "Seen by Diski 9 is when our own collection last saw these prices. Provider update is "
+    "when the data provider last refreshed its record; it is not necessarily when a "
+    "bookmaker changed a price."
+)
+
+
+def fit_prices_details(sp: dict) -> html.Details | None:
+    """The prices behind a live market-implied estimate (CP4R), in the starting-point
+    details: consensus reference odds per market used, the number of independent
+    bookmaker groups and both timestamps. Historical estimates say plainly that the
+    bookmaker card shows the latest prices, which did not produce this estimate."""
+    rows = sp.get("fit_markets")
+    if not rows:
+        return None
+    historical = sp.get("freshness") == "historical"
+    items = [
+        html.Li(
+            f"{FIT_MARKET_LABELS.get(m['key'], m['key'])}: "
+            + " · ".join(
+                f"{FIT_OUTCOME_LABELS.get(o, o)} {float(v):.2f}" for o, v in m["odds"].items()
+            )
+            + f" ({m['groups']} independent bookmaker groups)"
+        )
+        for m in rows
+    ]
+    times = (
+        f"Seen by Diski 9: {sp.get('seen_local') or '—'} · "
+        f"Provider update: {sp.get('provider_local') or '—'}"
+    )
+    lead = (
+        "This estimate was fitted from the prices of that earlier snapshot. The bookmaker "
+        "card shows the latest available reference prices, which did not produce it."
+        if historical
+        else "This estimate was fitted from these current reference prices."
+    )
+    return html.Details(
+        [
+            html.Summary("Prices behind this estimate"),
+            html.P(lead, className="muted small"),
+            html.Ul(items, className="small fit-prices"),
+            html.P(times, className="muted small"),
+            html.P(PROVIDER_TIME_NOTE, className="muted small"),
+            html.P(
+                f"Fixture change recorded by Diski 9: {sp.get('change_local') or '—'}. "
+                + FIXTURE_CHANGE_TIME_NOTE,
+                className="muted small fit-change-time",
+            )
+            if sp.get("fixture_changed")
+            else None,
+        ],
+        className="acc fit-prices-details",
     )
 
 
@@ -597,6 +829,7 @@ def _market_baseline(r: dict, market: str, head) -> html.Div:
                 className="muted small",
             ),
             html.P(FIT_CAVEAT, className="muted small"),
+            None if frozen else fit_prices_details(sp),
             html.P(
                 "Fitted from the latest published Weekly Challenge prices."
                 if (r.get("_context") or {}).get("rolling")
@@ -1538,6 +1771,11 @@ def model_comparison(market: str, ov: OddsView | None, base: dict) -> html.Div:
             "These prices are stale and may no longer be available; the Match Lab "
             "does not rank stale prices."
         )
+    elif dm.pre_change:
+        notes.append(
+            "These prices were observed before the fixture details last changed, so this "
+            "comparison is indicative only and is not ranked."
+        )
     notes.append(
         "Differences show where the model and the market disagree; they are not "
         "betting advice and not proof that the market is wrong."
@@ -1683,6 +1921,14 @@ def value_check(market: str, ov: OddsView | None, base: dict, mine: dict | None)
         notes.append(
             html.P(
                 "Based on stale prices that may no longer be available.",
+                className="small stale-note",
+            )
+        )
+    elif dm is not None and dm.pre_change:
+        notes.append(
+            html.P(
+                "Based on prices observed before the fixture details last changed; "
+                "indicative only.",
                 className="small stale-note",
             )
         )

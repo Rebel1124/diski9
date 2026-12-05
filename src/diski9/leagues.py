@@ -82,9 +82,12 @@ class EuropeanCompetition:
     research_enabled: bool = False
 
 
+# Both accepted for research by the owner after the CP4B validation (P8-CP4C-ENABLE,
+# 5 Dec 2026; evidence P8-CP4B-EARLY). Research only: never in any Weekly Challenge pool,
+# main stage only, no independent model.
 EUROPEAN_COMPETITIONS: dict[int, EuropeanCompetition] = {
-    2: EuropeanCompetition(2, "UEFA Champions League", "UCL"),
-    3: EuropeanCompetition(3, "UEFA Europa League", "UEL"),
+    2: EuropeanCompetition(2, "UEFA Champions League", "UCL", research_enabled=True),
+    3: EuropeanCompetition(3, "UEFA Europa League", "UEL", research_enabled=True),
 }
 
 # Main stage only (P8-EURO, owner 29 Nov 2026): the provider's exact stage names. The
