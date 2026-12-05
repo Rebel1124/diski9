@@ -60,3 +60,10 @@ the refusal with matchup-verified historical inputs (`phase9_cp95d_plan.md`).
 * New: `tests/test_phase9_identity_boundary.py` (4).
 * Amended (precondition only): `tests/test_football_tools.py`,
   `tests/test_football_tools_isolation.py`.
+
+## Acceptance (P9-ACCEPT-INTEG)
+
+The owner formally accepted this integration on 5 Dec 2026: CI 207 as the Phase 8
+closing baseline and CI 208 (4,015 passed) as the integrated Phase 9 baseline, together
+with the corrections and the temporary boundary above. CP9.5-D, which replaces that
+boundary, is authorised.
