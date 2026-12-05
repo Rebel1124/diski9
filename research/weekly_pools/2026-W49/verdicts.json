@@ -1,7 +1,7 @@
 {
   "alerts": [],
   "closed": false,
-  "evaluated_at": "2026-12-04T07:16:25.354146+00:00",
+  "evaluated_at": "2026-12-05T07:16:12.890738+00:00",
   "fixtures": {
     "1550217": {
       "code": null,
@@ -12,8 +12,11 @@
     "1550218": {
       "code": null,
       "on_round_sheet": true,
-      "score": null,
-      "state": "pending"
+      "score": [
+        1,
+        0
+      ],
+      "state": "settle"
     },
     "1550219": {
       "code": null,
@@ -108,8 +111,11 @@
     "1552844": {
       "code": null,
       "on_round_sheet": true,
-      "score": null,
-      "state": "pending"
+      "score": [
+        0,
+        2
+      ],
+      "state": "settle"
     },
     "1552845": {
       "code": null,
@@ -228,8 +234,11 @@
     "1563307": {
       "code": null,
       "on_round_sheet": true,
-      "score": null,
-      "state": "pending"
+      "score": [
+        1,
+        1
+      ],
+      "state": "settle"
     },
     "1563308": {
       "code": null,
@@ -252,8 +261,11 @@
     "1570473": {
       "code": null,
       "on_round_sheet": true,
-      "score": null,
-      "state": "pending"
+      "score": [
+        2,
+        2
+      ],
+      "state": "settle"
     },
     "1570474": {
       "code": null,
@@ -312,8 +324,11 @@
     "1575239": {
       "code": null,
       "on_round_sheet": true,
-      "score": null,
-      "state": "pending"
+      "score": [
+        1,
+        0
+      ],
+      "state": "settle"
     },
     "1575240": {
       "code": null,
@@ -366,8 +381,11 @@
     "1600385": {
       "code": null,
       "on_round_sheet": true,
-      "score": null,
-      "state": "pending"
+      "score": [
+        1,
+        0
+      ],
+      "state": "settle"
     },
     "1600386": {
       "code": null,
@@ -414,20 +432,29 @@
     "1627785": {
       "code": null,
       "on_round_sheet": false,
-      "score": null,
-      "state": "pending"
+      "score": [
+        2,
+        2
+      ],
+      "state": "settle"
     },
     "1627786": {
       "code": null,
       "on_round_sheet": true,
-      "score": null,
-      "state": "pending"
+      "score": [
+        0,
+        0
+      ],
+      "state": "settle"
     },
     "1627787": {
       "code": null,
       "on_round_sheet": true,
-      "score": null,
-      "state": "pending"
+      "score": [
+        3,
+        1
+      ],
+      "state": "settle"
     },
     "1627788": {
       "code": null,
@@ -466,392 +493,392 @@
       "fixture_id": 1627786,
       "market": "1X2",
       "outcome": "HOME",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1627786,
       "market": "1X2",
       "outcome": "DRAW",
-      "verdict": "pending",
+      "verdict": "won",
       "void_code": null
     },
     {
       "fixture_id": 1627786,
       "market": "1X2",
       "outcome": "AWAY",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1627786,
       "market": "BTTS",
       "outcome": "BTTS_YES",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1627786,
       "market": "BTTS",
       "outcome": "BTTS_NO",
-      "verdict": "pending",
+      "verdict": "won",
       "void_code": null
     },
     {
       "fixture_id": 1627786,
       "market": "OU25",
       "outcome": "OVER_2_5",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1627786,
       "market": "OU25",
       "outcome": "UNDER_2_5",
-      "verdict": "pending",
+      "verdict": "won",
       "void_code": null
     },
     {
       "fixture_id": 1627787,
       "market": "1X2",
       "outcome": "HOME",
-      "verdict": "pending",
+      "verdict": "won",
       "void_code": null
     },
     {
       "fixture_id": 1627787,
       "market": "1X2",
       "outcome": "DRAW",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1627787,
       "market": "1X2",
       "outcome": "AWAY",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1627787,
       "market": "BTTS",
       "outcome": "BTTS_YES",
-      "verdict": "pending",
+      "verdict": "won",
       "void_code": null
     },
     {
       "fixture_id": 1627787,
       "market": "BTTS",
       "outcome": "BTTS_NO",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1627787,
       "market": "OU25",
       "outcome": "OVER_2_5",
-      "verdict": "pending",
+      "verdict": "won",
       "void_code": null
     },
     {
       "fixture_id": 1627787,
       "market": "OU25",
       "outcome": "UNDER_2_5",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1600385,
       "market": "1X2",
       "outcome": "HOME",
-      "verdict": "pending",
+      "verdict": "won",
       "void_code": null
     },
     {
       "fixture_id": 1600385,
       "market": "1X2",
       "outcome": "DRAW",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1600385,
       "market": "1X2",
       "outcome": "AWAY",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1600385,
       "market": "BTTS",
       "outcome": "BTTS_YES",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1600385,
       "market": "BTTS",
       "outcome": "BTTS_NO",
-      "verdict": "pending",
+      "verdict": "won",
       "void_code": null
     },
     {
       "fixture_id": 1600385,
       "market": "OU25",
       "outcome": "OVER_2_5",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1600385,
       "market": "OU25",
       "outcome": "UNDER_2_5",
-      "verdict": "pending",
+      "verdict": "won",
       "void_code": null
     },
     {
       "fixture_id": 1575239,
       "market": "1X2",
       "outcome": "HOME",
-      "verdict": "pending",
+      "verdict": "won",
       "void_code": null
     },
     {
       "fixture_id": 1575239,
       "market": "1X2",
       "outcome": "DRAW",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1575239,
       "market": "1X2",
       "outcome": "AWAY",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1575239,
       "market": "BTTS",
       "outcome": "BTTS_YES",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1575239,
       "market": "BTTS",
       "outcome": "BTTS_NO",
-      "verdict": "pending",
+      "verdict": "won",
       "void_code": null
     },
     {
       "fixture_id": 1575239,
       "market": "OU25",
       "outcome": "OVER_2_5",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1575239,
       "market": "OU25",
       "outcome": "UNDER_2_5",
-      "verdict": "pending",
+      "verdict": "won",
       "void_code": null
     },
     {
       "fixture_id": 1550218,
       "market": "1X2",
       "outcome": "HOME",
-      "verdict": "pending",
+      "verdict": "won",
       "void_code": null
     },
     {
       "fixture_id": 1550218,
       "market": "1X2",
       "outcome": "DRAW",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1550218,
       "market": "1X2",
       "outcome": "AWAY",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1550218,
       "market": "BTTS",
       "outcome": "BTTS_YES",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1550218,
       "market": "BTTS",
       "outcome": "BTTS_NO",
-      "verdict": "pending",
+      "verdict": "won",
       "void_code": null
     },
     {
       "fixture_id": 1550218,
       "market": "OU25",
       "outcome": "OVER_2_5",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1550218,
       "market": "OU25",
       "outcome": "UNDER_2_5",
-      "verdict": "pending",
+      "verdict": "won",
       "void_code": null
     },
     {
       "fixture_id": 1552844,
       "market": "1X2",
       "outcome": "HOME",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1552844,
       "market": "1X2",
       "outcome": "DRAW",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1552844,
       "market": "1X2",
       "outcome": "AWAY",
-      "verdict": "pending",
+      "verdict": "won",
       "void_code": null
     },
     {
       "fixture_id": 1552844,
       "market": "BTTS",
       "outcome": "BTTS_YES",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1552844,
       "market": "BTTS",
       "outcome": "BTTS_NO",
-      "verdict": "pending",
+      "verdict": "won",
       "void_code": null
     },
     {
       "fixture_id": 1552844,
       "market": "OU25",
       "outcome": "OVER_2_5",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1552844,
       "market": "OU25",
       "outcome": "UNDER_2_5",
-      "verdict": "pending",
+      "verdict": "won",
       "void_code": null
     },
     {
       "fixture_id": 1563307,
       "market": "1X2",
       "outcome": "HOME",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1563307,
       "market": "1X2",
       "outcome": "DRAW",
-      "verdict": "pending",
+      "verdict": "won",
       "void_code": null
     },
     {
       "fixture_id": 1563307,
       "market": "1X2",
       "outcome": "AWAY",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1563307,
       "market": "BTTS",
       "outcome": "BTTS_YES",
-      "verdict": "pending",
+      "verdict": "won",
       "void_code": null
     },
     {
       "fixture_id": 1563307,
       "market": "BTTS",
       "outcome": "BTTS_NO",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1563307,
       "market": "OU25",
       "outcome": "OVER_2_5",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1563307,
       "market": "OU25",
       "outcome": "UNDER_2_5",
-      "verdict": "pending",
+      "verdict": "won",
       "void_code": null
     },
     {
       "fixture_id": 1570473,
       "market": "1X2",
       "outcome": "HOME",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1570473,
       "market": "1X2",
       "outcome": "DRAW",
-      "verdict": "pending",
+      "verdict": "won",
       "void_code": null
     },
     {
       "fixture_id": 1570473,
       "market": "1X2",
       "outcome": "AWAY",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1570473,
       "market": "BTTS",
       "outcome": "BTTS_YES",
-      "verdict": "pending",
+      "verdict": "won",
       "void_code": null
     },
     {
       "fixture_id": 1570473,
       "market": "BTTS",
       "outcome": "BTTS_NO",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
       "fixture_id": 1570473,
       "market": "OU25",
       "outcome": "OVER_2_5",
-      "verdict": "pending",
+      "verdict": "won",
       "void_code": null
     },
     {
       "fixture_id": 1570473,
       "market": "OU25",
       "outcome": "UNDER_2_5",
-      "verdict": "pending",
+      "verdict": "lost",
       "void_code": null
     },
     {
@@ -3846,7 +3873,6 @@
   ],
   "pending_fixtures": [
     1550217,
-    1550218,
     1550219,
     1550220,
     1550221,
@@ -3862,7 +3888,6 @@
     1552841,
     1552842,
     1552843,
-    1552844,
     1552845,
     1557497,
     1557498,
@@ -3882,11 +3907,9 @@
     1563304,
     1563305,
     1563306,
-    1563307,
     1563308,
     1563309,
     1563310,
-    1570473,
     1570474,
     1570475,
     1570476,
@@ -3896,7 +3919,6 @@
     1570480,
     1570481,
     1570482,
-    1575239,
     1575240,
     1575241,
     1575242,
@@ -3905,15 +3927,12 @@
     1575245,
     1575246,
     1575247,
-    1600385,
     1600386,
     1600388,
     1600389,
     1600390,
     1600391,
-    1600392,
-    1627786,
-    1627787
+    1600392
   ],
   "round": "2026-W49",
   "rules_version": "settle/v1",
