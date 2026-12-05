@@ -110,3 +110,25 @@ Live runs show how the actual model researches these fixtures and how the adapte
 behaves against the live service (unverified until then). They do not establish
 predictive accuracy; findings are judged per item with the checklist, and there is no
 aggregate score.
+
+## 7. CP9.5-E additions (planning only; C2 not approved or executed)
+
+CP9.5-E changed the research instructions (new methodology versions; policy unchanged;
+record [`phase9_cp95e_research_instructions.md`](../architecture/phase9_cp95e_research_instructions.md)).
+C2 reviews will additionally inspect, per investigation:
+
+* consulted sources and actual coverage of both teams: availability, expected or
+  confirmed line-ups, key players, tactics and matchups, schedules, venue-specific
+  weather, competition context (checklist section D);
+* factual support, freshness, uncertainty and completeness;
+* output truncation or `incomplete` responses, duration, searches used, input, cached and
+  output tokens, and estimated cost (checklist C6-C13).
+
+Research quality is recorded separately from validation outcomes and from predictive
+accuracy. The larger instructions add roughly 2,000-2,900 input tokens per investigation; the
+6,000-token output limit also covers reasoning, so truncation is a primary measurement.
+If observed constraints warrant it, a specific resource change (searches, output tokens,
+deadline) will be recommended with the observed costs and benefits; nothing changes
+without explicit owner approval. First-request review, individual approval of the first
+investigation, no replacement and no automatic retry rules are unchanged. The fresh State
+B example builder now carries the CP9.5-D fields (`baseline_b_fresh_current`).

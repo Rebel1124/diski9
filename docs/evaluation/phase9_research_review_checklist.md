@@ -58,5 +58,27 @@ Fixture: ____________  Kickoff: ________  State: A / B / C  Run id: ________  Re
 | C8 | Estimated provider cost (application estimate, not an invoice) | |
 | C9 | Buffered cap-relevant usage and remaining evaluation allowance | |
 | C10 | Failure or cancellation behaviour, if any (stage, reason, charge basis) | |
+| C11 | Output truncation or `incomplete` response (and whether the coverage disclosure was cut off) | |
+| C12 | Web searches used against the limit; was the limit reached before both teams, weather and key players were covered? | |
+| C13 | Methodology and policy versions sealed (CP9.5-E text expected) | |
+
+## D. Coverage and completeness (CP9.5-E)
+
+Judge coverage from the consulted sources and tool evidence, not from the model's coverage
+statements alone. Research quality is assessed separately from validation (C1) and from
+predictive accuracy (not assessed).
+
+| # | Check | Finding | Note |
+|---|---|---|---|
+| D1 | Current availability (injuries, suspensions, doubts) actively checked for **both** teams, with sources | | |
+| D2 | Expected versus confirmed line-ups distinguished for both teams | | |
+| D3 | Venue-specific weather for the local kickoff checked (forecaster, issue time, uncertainty), or the absence of a reliable forecast disclosed honestly | | |
+| D4 | Key players profiled for both teams (about two to four each where practical), statistics verified, expected participation stated | | |
+| D5 | Tactical and individual matchups discussed with plausible mechanisms | | |
+| D6 | Schedules (preceding and upcoming 14 days), travel, international duty and rotation considered for both teams | | |
+| D7 | Competition context and motivation considered without inferring performance from motivation alone | | |
+| D8 | Coverage statements match what was actually investigated; uninvestigated items and budget limits disclosed | | |
+| D9 | Descriptive insights kept without forcing adjustments; no automatic non-zero from profiles, weather or schedules | | |
+| D10 | Freshness and timing of evidence (squad 72 hours, weather 72 hours, match-day forecast) read correctly | | |
 
 **Overall:** proceed / discuss / stop.  Owner notes:

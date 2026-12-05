@@ -242,6 +242,8 @@ Lucy uses web research (cited) beyond that coverage.
 
 ### 6.1 One methodology, generated from code
 
+> **Amended (CP9.5-E, 5 Dec 2026, P9-CP95E-PROMPTS; awaiting acceptance).** The methodology now has a shared, state-neutral investigation protocol (mandatory both-team availability and line-up checks, mandatory venue-and-kickoff weather, an expanded research-only checklist, key players, matchups, search planning, coverage disclosure, final self-check) and separate State A, State B (fresh and historical sections) and State C texts; State C carries no numerical limits, bands or incorporation guidance. The Match Lab framework text is unchanged and still shared; final estimated goals are rejected outside 0-10, never clipped, in research. Record: [`phase9_cp95e_research_instructions.md`](phase9_cp95e_research_instructions.md); owner specifications in [`docs/product/phase9_specs/`](../product/phase9_specs/).
+
 The research instructions are generated from the Match Lab constants in `src/diski9/app/lab.py`, which are the single source of truth:
 
 - `CATEGORIES`, `CATEGORY_GUIDANCE`;

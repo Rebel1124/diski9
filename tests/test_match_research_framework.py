@@ -156,17 +156,27 @@ def test_on_step_is_exact():
 
 
 # ---------------------------------------------------------------------- methodology
+# CP9.5-E (P9-CP95E-PROMPTS): the numerical assertions now apply to States A and B
+# only. Document 3 (owner-approved) forbids numerical limits, bands and incorporation
+# guidance in the effective State C prompt; State C keeps the framework labels and
+# factors and is checked for the absence of the numerical text instead.
 @pytest.mark.parametrize("state", ["A", "B", "C"])
 def test_methodology_is_generated_from_the_framework(state):
     text = methodology.methodology_text(state)
     for _, label, factors in framework.CATEGORIES:
         assert label in text and all(f in text for f in factors)
-    assert "limit +/-1.00" in text and "limit +/-2.00" in text
-    assert "Section D" in text and "0.00 is valid" in text
+    assert "Section D" in text
     assert "not shot-based xG" in text
-    assert "Tier 4 alone never supports a number" in text
-    assert "opposite effects do not cancel" in text
-    assert framework.FACTORS_CAUTION in text
+    numeric = (
+        "limit +/-1.00",
+        "limit +/-2.00",
+        "0.00 is valid",
+        "Tier 4 alone never supports a number",
+        "opposite effects do not cancel",
+        framework.FACTORS_CAUTION,
+    )
+    for phrase in numeric:
+        assert (phrase in text) == (state != "C"), (state, phrase)
 
 
 def test_methodology_state_framing():

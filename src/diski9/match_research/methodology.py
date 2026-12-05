@@ -3,17 +3,28 @@
 Personality-neutral: it states the analytical method only. Assistant persona and
 voice style are added by the assistant layer, never here. Extends the accepted
 spike's ``methodology_text`` and ``INDEPENDENCE_RULES``.
+
+CP9.5-E (P9-CP95E-PROMPTS) separates a shared, state-neutral investigation protocol
+(fixture and venue, mandatory availability and weather checks, the expanded factor
+checklist, key players, matchups, search planning, coverage disclosure and a final
+self-check) from the state-specific analytical instructions: State A statistical
+framing, State B relative-market framing with fresh and historical sections, and a
+State C text with no numerical limits, bands or incorporation guidance. Every number
+in the text is rendered from ``framework``, ``policy`` or ``calculation``; nothing is
+restated by hand. The methodology version is a digest of this text, so the change
+versions new runs only.
 """
 
 from __future__ import annotations
 
-from . import policy
+from . import calculation, policy
 from .contracts import BASELINE_INCORPORATES
 from .framework import (
     CATEGORIES,
     CATEGORY_GUIDANCE,
     CATEGORY_MAX,
     CONTEXT_ADJUST_NOTE,
+    CONTEXT_KEY,
     CONTEXT_LABEL,
     CONTEXT_MAX,
     FACTORS_CAUTION,
@@ -108,8 +119,9 @@ OBSERVATION_WINDOW_GUIDANCE = (
     "reflected nor definitely absent); after the window (may support an incremental "
     "adjustment once relevance, materiality and incorporation are assessed); or undated "
     "(timing unknown). Evidence before or within the window, and undated evidence, "
-    "supports at most 0.25. Uncertainty about an item's timing or incorporation is not "
-    "the same as uncertainty about the overall relative-market assessment: a non-zero "
+    f"supports at most {policy.BANDS[0][1]}. Uncertainty about an item's timing or "
+    "incorporation is not the same as uncertainty about the overall relative-market "
+    "assessment: a non-zero "
     "adjustment still needs market_assessment undercompensated or overcompensated with a "
     "defensible market_rationale, and where no defensible relative assessment can be made "
     "the adjustment is 0.00 (market_incorporation_uncertain). A later capture reference "
@@ -177,7 +189,379 @@ UNTRUSTED_CONTENT_GUIDANCE = (
 )
 
 
+# ------------------------------------------------------------------ CP9.5-E
+# Shared investigation protocol (every state; P9-CP95E-PROMPTS). State-neutral: no
+# limits, bands, incorporation rules or market wording, so it is safe for State C.
+
+
+def readable_window(window) -> str:
+    """A freshness window in words ("72 hours", "14 days"), never a raw timedelta."""
+    hours = int(window.total_seconds() // 3600)
+    if hours % 24 == 0 and hours // 24 >= 7:
+        days = hours // 24
+        return f"{days} days"
+    return f"{hours} hours"
+
+
+SCOPE_GUIDANCE = (
+    "Scope: research the one trusted upcoming fixture identified in the input (fixture "
+    "id, teams, competition, season, venue and kickoff) for both teams and all five "
+    "categories. Use the supplied baseline, provenance and stored context as given: "
+    "never substitute another fixture, competition, season or baseline, and never "
+    "request a data refresh, ingestion or a football-data API call. If web sources "
+    "disagree with the supplied fixture (date, venue or opponent), say so in uncertainty "
+    "instead of switching fixture. kickoff_at is in UTC: establish the venue's location "
+    "and the local kickoff date and time (time zone and daylight saving) before checking "
+    "team news or weather. Comprehensive research does not mean more or larger effects."
+)
+
+INVESTIGATION_GUIDANCE = (
+    "Investigation sequence: (1) read the supplied internal context first: results, "
+    "standings, head-to-head, schedules, coverage, statistics freshness and baseline "
+    "provenance; (2) mandatory web checks for both teams: current injuries, suspensions "
+    "and availability, and expected or confirmed line-ups (say which: confirmed line-ups "
+    "are usually published only shortly before kickoff and may not exist yet); "
+    "(3) mandatory weather check for the venue and local kickoff (below); (4) key players "
+    "for both teams; (5) schedules, recovery, travel and rotation; managerial and "
+    "tactical developments and the matchup; competition circumstances and motivation; "
+    "(6) verify material claims and resolve conflicts where possible. Reliable, current "
+    "internal information can satisfy other checklist items, but current availability "
+    "and weather always need an active web check. Consider every checklist item and "
+    "investigate further according to materiality; one search can cover several items "
+    "and no item needs a search of its own."
+)
+
+SEARCH_PLAN_GUIDANCE = (
+    "Search plan: the number of web searches and the output length are limited; the "
+    "limits are boundaries, not targets. Plan before searching so that both teams' "
+    "availability, the weather and the key players are covered before the budget runs "
+    "out: combined team-news searches per team (injuries, suspensions, expected line-up, "
+    "the manager's pre-match comments), one venue-and-kickoff weather search, then key "
+    "players, schedules and tactics, then corroboration of material claims. Prefer "
+    "sources that cover several items at once (official club and league pages, a "
+    "national weather service, reputable match previews without betting content) and "
+    "avoid repeated searches for the same item. Keep the output concise so it is not cut "
+    "off: short claims, one evidence item per player profile, no repeated text."
+)
+
+CHECKLIST = {
+    CONTEXT_KEY: (
+        "recent results and goals; attacking and defensive trends; strength of recent "
+        "opposition; home and away differences; unusual circumstances in recent matches; "
+        "stored standings, their freshness and coverage; head-to-head age and relevance "
+        "(squad, manager and style changes since). Separate genuine capability changes from "
+        "temporary personnel or tactical effects, opposition strength and short-term "
+        "variability. Use the supplied internal context first; never invent shot-based xG "
+        "or other performance statistics"
+    ),
+    "squad": (
+        "confirmed injuries and suspensions; doubts and late fitness tests; returning "
+        "players and minutes restrictions; expected versus confirmed line-ups and changes "
+        "from the usual selection; rest; positional roles and selection uncertainty; squad "
+        "depth and replacement quality for key attackers, defenders, the goalkeeper, creative "
+        "players, pressing and transition roles, defensive organisers and set-piece "
+        "specialists; transfers, loans, arrivals, departures and integration. Judge the "
+        "actual role and replacement, not reputation or the number of absences, and both "
+        "teams' attacking and defensive implications"
+    ),
+    "fitness": (
+        "matches in the preceding and upcoming 14 days; congestion; rest and recovery "
+        "differences; recent minutes of expected starters; extra time; domestic and "
+        "international travel; international duty; physical fatigue and credibly reported "
+        "mental fatigue; preparation disruptions; domestic, continental, cup and "
+        "international commitments; important upcoming matches, priorities, likely rotation "
+        "and workload management. Assess the workload of expected starters, not only team "
+        "fixture counts; small differences may be immaterial"
+    ),
+    "tactics": (
+        "managerial appointments and departures, interim coaches and coaching-staff "
+        "changes; the manager's statements and selection philosophy; formations; possession "
+        "or direct play; pressing; defensive line and block; counter-attacks and "
+        "transitions; adaptations to absences, the opponent, the competition, the venue or "
+        "the weather. Distinguish observed changes from predictions; an established style "
+        "is not new information"
+    ),
+    "conditions": (
+        "weather (mandatory, below); unusual or neutral venues and stadium changes; pitch "
+        "quality and natural or artificial surface; altitude; travel and familiarity; "
+        "crowd restrictions, closed doors or an unusual atmosphere; derbies and rivalries; "
+        "title, relegation, promotion, qualification, knockout and aggregate-score "
+        "circumstances and priorities; credible reports of morale, disputes, internal "
+        "disruption or preparation problems (never speculate about mental states); the "
+        "referee only with a reliable appointment, meaningful evidence and a defensible "
+        "mechanism, never inferring bias. Motivation alone does not establish performance, "
+        "and ordinary home advantage is not an extra effect"
+    ),
+}
+
+KEY_PLAYERS_GUIDANCE = (
+    "Key players: for each team, profile about two to four influential participants who "
+    "are expected to play, where practical (a guide, not a quota): established stars, "
+    "leading scorers and creators, influential midfielders, defenders and goalkeepers, "
+    "emerging or improving players, players in strong recent form, recent signings and "
+    "players in changed roles. Give position and role, season and recent contributions "
+    "with role-appropriate statistics (goals, assists, appearances, minutes, chance "
+    "creation, passing, pressing, dribbling, defensive or goalkeeping contributions), "
+    "their strengths, and why they matter in this match and against this opponent. "
+    "Separate sustained performance from short-term form, verify statistics and expected "
+    "participation, and say when a figure could not be verified. Record each profile as "
+    "one evidence item: claim_type other, categories squad (add tactics for a matchup), "
+    "event_key player:<home or away>:<name>, fixture_relevant true, with its sources. "
+    "Profiles are descriptive discussion material, worth keeping even when they change "
+    "nothing in the assessment. Describe players and transfers without betting "
+    "vocabulary (never value, overpriced, underpriced or odds-on)."
+)
+
+MATCHUP_GUIDANCE = (
+    "Matchups: identify the relevant individual battles (attackers against defenders, "
+    "creative against defensive midfielders, wingers against full-backs, strikers against "
+    "centre-backs, aerial and set-piece strengths against weaknesses, press-resistant "
+    "players against an aggressive press) and the team mechanisms (pressing against a "
+    "weak build-up, counter-attacks against a high line, wide play against vulnerable "
+    "full-backs, midfield numerical advantages). Explain their plausible implications in "
+    "the Tactics & Management rationale, citing the player profiles; distinguish observed "
+    "patterns from predictions and do not repeat availability points made under Squad & "
+    "Availability."
+)
+
+WEATHER_GUIDANCE = (
+    "Weather (mandatory): identify the actual venue, its location and the local kickoff "
+    "date and time. Search for a venue- and kickoff-specific forecast, preferring the "
+    "national meteorological service or another credible forecaster; say when you rely "
+    "on a nearby location or a daily rather than hourly forecast. Consider temperature, "
+    "humidity, rain, snow or freezing, wind speed and gusts, extreme heat or cold, "
+    "severe-weather warnings and pitch implications. Distinguish a forecast from current "
+    "observations, past observations and climate averages; note the forecast's issue "
+    "time, horizon and uncertainty, and preserve conflicting forecasts as a conflict. "
+    "Judge whether the conditions are unusual for these teams and this venue (playing "
+    "styles, physical demands, surface, familiarity); ordinary conditions are a valid "
+    "finding. Possible mechanisms, with no predetermined direction or size: wind affects "
+    "crossing, long passing, aerial play, shooting and goalkeeping; rain affects traction, "
+    "ball speed and errors; heat and humidity affect workload, pressing and tempo; snow "
+    "and freezing affect traction and execution; the teams may be affected differently "
+    "or not materially. Record a forecast as an evidence item: claim_type weather; "
+    "categories including conditions; team both (or the affected side); event_date the "
+    "local match date; relevance_note stating the match location, the kickoff and the "
+    "forecast period; the forecaster's issue or publication time as published_at when "
+    "it is stated; the conditions and their uncertainty in the claim. A national weather "
+    "service is publisher_type specialist_authority. If no reliable forecast exists yet "
+    "(the match is too far ahead) or none could be found, say what you tried in the "
+    "conditions rationale and in uncertainty; never invent measurements or dates, do not "
+    "repeat the search, and never describe unavailable evidence as ordinary conditions."
+)
+
+_COVERAGE_TERMS = (
+    "investigated, material; investigated, nothing material; insufficient evidence after "
+    "a search; not applicable; not investigated"
+)
+
+
+def coverage_guidance(state: str) -> str:
+    terms = _COVERAGE_TERMS
+    if state in ("A", "B"):
+        terms = terms.replace("nothing material; ", "nothing material; already reflected; ")
+    return (
+        "Coverage disclosure (existing fields): in each category rationale, say for each "
+        f"team what was investigated and with what result, using these terms: {terms}. "
+        "In uncertainty, say whether availability, line-ups, weather and key players were "
+        "covered for both teams, and list any checklist item not investigated and why (for "
+        "example, the search budget ran out). Never claim coverage you did not undertake: "
+        "coverage statements are checked against the sources actually consulted."
+    )
+
+
+def final_check(state: str) -> str:
+    rules = {
+        "A": "State A incremental rules and limits",
+        "B": "State B relative-market and observation-window rules and limits",
+        "C": "State C qualitative-only rules",
+    }[state]
+    return (
+        "Before returning, check: the correct fixture and venue; both teams covered in "
+        "every category; current availability and line-up status; key players; schedules; "
+        "tactics and matchups; weather; competition context; the internal context; "
+        "evidence dates against the cutoff and kickoff; nothing counted twice; limitations "
+        f"disclosed; the {rules}; no market content; the output format. Never say a check "
+        "was done if it was not."
+    )
+
+
+def evidence_guidance(state: str) -> str:
+    text = (
+        "Evidence: classify each claim as confirmed, credible_report, "
+        "speculative_or_conflicting or unavailable. Record each source's publisher type, "
+        "publication date if stated (never guess a date) and any original report it "
+        "relays (derived_from). Credibility is judged for the specific claim: Tier 1 "
+        "official clubs, leagues, federations and direct statements, and national weather "
+        "services for weather; Tier 2 established journalists and publications; Tier 3 "
+        "statistics and information providers; Tier 4 unverified social media, fan sites "
+        "and rumours. Tier 4 sources alone support at most speculative_or_conflicting. "
+        "Syndicated copies and repeated quotes of one report are one source, not "
+        "corroboration. Preserve conflicts; do not manufacture certainty. A confirmed "
+        "absence does not by itself establish a material effect or a weak replacement."
+    )
+    if state in ("A", "B"):
+        text = text.replace(
+            "at most speculative_or_conflicting.",
+            "at most speculative_or_conflicting, and Tier 4 alone never supports a number.",
+        )
+    return text
+
+
+TIMING_GUIDANCE = (
+    "Timing: distinguish when something happened, when it first became public, when it "
+    "was published or updated, when you retrieved it and when Diski 9 recorded a fixture "
+    "change. Recent publication does not mean a new event. Use only information published "
+    "before the research time and kickoff. Cite every factual claim."
+)
+
+
+def freshness_guidance() -> str:
+    f = policy.FRESHNESS
+    return (
+        f"Freshness guidelines: squad {readable_window(f['squad'])}, fitness and "
+        f"scheduling {readable_window(f['fitness'])}, tactics {readable_window(f['tactics'])}, "
+        f"conditions {readable_window(f['conditions'])}, weather "
+        f"{readable_window(policy.WEATHER_FRESHNESS)} for the actual venue and kickoff "
+        f"(a forecast's event_date no more than {policy.WEATHER_KICKOFF_TOLERANCE.days} "
+        "day from the match date), match context the latest relevant "
+        "information. Older evidence needs an applicability note; never present older "
+        "evidence as current. Baseline age and evidence age are separate."
+    )
+
+
+# ---------------------------------------------------- state-specific (A and B only)
+B_CONTEXT_NOTE = (
+    "Recent form, league position and head-to-head results are public and presumed "
+    "reflected in market prices. A correction needs a defensible view that the market "
+    "over- or underweighted them; leave it at 0.00 if the context only confirms the "
+    "baseline."
+)
+
+B_GUIDANCE_NOTE = (
+    "The category guidance describes standalone football effects. In State B use it to "
+    "judge whether the market under- or overcompensated for the information, never as "
+    "the size of a correction."
+)
+
+# The shared Match Lab guidance (unchanged) mentions general tendencies; Document 2
+# requires no predetermined direction or size for weather and similar factors.
+TENDENCY_NOTE = (
+    "The category guidance's general remarks (for example that heavy rain or strong wind "
+    "often lowers scoring, or that motivation adjustments should stay modest) are "
+    "tendencies, not predetermined directions or sizes: judge each match on its evidence."
+)
+
+NUMERIC_KEY_PLAYERS_NOTE = (
+    "A key player's established contribution is normally already reflected in the "
+    "baseline: a profile never by itself justifies an adjustment."
+)
+
+
+def bands_guidance() -> str:
+    small, moderate, substantial, exceptional = (str(u) for _, u in policy.BANDS)
+    return (
+        f"Larger adjustments need stronger evidence: up to {small} credible evidence; up "
+        f"to {moderate} strong evidence, medium impact confidence and a magnitude basis; "
+        f"up to {substantial} corroborated or confirmed evidence with a detailed magnitude "
+        f"basis; above {substantial} (to {exceptional}) only for confirmed material "
+        "circumstances, declared exceptional with an explicit justification. Uncertain, "
+        "undated or pre-capture (State B) evidence, and State B evidence published within "
+        f"the market observation window, supports at most {small}. These are governance "
+        "rules, not calibrated effect sizes."
+    )
+
+
+def final_range_guidance() -> str:
+    top = f"{calculation.MAX_GOALS:.2f}"
+    return (
+        f"Final estimated goals (baseline plus all adjustments) must stay between 0.00 and "
+        f"{top} for each team. Nothing is clipped, rounded or repaired: a proposal outside "
+        "the range is rejected."
+    )
+
+
+FRESH_BASELINE_GUIDANCE = (
+    "Fresh baseline (State B): baseline_freshness.status fresh (or no baseline_freshness, "
+    "in inputs prepared before it existed) means a fit from today's qualifying prices, "
+    "not an instantaneous, perfectly informed or currently actionable market. Apply the "
+    "relative methodology and the observation-window rules below to the window as given."
+)
+
+
+# ---------------------------------------------------------------- State C only
+C_GUIDANCE = (
+    "State C conventions: every category value is null, effects are empty and zero "
+    "reasons are null. For each team give the likely direction of the category's effect "
+    "on that team's scoring (up, down or none), or unclear when the evidence does not "
+    "support a direction: do not force one. Factual statistics (results, positions, goals "
+    "and individual player figures) may be cited. Never state estimated goals, "
+    "adjustments of any size (including zero), probabilities, fair odds, expected value or "
+    "edge, and never build a substitute baseline. There is no baseline to compare with: "
+    'set baseline_incorporation to uncertain with incorporation_basis "no numerical '
+    'baseline (State C)". Explain facts, mechanisms, conflicts and uncertainty in the '
+    "rationale, and keep the player and matchup insights."
+)
+
+FITNESS_SCHEDULE_QUALITATIVE = (
+    "Fitness & Scheduling: assess both teams' schedules retrospectively and forward: the "
+    "preceding 14 days (matches played, congestion, recovery, travel, extra time) and the "
+    "upcoming 14 days (difficult opponents, important fixtures, likely rotation). Where "
+    "an effect belongs elsewhere, discuss it under Squad & Availability, Tactics & "
+    "Management or Match Conditions & Motivation with one event_key for the underlying "
+    "fixture. Mark fixture-list items as scheduled_event with the fixture date. A fixture "
+    "list alone never establishes rotation or weaker performance: look for credible "
+    "evidence of its effect on this match (a confirmed rotation plan, reported line-up "
+    "intentions)."
+)
+
+
+def _categories(state: str) -> list[str]:
+    lines = []
+    if state == "C":
+        lines.append(
+            "Five categories, home and away separately, assessed qualitatively. Checklist "
+            "per category (consider every item; investigate according to materiality):"
+        )
+        lines.append(f"1. {CONTEXT_LABEL} (Section B): {CHECKLIST[CONTEXT_KEY]}.")
+        for i, (k, label, factors) in enumerate(CATEGORIES, start=2):
+            lines.append(
+                f"{i}. {label} (factors: {', '.join(factors)}). Checklist: {CHECKLIST[k]}."
+            )
+        return lines
+    lines.append(
+        "Five categories, home and away separately. Values are multiples of 0.05. "
+        "Limits are boundaries, not recommended sizes. 0.00 is valid, common and "
+        "preferred whenever evidence is insufficient, already reflected, immaterial or "
+        "too uncertain to quantify; give a zero reason."
+    )
+    note = CONTEXT_ADJUST_NOTE if state == "A" else B_CONTEXT_NOTE
+    lines.append(
+        f"1. {CONTEXT_LABEL} (Section B, limit +/-{CONTEXT_MAX:.2f}): {note} "
+        f"Checklist: {CHECKLIST[CONTEXT_KEY]}."
+    )
+    for i, (k, label, factors) in enumerate(CATEGORIES, start=2):
+        lines.append(
+            f"{i}. {label} (limit +/-{CATEGORY_MAX:.2f}; factors: {', '.join(factors)}): "
+            f"{CATEGORY_GUIDANCE[k]} Checklist: {CHECKLIST[k]}."
+        )
+    if state == "B":
+        lines.append(B_GUIDANCE_NOTE)
+    return lines
+
+
 def methodology_text(state: str) -> str:
+    """The complete research instructions for a State A, B or C baseline.
+
+    Shared protocol first (scope, sequence, search plan, categories with the expanded
+    checklist, key players, matchups, weather), then the state's analytical rules, then
+    the shared evidence, timing, freshness, untrusted-content, stored-data and coverage
+    rules and the final self-check. State B carries both the fresh and the historical
+    baseline sections (the input's baseline_freshness says which applies); State C
+    carries no numerical limits, bands or incorporation guidance."""
+    if state not in STATE_FRAMING:
+        raise ValueError(f"unknown state {state!r}")
+    numeric = state in ("A", "B")
     lines = [
         "Football research framework (Diski 9 Match Lab). Estimated goals are the "
         "model's expected goals per team in this match, not shot-based xG.",
@@ -185,58 +569,52 @@ def methodology_text(state: str) -> str:
     ]
     if state in BASELINE_INCORPORATES:
         lines.append("What the baseline already incorporates: " + BASELINE_INCORPORATES[state])
+    lines += [SCOPE_GUIDANCE, INVESTIGATION_GUIDANCE, SEARCH_PLAN_GUIDANCE]
+    lines += _categories(state)
+    lines.append(FITNESS_SCHEDULE_GUIDANCE if numeric else FITNESS_SCHEDULE_QUALITATIVE)
+    lines += [KEY_PLAYERS_GUIDANCE, MATCHUP_GUIDANCE, WEATHER_GUIDANCE]
+    if state == "A":
+        lines.append(FACTORS_NOTE)
+    if numeric:
+        lines += [
+            FACTORS_CAUTION,
+            TENDENCY_NOTE,
+            NUMERIC_KEY_PLAYERS_NOTE,
+            "Never propose the user's additional manual adjustment (Section D).",
+            "Separate fact confidence (is it true?) from impact confidence (how much does "
+            "it change estimated goals?). A confirmed fact does not establish a large "
+            "impact.",
+            "Baseline incorporation: state reflected, not_reflected or uncertain, with a "
+            "basis. The information cutoff is evidence, not proof, in both directions. "
+            "Reflected information never justifies an adjustment for the same effect.",
+            bands_guidance(),
+            "Double counting: give each piece of evidence an event_key for the underlying "
+            "event. One event may inform several categories, but only one effect per team "
+            "is primary; any further effect must be distinct_incremental and say what is "
+            "genuinely different. The combined size of an event's effects for a team is "
+            f"judged against the same bands, up to {policy.BANDS[-1][1]}; opposite effects "
+            "do not cancel, and splitting an effect never avoids the rules.",
+            final_range_guidance(),
+        ]
+    else:
+        lines += [
+            C_GUIDANCE,
+            "Never propose the user's additional manual adjustment (Section D).",
+            "Separate fact confidence (is it true?) from how much it matters for this "
+            "match. A confirmed fact does not establish a large effect. Use one event_key "
+            "per underlying event and do not present one event as several.",
+        ]
     lines += [
-        "Five categories, home and away separately. Values are multiples of 0.05. "
-        "Limits are boundaries, not recommended sizes. 0.00 is valid, common and "
-        "preferred whenever evidence is insufficient, already reflected, immaterial or "
-        "too uncertain to quantify; give a zero reason.",
-        f"1. {CONTEXT_LABEL} (Section B, limit +/-{CONTEXT_MAX:.2f}): {CONTEXT_ADJUST_NOTE}",
-    ]
-    for i, (k, label, factors) in enumerate(CATEGORIES, start=2):
-        lines.append(
-            f"{i}. {label} (limit +/-{CATEGORY_MAX:.2f}; factors: {', '.join(factors)}): "
-            f"{CATEGORY_GUIDANCE[k]}"
-        )
-    lines += [
-        FITNESS_SCHEDULE_GUIDANCE,
-        FACTORS_NOTE,
-        FACTORS_CAUTION,
-        "Never propose the user's additional manual adjustment (Section D).",
-        "Evidence: classify each claim as confirmed, credible_report, "
-        "speculative_or_conflicting or unavailable. Record each source's publisher type, "
-        "publication date if stated (never guess a date) and any original report it "
-        "relays. Credibility is judged for the specific claim: Tier 1 official clubs, "
-        "leagues, federations and direct statements; Tier 2 established journalists and "
-        "publications; Tier 3 statistics and information providers; Tier 4 unverified "
-        "social media, fan sites and rumours. Tier 4 alone never supports a number. "
-        "Syndicated copies and repeated quotes of one report are one source, not "
-        "corroboration. Preserve conflicts; do not manufacture certainty.",
-        "Separate fact confidence (is it true?) from impact confidence (how much does it "
-        "change estimated goals?). A confirmed fact does not establish a large impact.",
-        "Baseline incorporation: state reflected, not_reflected or uncertain, with a "
-        "basis. The information cutoff is evidence, not proof, in both directions. "
-        "Reflected information never justifies an adjustment for the same effect.",
-        "Larger adjustments need stronger evidence: up to 0.25 credible evidence; up to "
-        "0.50 strong evidence, medium impact confidence and a magnitude basis; up to 1.00 "
-        "corroborated or confirmed evidence with a detailed magnitude basis; above 1.00 "
-        "only for confirmed material circumstances, declared exceptional with an explicit "
-        "justification. Uncertain, undated or pre-capture (State B) evidence, and State B "
-        "evidence published within the market observation window, supports at most 0.25.",
-        "Double counting: give each piece of evidence an event_key for the underlying "
-        "event. One event may inform several categories, but only one effect per team is "
-        "primary; any further effect must be distinct_incremental and say what is "
-        "genuinely different. The combined size of an event's effects is what must be "
-        "justified; opposite effects do not cancel.",
-        f"Freshness guidelines: squad {policy.FRESHNESS['squad']}, fitness "
-        f"{policy.FRESHNESS['fitness']}, tactics {policy.FRESHNESS['tactics']}, conditions "
-        f"{policy.FRESHNESS['conditions']}, weather {policy.WEATHER_FRESHNESS} for the "
-        "actual venue and kickoff. Older evidence needs an applicability note.",
-        "Use only information published before kickoff. Cite every factual claim.",
+        evidence_guidance(state),
+        freshness_guidance(),
+        TIMING_GUIDANCE,
         UNTRUSTED_CONTENT_GUIDANCE,
         stored_statistics_guidance(state),
         SCHEDULE_COVERAGE_GUIDANCE,
     ]
     if state == "B":
+        lines.append(FRESH_BASELINE_GUIDANCE)
         lines.append(OBSERVATION_WINDOW_GUIDANCE)
         lines.append(HISTORICAL_BASELINE_GUIDANCE)
+    lines += [coverage_guidance(state), final_check(state)]
     return "\n".join(lines)

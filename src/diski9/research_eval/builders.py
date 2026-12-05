@@ -80,6 +80,21 @@ def baseline_b_historical_old() -> Baseline:
     return baseline_b_historical(old=True)
 
 
+def baseline_b_fresh_current(home: float = 1.62, away: float = 1.05) -> Baseline:
+    """A fresh State B baseline as the CP9.5-D research input builds it today: verified
+    matchup period, freshness fields and the original observation window (CP9.5-E
+    synthetic examples)."""
+    sp = {"source": "market", "label": "Market-implied estimated goals",
+          "estimated_goals": {"home": home, "away": away},
+          "probabilities": goal_model.markets(home, away),
+          "stamp": f"mi1|{FIXTURE[0]}|{home:.2f}|{away:.2f}", "max_abs_residual": 0.01,
+          "freshness": "fresh", "snapshot_at": None, "matchup_marker": None,
+          "fixture_changed": False, "change_recorded_at": None, "changed_fields": []}  # fmt: skip
+    return Baseline.from_starting_point(
+        sp, information_cutoff=WINDOW_START_B, observation_window_end=CAPTURE_B, matchup=MATCHUP
+    )
+
+
 def baseline_c() -> Baseline:
     return Baseline.from_starting_point(
         None, information_cutoff=None,
