@@ -158,7 +158,7 @@ def view_record(view, o: ChallengeOutcome, model_version: str, snapshot: RoundSn
         rec = {
             "view_kind": "personal",
             "baseline_source": st.source,
-            "methodology": st.method,
+            "methodology": st.base_method,  # P8-IDENT: the marker stays in the stamp
             "original_baseline_home": st.home,
             "original_baseline_away": st.away,
             "original_baseline_identity": {
@@ -177,7 +177,7 @@ def view_record(view, o: ChallengeOutcome, model_version: str, snapshot: RoundSn
             "fallback_prob": None,
             "fallback_source": None,
         }  # fmt: skip
-        slot = {"kind": "personal", "src": st.source, "ver": st.method,
+        slot = {"kind": "personal", "src": st.source, "ver": st.base_method,
                 "eg": _goals((g["home"], g["away"])), "p": _pct(prob)}  # fmt: skip
         return {"record": rec, "slot": slot}
     src, ver, eg, bp = baseline_parts(o, model_version, snapshot, fits)

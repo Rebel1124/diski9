@@ -333,8 +333,16 @@ def test_your_view_continues_through_a_kickoff_change_but_not_to_another_matchup
     collect(store, T0 + 32 * H, three(), T0 + 32 * H)  # identical numbers, other matchup
     other_r = mb.with_baseline(_payload(), mb.resolve(store, FID, T0 + 33 * H))
     assert lab.model_context(other_r) != lab.model_context(fresh_r)
-    kept = lab.stored_adjustment(saved, FID, other_r)
-    assert kept != state and kept[lab.KEPT_KEY] is True  # R3: explicit resave, never silent
+    # P8-IDENT (supersedes the Option 1B R3 carry-over): another matchup's saved view is
+    # kept in the store but never applied or re-expressed
+    assert lab.stored_adjustment(saved, FID, other_r) is None
+    assert saved[str(FID)] == state
+    # without the recorded periods the wording stays qualified; with them (as
+    # ``lab_context`` attaches) it names the cause
+    assert "cannot confirm" in (lab.adjustment_notice(saved, FID, other_r) or "")
+    other_r["_matchup"] = fh.load(store, FID).context()
+    assert lab.stored_adjustment(saved, FID, other_r) is None
+    assert "home and away were the other way round" in lab.adjustment_notice(saved, FID, other_r)
 
 
 def test_existing_fit_identities_and_stamps_are_unchanged():

@@ -81,6 +81,21 @@ class RoundSnapshot:
     outcomes: tuple[ChallengeOutcome, ...]
     source_note: str = ""
     diagnostics: dict | None = None  # live builder: why markets were left out
+    # Phase 8 identity correction (P8-IDENT): {fixture id: matchup marker} for the
+    # fixtures whose recorded identity history starts late when the edition was built
+    # (``diski9.matchup``); {} when none does; None when the edition does not record
+    # matchup identity (stored before P8-IDENT). Not part of the fingerprint, so every
+    # stored edition keeps its fingerprint.
+    matchup: dict | None = None
+
+    def matchup_marker(self, fixture_id) -> tuple[bool, str | None]:
+        """``(recorded, marker)`` of one fixture in this edition."""
+        if self.matchup is None:
+            return False, None
+        try:
+            return True, self.matchup.get(int(fixture_id))
+        except (TypeError, ValueError):  # a demonstration key: never a recorded change
+            return True, None
 
     @property
     def fingerprint(self) -> str:
@@ -208,6 +223,7 @@ def snapshot_from_research_pool(
         tuple(sorted(fixtures, key=lambda x: (x.kickoff, str(x.fixture_id)))),
         tuple(outcomes),
         pool.get("note", ""),
+        matchup={},  # static demonstration data: no recorded identity changes
     )
 
 
@@ -254,7 +270,8 @@ def build_live_snapshot(
     from sqlalchemy import select
 
     from diski9.api_football.markets import Market
-    from diski9.db.fixture_history import last_change_at, observed_before_change
+    from diski9.db.fixture_history import last_change_at, observed_before_change, payload_identity
+    from diski9.db.fixture_history import load as load_history
     from diski9.db.schema import fixtures as fx_table
     from diski9.db.schema import teams as teams_table
     from diski9.ingestion.classify import UPCOMING_STATUSES
@@ -272,6 +289,9 @@ def build_live_snapshot(
         # excluded before any market check: no Screener cache payload (teams, model
         # state) for a not-yet-started fixture - a data-preparation gap, not a model rule
         "fixtures_without_screener_payload": 0,
+        # P8-IDENT: the cached payload was computed for a matchup the fixture no longer
+        # has (teams, order, competition or season changed before the cache refresh)
+        "fixtures_with_stale_screener_payload": 0,
         "fixtures_unpriced": 0,  # no eligible offer at the snapshot time
         "markets_checked": 0,
         "markets_eligible": 0,
@@ -290,6 +310,7 @@ def build_live_snapshot(
                 fx_table.c.kickoff_utc,
                 fx_table.c.home_team_id,
                 fx_table.c.away_team_id,
+                fx_table.c.season,
             )  # fmt: skip
             .where(
                 fx_table.c.competition_id.in_(sorted(allowed)),
@@ -299,12 +320,20 @@ def build_live_snapshot(
             )
             .order_by(fx_table.c.kickoff_utc, fx_table.c.id)
         ).all()
+        markers: dict[int, str] = {}
         for row in rows:
             diag["fixtures_in_window"] += 1
             payload = payloads.get(row.id)
             kickoff = _aware(row.kickoff_utc)
             if kickoff <= as_of:
                 continue  # already started
+            identity = (row.competition_id, row.season, row.home_team_id, row.away_team_id)
+            if payload is not None and payload_identity(payload) != identity:
+                # never freeze another matchup's teams or estimated goals: treated as a
+                # missing payload until the cache refresh recomputes it
+                diag["fixtures_with_stale_screener_payload"] += 1
+                payload = None
+            mark = load_history(conn, row.id).marker()
             if payload is None:  # cache not refreshed since the fixture was ingested
                 diag["fixtures_without_screener_payload"] += 1
                 if include_unpriced:  # R5: a member without outcomes until it is cached
@@ -314,6 +343,8 @@ def build_live_snapshot(
                             row.id, row.competition_id,
                             league_names.get(row.competition_id, str(row.competition_id)),
                             names[0], names[1], kickoff, None))  # fmt: skip
+                        if mark is not None:
+                            markers[row.id] = mark
                 continue
             gm = payload.get("goal_model") or {}
             has_model = bool(gm.get("available"))
@@ -383,6 +414,8 @@ def build_live_snapshot(
                 )
             )
             outcomes.extend(chosen)
+            if mark is not None:
+                markers[row.id] = mark
     return RoundSnapshot(
         round_id,
         SnapshotKind.LIVE,
@@ -393,6 +426,7 @@ def build_live_snapshot(
         tuple(outcomes),
         "Strict Challenge consensus at the snapshot time; read-only.",
         diag,
+        matchup=markers,
     )
 
 

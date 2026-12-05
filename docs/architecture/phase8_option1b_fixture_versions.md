@@ -126,8 +126,11 @@ identity also includes the matchup tag (`FixtureHistory.identity_tag`):
 
 * Equal numbers from a different matchup get a different input identity and Your View stamp.
 * The stamp format is unchanged.
-* A saved view then follows the existing R3 path: the saved absolute estimate is kept, and
-  an explicit resave is required.
+* ~~A saved view then follows the existing R3 path: the saved absolute estimate is kept, and
+  an explicit resave is required.~~ **Superseded by P8-IDENT**
+  (`phase8_identity_architecture.md`): a saved view of another or an unverifiable matchup
+  is kept but never applied or re-expressed. State A and State B Your View context stamps
+  carry a readable matchup marker when the identity history starts late.
 * Numerical equality never establishes identity.
 
 ## Retention, disclosure and the resolver
@@ -226,8 +229,8 @@ Temporal freshness is not redefined.
 * **Actionability.** Actionability is conservative after any content change, including
   cosmetic changes and score or status corrections, until the next retrieval. The owner
   accepted this.
-* **State A stamps.** These do not carry matchup identity. This is unchanged, and State A is
-  out of scope.
+* **State A stamps.** ~~These do not carry matchup identity.~~ Superseded by P8-IDENT:
+  they carry the shared matchup marker when the identity history starts late.
 
 ## Phase 9 (CP9.5-D) carry-forward
 

@@ -274,6 +274,12 @@ class Data:
         r["teams"]["home"]["name"], r["teams"]["away"]["name"] = fx.home, fx.away
         return r, ov, st
 
+    def matchup(self, fixture_id):
+        """The recorded matchup identity (P8-IDENT) of the template the match is analysed
+        as, exactly as ``detail`` maps the analysis (the synthetic id is not in the store)."""
+        hit = self._map.get(int(fixture_id)) if fixture_id else None
+        return self._inner.matchup(hit[0] if hit else fixture_id)
+
 
 class SwitchableBackend(PinnedBackend):
     """The real backend pinned to one round; ``round_id = None`` means no published

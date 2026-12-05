@@ -99,6 +99,11 @@ def _live_stamp(data):
         r = market_baseline.with_baseline(r, lambda: data.market_baseline(fid))
         if lab.starting_point(r) is None:
             return None
+        from diski9.app import lab_context
+
+        # P8-IDENT: the same recorded matchup context as the Match Lab, so a guest view of
+        # another matchup period never matches the current stamp
+        r = {**r, "_matchup": lab_context._matchup_of(data, fid) or lab_context._unknown_matchup()}
         return lab.model_context(r)
 
     return stamp

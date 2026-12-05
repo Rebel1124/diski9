@@ -23,6 +23,8 @@ from datetime import datetime
 
 from sqlalchemy import Connection, func, select
 
+from diski9 import matchup
+
 from .schema import fixture_versions, fixtures
 
 CHANGE_ORIGINS = ("change", "migration_changed")
@@ -90,8 +92,40 @@ class FixtureHistory:
         since = self.identity_since()
         if since is None:
             return None
-        comp, season, home, away = self.current
-        return f"{comp}:{season}:{home}:{away}@{since.isoformat()}"
+        return _tag(self.current, since)
+
+    def marker(self) -> str | None:
+        """The readable matchup marker of the current period for Your View context
+        stamps (``diski9.matchup``); None when the identity held throughout."""
+        return matchup.marker(self.identity_tag())
+
+    def periods(self) -> list[dict]:
+        """The recorded matchup periods in order: consecutive versions with the same
+        identity. ``complete``: the first period, when its details held from the
+        fixture's first sighting (its views carry no marker). Each period's marker is
+        the one its views were stamped with, so a saved marker names its period."""
+        out: list[dict] = []
+        for v in self.versions:
+            if out and tuple(out[-1]["identity"]) == v.identity:
+                continue
+            complete = not out and v.origin in COMPLETE_ORIGINS
+            out.append({
+                "identity": list(v.identity),
+                "start": v.recorded_at.isoformat(),
+                "complete": complete,
+                "marker": None if complete else matchup.marker(_tag(v.identity, v.recorded_at)),
+            })  # fmt: skip
+        return out
+
+    def context(self) -> dict:
+        """What the Match Lab needs to judge and explain saved-view compatibility."""
+        return {
+            "marker": self.marker(),
+            "recorded": True,
+            "identity": list(self.current),
+            "periods": self.periods(),
+            "cause": self.identity_cause(),
+        }
 
     # ------------------------------------------------------------ changes
     def last_change_at(self, as_of: datetime) -> datetime | None:
@@ -125,6 +159,35 @@ class FixtureHistory:
         if (then.venue_id, then.venue_name) != (current.venue_id, current.venue_name):
             out.append("venue")
         return tuple(out)
+
+
+def _tag(identity: Identity, since: datetime) -> str:
+    comp, season, home, away = identity
+    return f"{comp}:{season}:{home}:{away}@{since.isoformat()}"
+
+
+def payload_identity(payload: dict) -> Identity | None:
+    """The matchup a cached Screener payload was computed for (it records competition,
+    season and both team ids), or None when the payload does not record it."""
+    try:
+        f, t = payload["fixture"], payload["teams"]
+        return (int(f["competition_id"]), int(f["season"]),
+                int(t["home"]["team_id"]), int(t["away"]["team_id"]))  # fmt: skip
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def current_identities(conn: Connection, fixture_ids) -> dict[int, Identity]:
+    """The current matchup identity of each fixture (one query)."""
+    ids = list(fixture_ids)
+    if not ids:
+        return {}
+    rows = conn.execute(
+        select(fixtures.c.id, fixtures.c.competition_id, fixtures.c.season,
+               fixtures.c.home_team_id, fixtures.c.away_team_id)
+        .where(fixtures.c.id.in_(ids))
+    ).all()  # fmt: skip
+    return {r.id: (r.competition_id, r.season, r.home_team_id, r.away_team_id) for r in rows}
 
 
 def load(conn: Connection, fixture_id: int) -> FixtureHistory:
@@ -201,7 +264,9 @@ __all__ = [
     "CHANGE_ORIGINS",
     "FixtureHistory",
     "Version",
+    "current_identities",
     "last_change_at",
     "load",
     "observed_before_change",
+    "payload_identity",
 ]

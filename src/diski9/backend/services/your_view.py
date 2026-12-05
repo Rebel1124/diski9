@@ -50,6 +50,7 @@ from uuid import UUID
 from sqlalchemy import Connection, Engine, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
+from diski9 import matchup
 from diski9.challenge.roundsheet import RoundSnapshot
 
 from ..auth.permissions import Capability, Principal, authorize
@@ -116,6 +117,17 @@ class Stamp:
     def source(self) -> str:
         return MARKET_IMPLIED if self.method.startswith("mi") else GOAL_MODEL
 
+    @property
+    def base_method(self) -> str:
+        """The methodology identity without the matchup marker (P8-IDENT): the Goal
+        Model version or ``mi<fit version>:<input id>`` - never conflated with the
+        matchup."""
+        return matchup.split_method(self.method)[0]
+
+    @property
+    def marker(self) -> str | None:
+        return matchup.split_method(self.method)[1]
+
 
 def parse_stamp(stamp: str | None) -> Stamp | None:
     """The stamp's parts, or None when it is not a valid model-context stamp."""
@@ -168,11 +180,12 @@ def frozen_context(snapshot: RoundSnapshot, fixture_id: int, model_version: str)
         f = snapshot.fixture(fixture_id)
     except KeyError:
         return None
+    _, mark = snapshot.matchup_marker(fixture_id)  # P8-IDENT: as recorded by the edition
     if f.estimated_goals is None:
-        return market_fit.frozen_fit(snapshot, fixture_id).stamp()
+        return matchup.with_marker(market_fit.frozen_fit(snapshot, fixture_id).stamp(), mark)
     version = model_version.removeprefix("goal-model-")
     h, a = (round(x, 2) for x in f.estimated_goals)
-    return f"{version}|{fixture_id}|{h:.2f}|{a:.2f}"
+    return matchup.with_marker(f"{version}|{fixture_id}|{h:.2f}|{a:.2f}", mark)
 
 
 def _number(v, limit: float, where: str, issues: list) -> float:
@@ -263,6 +276,12 @@ class _Resolved:
     model_context: str | None  # the latest baseline stamp; None when there is none now
     preserving: bool = False  # absolute estimates kept across baseline changes (R3)
     carries_research: bool = False  # a rolling round falls back to the live research view
+    # P8-IDENT: the current context's matchup marker, whether the context records
+    # matchup identity at all, and (editions stored before P8-IDENT only) whether every
+    # edition of the round records the same teams and competition for the fixture
+    marker: str | None = None
+    recorded: bool = True
+    round_constant: bool = True
 
 
 def _resolve(conn: Connection, ctx: Context, cache: dict | None = None, *,
@@ -275,7 +294,8 @@ def _resolve(conn: Connection, ctx: Context, cache: dict | None = None, *,
     if isinstance(ctx, LiveContext):
         fid = _fixture(ctx.fixture_id)
         _check_context(fid, ctx.model_context)
-        return _Resolved("live", fid, None, ctx.model_context, preserving=True)
+        return _Resolved("live", fid, None, ctx.model_context, preserving=True,
+                         marker=matchup.stamp_marker(ctx.model_context))  # fmt: skip
     if not isinstance(ctx, RoundContext):
         raise ValidationFailed("Unknown analysis context.", [{"reason": "context"}])
     fid = _fixture(ctx.fixture_id)
@@ -331,8 +351,50 @@ def _resolve(conn: Connection, ctx: Context, cache: dict | None = None, *,
             f"{version}|{fid}|{round(f.estimated_goals_home, 2):.2f}|"
             f"{round(f.estimated_goals_away, 2):.2f}"
         )
+    recorded, mark = _edition_marker(conn, sid, fid, cache)
+    stamp = matchup.with_marker(stamp, mark)
+    constant = recorded or not rolling_round or _round_constant(conn, ctx.round_id, fid)
     return _Resolved("round", fid, head.id, stamp, preserving=rolling_round,
-                     carries_research=rolling_round)  # fmt: skip
+                     carries_research=rolling_round, marker=mark, recorded=recorded,
+                     round_constant=constant)  # fmt: skip
+
+
+def _edition_marker(conn: Connection, snapshot_id: int, fid: int,
+                    cache: dict | None) -> tuple[bool, str | None]:  # fmt: skip
+    """``(recorded, marker)`` of a fixture in one edition (P8-IDENT): the matchup marker
+    the edition recorded when it was built; an edition stored before P8-IDENT records
+    none (``recorded`` False) and nothing is ever added to it."""
+    key = ("marks", snapshot_id)
+    if cache is not None and key in cache:
+        marks = cache[key]
+    else:
+        meta = conn.execute(
+            select(round_snapshots.c.feasibility).where(round_snapshots.c.id == snapshot_id)
+        ).scalar_one()
+        marks = (meta or {}).get("matchup_markers")
+        marks = marks if isinstance(marks, dict) else None
+        if cache is not None:
+            cache[key] = marks
+    if marks is None:
+        return False, None
+    return True, marks.get(str(fid))
+
+
+def _round_constant(conn: Connection, round_id: UUID, fid: int) -> bool:
+    """For editions stored before P8-IDENT: whether every edition of the round records
+    the same competition and the same ordered team names for the fixture - the round's
+    own evidence that a view made against one of its editions belongs to the same
+    matchup as the current one."""
+    n = conn.execute(
+        select(func.count()).select_from(
+            select(snapshot_fixtures.c.competition_id, snapshot_fixtures.c.home_team,
+                   snapshot_fixtures.c.away_team)
+            .join(round_snapshots, round_snapshots.c.id == snapshot_fixtures.c.snapshot_id)
+            .where(round_snapshots.c.round_id == round_id, snapshot_fixtures.c.fixture_id == fid)
+            .distinct().subquery()
+        )
+    ).scalar_one()  # fmt: skip
+    return n <= 1
 
 
 def _snapshot_fixtures(conn: Connection, snapshot_id: int) -> dict:
@@ -390,6 +452,12 @@ def _view(row, r: _Resolved, research=None) -> YourView:
                         r.kind, r.snapshot_id, goals, r.model_context, origin)  # fmt: skip
 
     stored = parse_stamp(row.model_context)
+    if r.preserving and not _same_matchup(row, r, origin):
+        # P8-IDENT: made for another (or an unverifiable) matchup - kept, never applied,
+        # never re-expressed; its absolute estimate is reported for display only
+        state = clean_state(row.state)
+        goals = saved_goals(stored, state) if stored and has_adjustment(state) else None
+        return made(INCOMPATIBLE, None, goals)
     if row.model_context == r.model_context:
         state = clean_state(row.state)
         if not has_adjustment(state):
@@ -403,6 +471,16 @@ def _view(row, r: _Resolved, research=None) -> YourView:
     return made(INCOMPATIBLE, None)
 
 
+def _same_matchup(row, r: _Resolved, origin: str) -> bool:
+    """Whether a stored view belongs to the current context's matchup period (P8-IDENT,
+    ``diski9.matchup``): equal matchup markers in a context that records identity. For a
+    rolling round whose edition predates P8-IDENT, the round's own rows qualify only
+    while every edition records the same teams and competition; a carried research view
+    cannot be verified there and is not applied."""
+    recorded = r.recorded or (r.round_constant and origin != "research")
+    return recorded and matchup.stamp_marker(row.model_context) == r.marker
+
+
 def view_in(conn: Connection, uid: UUID, ctx: Context, cache: dict | None = None, *,
             edition_id: int | None = None) -> YourView:  # fmt: skip
     """The participant's view inside an open transaction (submission, review);
@@ -411,6 +489,13 @@ def view_in(conn: Connection, uid: UUID, ctx: Context, cache: dict | None = None
     row = _row(conn, uid, r)
     research = _row(conn, uid, r, live=True) if row is None and r.carries_research else None
     return _view(row, r, research)
+
+
+def round_matchup_constant(engine: Engine, round_id: UUID, fixture_id: int) -> bool:
+    """Read-only: :func:`_round_constant` for the Match Lab (editions stored before
+    P8-IDENT), so the page and the server judge saved round views alike."""
+    with read_only(engine) as conn:
+        return _round_constant(conn, round_id, int(fixture_id))
 
 
 def resolved_context(engine: Engine, ctx: Context) -> str:

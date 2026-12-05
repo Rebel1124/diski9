@@ -30,6 +30,7 @@ from typing import Any
 
 from dash import dcc, html
 
+from diski9 import matchup
 from diski9.api_football.markets import Outcome
 from diski9.odds.display import FIXTURE_CHANGE_NOTE
 from diski9.odds.value import (
@@ -254,12 +255,42 @@ def model_context(r: dict) -> str:
       the exact market probabilities, so it never matches a Goal Model stamp, the
       other context, or a fit from different prices."""
     if r.get("_model_context"):  # a frozen Weekly Challenge baseline (lab_context)
-        return r["_model_context"]
+        return r["_model_context"]  # already carries the edition's matchup marker
     sp = starting_point(r)
     if sp and sp["source"] == "market":
-        return sp["stamp"]
-    b = baseline_rounded(r)
-    return f"{gm.GOAL_MODEL_VERSION}|{r['fixture']['id']}|{b['home']:.2f}|{b['away']:.2f}"
+        base = sp["stamp"]
+    else:
+        b = baseline_rounded(r)
+        base = f"{gm.GOAL_MODEL_VERSION}|{r['fixture']['id']}|{b['home']:.2f}|{b['away']:.2f}"
+    # P8-IDENT: the matchup marker, only when the fixture's identity history starts late
+    return matchup.with_marker(base, current_marker(r))
+
+
+def current_marker(r: dict | None) -> str | None:
+    """The matchup marker of the context shown (P8-IDENT), with or without a baseline:
+    the edition's (frozen), the recorded context's (``lab_context``) or, for a payload
+    built without one, the market-implied starting point's own."""
+    if not r:
+        return None
+    if r.get("_model_context"):
+        return matchup.stamp_marker(r["_model_context"])
+    if r.get("_matchup") is not None:
+        return r["_matchup"].get("marker")
+    sp = r.get("_starting_point") or {}
+    return sp.get("matchup_marker")
+
+
+def matchup_compatible(stamp: str | None, r: dict | None) -> bool:
+    """Whether a view saved against ``stamp`` belongs to the matchup period of the
+    context shown (``diski9.matchup``): equal markers, in a context that records matchup
+    identity (a Weekly Challenge edition stored before P8-IDENT qualifies only while
+    the round's editions all record the same teams and competition). A payload without
+    a recorded context (built outside ``lab_context``) is judged by the stamps alone."""
+    if stamp is None or r is None:
+        return False
+    mc = r.get("_matchup")
+    recorded = True if mc is None else bool(mc.get("recorded") or mc.get("round_constant"))
+    return recorded and matchup.stamp_marker(stamp) == current_marker(r)
 
 
 # The model-context stamp format, identical to the server's validation
@@ -297,6 +328,8 @@ def preserved_estimate(lab: dict | None, fid, r: dict | None) -> dict | None:
         return None
     if starting_point(r) is not None and stamp == model_context(r):
         return None
+    if not matchup_compatible(stamp, r):
+        return None  # P8-IDENT: another matchup's estimate is never carried over
     parts = _stamp_parts(stamp)
     if parts is None or parts[1] != str((r.get("fixture") or {}).get("id")):
         return None
@@ -323,6 +356,12 @@ def stored_adjustment(lab: dict | None, fid, r: dict | None) -> dict | None:
     if not lab or fid is None:
         return None
     stored = lab.get(str(fid))
+    if stored is not None and r is not None and (is_research_key(fid) or r.get("_preserve")):
+        stamp = (lab.get(CONTEXT_KEY) or {}).get(str(fid))
+        if stamp is not None and not matchup_compatible(stamp, r):
+            # P8-IDENT: saved for another (or an unverifiable) matchup - kept in the store,
+            # never applied, never re-expressed; Your View starts from the current baseline
+            return None
     if stored is None or r is None or starting_point(r) is None:
         return stored
     stamp = (lab.get(CONTEXT_KEY) or {}).get(str(fid))
@@ -357,6 +396,9 @@ def adjustment_notice(lab: dict | None, fid, r: dict | None) -> str | None:
     context). The earlier numbers are never reinterpreted against the new baseline."""
     if not lab or fid is None or r is None:
         return None
+    other = _matchup_notice(lab, fid, r)
+    if other is not None:
+        return other
     kept = preserved_estimate(lab, fid, r)
     if kept is not None:
         sp = starting_point(r)
@@ -404,7 +446,7 @@ def adjustment_notice(lab: dict | None, fid, r: dict | None) -> str | None:
         why = "the Market-implied Model's methodology version has changed"
     elif before == "market":
         why = "the bookmaker prices behind the market-implied estimate have changed"
-    elif was.split("|", 1)[0] != now.split("|", 1)[0]:
+    elif matchup.base_stamp(was).split("|", 1)[0] != matchup.base_stamp(now).split("|", 1)[0]:
         why = "the Goal Model version has changed"
     else:
         why = "the model's estimated goals for this match have changed"
@@ -412,6 +454,82 @@ def adjustment_notice(lab: dict | None, fid, r: dict | None) -> str | None:
         f"Your earlier adjustments for this match are not applied because {why}. They were "
         "made against a different starting point; adjusting again starts from the current one."
     )
+
+
+WAS_GOALS_KEY = "_wasg"  # {key: {"home", "away"}} of an account view not applied (P8-IDENT)
+
+MATCHUP_NOTICES = {
+    matchup.TEAMS: "Your saved view was for a different pairing of teams and is not applied.",
+    matchup.REVERSED: (
+        "Your saved view was for a different pairing of teams (home and away were the "
+        "other way round) and is not applied."
+    ),
+    matchup.COMPETITION: (
+        "Your saved view was made when this match was listed in a different competition "
+        "and is not applied."
+    ),
+    matchup.SEASON: (
+        "Your saved view was made when this match was listed in a different season and "
+        "is not applied."
+    ),
+    matchup.RETURNED: (
+        "Your saved view was made before this match's teams were changed and later changed "
+        "back, so it is not applied."
+    ),
+    matchup.UNVERIFIED: (
+        "We cannot confirm that your saved view belongs to the current matchup. It has not "
+        "been applied."
+    ),
+}
+
+
+def matchup_reason(stamp: str, r: dict) -> str:
+    """Why a view saved against ``stamp`` is not applied (``diski9.matchup`` keys), from
+    the fixture's recorded periods; ``unverified`` whenever they cannot say."""
+    mc = r.get("_matchup") or {}
+    periods = mc.get("periods") or []
+    current = mc.get("identity")
+    if current is None:
+        return matchup.UNVERIFIED
+    here = current_marker(r)
+    if r.get("_model_context"):  # a round edition: its own recorded period
+        for p in periods:
+            if p["marker"] == here or (here is None and p["complete"]):
+                current = p["identity"]
+                break
+    return matchup.reason(matchup.stamp_marker(stamp), tuple(current), periods)
+
+
+def _matchup_notice(lab: dict, fid, r: dict) -> str | None:
+    """The notice for a saved view of another (or an unverifiable) matchup: why it is not
+    applied and, when known, the earlier estimate it keeps - shown as inactive."""
+    if not (is_research_key(fid) or r.get("_preserve")):
+        return None
+    key = str(fid)
+    stamp, goals = (lab.get(CONTEXT_KEY) or {}).get(key), None
+    stored = lab.get(key)
+    if stored is not None and stamp is not None:
+        parts = _stamp_parts(stamp)
+        state = normalise_state(stored, {"home": parts[2], "away": parts[3]} if parts else None)
+        if not has_adjustment(state):
+            stamp = None
+        elif parts is not None:
+            b = breakdown({"home": round(parts[2], 2), "away": round(parts[3], 2)}, state)
+            goals = {"home": b["home"]["final"], "away": b["away"]["final"]}
+    else:
+        stamp = None
+    if stamp is None:
+        stamp = (lab.get(WAS_KEY) or {}).get(key)
+        goals = (lab.get(WAS_GOALS_KEY) or {}).get(key)
+    if stamp is None or matchup_compatible(stamp, r):
+        return None
+    text = MATCHUP_NOTICES[matchup_reason(stamp, r)]
+    if goals:
+        text += (
+            f" Your earlier estimate ({goals['home']:.2f}–{goals['away']:.2f} goals) is kept "
+            "but not used; adjusting starts from the current starting point."
+        )
+    return text
 
 
 def store_adjustment(lab: dict | None, fid, r: dict, state: dict | None,
@@ -427,12 +545,13 @@ def store_adjustment(lab: dict | None, fid, r: dict, state: dict | None,
     else:
         lab[str(fid)] = state
         stamps[str(fid)] = stamp or model_context(r)
-        was = dict(lab.get(WAS_KEY) or {})
-        if was.pop(str(fid), None) is not None:
-            if was:
-                lab[WAS_KEY] = was
-            else:
-                lab.pop(WAS_KEY, None)
+        for k in (WAS_KEY, WAS_GOALS_KEY):
+            was = dict(lab.get(k) or {})
+            if was.pop(str(fid), None) is not None:
+                if was:
+                    lab[k] = was
+                else:
+                    lab.pop(k, None)
     if stamps:
         lab[CONTEXT_KEY] = stamps
     else:

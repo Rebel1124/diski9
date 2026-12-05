@@ -62,14 +62,19 @@ def load(service, lab: dict | None, lc) -> dict | None:
         lab = labmod.store_adjustment(lab, lc.key, lc.r, view.state if view.status == yv.ACTIVE
                                       else None)  # fmt: skip
     was = dict(lab.get(labmod.WAS_KEY) or {})  # saved numbers for another starting point
+    wasg = dict(lab.get(labmod.WAS_GOALS_KEY) or {})  # P8-IDENT: their estimate, inactive
+    wasg.pop(lc.key, None)
     if view.status == yv.INCOMPATIBLE and view.stored_context:
         was[lc.key] = view.stored_context
+        if view.saved_goals:
+            wasg[lc.key] = dict(view.saved_goals)
     else:
         was.pop(lc.key, None)
-    if was:
-        lab[labmod.WAS_KEY] = was
-    else:
-        lab.pop(labmod.WAS_KEY, None)
+    for k, v in ((labmod.WAS_KEY, was), (labmod.WAS_GOALS_KEY, wasg)):
+        if v:
+            lab[k] = v
+        else:
+            lab.pop(k, None)
     lab["_ver"] = ver
     lab["_owner"] = _owner()
     return lab

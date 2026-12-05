@@ -147,6 +147,10 @@ class Snapshot:
     outdated_rows: int = 0  # active cache rows from another engine version
     # Phase 8 CP4R: market-implied baselines resolved on demand for this snapshot's time
     baselines: dict = field(default_factory=dict)
+    # Phase 8 identity correction (P8-IDENT): cached payloads left out because they
+    # were computed for a matchup the fixture no longer has (awaiting recalculation)
+    stale_identity: int = 0
+    matchups: dict = field(default_factory=dict)  # fixture -> matchup context, on demand
 
     @property
     def stale(self) -> bool:
@@ -173,6 +177,34 @@ class Page:
             return ""
         noun = "fixture" if self.total == 1 else "fixtures"
         return f"Showing {self.first}–{self.last} of {self.total} {noun}"
+
+
+def _identity_gate(conn, results: dict[str, dict[int, dict]]) -> int:
+    """Phase 8 identity correction (P8-IDENT): leave out every cached payload computed
+    for a matchup the fixture no longer has (teams, home/away order, competition or
+    season changed since the cache was refreshed). The payload records the identity it
+    was computed for; the current fixture row is authoritative. Such a fixture is shown
+    again once the next cache refresh recomputes it - never with the earlier matchup's
+    teams, form or estimated goals, and never with another state standing in for it.
+    A payload that does not record its identity is kept only while the fixture's
+    identity has held throughout its stored life."""
+    from diski9.db import fixture_history as fh
+
+    ids = {fid for rows in results.values() for fid in rows}
+    current = fh.current_identities(conn, ids)
+    drop = set()
+    for rows in results.values():
+        for fid, r in rows.items():
+            mine = fh.payload_identity(r)
+            if mine is None:
+                if fid not in current or fh.load(conn, fid).identity_since() is not None:
+                    drop.add(fid)
+            elif current.get(fid) != mine:
+                drop.add(fid)
+    for rows in results.values():
+        for fid in drop:
+            rows.pop(fid, None)
+    return len(drop)
 
 
 def _research_gate(conn, results: dict[str, dict[int, dict]]) -> None:
@@ -279,6 +311,7 @@ class ScreenerData:
                 for basis in ("overall",)  # Engine 3.0 computes the overall basis only
             }
             _research_gate(conn, results)
+            stale_identity = _identity_gate(conn, results)
             ids = set(results["overall"])
             books = load_bookmakers(conn)
             comps_with_odds = {
@@ -327,7 +360,16 @@ class ScreenerData:
                 )
             ).scalar()
         return Snapshot(
-            now, results, odds, standings, meta[0], meta[1], fx_updated, leagues, outdated or 0
+            now,
+            results,
+            odds,
+            standings,
+            meta[0],
+            meta[1],
+            fx_updated,
+            leagues,
+            outdated or 0,
+            stale_identity=stale_identity,
         )
 
     # ------------------------------------------------------------ formatting
@@ -547,6 +589,20 @@ class ScreenerData:
                 )
             snap.baselines[fixture_id] = hit
         return hit
+
+    def matchup(self, fixture_id: int) -> dict | None:
+        """The fixture's recorded matchup identity context (P8-IDENT): current marker,
+        identity and periods (``FixtureHistory.context``), once per snapshot. Read-only."""
+        from diski9.db import fixture_history
+
+        snap = self.snapshot()
+        if fixture_id not in snap.matchups:
+            try:
+                with self.engine.connect() as conn:
+                    snap.matchups[fixture_id] = fixture_history.load(conn, fixture_id).context()
+            except Exception:  # noqa: BLE001 - unknown fixture: identity not established
+                snap.matchups[fixture_id] = None
+        return snap.matchups[fixture_id]
 
     def detail(
         self, fixture_id: int, basis: str = "overall"

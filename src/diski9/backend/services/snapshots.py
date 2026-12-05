@@ -116,6 +116,8 @@ def snapshot_rows(
         "source_note": snap.source_note,
         "config_version": snap.config_version,
     }
+    if snap.matchup is not None:  # P8-IDENT: recorded with the edition, never later
+        meta["matchup_markers"] = {str(k): v for k, v in sorted(snap.matchup.items())}
     return fixtures, offers, meta
 
 
@@ -276,6 +278,11 @@ def load_snapshot(
         tuple(outcomes),
         meta.get("source_note", ""),
         meta.get("diagnostics") or None,
+        matchup=(
+            {int(k): v for k, v in meta["matchup_markers"].items()}
+            if isinstance(meta.get("matchup_markers"), dict)
+            else None
+        ),
     )
     if snap.fingerprint != head.fingerprint:
         raise SnapshotIntegrityError("The stored snapshot does not match its fingerprint.")

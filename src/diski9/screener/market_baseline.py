@@ -147,6 +147,9 @@ class MarketBaseline:
     fixture_changed: bool = False
     changed_fields: tuple[str, ...] | None = None  # "kickoff"/"venue" when established
     change_recorded_at: datetime | None = None
+    # P8-IDENT: the readable matchup marker of the fixture's current identity period
+    # (``diski9.matchup``; None when the identity held throughout), set on every call
+    matchup_marker: str | None = None
 
     @property
     def reliable(self) -> bool:
@@ -189,6 +192,7 @@ class MarketBaseline:
             "fixture_changed": self.fixture_changed,
             "changed_fields": list(self.changed_fields) if self.changed_fields else [],
             "change_recorded_at": _iso(self.change_recorded_at),
+            "matchup_marker": self.matchup_marker,
             "fit_markets": [
                 {
                     "key": m.key,
@@ -472,12 +476,14 @@ def _disclose(mb: MarketBaseline, hist, now: datetime) -> MarketBaseline:
         return mb
     from dataclasses import replace
 
+    mark = hist.marker()
     oldest = mb.seen_window[0] or mb.snapshot_at
     changed = hist.last_change_at(now)
     if not fixture_history.observed_before_change(oldest, changed):
-        return replace(mb, fixture_changed=False, changed_fields=None, change_recorded_at=None)
+        return replace(mb, fixture_changed=False, changed_fields=None, change_recorded_at=None,
+                       matchup_marker=mark)  # fmt: skip
     return replace(mb, fixture_changed=True, changed_fields=hist.changed_fields(oldest, now),
-                   change_recorded_at=changed)  # fmt: skip
+                   change_recorded_at=changed, matchup_marker=mark)  # fmt: skip
 
 
 def _reissue(hit: MarketBaseline, now: datetime, current_reason) -> MarketBaseline:
