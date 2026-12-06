@@ -41,8 +41,12 @@
 | G1-R (read-only; executed by the owner and **formally accepted and closed**, 6 Dec 2026, P9-CP95C2A-G1R-ACCEPT) | 0 to 4: terminal, target identification, original-database snapshot, roles and prerequisites | Local report files only |
 | G2 **executed and formally accepted** (P9-CP95C2A-G2-EXEC-ACCEPT, 6 Dec 2026): `diski9_phase9` (cluster `7709758415108948006`, oid `24192`) restored from backup `20261206T121300Z` | 4a to 8: pre-execution recheck, backup, create and restore `diski9_phase9`, verify the copy equals the original, Phase 9 connection file | Backup files, a new database, the connection file |
 | G3 **executed and formally accepted** (P9-CP95C2A-G3-EXEC-ACCEPT, 6 Dec 2026): `diski9_research` created (`ROLE-CHANGE-EXACT`); `diski9_phase9` at `app_0014`; original unchanged | 8b to 11: identity guard (name, cluster, oid), pre-checks, `diski9_research` only, two-stage migration of `diski9_phase9` only | `diski9_phase9`, plus one cluster role |
-| **G4 (next; plan prepared, execution not authorised)** | 11b to 13: identity and roles, migration state, exact schema, RLS, privilege, policy and ownership checks, identity preservation, owner, ledger identity and zero usage, original unchanged | None (read-only; local report files only) |
-| G5 | owner and entitlements in the copy, **only if G4 12.6 or 13.1 fails** | `diski9_phase9` (audited); separate approval |
+| G4 **executed and formally accepted** (P9-CP95C2A-G4-EXEC-ACCEPT, 6 Dec 2026; G4 timestamp `20261206T132344Z`, PostgreSQL 17.12): all checks passed; ledger identity `pg:7709758415108948006/diski9_phase9` recorded | 11b to 13: identity and roles, migration state, exact schema, RLS, privilege, policy and ownership checks, identity preservation, owner, ledger identity and zero usage, original unchanged | None (read-only; local report files only) |
+| G5 **not required** (G4 showed `Rebel_1124` as the active owner with all three Lucy entitlements) | owner and entitlements in the copy, only if G4 12.6 or 13.1 had failed | None |
+
+**Application database preparation is complete** (G1-R, G2, G3 and G4 accepted; G5 not required).
+This is not an exhaustive security audit: P9-CP910-RUNEXPIRED-REVIEW and P9-CP910-RLS-REVIEW remain
+mandatory CP9.10 items before any external beta access.
 
 **Recovery** is section R.
 
@@ -1549,6 +1553,8 @@ and then needs separate approval.
 ---
 
 ## G5 — owner identity and Lucy entitlements in the copy (only if needed; separate approval)
+
+**Not required:** G4 passed, and G5 was not executed (P9-CP95C2A-G4-EXEC-ACCEPT). Do not run it.
 
 These run against `diski9_phase9`, using the loaded Phase 9 connection.
 

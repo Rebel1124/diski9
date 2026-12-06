@@ -4331,3 +4331,124 @@ They change no application code, migration, policy or privilege.
 
 G5 is still unnecessary if G4 passes. No database, provider or football data was touched. Nothing
 was pushed and no CI ran.
+
+## 52. G4 executed and formally accepted; application database preparation complete (P9-CP95C2A-G4-EXEC-ACCEPT)
+
+**Owner, 6 Dec 2026.** G4 was executed on the Mac. All 14 checkpoints passed on the first attempt,
+with no failed or refused command and no unapproved deviation. ChatGPT independently reviewed the
+refined runbook beforehand. It extracted the helper, found exactly one definition, matched the pinned
+SHA-256 and confirmed that the code compiles. That review did not reproduce the PostgreSQL
+integration tests. **The evidence below is owner-executed and owner-reported terminal output. Claude
+did not inspect the Mac-local files or execute anything on the Mac.**
+
+**Environment:**
+
+- `feature/phase-9-lucy` at `ccea56e172202b15b627d4ed49545c15edef10b7` (`SYNC-OK`);
+- `LOCK-UNCHANGED`; frozen sync with Python 3.12.16, SQLAlchemy 2.1.8, Psycopg 3.3.9, OpenAI
+  3.62.2;
+- protected terminal environment; no worktree `.env`; `CONNECTION-FILE-OK`;
+- **PostgreSQL 17.12** (Debian 17.12-1.pgdg13+1);
+- cluster `7709758415108948006` (`CLUSTER OK`), `diski9_phase9`, oid `24192`;
+- timestamps: G2 `20261206T121300Z`, G3 `20261206T124111Z`, **G4 `20261206T132344Z`**;
+- the G2 creation and restoration records matched;
+- all six SQL helper hashes and `MANIFEST-OK`;
+- `ROLES OK: diski9_app:0000001,diski9_research:0000001|0`;
+- `TARGETS-IDLE` at the start.
+
+**Read-only enforcement:**
+
+- `G4-HELPER-OK` (the pinned helper);
+- `G4 IDENTITY OK`: name, cluster and oid; read-only session and transaction; the test write was
+  refused with SQLSTATE `25006`;
+- the three connections opened for `app-db current` and `app-db check` were each forced and verified
+  read-only; the ledger probe's one connection likewise.
+
+**Verification:**
+
+- `APP-DB-CHECK-OK`: `current app_0014; head app_0014`, `ok` true, `up_to_date` true;
+- `APP-SCHEMA-UNCHANGED-BY-STAGE-2` and `NEW-VALUES-UNCHANGED-SINCE-STAGE-1`;
+- both human-readable reports (`post` and `roles`) written;
+- `G4-SCHEMA-AND-PRIVILEGES-AS-EXPECTED`: all ten exact checks passed (state, rls, grants,
+  colupdate, policies, apptables, schemas, secdef, owned, owners). `app_0014`, 46 `app` tables and
+  five **empty** research tables;
+- `G4-POLICY-DEFINITIONS-AS-EXPECTED`: all eight policy definitions (command, permissive, `USING`,
+  `WITH CHECK`) and `current_user_id()` matched exactly on **PostgreSQL 17.12**. The text was derived
+  on PostgreSQL 16, and the rendering did not differ;
+- `IDENTITY-PRESERVED`.
+
+**Owner and entitlements:**
+
+- `OWNERS-LISTED`: three accounts preserved;
+  - `Claude_1124`: active, no owner role, no active Lucy entitlements;
+  - `Openai_1124`: active, no owner role, no active Lucy entitlements;
+  - `Rebel_1124`: active, `owner`, with effective `lucy.presenter`, `lucy.research` and
+    `lucy.voice`. The three entitlements are exclusive to this account;
+- the probe confirmed the account is active and not deleted, has the owner role, and has
+  `lucy.research` in effect. Onboarding was true (information only, P9-CP95C2A-G4-REFINE);
+- **G5 is not required.** No owner or entitlement remediation is to be undertaken.
+
+**Authoritative research ledger:**
+
+- effective research role `diski9_research`;
+- ledger identity `pg:7709758415108948006/diski9_phase9`;
+- month-to-date committed 0, open investigations 0;
+- C2 programme from `2026-12-05T22:00:00+00:00`: cumulative 0.000000, ledger rows 0, open
+  reservations 0;
+- `LEDGER-READY`, `EXIT 0`, `PROBE-OK`;
+- recorded once with the guarded no-overwrite command. `post/ledger-identity.txt` contains exactly
+  `pg:7709758415108948006/diski9_phase9`.
+
+**This is the authoritative ledger for C2a and C2b.** P9-CP95C2A-LEDGER stays in force: restoring,
+resetting, replacing or switching it needs separate owner approval and reconciliation of all earlier
+C2 spending.
+
+**Original and final position:**
+
+- `ORIGINAL-UNCHANGED`: `diski9` is at `app_0006`, and its covered counts and checksums equal the
+  G1-R baseline;
+- `diski9_phase9` is at `app_0014`;
+- final check `sessions=0 processes=0`, `TARGETS-IDLE`;
+- G4 made no database modification and no provider call. The only files created were the approved
+  local evidence records.
+
+**Evidence retained on the Mac** (`~/Diski9-Phase9-eval/appdb/`; not copied into the repository):
+
+- `g4-ts.txt`;
+- `post/`:
+  - `app-db-check-20261206T132344Z.txt`;
+  - `final_counts_checksums-20261206T132344Z.tsv`;
+  - `new_values-g4-20261206T132344Z.txt`;
+  - `post-g4-20261206T132344Z.txt` and `roles-g4-20261206T132344Z.txt`;
+  - `g4-checks-20261206T132344Z.txt`;
+  - `policies-g4-20261206T132344Z.txt`;
+  - `identity-g4-20261206T132344Z.txt`;
+  - `owners-g4-20261206T132344Z.txt`;
+  - `ledger-probe-g4-20261206T132344Z.txt`;
+  - `ledger-identity.txt`;
+  - `original_g4_20261206T132344Z.tsv`.
+
+**Application database preparation is complete.** G1-R, G2, G3 and G4 are executed and accepted.
+G5 is not required.
+
+**Scope and limits:**
+
+- G4 verified the stated invariants, privileges, policies including their predicates, identity,
+  entitlements and the ledger;
+- it is not an exhaustive PostgreSQL security audit, and not security acceptance for an external
+  beta;
+- **P9-CP910-RUNEXPIRED-REVIEW and P9-CP910-RLS-REVIEW remain mandatory CP9.10 items.** They must be
+  resolved or explicitly risk-accepted before any external beta access.
+
+**Unchanged by this acceptance:** every earlier C2a control and gate, including:
+
+- the R4, R5, R6, stamp and baseline-fingerprint bindings;
+- the budget limits (US$15 provider, US$10 programme, US$8 review);
+- the API-Football call restrictions;
+- the football store's own gates.
+
+**Still to come, each separately gated:**
+
+1. football store preparation;
+2. the Goal Model 1.1 baseline and seal;
+3. the C2a preflight;
+4. one live investigation.
