@@ -160,8 +160,20 @@ the application), **derived** (calculated from reported values), **estimated**
 | State A versus State B methodological consistency | reviewer judgement (B2, B3, B11); persistent confusion triggers reconsideration of research-specific category wording (option (b)) |
 | Legitimate football research rejected by market-exposure safeguards | measured exposure categories and action, plus reviewer judgement of whether the rejected text was legitimate football analysis |
 
-Usage telemetry (`InvestigationResult.telemetry`) is in memory only. The C2 operator
-records it in the evaluation report at run time, because it is not sealed. If the
+Usage telemetry (`InvestigationResult.telemetry`) is in memory only and is not sealed.
+
+**Requirement (owner, 6 Dec 2026, P9-CP95E-ACCEPT).** The authorised evaluation runner
+captures the available telemetry automatically into the evaluation report before the
+investigation result is discarded; manual transcription is not the intended route. This
+covers successful, incomplete and failed responses where metadata is available.
+
+The report keeps provider-reported, measured, derived, estimated and unavailable values
+distinct, and never reports a missing value as zero. Raw reasoning content is never
+accessed, exposed or persisted.
+
+C2 is now planned as C2a (independent research evaluation, against the CP9.5-F structured
+research output) followed by C2b (collaborative judgement evaluation after research is
+sealed). Both require separate approval. If the
 existing limits materially constrain research quality (truncation, search exhaustion
 before mandatory coverage), the report will recommend revised limits with:
 

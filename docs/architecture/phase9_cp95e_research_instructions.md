@@ -1,9 +1,11 @@
 # Phase 9 CP9.5-E: research instruction refinement and offline validation
 
-Status: implemented in two local commits (`b6717a4`, and an owner-approved follow-up for the
-pre-push review findings, section 11), awaiting owner and ChatGPT review. Not formally
-accepted; not pushed. Live
-CP9.5-C2, CP9.6 and all later checkpoints have not started.
+**Status: formally accepted** (P9-CP95E-ACCEPT, 6 Dec 2026; CI 211, 4,118 passed; tested
+commit `deaebc0a8de2928c4cad915d61bb14b9b18432f8`, original implementation `b6717a4`).
+Accepted methodology versions: A `bcf46e0285ed6500`, B `35bc53520265ba06`, C
+`39c6105e71c811cd`; policy `fb4f1e694e935760` unchanged. All contracts, safeguards and
+limitations below are preserved as accepted (section 14). CP9.5-F and live CP9.5-C2,
+CP9.6 and all later checkpoints have not started.
 
 Baseline: `main` and the closed Phase 8 branch at `801c125`; Phase 9 at `1f3e024`
 (CP9.5-D accepted, CI 210: 4,063 passed, 0 failed, skipped or errors).
@@ -488,3 +490,56 @@ Constraints on the design:
 - Transient conversational context and `analytics.scenario` calculations are not assumed
   to meet the eventual persistence requirements.
 - No implementation, persistence change or migration is authorised at CP9.5-E.
+
+## 14. Formal acceptance and next sequence (P9-CP95E-ACCEPT)
+
+Accepted by the owner on 6 Dec 2026 after review of CI 211, whose job and logs ChatGPT
+verified independently.
+
+| Evidence | Value |
+|---|---|
+| Tested commit | `deaebc0a8de2928c4cad915d61bb14b9b18432f8` (follow-up); original implementation `b6717a4` |
+| CI | run 211, run ID 47596309924, job ID 145913997306 |
+| Tests | 4,118 collected, 4,118 passed, 0 failed, 0 skipped, 0 errors (4,063 + 38 + 17) |
+| Durations | pytest 3,534.46 s; total job 60 min 18 s |
+| Runner | AMD EPYC 9V74 80-Core; SciPy OpenBLAS, SkylakeX kernel |
+| Numerical reconciliation | SkylakeX-AVX512F and Haswell-AVX2 kernel-family reconciliations passed; market, model and personal 512-state reconciliation paths passed |
+| Other checks | PostgreSQL password-protection test passed; repository-wide lint and formatting, empty-database migration, Supabase Auth and browser integration checks passed |
+
+Limitations retained as accepted:
+
+- Live research quality, coverage and judgement are unmeasured until authorised live
+  evaluation.
+- Output truncation risk is unmeasured.
+- Structured research findings (key players, matchups, weather, coverage) still use
+  existing fields; dedicated structures are proposed for CP9.5-F.
+- Usage telemetry is in memory only.
+
+### Outstanding C2 requirement: automatic telemetry capture
+
+The authorised CP9.5-C2 evaluation runner must capture the available diagnostic
+telemetry automatically into the evaluation report before the investigation result is
+discarded. Manual transcription is not the intended route. This covers successful,
+incomplete and failed responses where provider metadata is available.
+
+The report must keep provider-reported, measured, derived, estimated and unavailable
+values distinct. Missing values are reported as unavailable, never as zero.
+
+No raw reasoning content may be accessed, exposed or persisted. No production
+persistence, migration or further telemetry implementation is authorised by this
+requirement.
+
+### Revised development sequence (owner, 6 Dec 2026)
+
+1. CP9.5-E: formally accepted.
+2. CP9.5-F0: detailed design review, proposed (instructions to follow). It includes a
+   review of the CI job timeout (currently 75 minutes) and the runtime headroom given
+   CI 211's 60 min 18 s total.
+3. CP9.5-F1 to F5: structured research and collaborative analytical infrastructure.
+   Subject to design and implementation approval.
+4. CP9.5-C2a: independent research evaluation.
+5. CP9.5-C2b: collaborative judgement evaluation.
+6. CP9.6 to CP9.10.
+
+No CP9.5-F implementation, schema change, migration, provider call or expenditure is
+authorised by this acceptance.
