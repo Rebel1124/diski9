@@ -2,9 +2,10 @@
 
 **Status: F0 design approved by the owner, with refinements (P9-CP95F-F0, 6 Dec 2026). F1
 formally accepted at local `d3907ec` (P9-CP95F-F1-ACCEPT, section 23; not pushed, no CI). F2
-formally accepted at local `aa32a04` (P9-CP95F-F2-ACCEPT, section 25). F3 authorised.** Sections 0-19
+formally accepted at local `aa32a04` (P9-CP95F-F2-ACCEPT, section 25); F2 refinement section 26. F3
+implemented locally (section 27), awaiting owner and ChatGPT review; not pushed.** Sections 0-19
 are the reviewed CP9.5-F0 proposal. Section 20 records the approved refinements and owner
-decisions D1-D12; where section 20 differs from sections 0-19, section 20 governs. F3-F5 are not
+decisions D1-D12; where section 20 differs from sections 0-19, section 20 governs. F4-F5 are not
 started and each needs its own approval gate. CP9.5-F follows the single
 integrated CI strategy (section 20.12).
 
@@ -1660,3 +1661,175 @@ demonstrates the application check on its own:
 
 Mutation result: the two owner-tool mutations are now caught offline; F2 mutations 19 of 19
 caught.
+
+---
+
+## 27. F3 implementation record (P9-CP95F-F3-IMPL; local, awaiting review)
+
+### 27.1 What was built (offline only)
+
+| File | Content |
+|---|---|
+| `match_research/judgement.py` (new) | `judgement/1` contracts and strict parsing: elements, arguments, element assessments, Lucy's own elements, conditions, adjustments, operations, assessments, agreements, agreement withdrawals. Unknown fields refused (no market fields can enter) |
+| `match_research/scenario.py` (new) | Anchors (original sealed research or one approved formal revision), collaborative band policy, hard limits on the complete scenario, operations (add, replace, withdraw, override), complete snapshots, threads with hash-chained rounds, status (`active`, `anchor_superseded`, `out_of_date`), explicit carry-forward, full replay verification |
+| `research_eval/judgement_examples.py` (new) | Synthetic exchanges on the CP9.5-F1 structured examples |
+| `docs/evaluation/phase9_cp95f3_collaboration_examples.md` (new, generated) | Complete synthetic exchanges with contracts, snapshots, refused attempts and the deterministic versus live boundary |
+
+Not built: persistence, `app_0014`, conversational orchestration, live evaluation, UI, voice,
+Your View application, provider calls. Nothing changes research, revisions, selections, betslips,
+portfolios or Your View: the modules import no backend, Your View, owner-tool, provider or
+database code, and tests confirm the run record, revisions and repository are unchanged.
+
+### 27.2 The four concepts kept separate
+
+Original sealed research (the run record) and formal revisions (the revision chain) are read only.
+A collaborative thread is anchored to one of them (`anchor.kind`, `seq`, `anchor_hash`, record
+hash, baseline fingerprint, matchup identity). Collaboration never requires a revision: the
+original is always an available anchor, even when revisions exist. Your View is not touched; there
+is no application path (`approved_for_application` does not exist).
+
+### 27.3 Contracts and classification
+
+- Owner arguments carry elements (text, research evidence ids, premises, an owner-supplied
+  reference, the owner's suggested kind) and an optional suggested value for the argued slot.
+- Lucy's assessment classifies every element of the argument herself (the owner's suggested kind
+  never governs), gives each a standing (accepted, accepted with reservations, not accepted,
+  unresolved) and may flag an element as market-based.
+- Classification rules: a **verified fact** cites research evidence that is usable in the sealed
+  record (an evidence reference establishes traceability, not verification of anything else; an
+  owner observation citing evidence stays an owner observation); a **credible observation** names
+  its source; an **inference** names its premises. Excluded or unknown evidence cannot make a
+  verified fact.
+- Outcomes (no rule pushes Lucy towards agreement or disagreement):
+  - **full agreement**: no rejected or unresolved elements, no conditions, no alternative, and
+    no change to the owner's suggested value;
+  - **partial agreement**: accepts some of the argument and differs on the rest (an element, a
+    reservation, the magnitude or a stated alternative);
+  - **conditional agreement**: at least one condition;
+  - **constructive disagreement**: at least one element not accepted or unresolved, with a
+    rationale.
+- Reconsideration is a property (`reconsiders` an earlier assessment), not an outcome.
+- Lucy may contribute her own classified elements, so an alternative recommendation has a
+  stated, checkable basis.
+
+### 27.4 Numerical policy (approved F0 bands; no new numbers)
+
+- **Collaborative component.** The bands 0.25/0.50/1.00/2.00 apply to the sum of active
+  collaborative magnitudes on the same underlying event and team. Events are joined through the
+  declared event key, the events of the basis evidence, shared basis elements and overridden
+  research effects, so fragmented keys cannot split one event.
+- **Ceilings** (the basis is a ceiling, not an entitlement):
+
+  | Band | Requirement |
+  |---|---|
+  | Small | Any accepted element |
+  | Moderate | An accepted verified fact or credible observation, or an inference whose premises include an accepted fact and are all accepted |
+  | Substantial | An accepted (without reservations) verified fact with usable evidence in the adjustment's category, and confidence medium or high |
+  | Exceptional | As Substantial, every cited verified fact meeting the research Exceptional standard (confirmed, Tier 1 by the stricter of stated and policy tier, high fact confidence), confidence high, and not Match Context |
+
+  Low confidence caps at Moderate. Moderate and above require a stated magnitude basis (as in
+  research).
+- **No allowance.** Speculation, uncertainty and market-based elements give no allowance. A basis
+  of only market-based elements is rejected (`market_circular_basis`, D5); a mixed basis is
+  flagged `market_informed_basis`. In State A, evidence the baseline already reflects gives no
+  fact allowance (as in research).
+- **Every basis element must currently be accepted.** A later reassessment that removes a basis
+  forces the layer to be updated (replace or withdraw) in the same round.
+- **Hard limits on the complete scenario** (and on the unconditional subset when conditions
+  exist): category limits, the 0.05 step, finals within 0-10 (rejected, never clipped), and the
+  complete research plus collaborative total per event and team within 2.00. Aggregate flags
+  (`aggregate_substantial`, `aggregate_exceptional`) are for owner review.
+- **Operations.**
+  - Add creates a new adjustment; adding to an occupied category, side and event is rejected
+    (`implicit_accumulation`).
+  - Replace supersedes one active adjustment in the same slot.
+  - Withdraw removes one.
+  - Override supersedes one research effect within the scenario. It is never double counted,
+    the research record is unchanged, a reduction is flagged `research_effect_reduced`, and
+    only one override per effect is allowed.
+  - Identifiers are never reused.
+- **States.**
+  - **State A:** incremental, with no incorporation statement.
+  - **State B:** each adjustment states how the market-implied baseline has incorporated the
+    information.
+  - **State C:** qualitative only. Assessments and agreements are allowed; numerical proposals
+    are rejected; there is no revision anchor.
+- **Conditional adjustments** name known conditions; the snapshot shows the scenario with and
+  without them. Agreement with a conditional scenario must be conditional and name those
+  conditions; agreement is tied to the current snapshot hash and can be withdrawn.
+- **Actors.** Arguments, agreements, withdrawals and carry-forward are by the owner; assessments
+  are by the assistant. This is structural here; trusted server-side identity is F4.
+
+### 27.5 Snapshots and replay
+
+- **Snapshot contents:** schema, parent snapshot hash, anchor, baseline fingerprint, matchup
+  identity, state, collaborative policy version, the active layer (each adjustment with its band,
+  confidence and origin round and assessment), the complete values and finals, the conditional
+  marker, the unconditional view, flags and `snapshot_hash`.
+- **Derived outputs** (scenario probabilities and fair odds) are outside the hash and recomputed on
+  replay. They come from `goal_model.markets` on the scenario's own finals. Unlike
+  `calculation.preview` for an unadjusted scenario, this never copies a baseline's stored
+  probabilities, so a State B market baseline's probabilities are never carried into a judgement.
+- **Threads:** an immutable header (anchor, record hash, baseline fingerprint, matchup identity,
+  approved revision at opening, collaborative policy version, carry-forward provenance) and
+  hash-chained rounds.
+- **Verification:** `verify` re-hashes the header and chain and replays every round from the
+  anchor, requiring each snapshot to be reproduced exactly. The same research and the same history
+  give the same hashes.
+- **A formal revision approved after a thread opened** freezes it (`anchor_superseded`: readable,
+  verifiable, no new rounds, never rebased). A changed baseline fingerprint or matchup identity
+  marks it `out_of_date`.
+- **Carry-forward** is explicit and owner-initiated, stays within the same run, and copies the
+  active layer with the elements and conditions it relies on. It is fully revalidated against the
+  new anchor, with the source thread and snapshot recorded in the new header.
+- **Collaborative policy version** (`COLLAB_POLICY_VERSION`) is a digest of the rules table and
+  is sealed into headers and snapshots.
+
+### 27.6 Deviations from and additions to the F0 contracts (for review)
+
+| Item | Reason |
+|---|---|
+| Lucy's own elements in assessments | An alternative recommendation needs a stated basis; F0 had elements only on owner arguments |
+| `alternative` text and owner `suggested_value` | To distinguish agreement on reasoning from agreement on magnitude; partial agreement covers a different magnitude, reservations or an alternative; full agreement cannot change the owner's suggested value |
+| Adjustment `mechanism` (existing `MECHANISMS`) and `magnitude_basis` (Moderate and above) | Mirrors the research contract and its magnitude-basis rule |
+| Element `market_basis` marker | Implements D5 deterministically: market-only basis rejected, mixed basis flagged |
+| Derived outputs from `goal_model.markets` on finals, outside the snapshot hash | Never copies stored baseline probabilities, avoiding State B market-derived probabilities; floating-point outputs never affect integrity hashes |
+| `unconditional` view in snapshots | Keeps conditional recommendations visibly conditional |
+| `approved_revision_at_open` in the header | Allows starting from the original while revisions exist; supersession is relative to opening |
+| Adjustment confidence from its creating assessment; group confidence is the minimum | A later, unrelated low-confidence round does not invalidate earlier adjustments |
+
+No new numerical limits, multipliers or adjustment methods were introduced.
+
+### 27.7 Verification (local)
+
+| Check | Result |
+|---|---|
+| `tests/test_phase9_cp95f3.py` | 55 passed |
+| Research, football tools, owner tools isolation and F1/F2 suites | 813 passed |
+| F3 mutations | 26 of 28 caught. The two survivors are equivalent individually: removing the Substantial confidence requirement or the low-confidence cap alone changes nothing, because each covers the other (a Substantial or larger component already needs medium confidence). Removing both together is caught |
+| Lint and formatting | Clean |
+| Collection | 4,357 = 4,301 + 1 (F2 refinement) + 55 (F3) |
+
+### 27.8 Limitations and concerns
+
+- **Override counting (decision for the owner).** The approved rule counts the full replacement
+  value against the collaborative band, so an override to a small value (or 0.00) can remove a
+  large research effect on a weak basis. It is flagged `research_effect_reduced`, not blocked.
+  The alternative is to count the change, `|override - research value|`.
+- Fragmentation through genuinely new arguments with new elements cannot be detected
+  deterministically; aggregate flags and C2b review cover it.
+- Actor identity is structural; trusted owner and assistant identity and spoofing prevention are
+  F4.
+- Proportionate magnitude within the ceiling, fair classification, conceding when persuaded and
+  avoiding sycophancy or contrarianism need live evaluation (C2b, CP9.6).
+- Threads are in memory; concurrency, idempotency, row-level security and retention are F4.
+
+### 27.9 Remaining effort (provisional; hours)
+
+| Checkpoint | Range | Midpoint |
+|---|---|---|
+| F4 persistence `app_0014` (needs separate approval) | 14–22 | 18 |
+| F5 integrated acceptance, timeout change, one CI | 5–8 | 6.5 |
+| C2a, C2b | 12–20 | 16 |
+| CP9.6 to CP9.10 | 74–126 | 100 |
+| **Remaining Phase 9 total** | **105–176** | **140.5** |

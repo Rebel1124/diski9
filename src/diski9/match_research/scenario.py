@@ -1,0 +1,1365 @@
+"""Collaborative numerical policy, scenario operations, snapshots and thread replay
+(CP9.5-F3, ``judgement/1``).
+
+P9-CP95F-F0 sections 7 and 8, refinements 20.5 to 20.8, decisions D4 to D6. Offline and
+pure: every function takes the sealed run (and its verification problems) as read-only
+input and returns new immutable values. Nothing here writes a research run, a formal
+revision, selections, betslips, portfolios or Your View; persistence is F4 and
+application to Your View is CP9.7.
+
+Layers of a complete scenario::
+
+    baseline + anchor research values (original sealed research, or ONE approved formal
+    revision chosen when the thread is opened) + the collaborative layer (the complete
+    set of active collaborative adjustments)
+
+Hard safeguards (unchanged numbers, applied to the complete scenario every round): the
+category limits (Match Context 1.00, others 2.00), the 0.05 step, final estimated goals
+within 0-10 (rejected, never clipped), per-event and per-team totals within the 2.00
+band maximum across research plus collaborative values (double counting), State C
+qualitative only and the State B incorporation statement. The independent-research
+validator is not called or relaxed here.
+
+Collaborative bands (D4): the existing band edges 0.25 / 0.50 / 1.00 / 2.00 applied to
+the *collaborative component* (the sum of active collaborative magnitudes on the same
+underlying event and team), with the ceiling set by the accepted basis:
+
+* Small: any accepted element (owner observation, subjective judgement, inference,
+  assumption included) with a rationale and stated uncertainty.
+* Moderate: an accepted verified fact or credible observation, or an accepted inference
+  whose premises include an accepted fact and are all accepted.
+* Substantial: an accepted (without reservations) verified fact whose usable research
+  evidence covers the adjustment's category, and confidence medium or high.
+* Exceptional: as Substantial, every cited verified fact meeting the research
+  Exceptional standard (confirmed, Tier 1, high fact confidence), confidence high, and
+  not Match Context.
+* Speculation, uncertainty and market-based elements give no allowance; a basis made
+  only of market-based elements is rejected (D5). Low confidence caps at Moderate. The
+  basis is a ceiling, not an entitlement: Moderate and above also need a stated
+  magnitude basis, and whether the magnitude is justified is a judgement quality
+  question for C2b.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import dataclass, field, replace
+from decimal import Decimal
+
+from diski9.screener import goal_model
+
+from . import calculation, judgement, policy, sealing
+from .contracts import Reason, parse_proposal
+from .framework import CONTEXT_KEY, RESEARCH_KEYS, SIDES, limit, on_step
+from .judgement import ACCEPTED, REF_RX, JudgementInvalid
+
+THREAD_SCHEMA = "judgement.thread/1"
+SNAPSHOT_SCHEMA = "judgement.snapshot/1"
+ROUND_SCHEMA = "judgement.round/1"
+ZERO = Decimal("0.00")
+TWO = Decimal("0.01")
+
+# The collaborative policy as data: part of its version, sealed into every thread header
+# and snapshot, so a scenario records which rules validated it (P9-CP95F 20.9).
+COLLAB_RULES = {
+    "contract": judgement.CONTRACT,
+    "bands": [[b, str(u)] for b, u in policy.BANDS],
+    "no_allowance_kinds": ["speculation", "uncertainty"],
+    "owner_assertion_kinds": ["owner_observation", "subjective_judgement", "assumption"],
+    "moderate_kinds": ["verified_fact", "credible_observation"],
+    "substantial": "accepted verified fact, usable evidence in the category, confidence >= medium",
+    "exceptional": "confirmed Tier 1 high fact confidence evidence, confidence high, not context",
+    "low_confidence_cap": "moderate",
+    "magnitude_basis_from": "moderate",
+    "market_only_basis": "rejected",
+    "component": "per underlying event and team, collaborative magnitudes only",
+    "complete_event_total_max": str(policy.BANDS[-1][1]),
+    "aggregate_flags": [str(policy.AGGREGATE_SUBSTANTIAL), str(policy.AGGREGATE_EXCEPTIONAL)],
+}
+COLLAB_POLICY_VERSION = sealing.digest(COLLAB_RULES)[:16]
+
+
+class JudgementRejected(ValueError):
+    """A round that would break the contract or the numerical policy."""
+
+    def __init__(self, reasons):
+        self.reasons = tuple(reasons)
+        super().__init__("judgement rejected: " + ", ".join(sorted({r.code for r in reasons})))
+
+    def codes(self) -> set[str]:
+        return {r.code for r in self.reasons}
+
+
+class ThreadRefused(RuntimeError):
+    """A thread cannot be opened or continued (unverified run, invalid anchor, status)."""
+
+
+# --------------------------------------------------------------------------- anchors
+@dataclass(frozen=True)
+class EvidenceInfo:
+    id: str
+    categories: tuple[str, ...]
+    event_key: str
+    evidence_class: str
+    tier: int
+    fact_confidence: str
+    baseline_incorporation: str
+    usable: bool  # usable in the sealed record (not excluded by validation)
+
+
+@dataclass(frozen=True)
+class ResearchEffect:
+    ref: str
+    category: str
+    side: str
+    value: Decimal
+    event_keys: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Anchor:
+    run_id: str
+    record_hash: str
+    kind: str  # original | revision
+    seq: int | None
+    anchor_hash: str
+    state: str
+    baseline: object  # the run's sealed Baseline
+    values: dict | None  # {key: {side: Decimal}}; None in State C
+    effects: tuple[ResearchEffect, ...]
+    evidence: dict
+    baseline_fingerprint: str
+    matchup_identity: tuple | None
+    approved_at_open: int  # latest approved revision seq when the thread was opened
+
+    def header(self) -> dict:
+        return {"kind": self.kind, "seq": self.seq, "anchor_hash": self.anchor_hash}
+
+    def effect(self, ref: str) -> ResearchEffect | None:
+        return next((e for e in self.effects if e.ref == ref), None)
+
+
+def _tier(e: dict) -> int:
+    stated = int(e.get("credibility_tier") or 4)
+    defaults = [
+        policy.default_tier(s.get("publisher_type"), e.get("claim_type"))
+        for s in e.get("sources") or ()
+        if s.get("publisher_type") in policy.DEFAULT_TIER
+    ]
+    return max(stated, min(defaults)) if defaults else max(stated, 4)
+
+
+def _approved(run) -> list[int]:
+    return [r.seq for r in run.revisions if r.decision == "approved"]
+
+
+def anchor_of(run, problems, anchor="original") -> Anchor:
+    """The analytical starting point: the original sealed research, or one explicitly
+    identified approved formal revision (``anchor`` = its seq). Collaboration never
+    requires a revision to exist."""
+    if problems:
+        raise ThreadRefused("the research run does not verify: " + "; ".join(problems))
+    record = run.record
+    if record is None or record.get("proposal") is None:
+        raise ThreadRefused("collaboration needs sealed, accepted research")
+    state = record["baseline"]["state"]
+    if anchor == "original":
+        proposal_raw, kind, seq, anchor_hash = record["proposal"], "original", None, run.record_hash
+    else:
+        if state == "C":
+            raise ThreadRefused("State C research has no formal revisions")
+        rev = next((r for r in run.revisions if r.seq == anchor), None)
+        if rev is None or rev.decision != "approved":
+            raise ThreadRefused("the anchor revision must exist and be approved")
+        proposal_raw, kind, seq, anchor_hash = (
+            rev.content["proposal"],
+            "revision",
+            rev.seq,
+            rev.revision_hash,
+        )
+    proposal = parse_proposal(proposal_raw)
+    usable = {e["id"] for e in record.get("findings") or ()}
+    evidence = {
+        e["id"]: EvidenceInfo(
+            e["id"],
+            tuple(e.get("categories") or ()),
+            e["event_key"],
+            e["evidence_class"],
+            _tier(e),
+            e["fact_confidence"],
+            e["baseline_incorporation"],
+            e["id"] in usable,
+        )
+        for e in proposal_raw.get("evidence") or ()
+    }
+    effects = []
+    for c in proposal.categories:
+        for i, f in enumerate(c.effects):
+            keys = tuple(sorted({evidence[r].event_key for r in f.evidence_ids if r in evidence}))
+            effects.append(
+                ResearchEffect(f"categories.{c.key}.effects[{i}]", c.key, f.side, f.value, keys)
+            )
+    values = None
+    if state != "C":
+        values = {c.key: {"home": c.home, "away": c.away} for c in proposal.categories}
+    matchup = (record["baseline"].get("matchup") or {}).get("identity")
+    approved = _approved(run)
+    return Anchor(
+        run_id=run.id,
+        record_hash=run.record_hash,
+        kind=kind,
+        seq=seq,
+        anchor_hash=anchor_hash,
+        state=state,
+        baseline=run.context.baseline,
+        values=values,
+        effects=tuple(effects),
+        evidence=evidence,
+        baseline_fingerprint=sealing.digest(record["baseline"]),
+        matchup_identity=tuple(matchup) if matchup else None,
+        approved_at_open=max(approved) if approved else 0,
+    )
+
+
+# -------------------------------------------------------------------- replay state
+@dataclass
+class ElementState:
+    element: judgement.Element
+    origin: str  # owner | lucy | carried
+    kind: str | None = None  # Lucy's classification
+    standing: str | None = None
+    market_basis: bool = False
+
+
+@dataclass
+class ActiveAdjustment:
+    adj: judgement.Adjustment
+    confidence: str
+    origin: dict  # {round, assessment}
+    band: str | None = None
+
+    def record(self) -> dict:
+        a = self.adj
+        return {
+            "id": a.id,
+            "category": a.category,
+            "side": a.side,
+            "event_key": a.event_key,
+            "mechanism": a.mechanism,
+            "value": str(a.value),
+            "relation": a.relation,
+            "research_ref": a.research_ref,
+            "basis": list(a.basis),
+            "conditional": a.conditional,
+            "condition_ids": list(a.condition_ids),
+            "magnitude_basis": a.magnitude_basis,
+            "incorporation_basis": a.incorporation_basis,
+            "band": self.band,
+            "confidence": self.confidence,
+            "origin": self.origin,
+        }
+
+
+@dataclass
+class State:
+    anchor: Anchor
+    elements: dict = field(default_factory=dict)
+    arguments: dict = field(default_factory=dict)  # id -> Argument
+    assessments: dict = field(default_factory=dict)  # id -> (round seq, Assessment)
+    conditions: dict = field(default_factory=dict)  # id -> Condition
+    used_ids: set = field(default_factory=set)
+    layer: dict = field(default_factory=dict)  # id -> ActiveAdjustment (insertion order)
+    snapshot: dict | None = None
+    agreements: dict = field(default_factory=dict)  # round seq -> {"withdrawn": bool}
+    last_assessment: judgement.Assessment | None = None
+
+
+# ------------------------------------------------------------------- classification
+def _check_classification(st: State, e: judgement.Element, kind: str, where: str, out: list):
+    """Lucy's classification rules: a verified fact needs usable sealed research
+    evidence (traceability, never automatic verification of anything else); a credible
+    observation names its source; an inference names its premises."""
+    ev = st.anchor.evidence
+    unknown = [r for r in e.evidence_ids if r not in ev]
+    if unknown:
+        out.append(
+            Reason("unknown_evidence", where, "not in the anchor research: " + ", ".join(unknown))
+        )
+    if kind == "verified_fact" and not any(ev[r].usable for r in e.evidence_ids if r in ev):
+        out.append(
+            Reason(
+                "verified_fact_without_evidence",
+                where,
+                "a verified fact cites usable sealed research evidence",
+            )
+        )
+    if kind == "credible_observation" and not (e.external_reference or e.evidence_ids):
+        out.append(
+            Reason(
+                "credible_observation_without_source",
+                where,
+                "a credible observation names its source",
+            )
+        )
+    if kind == "inference":
+        if not e.premises:
+            out.append(
+                Reason("inference_without_premises", where, "an inference names its premises")
+            )
+        for p in e.premises:
+            if p not in st.elements and p != e.id:
+                out.append(Reason("unknown_premise", where, p))
+
+
+# ------------------------------------------------------------------------ bands
+def _accepted_basis(st: State, ids) -> list[ElementState]:
+    return [st.elements[i] for i in ids if i in st.elements and st.elements[i].standing in ACCEPTED]
+
+
+def _allowance_elements(es: list[ElementState]) -> list[ElementState]:
+    return [
+        e for e in es if e.kind not in COLLAB_RULES["no_allowance_kinds"] and not e.market_basis
+    ]
+
+
+def _fact_evidence(st: State, e: ElementState, categories: set[str]) -> list[EvidenceInfo]:
+    out = []
+    for r in e.element.evidence_ids:
+        info = st.anchor.evidence.get(r)
+        if info is None or not info.usable:
+            continue
+        if st.anchor.state == "A" and info.baseline_incorporation == "reflected":
+            continue  # already in the Goal Model baseline: no allowance (as in research)
+        if categories & set(info.categories):
+            out.append(info)
+    return out
+
+
+def _ceiling(st: State, adjs: list[ActiveAdjustment]) -> tuple[str, str]:
+    """(band ceiling, explanation) for one collaborative event group."""
+    basis = _allowance_elements(_accepted_basis(st, {b for a in adjs for b in a.adj.basis}))
+    categories = {a.adj.category for a in adjs}
+    conf = min((a.confidence for a in adjs), key=policy.CONFIDENCE.index)
+    kinds = {e.kind for e in basis}
+
+    def accepted_fact(i):
+        x = st.elements.get(i)
+        return x is not None and x.standing in ACCEPTED and x.kind in COLLAB_RULES["moderate_kinds"]
+
+    moderate = bool(kinds & set(COLLAB_RULES["moderate_kinds"])) or any(
+        e.kind == "inference"
+        and e.element.premises
+        and all(
+            i in st.elements and st.elements[i].standing in ACCEPTED for i in e.element.premises
+        )
+        and any(accepted_fact(i) for i in e.element.premises)
+        for e in basis
+    )
+    facts = [
+        e
+        for e in basis
+        if e.kind == "verified_fact"
+        and e.standing == "accepted"
+        and _fact_evidence(st, e, categories)
+    ]
+    substantial = bool(facts) and policy.at_least(conf, "medium")
+    exceptional = (
+        substantial
+        and conf == "high"
+        and CONTEXT_KEY not in categories
+        and all(
+            any(
+                i.evidence_class == "confirmed" and i.tier == 1 and i.fact_confidence == "high"
+                for i in _fact_evidence(st, e, categories)
+            )
+            for e in basis
+            if e.kind == "verified_fact"
+        )
+    )
+    ceiling = (
+        "exceptional"
+        if exceptional
+        else "substantial"
+        if substantial
+        else "moderate"
+        if moderate
+        else "small"
+    )
+    why = f"basis {sorted(kinds) or ['none']}, confidence {conf}"
+    if conf == "low" and policy.BAND_ORDER.index(ceiling) > policy.BAND_ORDER.index("moderate"):
+        ceiling, why = "moderate", why + " (low confidence caps at moderate)"
+    return ceiling, why
+
+
+# --------------------------------------------------------------- complete scenario
+class _UF:
+    def __init__(self):
+        self.p = {}
+
+    def find(self, x):
+        self.p.setdefault(x, x)
+        while self.p[x] != x:
+            self.p[x] = self.p[self.p[x]]
+            x = self.p[x]
+        return x
+
+    def union(self, a, b):
+        self.p[self.find(a)] = self.find(b)
+
+
+def _values(anchor: Anchor, layer) -> dict:
+    vals = {k: dict(v) for k, v in anchor.values.items()}
+    for a in layer:
+        adj = a.adj
+        delta = adj.value
+        if adj.relation == "overrides_research_effect":
+            delta = adj.value - anchor.effect(adj.research_ref).value
+        vals[adj.category][adj.side] += delta
+    return vals
+
+
+def _finals(anchor: Anchor, vals: dict) -> dict:
+    return calculation.finals(anchor.baseline.estimated_goals, vals)
+
+
+def _two(x: Decimal) -> str:
+    return f"{x.quantize(TWO)}"
+
+
+def _check_values(anchor: Anchor, vals: dict, where: str, out: list) -> dict | None:
+    for key in RESEARCH_KEYS:
+        for s in SIDES:
+            v = vals[key][s]
+            if abs(v) > limit(key):
+                out.append(
+                    Reason(
+                        "category_limit_exceeded",
+                        f"{where}.{key}.{s}",
+                        f"{v} beyond the {limit(key)} limit",
+                    )
+                )
+            if not on_step(v):
+                out.append(
+                    Reason("off_step", f"{where}.{key}.{s}", f"{v} is not a multiple of 0.05")
+                )
+    fin = _finals(anchor, vals)
+    for s, p in fin.items():
+        if not calculation.in_range(p.final):
+            out.append(
+                Reason(
+                    "final_outside_0_10",
+                    f"{where}.final.{s}",
+                    f"{p.base} + adjustments = {p.final}, outside 0-10 (never clipped)",
+                )
+            )
+    return fin
+
+
+def _groups(st: State, layer: list[ActiveAdjustment]):
+    """Underlying event groups per team across research and collaborative values:
+    research effects join their evidence events; collaborative adjustments join their
+    declared event, the events of their basis evidence, their basis elements and any
+    research effect they override (so fragmented keys cannot split one event)."""
+    uf = _UF()
+    anchor = st.anchor
+    for e in anchor.effects:
+        uf.find(("R", e.ref))
+        for k in e.event_keys:
+            uf.union(("R", e.ref), ("K", k, e.side))
+    for a in layer:
+        adj, node = a.adj, ("J", a.adj.id)
+        uf.union(node, ("K", adj.event_key, adj.side))
+        for b in adj.basis:
+            uf.union(node, ("E", b, adj.side))
+            el = st.elements.get(b)
+            for r in el.element.evidence_ids if el else ():
+                if r in anchor.evidence:
+                    uf.union(node, ("K", anchor.evidence[r].event_key, adj.side))
+        if adj.research_ref:
+            uf.union(node, ("R", adj.research_ref))
+    overridden = {a.adj.research_ref for a in layer if a.adj.research_ref}
+    groups = defaultdict(lambda: {"research": [], "collab": []})
+    for e in anchor.effects:
+        if e.ref not in overridden:
+            groups[uf.find(("R", e.ref))]["research"].append(e)
+    for a in layer:
+        groups[uf.find(("J", a.adj.id))]["collab"].append(a)
+    return groups
+
+
+def _evaluate(st: State, layer: list[ActiveAdjustment], parent_hash: str | None):
+    """Validate the complete scenario of ``layer``; returns (snapshot, flags) or raises."""
+    out: list[Reason] = []
+    flags: list[Reason] = []
+    anchor = st.anchor
+    for a in layer:
+        adj, w = a.adj, f"layer.{a.adj.id}"
+        acc = _accepted_basis(st, adj.basis)
+        missing = [b for b in adj.basis if b not in st.elements]
+        if missing:
+            out.append(Reason("unknown_basis_element", w, ", ".join(missing)))
+        if not adj.basis or len(acc) < len(adj.basis) - len(missing) or not acc:
+            out.append(
+                Reason(
+                    "basis_not_accepted",
+                    w,
+                    "every basis element must currently be accepted by Lucy",
+                )
+            )
+        allow = _allowance_elements(acc)
+        if acc and not allow:
+            code = (
+                "market_circular_basis"
+                if any(e.market_basis for e in acc)
+                else "no_allowance_basis"
+            )
+            out.append(
+                Reason(
+                    code,
+                    w,
+                    "the accepted basis gives no allowance (speculation, "
+                    "uncertainty or market-derived reasons only)",
+                )
+            )
+        elif any(e.market_basis for e in acc):
+            flags.append(
+                Reason(
+                    "market_informed_basis",
+                    w,
+                    "market-based elements give no allowance; football basis governs",
+                )
+            )
+    vals = fin = unconditional = None
+    if anchor.state != "C":
+        vals = _values(anchor, layer)
+        fin = _check_values(anchor, vals, "scenario", out)
+        if any(a.adj.conditional for a in layer):
+            u_vals = _values(anchor, [a for a in layer if not a.adj.conditional])
+            u_fin = _check_values(anchor, u_vals, "unconditional", out)
+            unconditional = {"values": _plain_values(u_vals), "finals": _plain_finals(u_fin)}
+        for g in _groups(st, layer).values():
+            collab = g["collab"]
+            total = sum((abs(e.value) for e in g["research"]), ZERO) + sum(
+                (abs(a.adj.value) for a in collab), ZERO
+            )
+            if collab and policy.band(total) == "beyond_limits":
+                out.append(
+                    Reason(
+                        "event_total_beyond_limits",
+                        f"layer.{collab[0].adj.id}",
+                        f"research plus collaborative total {total} exceeds 2.00",
+                    )
+                )
+            if not collab:
+                continue
+            component = sum((abs(a.adj.value) for a in collab), ZERO)
+            required = policy.band(component)
+            if required is None:
+                continue
+            for a in collab:
+                a.band = required
+            ids = ", ".join(a.adj.id for a in collab)
+            if required == "beyond_limits":
+                out.append(
+                    Reason(
+                        "collaborative_component_beyond_limits",
+                        f"layer[{ids}]",
+                        f"collaborative component {component} exceeds 2.00",
+                    )
+                )
+                continue
+            ceiling, why = _ceiling(st, collab)
+            if policy.BAND_ORDER.index(required) > policy.BAND_ORDER.index(ceiling):
+                out.append(
+                    Reason(
+                        f"collaborative_band_unmet:{required}",
+                        f"layer[{ids}]",
+                        f"component {component} needs {required}; {why} allows {ceiling}",
+                    )
+                )
+            if required != "small" and not all(a.adj.magnitude_basis for a in collab):
+                out.append(
+                    Reason(
+                        "magnitude_basis_missing",
+                        f"layer[{ids}]",
+                        f"a {required} collaborative component states its magnitude basis",
+                    )
+                )
+        for s in SIDES:
+            net = sum((vals[k][s] - anchor.values[k][s] for k in RESEARCH_KEYS), ZERO)
+            if abs(net) > policy.AGGREGATE_EXCEPTIONAL:
+                flags.append(Reason("aggregate_exceptional", s, f"net collaborative change {net}"))
+            elif abs(net) > policy.AGGREGATE_SUBSTANTIAL:
+                flags.append(Reason("aggregate_substantial", s, f"net collaborative change {net}"))
+        for a in layer:
+            if a.adj.relation == "overrides_research_effect":
+                r = anchor.effect(a.adj.research_ref)
+                if abs(a.adj.value) < abs(r.value):
+                    flags.append(
+                        Reason(
+                            "research_effect_reduced",
+                            f"layer.{a.adj.id}",
+                            f"research {r.value} superseded by {a.adj.value}",
+                        )
+                    )
+    if out:
+        raise JudgementRejected(out)
+    body = {
+        "schema": SNAPSHOT_SCHEMA,
+        "parent_snapshot_hash": parent_hash,
+        "anchor": {"run_id": anchor.run_id, "record_hash": anchor.record_hash, **anchor.header()},
+        "baseline_fingerprint": anchor.baseline_fingerprint,
+        "matchup_identity": list(anchor.matchup_identity) if anchor.matchup_identity else None,
+        "state": anchor.state,
+        "collaborative_policy": COLLAB_POLICY_VERSION,
+        "active_layer": [a.record() for a in layer],
+        "values": _plain_values(vals) if vals is not None else None,
+        "finals": _plain_finals(fin) if fin is not None else None,
+        "conditional": any(a.adj.conditional for a in layer),
+        "unconditional": unconditional,
+        "flags": [{"code": f.code, "where": f.where, "text": f.text} for f in flags],
+    }
+    body = sealing.plain(body)
+    snap = {**body, "snapshot_hash": sealing.digest(body)}
+    snap["derived"] = derived_outputs(anchor, vals) if vals is not None else None
+    return snap
+
+
+def _plain_values(vals):
+    return {k: {s: _two(vals[k][s]) for s in SIDES} for k in RESEARCH_KEYS}
+
+
+def _plain_finals(fin):
+    return {s: _two(p.final) for s, p in fin.items()}
+
+
+def derived_outputs(anchor: Anchor, vals: dict) -> dict:
+    """Deterministic scenario probabilities and fair odds from the scenario's own final
+    estimated goals through the Goal Model function (``goal_model.markets``, as
+    ``calculation.preview`` uses for any adjusted scenario). Unlike ``preview`` for an
+    unadjusted scenario, it never copies the baseline's stored probabilities, so a State
+    B market baseline's probabilities are never carried into a judgement. Never a market
+    price; kept outside the snapshot hash and recomputed on replay."""
+    fin = _finals(anchor, vals)
+    pr = goal_model.markets(float(fin["home"].final), float(fin["away"].final))
+    probs = {k: f"{v:.4f}" for k, v in sorted(pr.items())}
+    fair = {k: (f"{1 / v:.2f}" if v > 0 else None) for k, v in sorted(pr.items())}
+    return {"probabilities": probs, "fair_odds": fair, "source": "goal_model.markets"}
+
+
+# -------------------------------------------------------------------------- rounds
+def _new_id(st: State, i: str, where: str, out: list):
+    if i in st.used_ids:
+        out.append(Reason("duplicate_id", where, f"{i} is already used in this thread"))
+    st.used_ids.add(i)
+
+
+def _argument(st: State, raw) -> None:
+    arg = judgement.parse_argument(raw)
+    out: list[Reason] = []
+    _new_id(st, arg.id, "argument.id", out)
+    for i, e in enumerate(arg.elements):
+        w = f"argument.elements[{i}]"
+        _new_id(st, e.id, f"{w}.id", out)
+        st.elements[e.id] = ElementState(e, "owner")
+    for i, e in enumerate(arg.elements):
+        w = f"argument.elements[{i}]"
+        for r in e.evidence_ids:
+            if r not in st.anchor.evidence:
+                out.append(Reason("unknown_evidence", w, f"{r} is not in the anchor research"))
+        for p in e.premises:
+            if p not in st.elements or p == e.id:
+                out.append(Reason("unknown_premise", w, p))
+    if out:
+        raise JudgementRejected(out)
+    st.arguments[arg.id] = arg
+
+
+def _assessment(st: State, raw, seq: int) -> list[ActiveAdjustment] | None:
+    a = judgement.parse_assessment(raw)
+    out: list[Reason] = []
+    _new_id(st, a.id, "assessment.id", out)
+    arg = st.arguments.get(a.argument_id)
+    if arg is None:
+        raise JudgementRejected(
+            [Reason("unknown_argument", "assessment.argument_id", a.argument_id)]
+        )
+    if a.reconsiders is not None and a.reconsiders not in st.assessments:
+        out.append(
+            Reason("unknown_reconsidered_assessment", "assessment.reconsiders", a.reconsiders)
+        )
+    # Lucy's own elements: classified by her, accepted as her stated basis
+    for i, e in enumerate(a.elements):
+        w = f"assessment.elements[{i}]"
+        _new_id(st, e.id, f"{w}.id", out)
+        st.elements[e.id] = ElementState(e, "lucy", kind=e.kind, standing="accepted")
+    for i, e in enumerate(a.elements):
+        _check_classification(st, e, e.kind, f"assessment.elements[{i}]", out)
+    seen = set()
+    for i, ea in enumerate(a.element_assessments):
+        w = f"assessment.element_assessments[{i}]"
+        if ea.element_id in seen:
+            out.append(Reason("duplicate_element_assessment", w, ea.element_id))
+        seen.add(ea.element_id)
+        es = st.elements.get(ea.element_id)
+        if es is None:
+            out.append(Reason("unknown_element", w, ea.element_id))
+            continue
+        _check_classification(st, es.element, ea.kind, w, out)
+        es.kind, es.standing, es.market_basis = ea.kind, ea.standing, ea.market_basis
+    target = [e.id for e in arg.elements]
+    missing = [i for i in target if i not in seen]
+    if missing:
+        out.append(
+            Reason(
+                "element_not_assessed",
+                "assessment.element_assessments",
+                "every element of the argument is assessed: " + ", ".join(missing),
+            )
+        )
+    standings = [st.elements[i].standing for i in target if i in st.elements]
+    accepted = [s for s in standings if s in ACCEPTED]
+    open_ = [s for s in standings if s in ("not_accepted", "unresolved")]
+    conditional_ops = any(o.adj is not None and o.adj.conditional for o in a.ops or ())
+    # the owner's suggested change on the argued slot versus Lucy's proposal for it
+    proposed = None
+    if arg.suggested_value is not None and arg.event_key is not None:
+        for o in a.ops or ():
+            if o.adj is not None and (o.adj.category, o.adj.side, o.adj.event_key) == (
+                arg.category,
+                arg.side,
+                arg.event_key,
+            ):
+                proposed = o.adj.value
+    magnitude_differs = proposed is not None and proposed != arg.suggested_value
+    reservations = any(s == "accepted_with_reservations" for s in standings)
+    if a.outcome == "full_agreement" and (
+        open_ or a.conditions or conditional_ops or magnitude_differs or a.alternative
+    ):
+        out.append(
+            Reason(
+                "full_agreement_inconsistent",
+                "assessment.outcome",
+                "full agreement has no rejected or unresolved elements, no conditions, no "
+                "alternative and does not change the owner's suggested value",
+            )
+        )
+    if a.outcome == "partial_agreement" and not (
+        accepted and (open_ or reservations or magnitude_differs or a.alternative)
+    ):
+        out.append(
+            Reason(
+                "partial_agreement_inconsistent",
+                "assessment.outcome",
+                "partial agreement accepts some of the argument and differs on the rest "
+                "(an element, a reservation, the magnitude or an alternative)",
+            )
+        )
+    if a.outcome == "conditional_agreement" and not a.conditions:
+        out.append(
+            Reason(
+                "conditional_agreement_without_conditions",
+                "assessment.conditions",
+                "conditional agreement states at least one condition",
+            )
+        )
+    if a.outcome == "constructive_disagreement" and not open_:
+        out.append(
+            Reason(
+                "disagreement_inconsistent",
+                "assessment.outcome",
+                "disagreement identifies at least one element not accepted or unresolved",
+            )
+        )
+    for i, c in enumerate(a.conditions):
+        _new_id(st, c.id, f"assessment.conditions[{i}].id", out)
+        st.conditions[c.id] = c
+    if out:
+        raise JudgementRejected(out)
+    st.assessments[a.id] = (seq, a)
+    st.last_assessment = a
+    if a.ops is None:
+        return None
+    if st.anchor.state == "C":
+        raise JudgementRejected(
+            [
+                Reason(
+                    "state_c_no_numbers",
+                    "assessment.proposal",
+                    "State C collaboration is qualitative only",
+                )
+            ]
+        )
+    if not a.uncertainty.strip():
+        raise JudgementRejected(
+            [
+                Reason(
+                    "uncertainty_required",
+                    "assessment.uncertainty",
+                    "a numerical proposal states its uncertainty",
+                )
+            ]
+        )
+    return _apply_ops(st, a.ops, a, seq)
+
+
+def _check_adj(st: State, adj: judgement.Adjustment, where: str, out: list, *, op: str):
+    anchor = st.anchor
+    if not on_step(adj.value):
+        out.append(Reason("off_step", f"{where}.value", f"{adj.value} is not a multiple of 0.05"))
+    if abs(adj.value) > limit(adj.category):
+        out.append(
+            Reason("category_limit_exceeded", f"{where}.value", f"beyond {limit(adj.category)}")
+        )
+    if adj.relation == "adds_to_research":
+        if adj.research_ref is not None:
+            out.append(
+                Reason("research_ref_on_addition", where, "only overrides reference research")
+            )
+        if adj.value == 0:
+            out.append(Reason("zero_adjustment", f"{where}.value", "an addition is non-zero"))
+        if op == "override":
+            out.append(
+                Reason(
+                    "override_relation_required", where, "override uses overrides_research_effect"
+                )
+            )
+    else:
+        if op == "add":
+            out.append(Reason("override_requires_override_op", where, "use the override operation"))
+        m = REF_RX.match(adj.research_ref or "")
+        eff = anchor.effect(adj.research_ref) if m else None
+        if eff is None:
+            out.append(
+                Reason(
+                    "invalid_research_ref",
+                    f"{where}.research_ref",
+                    "an override names an existing research effect of the anchor",
+                )
+            )
+        elif (eff.category, eff.side) != (adj.category, adj.side):
+            out.append(
+                Reason(
+                    "research_ref_mismatch",
+                    f"{where}.research_ref",
+                    "the override has the research effect's category and side",
+                )
+            )
+    if adj.conditional:
+        if not adj.condition_ids:
+            out.append(Reason("conditional_without_conditions", where, "name its condition ids"))
+    elif adj.condition_ids:
+        out.append(
+            Reason(
+                "conditions_on_unconditional", where, "only conditional adjustments name conditions"
+            )
+        )
+    for c in adj.condition_ids:
+        if c not in st.conditions:
+            out.append(Reason("unknown_condition", where, c))
+    if anchor.state == "B" and not adj.incorporation_basis:
+        out.append(
+            Reason(
+                "incorporation_basis_required",
+                where,
+                "State B: how the market-implied baseline has incorporated it",
+            )
+        )
+    if anchor.state == "A" and adj.incorporation_basis:
+        out.append(
+            Reason(
+                "incorporation_basis_in_state_a", where, "State A is incremental to the Goal Model"
+            )
+        )
+
+
+def _apply_ops(st: State, ops, a: judgement.Assessment, seq: int) -> list[ActiveAdjustment]:
+    out: list[Reason] = []
+    layer = {k: replace(v) for k, v in st.layer.items()}
+    origin = {"round": seq, "assessment": a.id}
+    for i, o in enumerate(ops):
+        w = f"assessment.proposal.ops[{i}]"
+        if o.op in ("replace", "withdraw") and o.target_id not in layer:
+            out.append(Reason("target_not_active", w, f"{o.target_id} is not an active adjustment"))
+            continue
+        if o.op == "withdraw":
+            del layer[o.target_id]
+            continue
+        adj = o.adj
+        _new_id(st, adj.id, f"{w}.adj.id", out)
+        _check_adj(st, adj, f"{w}.adj", out, op=o.op)
+        slot = (adj.category, adj.side, adj.event_key)
+        if o.op == "replace":
+            old = layer[o.target_id].adj
+            if (old.category, old.side, old.event_key) != slot:
+                out.append(
+                    Reason(
+                        "replace_changes_slot",
+                        w,
+                        "a replacement keeps the category, side and event",
+                    )
+                )
+            del layer[o.target_id]
+        elif any((x.adj.category, x.adj.side, x.adj.event_key) == slot for x in layer.values()):
+            out.append(
+                Reason(
+                    "implicit_accumulation",
+                    w,
+                    "an active adjustment already covers this category, side and event: "
+                    "replace it instead",
+                )
+            )
+        if o.op == "override" and any(
+            x.adj.research_ref == adj.research_ref for x in layer.values()
+        ):
+            out.append(
+                Reason("duplicate_override", w, "this research effect is already overridden")
+            )
+        layer[adj.id] = ActiveAdjustment(adj, a.confidence, origin)
+    if out:
+        raise JudgementRejected(out)
+    return list(layer.values())
+
+
+# -------------------------------------------------------------------------- threads
+@dataclass(frozen=True)
+class Round:
+    seq: int
+    kind: str
+    actor: str
+    content: dict
+    content_hash: str
+    previous_hash: str
+    snapshot: dict | None
+    round_hash: str
+
+
+@dataclass(frozen=True)
+class Thread:
+    header: dict
+    header_hash: str
+    initial_snapshot: dict
+    rounds: tuple[Round, ...] = ()
+
+    @property
+    def last_hash(self) -> str:
+        return self.rounds[-1].round_hash if self.rounds else self.header_hash
+
+
+def _initial(anchor: Anchor) -> dict:
+    return _evaluate(State(anchor), [], None)
+
+
+def open_thread(run, problems, *, anchor="original", carried_from: dict | None = None) -> Thread:
+    """A new collaborative thread on the original sealed research or one approved formal
+    revision. Reads the run only."""
+    an = anchor_of(run, problems, anchor)
+    header = sealing.plain(
+        {
+            "schema": THREAD_SCHEMA,
+            "contract": judgement.CONTRACT,
+            "collaborative_policy": COLLAB_POLICY_VERSION,
+            "run_id": run.id,
+            "record_hash": run.record_hash,
+            "state": an.state,
+            "anchor": an.header(),
+            "approved_revision_at_open": an.approved_at_open,
+            "baseline_fingerprint": an.baseline_fingerprint,
+            "matchup_identity": list(an.matchup_identity) if an.matchup_identity else None,
+            "carried_from": carried_from,
+        }
+    )
+    return Thread(header, sealing.digest(header), _initial(an))
+
+
+def _anchor_for(thread: Thread, run, problems) -> Anchor:
+    h = thread.header
+    an = anchor_of(
+        run, problems, "original" if h["anchor"]["kind"] == "original" else h["anchor"]["seq"]
+    )
+    if (run.id, run.record_hash, an.anchor_hash) != (
+        h["run_id"],
+        h["record_hash"],
+        h["anchor"]["anchor_hash"],
+    ):
+        raise ThreadRefused("the thread's anchor does not match the sealed research")
+    return replace(an, approved_at_open=h["approved_revision_at_open"])
+
+
+def status(thread: Thread, run, current: dict | None = None) -> str:
+    """Derived, never stored: ``out_of_date`` when the current baseline fingerprint or
+    matchup identity (supplied by the caller) differs from the thread's;
+    ``anchor_superseded`` when a formal revision was approved after the thread opened;
+    otherwise ``active``. Superseded and out-of-date threads stay readable."""
+    h = thread.header
+    if current is not None and (
+        current.get("baseline_fingerprint", h["baseline_fingerprint"]) != h["baseline_fingerprint"]
+        or current.get("matchup_identity", h["matchup_identity"]) != h["matchup_identity"]
+    ):
+        return "out_of_date"
+    approved = _approved(run)
+    if approved and max(approved) > h["approved_revision_at_open"]:
+        return "anchor_superseded"
+    return "active"
+
+
+def _process(st: State, kind: str, content: dict, seq: int, parent_hash: str) -> dict | None:
+    """Apply one round to the replay state; returns the new snapshot (or None)."""
+    if kind == "argument":
+        _argument(st, content)
+        return None
+    if kind == "assessment":
+        layer = _assessment(st, content, seq)
+        if layer is None:
+            if st.layer:  # re-validate: a reassessment may remove an active basis
+                _evaluate(st, list(st.layer.values()), parent_hash)
+            return None
+        snap = _evaluate(st, layer, parent_hash)
+        st.layer = {a.adj.id: a for a in layer}
+        return snap
+    if kind == "agreement":
+        ag = judgement.parse_agreement(content)
+        out = []
+        if ag.snapshot_hash != st.snapshot["snapshot_hash"]:
+            out.append(
+                Reason(
+                    "agreement_not_current_snapshot",
+                    "agreement.snapshot_hash",
+                    "agreement is tied to the current snapshot",
+                )
+            )
+        open_conditions = {c for a in st.layer.values() for c in a.adj.condition_ids}
+        if st.last_assessment is not None and st.last_assessment.outcome == "conditional_agreement":
+            open_conditions |= {c.id for c in st.last_assessment.conditions}
+        if open_conditions and not ag.conditional:
+            out.append(
+                Reason(
+                    "unconditional_agreement_with_open_conditions",
+                    "agreement.conditional",
+                    "conditional positions are never agreed as unconditional",
+                )
+            )
+        if ag.conditional:
+            if not open_conditions:
+                out.append(
+                    Reason(
+                        "conditional_agreement_without_conditions",
+                        "agreement",
+                        "nothing in the scenario is conditional",
+                    )
+                )
+            if (
+                not set(ag.condition_ids)
+                >= {c for a in st.layer.values() for c in a.adj.condition_ids}
+                or not set(ag.condition_ids) <= open_conditions
+                or not ag.condition_ids
+            ):
+                out.append(
+                    Reason(
+                        "agreement_conditions_mismatch",
+                        "agreement.condition_ids",
+                        "name every condition of the conditional adjustments",
+                    )
+                )
+        if out:
+            raise JudgementRejected(out)
+        st.agreements[seq] = {"snapshot_hash": ag.snapshot_hash, "withdrawn": False}
+        return None
+    if kind == "agreement_withdrawn":
+        w = judgement.parse_agreement_withdrawn(content)
+        rec = st.agreements.get(w.agreement_seq)
+        if rec is None or rec["withdrawn"]:
+            raise JudgementRejected(
+                [
+                    Reason(
+                        "unknown_agreement",
+                        "agreement_withdrawn.agreement_seq",
+                        "an active agreement round",
+                    )
+                ]
+            )
+        rec["withdrawn"] = True
+        return None
+    if kind == "carry_forward":
+        return _carry(st, content, seq, parent_hash)
+    raise JudgementRejected([Reason("invalid_round_kind", "kind", kind)])
+
+
+def _carry(st: State, content: dict, seq: int, parent_hash: str) -> dict:
+    """Owner-initiated carry-forward onto a new anchor (D6): the copied elements (with
+    Lucy's standing), conditions and active layer are fully re-validated against the new
+    anchor. Provenance (source thread and snapshot) is in the thread header."""
+    if seq != 1:
+        raise JudgementRejected(
+            [Reason("carry_forward_not_first", "kind", "only as the first round")]
+        )
+    out: list[Reason] = []
+    for i, d in enumerate(content.get("elements") or ()):
+        try:
+            e = judgement._element(
+                p := judgement._P(), d.get("element"), f"carry.elements[{i}]", lucy=False
+            )
+            p.done()
+        except JudgementInvalid as exc:
+            raise JudgementRejected(exc.reasons) from None
+        _new_id(st, e.id, f"carry.elements[{i}]", out)
+        es = ElementState(
+            e,
+            "carried",
+            kind=d.get("kind"),
+            standing=d.get("standing"),
+            market_basis=bool(d.get("market_basis")),
+        )
+        if es.kind not in judgement.ELEMENT_KINDS or es.standing not in judgement.STANDINGS:
+            out.append(Reason("invalid_carried_element", f"carry.elements[{i}]", e.id))
+        st.elements[e.id] = es
+    for e in list(st.elements.values()):
+        if e.kind:
+            _check_classification(st, e.element, e.kind, f"carry.elements.{e.element.id}", out)
+    for c in content.get("conditions") or ():
+        cond = judgement.Condition(c["id"], c["text"], c["kind"])
+        st.conditions[cond.id] = cond
+        st.used_ids.add(cond.id)
+    layer = []
+    for i, d in enumerate(content.get("active_layer") or ()):
+        p = judgement._P()
+        adj = judgement._adjustment(p, d.get("adj"), f"carry.active_layer[{i}]")
+        if p.reasons:
+            raise JudgementRejected(p.reasons)
+        _new_id(st, adj.id, f"carry.active_layer[{i}]", out)
+        op = "override" if adj.relation == "overrides_research_effect" else "add"
+        _check_adj(st, adj, f"carry.active_layer[{i}]", out, op=op)
+        layer.append(ActiveAdjustment(adj, d["confidence"], {"round": seq, "carried": d["origin"]}))
+    if out:
+        raise JudgementRejected(out)
+    snap = _evaluate(st, layer, parent_hash)
+    st.layer = {a.adj.id: a for a in layer}
+    return snap
+
+
+def _round(
+    thread_hash: str,
+    seq: int,
+    kind: str,
+    actor: str,
+    content: dict,
+    previous: str,
+    snap: dict | None,
+) -> Round:
+    content = sealing.plain(content)
+    ch = sealing.digest(content)
+    rh = sealing.digest(
+        {
+            "schema": ROUND_SCHEMA,
+            "header_hash": thread_hash,
+            "previous_hash": previous,
+            "seq": seq,
+            "kind": kind,
+            "actor": actor,
+            "content_hash": ch,
+            "snapshot_hash": snap["snapshot_hash"] if snap else None,
+        }
+    )
+    return Round(seq, kind, actor, content, ch, previous, snap, rh)
+
+
+def _replay_state(thread: Thread, an: Anchor) -> State:
+    st = State(an, snapshot=thread.initial_snapshot)
+    for r in thread.rounds:
+        snap = _process(st, r.kind, r.content, r.seq, st.snapshot["snapshot_hash"])
+        if snap is not None:
+            st.snapshot = snap
+    return st
+
+
+def append(
+    thread: Thread,
+    run,
+    problems,
+    *,
+    kind: str,
+    actor: str,
+    content: dict,
+    current: dict | None = None,
+) -> Thread:
+    """Validate one new round and return the extended thread (the input is unchanged).
+    Superseded or out-of-date threads, wrong actors and invalid content are refused."""
+    if kind not in judgement.ROUND_KINDS:
+        raise JudgementRejected([Reason("invalid_round_kind", "kind", str(kind))])
+    if judgement.ROUND_ACTORS[kind] != actor:
+        raise JudgementRejected(
+            [
+                Reason(
+                    "actor_not_permitted",
+                    "actor",
+                    f"{kind} rounds are authored by the {judgement.ROUND_ACTORS[kind]}",
+                )
+            ]
+        )
+    if kind == "carry_forward" and thread.header.get("carried_from") is None:
+        raise JudgementRejected(
+            [
+                Reason(
+                    "carry_forward_without_source",
+                    "kind",
+                    "open the thread with carry_forward provenance",
+                )
+            ]
+        )
+    an = _anchor_for(thread, run, problems)
+    if status(thread, run, current) != "active":
+        raise ThreadRefused(f"the thread is {status(thread, run, current)}: no new rounds")
+    st = _replay_state(thread, an)
+    seq = len(thread.rounds) + 1
+    try:
+        snap = _process(st, kind, content, seq, st.snapshot["snapshot_hash"])
+    except JudgementInvalid as exc:
+        raise JudgementRejected(exc.reasons) from None
+    r = _round(thread.header_hash, seq, kind, actor, content, thread.last_hash, snap)
+    return replace(thread, rounds=(*thread.rounds, r))
+
+
+def verify(thread: Thread, run, problems) -> list[str]:
+    """Re-hash the header and chain and replay every round from the anchor, requiring
+    each stored snapshot to be reproduced exactly (derived outputs included)."""
+    out = []
+    if sealing.digest(thread.header) != thread.header_hash:
+        out.append("thread header does not match its hash")
+    try:
+        an = _anchor_for(thread, run, problems)
+    except ThreadRefused as exc:
+        return out + [str(exc)]
+    if _initial(an) != thread.initial_snapshot:
+        out.append("initial snapshot does not reproduce")
+    st = State(an, snapshot=_initial(an))
+    previous = thread.header_hash
+    for r in thread.rounds:
+        if r.previous_hash != previous:
+            out.append(f"round {r.seq} is not linked to its predecessor")
+        try:
+            snap = _process(st, r.kind, r.content, r.seq, st.snapshot["snapshot_hash"])
+        except (JudgementRejected, JudgementInvalid) as exc:
+            out.append(f"round {r.seq} no longer validates: {exc}")
+            return out
+        if snap != r.snapshot:
+            out.append(f"round {r.seq} snapshot does not reproduce")
+        if snap is not None:
+            st.snapshot = snap
+        expect = _round(thread.header_hash, r.seq, r.kind, r.actor, r.content, previous, snap)
+        if expect.round_hash != r.round_hash or expect.content_hash != r.content_hash:
+            out.append(f"round {r.seq} does not match its hash")
+        previous = r.round_hash
+    return out
+
+
+def current_snapshot(thread: Thread) -> dict:
+    for r in reversed(thread.rounds):
+        if r.snapshot is not None:
+            return r.snapshot
+    return thread.initial_snapshot
+
+
+def carry_forward(source: Thread, run, problems, *, anchor) -> Thread:
+    """An explicit, owner-initiated new thread on ``anchor`` whose first round copies the
+    source thread's active layer and the elements and conditions it relies on, fully
+    re-validated against the new anchor. Never automatic; same run only."""
+    if source.header["run_id"] != run.id:
+        raise ThreadRefused("carry-forward stays within the same research run")
+    src_anchor = _anchor_for(source, run, problems)
+    st = _replay_state(source, src_anchor)
+    snap = current_snapshot(source)
+    needed, stack = set(), [b for a in st.layer.values() for b in a.adj.basis]
+    while stack:
+        i = stack.pop()
+        if i in needed or i not in st.elements:
+            continue
+        needed.add(i)
+        stack += list(st.elements[i].element.premises)
+    elements = [
+        {
+            "element": _element_record(st.elements[i].element),
+            "kind": st.elements[i].kind,
+            "standing": st.elements[i].standing,
+            "market_basis": st.elements[i].market_basis,
+        }
+        for i in st.elements
+        if i in needed
+    ]
+    cond_ids = {c for a in st.layer.values() for c in a.adj.condition_ids}
+    conditions = [
+        {"id": c.id, "text": c.text, "kind": c.kind}
+        for c in st.conditions.values()
+        if c.id in cond_ids
+    ]
+    layer = [
+        {"adj": _adj_input(a.adj), "confidence": a.confidence, "origin": a.origin}
+        for a in st.layer.values()
+    ]
+    new = open_thread(
+        run,
+        problems,
+        anchor=anchor,
+        carried_from={"thread": source.header_hash, "snapshot_hash": snap["snapshot_hash"]},
+    )
+    return append(
+        new,
+        run,
+        problems,
+        kind="carry_forward",
+        actor="owner",
+        content={
+            "kind": "carry_forward",
+            "elements": elements,
+            "conditions": conditions,
+            "active_layer": layer,
+        },
+    )
+
+
+def _element_record(e: judgement.Element) -> dict:
+    d = {
+        "id": e.id,
+        "text": e.text,
+        "evidence_ids": list(e.evidence_ids),
+        "premises": list(e.premises),
+    }
+    if e.external_reference:
+        d["external_reference"] = e.external_reference
+    return d
+
+
+def _adj_input(a: judgement.Adjustment) -> dict:
+    d = {
+        "id": a.id,
+        "category": a.category,
+        "side": a.side,
+        "event_key": a.event_key,
+        "mechanism": a.mechanism,
+        "value": str(a.value),
+        "relation": a.relation,
+        "basis": list(a.basis),
+        "conditional": a.conditional,
+        "condition_ids": list(a.condition_ids),
+    }
+    for k in ("research_ref", "magnitude_basis", "incorporation_basis"):
+        if getattr(a, k) is not None:
+            d[k] = getattr(a, k)
+    return d
+
+
+__all__ = [
+    "COLLAB_POLICY_VERSION",
+    "COLLAB_RULES",
+    "Anchor",
+    "JudgementRejected",
+    "Thread",
+    "ThreadRefused",
+    "anchor_of",
+    "append",
+    "carry_forward",
+    "current_snapshot",
+    "derived_outputs",
+    "open_thread",
+    "status",
+    "verify",
+]
