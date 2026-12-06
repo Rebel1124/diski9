@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import timedelta
 from decimal import Decimal
 
 import pytest
@@ -48,14 +49,17 @@ def no_real_client(monkeypatch):
 def env(**over):
     e = {"DISKI9_APP_DATABASE_URL": DB, "DISKI9_APP_ENVIRONMENT": "development",
          "DISKI9_DATABASE_URL": "sqlite:///store.sqlite", "LUCY_RESEARCH_ENABLED": "1",
-         "LUCY_MONTHLY_BUDGET_USD": "10", "DISKI9_API_FOOTBALL_BASE_URL": c2a.CLOSED_PORT_URL}  # fmt: skip
+         "LUCY_MONTHLY_BUDGET_USD": "10", "DISKI9_API_FOOTBALL_BASE_URL": c2a.CLOSED_PORT_URL,
+         "OPENAI_API_KEY": KEY}  # fmt: skip
     e.update(over)
     return {k: v for k, v in e.items() if v is not None}
 
 
 def make(store):
-    return dry_run.DryRun(store, clock=lambda: S.NOW,
-                          config=BudgetConfig(monthly_ceiling_usd=Decimal("10")))  # fmt: skip
+    d = dry_run.DryRun(store, clock=lambda: S.NOW,
+                       config=BudgetConfig(monthly_ceiling_usd=Decimal("10")))  # fmt: skip
+    d.client.api_key = KEY  # the key the provider client holds (scripted; never sent)
+    return d
 
 
 def pf(st, d, **over):
@@ -63,7 +67,8 @@ def pf(st, d, **over):
               owner_exists=True, owner_user_id=d.owner.user_id, fixture_id=S.FIX_A,
               approved_reservation_usd="0.60", provider_month_to_date_usd="2.86",
               provider_limit_usd="15", key_source="file",
-              git_state={"head": "abc", "clean": True, "runner_committed": True}, now=S.NOW)  # fmt: skip
+              git_state={"head": "abc", "clean": True, "runner_committed": True}, now=S.NOW,
+              programme_start=S.NOW - timedelta(days=1))  # fmt: skip
     kw.update(over)
     return c2a.preflight(**kw)
 
@@ -226,8 +231,12 @@ def test_credentials_file_reads_only_the_openai_key(tmp_path, monkeypatch):
     f.chmod(0o600)
     e = {}
     assert c2a.load_openai_key(f, e) == "file" and e == {"OPENAI_API_KEY": KEY}
-    assert c2a.load_openai_key(f, {"OPENAI_API_KEY": "x"}) == "environment"
-    assert c2a.load_openai_key(tmp_path / "missing.env", {}) == "absent"
+    e2 = {"OPENAI_API_KEY": "exported-other-project"}  # the file wins over an exported key
+    assert c2a.load_openai_key(f, e2) == "file" and e2 == {"OPENAI_API_KEY": KEY}
+    e3 = {"OPENAI_API_KEY": "exported"}  # a given but missing file never falls back
+    assert c2a.load_openai_key(tmp_path / "missing.env", e3) == "absent" and e3 == {}
+    assert c2a.load_openai_key(None, {"OPENAI_API_KEY": "x"}) == "environment"  # only on request
+    assert c2a.load_openai_key(None, {}) == "absent"
     f.chmod(0o644)
     with pytest.raises(c2a.C2aRefused, match="0600") as exc:
         c2a.load_openai_key(f, {})
@@ -267,3 +276,162 @@ def test_runner_module_has_no_retry_or_fallback_paths():
     for banned in ("for attempt", "retry(", "fallback_provider", "while True"):
         assert banned not in src
     assert os.path.basename(c2a.__file__) == "c2a.py"
+
+
+# ================================================= F-C2A refinements (owner-approved)
+def test_routing_overrides_refuse(store):
+    for var in c2a.PROVIDER_ROUTING_OVERRIDES:
+        p = pf(store, make(store), env=env(**{var: "x"}))
+        assert not p.ready and (
+            "provider routing: OPENAI_BASE_URL, OPENAI_ORG_ID, OPENAI_PROJECT_ID not set"
+            in failed(p)
+        )
+
+
+def test_fingerprint_is_short_non_reversible_and_matches_the_client(store, tmp_path):
+    fp = c2a.key_fingerprint(KEY)
+    assert fp.startswith("sha256:") and len(fp) == 19 and KEY not in fp
+    assert c2a.key_fingerprint(None) is None and c2a.key_fingerprint("") is None
+    d = make(store)
+    p = pf(store, d)
+    assert p.facts["credential_fingerprint"] == fp == c2a.client_key_fingerprint(d.runtime.provider)
+    names = p.facts["fixture"]
+    good = f"{names['home_team']} v {names['away_team']}"
+    d.client.api_key = "a-different-key"  # the client holds another project's key
+    with pytest.raises(c2a.C2aRefused, match="credential is not the one checked"):
+        run(store, d, tmp_path, confirm=good, preflight_result=p)
+    del d.client.api_key  # no key visible on the client
+    with pytest.raises(c2a.C2aRefused, match="credential is not the one checked"):
+        run(store, d, tmp_path, confirm=good, preflight_result=p)
+    assert d.client.responses.calls == [] and not (tmp_path / c2a.RUN_LOCK).exists()
+    d.client.api_key = KEY
+    script(d)
+    rep = run(store, d, tmp_path, confirm=good, preflight_result=p)
+    assert rep["credential_fingerprint"]["preflight"] == rep["credential_fingerprint"][
+        "provider_client"] == fp  # fmt: skip
+    assert KEY not in json.dumps(rep)
+
+
+def test_a_changed_provider_configuration_is_refused(store, tmp_path):
+    import dataclasses
+
+    d = make(store)
+    p = pf(store, d)
+    names = p.facts["fixture"]
+    d.runtime.provider.cfg = dataclasses.replace(d.runtime.provider.cfg, max_output_tokens=9000)
+    with pytest.raises(c2a.C2aRefused, match="accepted investigation configuration"):
+        run(store, d, tmp_path, confirm=f"{names['home_team']} v {names['away_team']}",
+            preflight_result=p)  # fmt: skip
+
+
+def test_complete_deterministic_analytics(store, tmp_path):
+    from diski9.screener import goal_model
+
+    d = make(store)
+    p = pf(store, d)
+    names = p.facts["fixture"]
+    script(d)
+    rep = run(store, d, tmp_path, confirm=f"{names['home_team']} v {names['away_team']}",
+              preflight_result=p)  # fmt: skip
+    a = rep["deterministic_analytics"]
+    assert a["calculated"] and a["applied"] is False
+    assert [r["outcome"] for r in a["outcomes"]] == [
+        "home", "draw", "away", "btts_yes", "btts_no", "over", "under"]  # fmt: skip
+    g = a["estimated_goals"]
+    assert g["home"]["original"] != g["home"]["adjusted"]  # the -0.15 squad effect applied
+    adj = goal_model.markets(float(g["home"]["adjusted"]), float(g["away"]["adjusted"]))
+    for r in a["outcomes"]:  # fair odds from the full-precision probability, not the rounded one
+        assert r["adjusted_probability"] == f"{adj[r['outcome']]:.4f}"
+        assert r["adjusted_fair_odds"] == f"{1 / adj[r['outcome']]:.2f}"
+    for view in ("original", "adjusted"):
+        rc = a["reconciliation"][view]
+        assert abs(rc["btts"] - 1) < 1e-6 and abs(rc["over_under_2_5"] - 1) < 1e-6
+        assert abs(rc["home_draw_away"] - 1) < 1e-3
+    md = (tmp_path / f"c2a-fixture{S.FIX_A}.md").read_text()
+    for label in ("Home win", "Draw", "Away win", "BTTS Yes", "BTTS No", "Over 2.5 goals",
+                  "Under 2.5 goals", "Original fair odds", "Adjusted fair odds"):  # fmt: skip
+        assert label in md, label
+
+
+def test_fair_odds_handle_zero_and_use_full_precision():
+    assert c2a._odds(0.0) is None and c2a._odds(-0.1) is None
+    assert c2a._odds(0.33333) == "3.00" and c2a._odds(0.004999) == f"{1 / 0.004999:.2f}"
+    assert c2a._odds(1.0) == "1.00"
+
+
+def test_analytics_not_calculated_without_an_accepted_proposal():
+    a = c2a.deterministic_analytics(None)
+    assert a == {"calculated": False, "reason": a["reason"]} and "no accepted" in a["reason"]
+
+
+# ------------------------------------------------------------- cumulative programme
+def _row(uid, at, cap, op="research", kind="settlement"):
+    return {"user_id": uid, "at": at, "operation": op, "cap_relevant_usd": Decimal(cap),
+            "units": {"kind": kind}}  # fmt: skip
+
+
+def test_programme_spend_is_cumulative_across_months_and_operations(store):
+    from datetime import UTC, datetime
+
+    d = make(store)
+    uid = d.owner.user_id
+    start = datetime(2026, 12, 5, 22, tzinfo=UTC)
+    d.repo.ledger += [
+        _row(uid, start - timedelta(days=1), "5.00"),             # before the programme
+        _row(uid, start + timedelta(days=3), "0.31"),             # December investigation
+        _row(uid, datetime(2027, 1, 3, tzinfo=UTC), "0.60"),     # January: no reset
+        _row(uid, datetime(2027, 1, 4, tzinfo=UTC), "0.15625", op="lookup", kind="reservation"),
+        _row(uid, datetime(2027, 1, 4, tzinfo=UTC), "0.04", op="lookup"),  # excess only
+        _row(uid, datetime(2027, 2, 1, tzinfo=UTC), "0.20", op="conversation"),  # C2b
+        _row("someone-else", start + timedelta(days=3), "9.00"),  # another owner
+    ]  # fmt: skip
+    s = c2a.programme_spend(d.repo, uid, start=start)
+    assert s["ledger_rows"] == 5 and s["settled_cap_relevant_usd"] == Decimal("1.306250")
+    assert s["cumulative_usd"] == Decimal("1.306250") and s["open_reservations"]["count"] == 0
+    assert s["remaining_to_review_threshold_usd"] == Decimal("8.00") - Decimal("1.306250")
+    assert start == c2a.C2_PROGRAMME_START  # fixed in code, not a run option
+
+
+def test_programme_threshold_refuses_and_counts_overruns_failures_and_open_runs(store, tmp_path):
+    d = make(store)
+    uid = d.owner.user_id
+    t = S.NOW - timedelta(hours=1)
+    d.repo.ledger += [
+        _row(uid, t, "6.95"),  # includes an overrun in full
+        _row(uid, t, "0.60"),
+    ]  # failed call: full reservation
+    p = pf(store, d)
+    assert p.facts["c2_programme_before"]["cumulative_usd"] == Decimal("7.550000")
+    assert not p.ready and "budget: C2 cumulative + reservation within the US$8 review threshold" \
+        in failed(p)  # fmt: skip
+    d.repo.ledger.pop()  # 6.95 + 0.60 <= 8: allowed
+    assert pf(store, d).ready
+
+
+def test_settled_runs_are_not_counted_twice(store, tmp_path):
+    d = make(store)
+    p = pf(store, d)
+    names = p.facts["fixture"]
+    script(d)
+    rep = run(store, d, tmp_path, confirm=f"{names['home_team']} v {names['away_team']}",
+              preflight_result=p)  # fmt: skip
+    after = rep["c2_programme"]["after"]
+    assert after["open_reservations"]["count"] == 0  # the reservation was released
+    assert Decimal(after["cumulative_usd"]) == Decimal(rep["cost"]["cap_relevant_usd"])
+    assert Decimal(rep["c2_programme"]["before"]["cumulative_usd"]) == 0
+
+
+def test_open_investigations_count_their_reservation(store):
+    from datetime import UTC, datetime
+
+    d = make(store)
+
+    class R:
+        user_id, status = d.owner.user_id, "running"
+        requested_at = datetime(2026, 12, 7, tzinfo=UTC)
+        provider = {"reserved_usd": "0.600000"}
+
+    d.repo._rows["r1"] = R()
+    s = c2a.programme_spend(d.repo, d.owner.user_id)
+    assert s["open_reservations"] == {"count": 1, "usd": Decimal("0.600000")}
+    assert s["cumulative_usd"] == Decimal("0.600000")

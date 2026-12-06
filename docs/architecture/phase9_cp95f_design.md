@@ -2903,3 +2903,82 @@ The owner-run steps are in `docs/evaluation/phase9_c2a_mac_runbook.md`:
 - **The runner relies on the owner's statement** of the provider dashboard figures. It cannot verify
   them.
 - **The new runner is untested in CI;** the next integrated CI run will cover it.
+
+### 35.7 Owner-approved budget and refinements (P9-CP95C2A-BUDGET, P9-CP95C2A-REFINE)
+
+**Approved by the owner:**
+
+- the configurable US$50 application operating-budget default is retained;
+- an explicit US$10 application ceiling for the C2 evaluation programme;
+- a **US$8 cumulative review threshold**, at which further investigations stop for owner review;
+- a **US$10 programme ceiling**;
+- a conservative US$0.60 reservation for the first investigation, subject to a successful local
+  preflight and separate approval to run.
+
+The threshold and ceiling apply **cumulatively across C2a and C2b**, not per stage or per month.
+They are not blanket authorisation for provider calls. The owner confirms the provider dashboard
+position; the dashboard limit is not assumed to be a guaranteed hard cutoff.
+
+The code pushed at `76c529d` (remote; no workflow triggered, since every pushed commit carries
+`[skip ci]`) was then refined locally.
+
+**Refinement 1: credentials.**
+
+- A named credentials file is the only key source. It replaces an exported `OPENAI_API_KEY`, and a
+  missing file or key is refused, with no fallback.
+- `OPENAI_BASE_URL`, `OPENAI_ORG_ID` and `OPENAI_PROJECT_ID` are refused.
+- A non-reversible fingerprint (12 hex characters of the key's SHA-256) is recorded at preflight.
+- Before any request, the run requires the provider client's own key to have the same fingerprint
+  and the provider configuration to equal the accepted `INVESTIGATION` setting. Both fingerprints
+  appear in the report.
+- The fingerprint confirms consistency, not project ownership.
+
+**Refinement 2: deterministic analytics.**
+
+- Taken from `calculation.preview`, the existing sealed-baseline and Goal Model calculation. No new
+  model was added.
+- Covers original and adjusted estimated goals, and probabilities and fair odds for all seven
+  outcomes (home, draw, away, BTTS Yes/No, Over/Under 2.5).
+- Fair odds are `1 / p` computed from the full-precision probability, shown to 2 decimals, and none
+  when p = 0.
+- Reconciliation sums are shown. BTTS and Over/Under each sum to 1; home, draw and away sum to 1
+  within the stored baseline's rounding.
+- Included in both the JSON and Markdown reports. Nothing is applied, and no market comparison is
+  produced.
+
+**Refinement 3: cumulative programme spend** (`programme_spend`).
+
+- Covers every ledger row of the owner since the fixed programme start, `C2_PROGRAMME_START` =
+  6 Dec 2026, 00:00 SAST. The start is set in code and can change only through a reviewed commit,
+  never by a run option.
+- All operations count: research, fact-checks, and any C2b `conversation` rows. Cap-relevant amounts
+  are used:
+  - reported usage counts in full, including overruns;
+  - failed, timed-out or cancelled calls without usage, and abandoned runs, count at the full
+    reservation;
+  - unsent requests count as zero;
+  - fact-check pre-charges count, plus only their excess.
+- Open investigations add their reservation. A settled run is no longer running, so it is counted
+  once.
+- Months and stages never reset the total.
+- Preflight refuses if the cumulative total plus the next reservation would pass US$8 or US$10.
+  Reports show the position before and after.
+- **Conservative limitation:** the ledger cannot tell evaluation spending from other spending by
+  the same owner, so all of it counts. Spending outside this ledger (spike tooling, other databases
+  or projects) is not visible and is covered only by the owner's dashboard figures.
+
+**Tests:** `tests/test_c2a_runner.py` now has 39 tests (10 new):
+
+- the file taking precedence over an exported key;
+- routing overrides refused;
+- fingerprint consistency and refusal on a mismatched or missing client key;
+- refusal of a changed provider configuration;
+- complete analytics against the Goal Model at full precision, and fair odds at zero;
+- analytics absent without an accepted proposal;
+- cumulative spend across December, January and February and across operations;
+- the threshold refusing, with an overrun and a failed call included;
+- no double counting after settlement;
+- open reservations counted.
+
+All 39 pass. Lint and formatting are clean. Expected collection is 4,504 (4,465 + 39).
+

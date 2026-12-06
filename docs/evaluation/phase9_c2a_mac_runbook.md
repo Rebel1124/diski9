@@ -134,6 +134,13 @@ statement.
 
 ## 8. Preflight (no provider call, no database write)
 
+First clear any provider settings in this terminal that could redirect requests or select
+another organisation or project. The runner refuses if any of them is set.
+
+```bash
+unset OPENAI_BASE_URL OPENAI_ORG_ID OPENAI_PROJECT_ID
+```
+
 ```bash
 LUCY_RESEARCH_ENABLED=1 LUCY_MONTHLY_BUDGET_USD=<owner-approved ceiling, e.g. 10> \
 uv run python -m diski9.research_eval.c2a preflight \
@@ -143,13 +150,22 @@ uv run python -m diski9.research_eval.c2a preflight \
   --credentials-file ~/.config/diski9/lucy-spike.env
 ```
 
-- **Credentials:** the runner reads only `OPENAI_API_KEY` from that file and requires the file to
-  be `0600` and outside any Git worktree. If `OPENAI_API_KEY` is already exported, it uses that
-  instead. The key is never printed.
+- **Credentials:** the named file is the **only** source. The runner reads only `OPENAI_API_KEY`
+  from it, and the file must be `0600` and outside any Git worktree. An already-exported
+  `OPENAI_API_KEY` is ignored, and a missing file or key is refused (there is no fallback). The key
+  is never printed.
+- **Fingerprint:** the preflight shows a short `credential_fingerprint` (`sha256:` plus 12
+  characters). The run checks that the provider client holds the key with that same fingerprint,
+  and records both in the report. The fingerprint confirms consistency only; it does not verify
+  which project owns the key.
 - **Ceiling:** `LUCY_MONTHLY_BUDGET_USD` must be set explicitly. The built-in US$50 default is
   never used by this runner.
+- **Cumulative C2 programme budget:** the preflight also reports C2 programme spending since the
+  fixed start (6 Dec 2026, 00:00 SAST), across months and across C2a and C2b. It refuses if that
+  total plus the US$0.60 reservation would pass the **US$8 review threshold** or the **US$10
+  programme ceiling**. The start date is fixed in the code and cannot be changed by a run option.
 - **Output:** a JSON report with every check (`OK` or failed), the exact configuration and versions,
-  the fixture and its baseline, and your application ledger position. Exit code 0 means ready;
+  the fixture and its baseline, your application ledger position and the C2 programme position. Exit code 0 means ready;
   2 means not ready.
 - **Send the full preflight output to Claude.** It contains no key and no database password. Then
   **stop**.
@@ -171,7 +187,12 @@ What the run does:
 - repeats every preflight check and refuses unless all pass;
 - requires the exact `Home v Away` confirmation;
 - makes **one** request, with no retry;
-- writes `c2a-output/c2a-fixture<id>.json` (with the complete sealed record) and `.md`;
+- refuses if the provider configuration or the client's credential fingerprint differs from the
+  preflight;
+- writes `c2a-output/c2a-fixture<id>.json` (with the complete sealed record) and `.md`. Both
+  include the deterministic analytics: original and adjusted estimated goals, and probabilities and
+  fair odds for home, draw, away, BTTS Yes/No and Over/Under 2.5. They also include the C2 programme
+  position before and after the run;
 - leaves `c2a-output/c2a-single-run.lock`, which blocks any further run from that directory, even
   if this one fails;
 - applies nothing to Your View, selections or portfolios, and produces no market comparison.

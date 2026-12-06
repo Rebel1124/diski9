@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import hashlib
 import json
 import os
 import stat
@@ -66,6 +67,15 @@ MIN_MIGRATION = "app_0013"
 CLOSED_PORT_URL = "http://127.0.0.1:9/"
 DEFAULT_CREDENTIALS = Path("~/.config/diski9/lucy-spike.env").expanduser()
 TRUTHY = ("1", "true", "yes")
+# SDK settings that could silently redirect requests or bill another organisation/project
+PROVIDER_ROUTING_OVERRIDES = ("OPENAI_BASE_URL", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID")
+
+# Owner-approved cumulative C2 programme controls (P9-CP95C2A-BUDGET, 6 Dec 2026), across
+# C2a and C2b and across calendar months. The start is fixed in code (00:00 SAST on the
+# approval date), so it can only change through a reviewed commit, never by a run option.
+C2_PROGRAMME_START = datetime(2026, 12, 5, 22, 0, tzinfo=UTC)
+C2_REVIEW_THRESHOLD_USD = Decimal("8.00")
+C2_PROGRAMME_CEILING_USD = Decimal("10.00")
 
 
 class C2aRefused(RuntimeError):
@@ -95,11 +105,17 @@ def _inside_git_worktree(path: Path) -> bool:
 
 def load_openai_key(path: Path | None, env=None) -> str:
     """Make ``OPENAI_API_KEY`` available to this process only; returns where it came from
-    (``environment``, ``file`` or ``absent``). Reads only that one key from the file."""
+    (``file``, ``environment`` or ``absent``). Reads only that one key from the file.
+
+    When a credentials file is given it is the **only** source: its key replaces any
+    already-exported ``OPENAI_API_KEY`` for this process, and a missing file or key is
+    ``absent`` (never a silent fallback to the environment). The exported key is used
+    only when no file is given (``--credentials-file ''``)."""
     env = os.environ if env is None else env
-    if env.get("OPENAI_API_KEY"):
-        return "environment"
-    if path is None or not path.exists():
+    if path is None:
+        return "environment" if env.get("OPENAI_API_KEY") else "absent"
+    env.pop("OPENAI_API_KEY", None)  # the file decides; no exported key survives
+    if not path.exists():
         return "absent"
     mode = stat.S_IMODE(path.stat().st_mode)
     if mode & 0o077:
@@ -116,6 +132,20 @@ def load_openai_key(path: Path | None, env=None) -> str:
                 env["OPENAI_API_KEY"] = value
                 return "file"
     return "absent"
+
+
+def key_fingerprint(key: str | None) -> str | None:
+    """A short, non-reversible identifier of a credential (12 hex characters of its
+    SHA-256): confirms that two steps used the same key; it does not identify or verify
+    the provider project that owns it."""
+    if not key:
+        return None
+    return "sha256:" + hashlib.sha256(key.encode()).hexdigest()[:12]
+
+
+def client_key_fingerprint(provider) -> str | None:
+    """The fingerprint of the key actually held by the provider's client."""
+    return key_fingerprint(getattr(getattr(provider, "client", None), "api_key", None))
 
 
 # ------------------------------------------------------------------------- checks
@@ -198,6 +228,59 @@ def research_configuration() -> dict:
     }
 
 
+def programme_spend(repo, user_id: str, *, start: datetime = C2_PROGRAMME_START) -> dict:
+    """Cumulative C2 programme expenditure for one owner since ``start``, from the
+    existing ledger and running rows (no table). Conservative by design:
+
+    * every ledger row of the owner since the start counts, whatever its operation
+      (research and fact-checks, and any C2b ``conversation`` rows), so evaluation and
+      non-evaluation spend in this ledger are not told apart: both count;
+    * cap-relevant amounts are used: reported usage in full (overruns included), failed,
+      timed-out and cancelled calls without usage and abandoned runs at the full
+      reservation, unsent requests at zero, fact-check pre-charges plus only their excess;
+    * open investigations add their reservation; once settled, a run is no longer
+      running and only its settlement row counts, so nothing is counted twice.
+
+    Spending outside this ledger (the spike ledger, other databases or projects) is not
+    visible here; the owner's provider-dashboard figures cover that separately."""
+    from diski9.match_research import budget
+
+    if hasattr(repo, "ledger"):  # offline repository
+        rows = [r for r in repo.ledger if str(r["user_id"]) == str(user_id) and r["at"] >= start]
+        running = [r.provider for r in repo._rows.values()
+                   if str(r.user_id) == str(user_id) and r.status == "running"
+                   and r.requested_at >= start]  # fmt: skip
+        settled = sum((Decimal(r["cap_relevant_usd"]) for r in rows), Decimal(0))
+        count = len(rows)
+    else:
+        from sqlalchemy import text
+
+        with repo._tx() as conn:
+            settled, count = conn.execute(text(
+                "SELECT coalesce(sum(cap_relevant_usd), 0), count(*) FROM "
+                "match_research.usage_ledger WHERE user_id = :u AND at >= :s"),
+                {"u": str(user_id), "s": start}).one()  # fmt: skip
+            running = [p for (p,) in conn.execute(text(
+                "SELECT provider FROM match_research.runs WHERE user_id = :u AND "
+                "status = 'running' AND requested_at >= :s"),
+                {"u": str(user_id), "s": start})]  # fmt: skip
+        settled = Decimal(settled)
+    open_res = sum((budget.legacy_reserved(p, Decimal("0.6")) for p in running), Decimal(0))
+    cumulative = budget.q6(settled + open_res)
+    return {
+        "programme_start": start,
+        "settled_cap_relevant_usd": budget.q6(settled),
+        "ledger_rows": count,
+        "open_reservations": {"count": len(running), "usd": budget.q6(open_res)},
+        "cumulative_usd": cumulative,
+        "review_threshold_usd": C2_REVIEW_THRESHOLD_USD,
+        "programme_ceiling_usd": C2_PROGRAMME_CEILING_USD,
+        "remaining_to_review_threshold_usd": C2_REVIEW_THRESHOLD_USD - cumulative,
+        "basis": "all of this owner's ledger rows since the programme start (conservative), "
+        "cap-relevant estimates, plus open reservations; not invoices",
+    }
+
+
 def check_ledger_database(url: str | None, environment: str | None) -> tuple[bool, str]:
     """The authoritative application ledger, never a disposable test database."""
     if not url:
@@ -231,6 +314,7 @@ def preflight(
     key_source: str = "absent",
     git_state: dict | None = None,
     now: datetime | None = None,
+    programme_start: datetime | None = None,
 ) -> Preflight:
     """Readiness without any provider request or write. Dependencies are passed in so
     the same logic runs against the owner's databases or offline test doubles."""
@@ -265,6 +349,10 @@ def preflight(
 
     p.add("credential: OPENAI_API_KEY available (value not shown)", key_source != "absent",
           key_source)  # fmt: skip
+    p.facts["credential_fingerprint"] = key_fingerprint(env.get("OPENAI_API_KEY"))
+    routing = [k for k in PROVIDER_ROUTING_OVERRIDES if env.get(k)]
+    p.add("provider routing: OPENAI_BASE_URL, OPENAI_ORG_ID, OPENAI_PROJECT_ID not set",
+          not routing, ", ".join(routing) or "none set")  # fmt: skip
     p.add("research enabled: LUCY_RESEARCH_ENABLED",
           (env.get("LUCY_RESEARCH_ENABLED") or "").strip().lower() in TRUTHY)  # fmt: skip
     p.add("API-Football unreachable from this process",
@@ -301,6 +389,18 @@ def preflight(
               f"{committed} + {cfg['reservation_usd']} <= {ceiling}")  # fmt: skip
         p.add("budget: no open investigation", summary["open_investigation_reservations"]
               ["count"] == 0)  # fmt: skip
+        prog = programme_spend(research_repo, owner.user_id,
+                               start=programme_start or C2_PROGRAMME_START)  # fmt: skip
+        p.facts["c2_programme_before"] = prog
+        nxt = prog["cumulative_usd"] + cfg["reservation_usd"]
+        p.add("budget: C2 cumulative + reservation within the US$8 review threshold",
+              nxt <= C2_REVIEW_THRESHOLD_USD,
+              f"{prog['cumulative_usd']} + {cfg['reservation_usd']} <= "
+              f"{C2_REVIEW_THRESHOLD_USD}")  # fmt: skip
+        p.add(
+            "budget: C2 cumulative + reservation within the US$10 programme ceiling",
+            nxt <= C2_PROGRAMME_CEILING_USD,
+        )
     else:
         p.add("budget: application ledger read", False, "ledger, owner or ceiling unavailable")
 
@@ -387,8 +487,14 @@ def run_one(*, runtime, owner, fixture_id: int, confirm: str, preflight_result: 
     expected = f"{fx.get('home_team')} v {fx.get('away_team')}"
     if fx.get("fixture_id") != fixture_id or confirm.strip() != expected:
         raise C2aRefused(f"confirmation must be exactly {expected!r} for fixture {fixture_id}")
-    if getattr(runtime.provider, "model", None) != preflight_result.facts["configuration"]["model"]:
+    from diski9.research_providers.openai_responses import INVESTIGATION
+
+    if (getattr(runtime.provider, "model", None) != preflight_result.facts["configuration"][
+        "model"] or getattr(runtime.provider, "cfg", None) != INVESTIGATION):  # fmt: skip
         raise C2aRefused("the provider is not the accepted investigation configuration")
+    used = client_key_fingerprint(runtime.provider)
+    if used is None or used != preflight_result.facts.get("credential_fingerprint"):
+        raise C2aRefused("the provider client's credential is not the one checked in preflight")
     ceiling = Decimal(preflight_result.facts["application_ledger_before"]["ceiling_usd"])
     if runtime.config.monthly_ceiling_usd != ceiling:
         raise C2aRefused("the runtime ceiling differs from the preflight ceiling")
@@ -405,12 +511,67 @@ def run_one(*, runtime, owner, fixture_id: int, confirm: str, preflight_result: 
     after = repo.usage_summary(runtime.clock(), BudgetConfig(monthly_ceiling_usd=ceiling),
                                user_id=owner.user_id)  # fmt: skip
     rows = _ledger_rows(repo, result.run.id) if result and result.run else []
-    report = build_report(preflight_result, result, error, elapsed, started_at, after, rows)
+    start = preflight_result.facts["c2_programme_before"]["programme_start"]
+    prog = programme_spend(repo, owner.user_id, start=start)
+    report = build_report(preflight_result, result, error, elapsed, started_at, after, rows,
+                          programme_after=prog, credential_fingerprint=used)  # fmt: skip
     write_report(report, result, out_dir)
     return report
 
 
-def build_report(pf: Preflight, result, error, elapsed_s, started_at, after, ledger_rows):
+def _odds(p: float) -> str | None:
+    return f"{1 / p:.2f}" if p > 0 else None  # from the full-precision probability
+
+
+MARKETS = (("home", "Home win"), ("draw", "Draw"), ("away", "Away win"),
+           ("btts_yes", "BTTS Yes"), ("btts_no", "BTTS No"),
+           ("over", "Over 2.5 goals"), ("under", "Under 2.5 goals"))  # fmt: skip
+
+
+def deterministic_analytics(run) -> dict:
+    """Original and adjusted estimated goals, probabilities and fair odds for all seven
+    outcomes, from the trusted deterministic calculation (``calculation.preview``: the
+    sealed baseline and the Goal Model). Only for an accepted State A/B proposal."""
+    from diski9.match_research import calculation
+    from diski9.match_research.contracts import parse_proposal
+
+    rec = run.record if run is not None else None
+    if not rec or rec.get("outcome_kind") != "proposal_accepted" or not rec.get("proposal"):
+        reason = "no accepted numerical proposal (failed, rejected or State C)"
+        return {"calculated": False, "reason": reason}
+    pv = calculation.preview(run.context.baseline, parse_proposal(rec["proposal"]).values())
+    base, adj = pv.baseline_probabilities, pv.probabilities
+    rows = [{"outcome": k, "label": label,
+             "original_probability": f"{base[k]:.4f}", "adjusted_probability": f"{adj[k]:.4f}",
+             "original_fair_odds": _odds(base[k]), "adjusted_fair_odds": _odds(adj[k])}
+            for k, label in MARKETS if k in base and k in adj]  # fmt: skip
+
+    def sums(pr):
+        return {"home_draw_away": round(pr["home"] + pr["draw"] + pr["away"], 6),
+                "btts": round(pr["btts_yes"] + pr["btts_no"], 6),
+                "over_under_2_5": round(pr["over"] + pr["under"], 6)}  # fmt: skip
+
+    return {
+        "calculated": True,
+        "source": "match_research.calculation.preview (sealed baseline + Goal Model)",
+        "estimated_goals": {
+            s: {
+                "original": str(sp.base),
+                "adjusted": str(sp.final),
+                "context": str(sp.context),
+                "categories": str(sp.categories),
+            }
+            for s, sp in pv.sides.items()
+        },  # fmt: skip
+        "outcomes": rows,
+        "reconciliation": {"original": sums(base), "adjusted": sums(adj)},
+        "fair_odds_basis": "1 / probability at full precision, shown to 2 decimals; none at 0",
+        "applied": False,
+    }
+
+
+def build_report(pf: Preflight, result, error, elapsed_s, started_at, after, ledger_rows,
+                 *, programme_after=None, credential_fingerprint=None):  # fmt: skip
     run = result.run if result is not None else None
     rec = run.record if run is not None else None
     tel = result.telemetry if result is not None else None
@@ -471,6 +632,16 @@ def build_report(pf: Preflight, result, error, elapsed_s, started_at, after, led
             "remaining_application_headroom_usd": after.get("headroom_usd"),
             "provider_position_stated_by_owner": pf.facts.get("provider_position_stated_by_owner"),
         },
+        "c2_programme": {
+            "before": pf.facts.get("c2_programme_before"),
+            "after": programme_after,
+        },  # fmt: skip
+        "credential_fingerprint": {
+            "preflight": pf.facts.get("credential_fingerprint"),
+            "provider_client": credential_fingerprint,
+            "note": "confirms the same key was checked and used; not verified project ownership",
+        },
+        "deterministic_analytics": deterministic_analytics(run),
         "privacy": "no reasoning content, credentials or database URLs are recorded",
     }
     return _plain(out)
@@ -490,15 +661,37 @@ def write_report(report: dict, result, out_dir: Path) -> tuple[Path, Path]:
     md = ["# CP9.5-C2a first live investigation: calibration report", "",
           "Provider-reported, locally measured, derived and estimated values are labelled. "
           "Costs are application estimates, not invoices.", "",
-          "```json", json.dumps({k: report[k] for k in ("outcome", "telemetry", "cost",
-                                                          "budget")}, indent=1, default=str),
+          "```json", json.dumps({k: report[k] for k in ("outcome", "telemetry", "cost", "budget",
+                                                          "c2_programme",
+                                                          "credential_fingerprint")},
+                                indent=1, default=str),
           "```", ""]  # fmt: skip
+    md += _analytics_md(report["deterministic_analytics"])
     if run is not None and run.record is not None:
         md.append(report_md.render(run, title="Research output (sealed record)"))
     else:
         md.append("No research record was produced; see the outcome above.")
     mpath.write_text("\n".join(md))
     return jpath, mpath
+
+
+def _analytics_md(a: dict) -> list[str]:
+    out = ["## Deterministic analytics (original vs adjusted; nothing applied)", ""]
+    if not a.get("calculated"):
+        return out + [f"Not calculated: {a.get('reason')}.", ""]
+    for side, g in a["estimated_goals"].items():
+        out.append(f"- **{side} estimated goals:** {g['original']} -> **{g['adjusted']}** "
+                   f"(context {g['context']}, categories {g['categories']})")  # fmt: skip
+    out += ["", "| Outcome | Original probability | Adjusted probability | Original fair odds "
+            "| Adjusted fair odds |", "|---|---|---|---|---|"]  # fmt: skip
+    for r in a["outcomes"]:
+        out.append(f"| {r['label']} | {float(r['original_probability']):.2%} | "
+                   f"{float(r['adjusted_probability']):.2%} | {r['original_fair_odds'] or '-'} "
+                   f"| {r['adjusted_fair_odds'] or '-'} |")  # fmt: skip
+    rc = a["reconciliation"]
+    out += ["", f"Reconciliation (sums): original {rc['original']}; adjusted {rc['adjusted']}. "
+            f"{a['fair_odds_basis']}.", ""]  # fmt: skip
+    return out
 
 
 # --------------------------------------------------------------------------- CLI
