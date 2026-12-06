@@ -391,3 +391,54 @@ def test_legacy_state_a_stays_unverified_with_the_new_fields():
     assert out["baseline_matches_edition"] is None and out["identity_scope"] is None
     assert out["baseline_match_status"] == "unverified_numerically_equal"
     assert out["model_configuration_status"] == "research_parameters_not_recorded"
+
+
+# ------------------------------------------------- application-level ownership (CP9.5-F2 refinement)
+def test_research_summary_refuses_another_owners_run_even_if_the_repository_returns_it(monkeypatch):
+    """Defence in depth beside PostgreSQL row-level security: with a controlled repository
+    double that *does* return a run belonging to someone else (as if RLS were absent or
+    misconfigured), the owner tool still refuses it. The same run owned by the principal
+    is summarised (positive control), so the refusal comes from the ownership check."""
+    import dataclasses
+    import uuid
+
+    import sqlalchemy as sa
+
+    from diski9.backend.auth.permissions import Principal
+    from diski9.football_tools.analytics import ExecutionContext
+    from diski9.match_research.lifecycle import InMemoryRepository
+    from diski9.owner_tools import tools as T
+    from diski9.research_eval import structured_examples as X
+
+    from .test_phase9_cp95f1 import _sealed
+
+    raw, ctx, _ = X.case("A")
+    svc, run = _sealed(raw, ctx)
+    store: InMemoryRepository = svc.repo
+    me = Principal(user_id=uuid.uuid4(), onboarded=True, features=frozenset({"lucy.research"}))
+    seen = []
+
+    class RepositoryDouble:  # returns any run asked for: no row-level filtering at all
+        def __init__(self, engine, *, user_id, db_role):
+            seen.append(user_id)
+
+        def get(self, run_id):
+            return store.get(run_id)
+
+    monkeypatch.setattr(T, "PostgresResearchRepository", RepositoryDouble)
+    tools = T.OwnerTools(sa.create_engine("sqlite://"), me,
+                         context=ExecutionContext("conversation"))  # fmt: skip
+
+    store._rows[run.id] = dataclasses.replace(store._rows[run.id], user_id=str(uuid.uuid4()))
+    other = tools.research_summary(run.id)
+    assert (other.status, other.reason, other.data) == ("not_found", "run_not_found", None)
+
+    store._rows[run.id] = dataclasses.replace(store._rows[run.id], user_id=str(me.user_id))
+    mine = tools.research_summary(run.id)
+    assert mine.status == "ok" and mine.data["run_id"] == run.id
+    assert seen and all(u == me.user_id for u in seen)  # the trusted principal, never a caller id
+
+    # a record that no longer matches its seal is refused, never summarised
+    store._rows[run.id].record["proposal"]["summary"] = "tampered"
+    bad = tools.research_summary(run.id)
+    assert (bad.status, bad.reason, bad.data) == ("refused", "not_verified", None)

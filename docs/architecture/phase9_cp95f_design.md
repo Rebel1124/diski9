@@ -1635,3 +1635,28 @@ deterministic scenario replay). Not authorised: judgement persistence, migration
 conversational orchestration or live evaluation, UI or presenter changes, voice, Your View
 application, provider calls, push, CI, deployment and expenditure. C2a and C2b gates and provider
 limits retained.
+
+---
+
+## 26. F2 security-testing refinement (P9-CP95F-F2-REFINE; local, awaiting review)
+
+### 26.1 Application-level ownership check, tested independently of row-level security
+
+The F2 mutation that removed `OwnerTools.research_summary`'s own ownership check survived because
+PostgreSQL row-level security already hides other owners' runs. An isolated offline test now
+demonstrates the application check on its own:
+`tests/test_owner_tools_isolation.py::test_research_summary_refuses_another_owners_run_even_if_the_repository_returns_it`.
+
+- A controlled repository double replaces `PostgresResearchRepository` inside the tool module and
+  returns any requested run, with no row-level filtering, simulating absent or misconfigured RLS.
+  It wraps the offline in-memory research repository and a sealed synthetic run.
+- A run owned by another user is refused (`not_found`, no data); the same run owned by the
+  principal is summarised (positive control), so the refusal comes from the ownership check. The
+  double also records that it is constructed only with the trusted principal's user id.
+- A record that no longer matches its seal is refused (`not_verified`) through the same double,
+  giving an offline route for the integrity refusal as well (previously PostgreSQL only).
+- No production code, RLS, privilege or permission changed; no new test infrastructure (a small
+  in-test class).
+
+Mutation result: the two owner-tool mutations are now caught offline; F2 mutations 19 of 19
+caught.
