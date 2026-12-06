@@ -83,15 +83,27 @@ uv sync --extra server --extra lucy --frozen
 unset OPENAI_API_KEY OPENAI_BASE_URL OPENAI_ORG_ID OPENAI_PROJECT_ID DISKI9_API_FOOTBALL_KEY
 ```
 
+The football store is the **final store selected in runbook 2, step 12b**, never a fixed path.
+Define runbook 2's step 0 definitions (`cycle_load`, `pristine_ok`, `sealed_ok`, `final_load`;
+they only read) and set `EVALDIR`, then load it:
+
 ```bash
-export DISKI9_DATABASE_URL="sqlite:///$HOME/Diski9-Phase9-eval/football/diski9-phase9-eval.sqlite"
+export ORIG="$HOME/Desktop/diski9/data/diski9.sqlite" EVALDIR="$HOME/Diski9-Phase9-eval/football"
 ```
+
+```bash
+final_load
+```
+
+**Expected:** `FINAL STORE OK: cycle <A or B> | …/cycle-<A or B>/diski9-phase9-eval.sqlite | <seal
+checksum>`. It sets `DISKI9_DATABASE_URL` only after verifying the selected store is its sealed
+store. On `REFUSED`, stop: no store is set.
 
 ```bash
 set -a && . "$HOME/.config/diski9/phase9-appdb.env" && set +a
 ```
 
-- **The football store** is the sealed evaluation copy from runbook 2, never the original
+- **The football store** is the selected, sealed evaluation copy from runbook 2 (Cycle A or B), never the original
   `~/Desktop/diski9/data/diski9.sqlite`. The runner opens it read-only.
 - **Only the Phase 9 connection file** is loaded. It names `diski9_phase9`, never the original.
   No API-Football key is loaded.

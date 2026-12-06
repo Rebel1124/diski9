@@ -4492,3 +4492,138 @@ complete, and G5 is not required.
   - the authoritative C2 ledger identity and cumulative spending controls, and all four C2a
     bindings;
   - P9-FRESHNESS-RUNTIME, P9-CP910-RUNEXPIRED-REVIEW and P9-CP910-RLS-REVIEW.
+
+## 54. Football runbook refinements: cycles, technical validation, persistence and exact HEAD (P9-CP95C2A-FOOTBALL-CYCLES)
+
+These refinements implement §53. They change runbook 2 and one step of the C2a Mac runbook only,
+with no production code. All execution remains separately gated.
+
+**Layout and cycle identity:**
+
+- Each cycle has its own directory, `football/cycle-A/` and (only if authorised) `cycle-B/`.
+  Each holds:
+  - a write-once timestamp record (`ts.txt`, `0400`);
+  - its store;
+  - `reports/`, `backups/` and `allowance/`.
+- The original-store fingerprint (F1) and the pristine backup (Cycle A, step 4) stay shared.
+- **`cycle_load`** derives every path from the typed `CYCLE` and its record. It refuses:
+  - an unknown cycle;
+  - a missing, malformed or symbolic-link record or directory.
+
+**Persistence (refinements A and B):**
+
+- **The cycle timestamp** is created once with `noclobber` and can be reloaded in any terminal.
+  Paths, request markers and reports therefore stay consistent across terminals.
+- **`PRISTINE`** is reconstructed from the Cycle A timestamp. `pristine_ok` refuses:
+  - an unexpected path;
+  - a missing file, a symbolic link or the wrong mode;
+  - a checksum record that is not exactly one line naming that file;
+  - a checksum mismatch.
+- The checksum record is written once with a relative name.
+
+**Exact approved HEAD (refinement C):** step 0 uses the guarded synchronisation proven in G2 to G4:
+
+- branch, clean tree and a well-formed `APPROVED_HEAD`;
+- the fetched head is exactly the approved commit, and a fast-forward;
+- the resulting HEAD is exactly that commit, and the tree is still clean;
+- then `LOCK-UNCHANGED`.
+
+**Guard and allowance:**
+
+- **`guard.py`** accepts only the two cycle store paths. Its new `writable` mode requires mode
+  `0600` and is used for every write, so a sealed store is never written or unsealed.
+- **Sealed mode is `0400`, not `0444`.** The disposable run showed that step 0's
+  `chmod -R go-rwx` (run in every new terminal) would silently change `0444` to `0400`, so the
+  stricter owner-only mode is used throughout.
+- **`allowance.py`** accepts only a cycle's own `allowance/` directory (no links) and records the
+  cycle in each claim, so one cycle's claims can never satisfy or release another's.
+
+**Technical validation (refinement D), with the new read-only `technical_check.py`:**
+
+- **Judged as of the refresh:**
+  - exactly one complete fixtures run and one complete standings run for `39/2026`, with one
+    request each, and no other request;
+  - the same 20 teams in the fixtures and the latest standings;
+  - final statuses have scores, and the base store's results are unchanged;
+  - each match classified as `unfinished_at_refresh` (in play within 4 hours, or `NS`/`TBD`
+    within 30 minutes of kickoff), `postponed_confirm` or `problem`.
+- **Exit codes:** 0 = `TECHNICAL-OK`; 3 = `TECHNICAL-OK-CONFIRM` (postponements to confirm);
+  1 = `TECHNICAL-FAIL`.
+- **F3 to F4:** step 9 requires both request markers and the F3 technical marker, then owner
+  acceptance. A failed or uncertain request needs a separately approved recovery plan; an
+  incomplete matchday is not a failed request.
+- **F4:**
+  - every active upcoming baseline has a Goal Model 1.1 forecast with params `d85a3cea30e6bc9d`;
+  - any new forecasts are all that version;
+  - historical forecasts are preserved;
+  - still exactly 2 requests.
+- **F5:**
+  - seal (`0400`, write-once seal record, post-refresh backup, `sealed_ok`);
+  - `FINGERPRINTS-STABLE-ACROSS-SEALING` (candidates before and after sealing);
+  - per-candidate readiness from the unchanged `pre_run_check.py`, as information only.
+- **Rules never weakened:** the production State A rules and the C2a runner are untouched, and an
+  empty candidate list is reported as such.
+
+**Cycle B (conditional):**
+
+- **Preconditions:** Cycle A is technically accepted and sealed, and no final store is selected.
+- **Starting point:** a byte-identical copy of the sealed Cycle A store in `cycle-B/`, made under
+  the guard (`new`, then `writable`). Cycle A is re-verified with `sealed_ok` before, after and at
+  the end. No Cycle A file is written, unsealed, renamed or retired.
+- **Then steps 8 to 12 again,** with Cycle B's own timestamp, allowance, markers and reports, and
+  the sealed Cycle A store as the base for the technical check.
+- **Forecasts:** recalculated baselines supersede Cycle A's in the Cycle B store, with new
+  fingerprints. Cycle A's forecast records are preserved.
+- **The application research ledger is not touched.**
+
+**Final store and C2a binding:**
+
+- **Step 12b** records a write-once `final-store.txt` (cycle, timestamp, seal checksum) after the
+  owner's decision.
+- **`final_load`** is used by step 13 and by the C2a Mac runbook. It verifies the selection with
+  `sealed_ok` and only then sets `DISKI9_DATABASE_URL`, replacing the old fixed path.
+- **In the runner:** no change. It already reads only `DISKI9_DATABASE_URL`, and its baseline
+  fingerprint binding refuses a fingerprint reviewed on another cycle's store when the forecast
+  record differs.
+
+**Validation (disposable files only; Linux interactive zsh 5.9; no Mac files; no provider
+call).**
+
+- **Fixture:** a stale football store at `0004` (results to 8 November) served as the original.
+  The API-Football commands were replaced by a local test stand-in that checks the subshell
+  environment and writes ingestion rows. Every other command was the runbook's own, including the
+  real `init-db`, `screener-refresh` and `c2a candidates`.
+- **Cycle A:** cycle record, pristine backup, copy, `0004→0005`, both stand-in requests and
+  `F3-TECHNICAL-VALIDATED` (exit 3: one unfinished match, one postponement).
+  - **F4:** 16 new forecasts, Goal Model 1.1 with params `d85a3cea30e6bc9d`.
+  - **F5:** seal, `FINGERPRINTS-STABLE-ACROSS-SEALING` (16), readiness listed per candidate
+    (`READY-NOW`, `CONFIRM-POSTPONEMENTS`, `NOT-READY`).
+- **Cycle B:** byte copy of Cycle A, both requests and validation, 14 new forecasts with changed
+  fingerprints, seal, stable fingerprints, `CYCLE-A-PRESERVED`. 12b selected B and `final_load`
+  set the store.
+- **Refused as intended:**
+  - **cycle records:** an existing cycle; a malformed cycle; a missing, malformed or
+    symbolic-link timestamp; a symbolic-link cycle directory;
+  - **pristine backup:** an unexpected path; a substituted file (checksum); a symbolic link; the
+    wrong mode; a checksum record naming another file; a rewrite of the checksum record;
+  - **requests:** a repeated request; Cycle B request 2 before request 1; Cycle B step 9 before its
+    own F3 (with Cycle A markers present);
+  - **paths:** an allowance directory outside a cycle or behind a link; the old fixed path or a
+    `cycle-C` path; every write to the sealed Cycle A store;
+  - **final store:** a second selection; a missing or symbolic-link selection; the selected store
+    made writable or byte-changed (`final_load` unset `DISKI9_DATABASE_URL`);
+  - **binding:** the Cycle A fingerprint against the Cycle B store, refused by the runner's
+    `compare_with_preflight` (`BASELINE_CHANGED`);
+  - **HEAD:** an unapproved remote head, a malformed id, a dirty tree, the wrong branch, and a
+    remote that moved after approval. The exact approved head gave `SYNC-OK`.
+- **Technical check variants:**
+  - a missing result, a final without a score and an extra request each gave `TECHNICAL-FAIL`;
+  - a complete matchday gave `TECHNICAL-OK` ("matchday complete at the refresh: yes");
+  - an unfinished match plus a postponement gave `TECHNICAL-OK-CONFIRM`.
+- **Shell:** zero shell errors.
+- **Test-harness gap found and fixed:** the first stand-in did not set the derived columns
+  (`is_final`, `stats_exclusion_reason`, `result_recorded_at`) that real ingestion sets, so Cycle B
+  showed no recalculation. Fixing the stand-in (not the runbook) produced the expected Cycle B
+  recalculation.
+- **Not exercised:** real API-Football responses, and macOS-specific tools (`stat -f` and `ls -l`
+  formatting were exercised in their Linux equivalents).
