@@ -1017,13 +1017,31 @@ Then repeat the **original-unchanged** check from 8c: `ORIGINAL-UNCHANGED`, with
 
 **Scope.** G4 changes nothing.
 
-- **Read-only access:** every database read uses the read-only helper (`pg_ro_on`). Reads through
-  the application connection use an engine forced read-only (`postgresql_readonly`), so the server
-  would refuse any write.
+- **Read-only access, enforced by PostgreSQL on every connection G4 opens:**
+  - **`psql` reads** use `pg_ro_on`, which starts each session with
+    `default_transaction_read_only=on`.
+  - **Application connections** (the identity check, `app-db current` and `app-db check`, the owner
+    listing and the ledger probe) run only inside the **G4 read-only helper** (`g4py`, defined
+    below). The helper is not part of the application and changes none of it. Through SQLAlchemy's
+    pool events, every connection that process opens, through any engine, is set to
+    `SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY` when created and re-verified on every
+    checkout. The process stops if either fails.
+  - **Why a helper:** the application's engine sets its own startup options, which would override a
+    `PGOPTIONS` setting, so an environment variable alone would not reliably apply.
+  - **Proof on the actual connection:** before doing anything else, every helper run checks through
+    the application connection that the session and the transaction are read-only, and that the
+    server refuses a harmless write (a temporary table) with SQLSTATE `25006`.
+  - **The superseded functions:** `appdb_guard` and `appdb_identity` are not used in G4; `g4_identity`
+    replaces both.
 - **No overwrites:** every report is written once, under the G4 timestamp; an existing path is
   refused.
-- **Coverage:** the stated invariants, privileges, policies and identity. This is not an exhaustive
-  PostgreSQL security or schema audit.
+- **Fail closed:** every helper run ends its report with `EXIT <code>`. A non-zero exit, a missing
+  marker or a `STOP` line stops G4, and nothing is recorded.
+- **Idle throughout:** the application and the scheduler stay stopped, and no other administrative
+  work runs on either database, from the start of 11b to the end of 13.3. G4 checks this at the start
+  and again at the end.
+- **Coverage:** the stated invariants, privileges, policies (including their predicates) and
+  identity. This is not an exhaustive PostgreSQL security or schema audit.
 
 ### 11b. G4 terminal setup (repeat in every new terminal)
 
@@ -1031,10 +1049,256 @@ Then repeat the **original-unchanged** check from 8c: `ORIGINAL-UNCHANGED`, with
 2. Repeat step 4a's dependency checks (block B): `LOCK-UNCHANGED`, then
    `3.12.16 2.1.8 3.3.9 3.62.2`.
 3. Repeat step 0 and reload the cluster identifier: `CLUSTER OK: 7709758415108948006`.
-4. Run the connection-file check from 8b (`CONNECTION-FILE-OK`), load the file and define
-   `appdb_guard` (step 8).
-5. Type `P9_OID_EXPECTED="24192"` and define `appdb_identity` and `roles_ok` (8b).
+4. Run the connection-file check from 8b (`CONNECTION-FILE-OK`) and load the file (step 8). Do not
+   define or use `appdb_guard`.
+5. Type `P9_OID_EXPECTED="24192"`, show the G2 records (8b; `24192` on both lines) and define
+   `roles_ok` (8b).
 6. Revalidate the approved six-file manifest (8c): six `OK` lines, then `MANIFEST-OK`.
+7. Check that both databases are idle and no application process runs. Use the 8c block that prints
+   `sessions=0 processes=0` and then `TARGETS-IDLE`. Keep them idle until G4 ends.
+8. Define the G4 read-only helper and the identity guard (below), and check the helper's integrity:
+   `G4-HELPER-OK`.
+
+**The G4 read-only helper.** Its source is the Python block below, in this runbook at the approved
+commit. It is read straight from the synced worktree, so you do not type or paste it, and it creates
+no file. Every helper run is a fresh process that verifies identity and read-only access first.
+
+<!-- g4-helper -->
+```python
+"""G4 read-only helper (runbook 1, G4; P9-CP95C2A-G4-REFINE). Not part of the application.
+
+* Every database connection this process opens, through any engine (the application's
+  own engine factory, the migration CLI's engine), is forced read-only when it is created
+  and verified read-only each time it is checked out; otherwise the process stops.
+* Each mode first verifies the target through the application connection: the database
+  name, the cluster identifier and the oid, that the session and transaction are
+  read-only, and that a harmless write (a temporary table) is refused by the server.
+* Any failure prints a STOP line and exits non-zero.
+"""
+
+import logging
+import sys
+import uuid
+
+from sqlalchemy import event, text
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.pool import Pool
+
+FORCED = []
+
+
+@event.listens_for(Pool, "connect")
+def _force_read_only(dbapi_conn, _record):
+    cur = dbapi_conn.cursor()
+    cur.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
+    cur.execute("SHOW default_transaction_read_only")
+    value = cur.fetchone()[0]
+    cur.close()
+    dbapi_conn.commit()
+    if value != "on":
+        raise RuntimeError("a connection could not be forced read-only")
+    FORCED.append(value)
+
+
+@event.listens_for(Pool, "checkout")
+def _verify_read_only(dbapi_conn, _record, _proxy):
+    cur = dbapi_conn.cursor()
+    cur.execute("SHOW default_transaction_read_only")
+    value = cur.fetchone()[0]
+    cur.close()
+    dbapi_conn.rollback()
+    if value != "on":
+        raise RuntimeError("a connection is not read-only")
+
+
+def stop(message, code=3):
+    print("STOP: " + message)
+    sys.exit(code)
+
+
+def app_engine():
+    from diski9.backend.db import BackendDatabaseSettings, make_app_engine
+
+    settings = BackendDatabaseSettings()
+    if make_url(settings.url()).database != "diski9_phase9":
+        stop("the application connection does not name diski9_phase9", 2)
+    return make_app_engine(settings)
+
+
+def verify_identity(engine, sid, oid):
+    with engine.connect() as c:
+        row = c.execute(text(
+            "SELECT current_database(), (SELECT system_identifier FROM pg_control_system())::text, "
+            "(SELECT oid FROM pg_database WHERE datname = current_database())::text, "
+            "current_setting('default_transaction_read_only'), "
+            "current_setting('transaction_read_only')")).one()
+        log = logging.getLogger("diski9.backend.db.engine")
+        level, log.level = log.level, logging.CRITICAL
+        try:
+            c.execute(text("CREATE TEMPORARY TABLE g4_write_probe (x int)"))
+            refused = "not refused"
+        except DBAPIError as exc:
+            refused = getattr(exc.orig, "sqlstate", None) or "unknown"
+        finally:
+            log.level = level
+        c.rollback()
+    db, got_sid, got_oid, session_ro, tx_ro = row
+    if (db, got_sid, got_oid, session_ro, tx_ro, refused) != (
+            "diski9_phase9", sid, oid, "on", "on", "25006"):
+        stop(f"identity or read-only check failed: {db} {got_sid} {got_oid} "
+             f"session {session_ro} transaction {tx_ro} write {refused}", 2)
+    print(f"G4 IDENTITY OK: {db} {got_sid} {got_oid} | read-only session {session_ro}, "
+          f"transaction {tx_ro} | write refused ({refused})")
+
+
+def lucy(features):
+    return ",".join(sorted(f for f in features if f.startswith("lucy."))) or "-"
+
+
+def mode_appdb(engine, _args):
+    from diski9.cli import main
+
+    rc_current = main(["app-db", "current"])
+    rc_check = main(["app-db", "check"])
+    print(f"READ-ONLY CONNECTIONS: {len(FORCED)} (each forced and verified)")
+    if rc_current != 0 or rc_check != 0:
+        stop(f"app-db current exited {rc_current}, app-db check exited {rc_check}")
+
+
+def mode_owners(engine, _args):
+    from diski9.backend.auth.accounts import account
+
+    with engine.execution_options(postgresql_readonly=True).connect() as c:
+        ids = c.execute(text("SELECT id FROM app.users WHERE deleted_at IS NULL")).scalars().all()
+        views = [account(c, i) for i in ids]
+    for v in sorted(views, key=lambda v: v.username or ""):
+        print(" | ".join([str(v.user_id), v.username or "-", v.status,
+                          ",".join(sorted(v.roles)) or "-", lucy(v.features)]))
+
+
+def mode_ledger(engine, args):
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from diski9.backend.auth.accounts import account
+    from diski9.backend.auth.permissions import AuthorizationError, Principal, require_feature
+    from diski9.backend.auth.settings import AuthSettings
+    from diski9.backend.repositories.match_research import PostgresResearchRepository
+    from diski9.match_research.budget import BudgetConfig
+    from diski9.research_eval import c2a
+
+    sid, typed, want_username = args[0], args[2], args[3]
+    try:
+        uid = uuid.UUID(typed)
+    except ValueError:
+        stop("the typed owner id is not a valid user id")
+    if str(uid) != typed:
+        stop("the typed owner id is not in canonical form")
+    ro = engine.execution_options(postgresql_readonly=True)
+    with ro.connect() as c:
+        deleted = c.execute(text("SELECT deleted_at IS NOT NULL FROM app.users WHERE id = :u"),
+                            {"u": uid}).scalar_one_or_none()
+        if deleted is None:
+            stop("the typed owner id is not an application account")
+        view = account(c, uid)
+    try:
+        require_feature(Principal(user_id=uid, roles=view.roles, features=view.features,
+                                  username=view.username), "lucy.research")
+        research = True
+    except AuthorizationError:
+        research = False
+    onboarded = view.onboarded(AuthSettings().app_terms_version)
+    print(f"account: {view.username} | status {view.status} | deleted {deleted} | "
+          f"onboarded {onboarded} (information only)")
+    print(f"owner role: {'owner' in view.roles} | lucy.research effective now: {research} | "
+          f"active Lucy entitlements: {lucy(view.features)}")
+    eligible = (view.username == want_username and view.status == "active" and not deleted
+                and "owner" in view.roles and research)
+    if not eligible:
+        stop(f"the typed id is not the eligible {want_username} owner with an effective "
+             "lucy.research entitlement")
+    repo = PostgresResearchRepository(ro, user_id=str(uid), db_role=c2a.RESEARCH_ROLE)
+    role = c2a.research_role_probe(repo, str(uid))
+    print("research role:", role["effective_role"], "|", role["reason"])
+    if not role["ok"]:
+        stop("the research transaction does not run as diski9_research")
+    ident = c2a.ledger_identity_of(repo)
+    print("ledger identity:", ident)
+    s = repo.usage_summary(datetime.now(UTC), BudgetConfig(monthly_ceiling_usd=Decimal("10")),
+                           user_id=str(uid))
+    p = c2a.programme_spend(repo, str(uid))
+    print("month to date committed:", s["committed_usd"], "| open investigations:",
+          s["open_investigation_reservations"]["count"])
+    print("C2 programme since", p["programme_start"].isoformat(), ": cumulative",
+          p["cumulative_usd"], "| ledger rows", p["ledger_rows"], "| open",
+          p["open_reservations"]["count"])
+    ok = (ident == f"pg:{sid}/diski9_phase9" and Decimal(s["committed_usd"]) == 0
+          and s["open_investigation_reservations"]["count"] == 0
+          and Decimal(p["cumulative_usd"]) == 0 and p["ledger_rows"] == 0
+          and p["open_reservations"]["count"] == 0)
+    if not ok:
+        stop("the ledger identity or the starting usage is not as expected")
+    print(f"READ-ONLY CONNECTIONS: {len(FORCED)} (each forced and verified)")
+    print("LEDGER-READY " + ident)
+
+
+MODES = {"identity": None, "appdb": mode_appdb, "owners": mode_owners, "ledger": mode_ledger}
+
+
+def run(argv):
+    if len(argv) < 3 or argv[0] not in MODES:
+        stop("usage: identity|appdb|owners|ledger SID OID [OWNER_ID USERNAME]", 2)
+    if argv[0] == "ledger" and len(argv) != 5:
+        stop("the ledger probe needs SID OID OWNER_ID USERNAME", 2)
+    engine = app_engine()
+    try:
+        verify_identity(engine, argv[1], argv[2])
+        if MODES[argv[0]] is not None:
+            MODES[argv[0]](engine, argv[1:])
+    finally:
+        engine.dispose()
+
+
+try:
+    run(sys.argv[1:])
+except SystemExit:
+    raise
+except Exception as exc:  # noqa: BLE001 - the type only; never a URL or a value
+    print(f"STOP: the G4 helper failed ({type(exc).__name__})")
+    sys.exit(2)
+```
+
+Define the extractor and the runner, then check the helper's SHA-256:
+
+```bash
+rbg4() { uv run python -I -c 'import re,sys; t=open(sys.argv[1]).read(); m=re.findall(r"<!-- g4-helper -->\n```python\n(.*?)\n```\n", t, re.S); sys.stdout.write(m[0]+"\n") if len(m)==1 else sys.exit("REFUSED: the G4 helper is missing or not unique in the runbook")' ~/Desktop/diski9-p9/docs/evaluation/phase9_c2a_appdb_migration_runbook.md; }
+```
+
+```bash
+g4py() { rbg4 | uv run python -I - "$@"; }
+```
+
+```bash
+[ "$(rbg4 | shasum -a 256 | cut -d' ' -f1)" = "d856fedc71602634bc9fa9dea8823b53256655e5d968723e1d4076a0953cb3c2" ] && echo G4-HELPER-OK || echo "STOP: the G4 helper differs from the reviewed version"
+```
+
+**Expected:** `G4-HELPER-OK`. On `STOP`, report it and do not continue.
+
+Define the G4 identity guard. It requires the G2 records to match the cluster and the typed oid, and
+the catalogue oid to match. The helper then verifies, through the application connection, the name,
+cluster and oid, the read-only session and transaction, and that a write is refused:
+
+```bash
+g4_identity() { [ -f "$APPDB/phase9-created.txt" ] && [ ! -L "$APPDB/phase9-created.txt" ] && [ -f "$APPDB/phase9-restored.txt" ] && [ ! -L "$APPDB/phase9-restored.txt" ] && read -r M_SID M_OID M_TS < "$APPDB/phase9-created.txt" && [ "$M_SID" = "$CLUSTER_SID" ] && [ "$M_OID" = "$P9_OID_EXPECTED" ] && [ "$(cat "$APPDB/phase9-restored.txt")" = "$M_SID $M_OID $M_TS restored" ] && [ "$(pg_ro_on postgres -Atc "SELECT oid FROM pg_database WHERE datname = 'diski9_phase9'")" = "$M_OID" ] && g4py identity "$CLUSTER_SID" "$M_OID" || { echo "REFUSED: the target is not the diski9_phase9 created and restored in G2 (name, cluster, oid or read-only)"; return 1; }; }
+```
+
+```bash
+g4_identity
+```
+
+**Expected:** `G4 IDENTITY OK: diski9_phase9 7709758415108948006 24192 | read-only session on,
+transaction on | write refused (25006)`.
 
 Create the G4 timestamp once (in a new terminal, reload it with the second block):
 
@@ -1055,19 +1319,21 @@ expect() { if [ "$3" = "$2" ]; then echo "OK $1"; else echo "STOP $1"; echo "  f
 
 ### 12. Verification of `diski9_phase9` (read-only)
 
-**12.1 Identity, roles and migration state.**
+**12.1 Identity, roles and migration state.** The `app-db current` and `app-db check` commands run
+inside the helper, so their connections are read-only too:
 
 ```bash
-F="$APPDB/post/app-db-check-$G4TS.json"; if [ -z "$G4TS" ] || [ -e "$F" ] || [ -L "$F" ]; then echo "REFUSED: no G4 timestamp, or the report exists"; else appdb_identity && appdb_guard && roles_ok && [ "$(uv run diski9 app-db current)" = "current app_0014; head app_0014" ] && uv run diski9 app-db check > "$F" && grep -q '"schema_revision": "app_0014"' "$F" && grep -q '"up_to_date": true' "$F" && cat "$F" && echo APP-DB-CHECK-OK || echo "STOP: identity, roles or migration state"; fi
+F="$APPDB/post/app-db-check-$G4TS.txt"; if [ -z "$G4TS" ] || [ -e "$F" ] || [ -L "$F" ]; then echo "REFUSED: no G4 timestamp, or the report exists"; else g4_identity && roles_ok && { g4py appdb "$CLUSTER_SID" "$P9_OID_EXPECTED" > "$F" 2>&1; RC=$?; echo "EXIT $RC" >> "$F"; cat "$F"; [ "$RC" = "0" ]; } && grep -q '^G4 IDENTITY OK: diski9_phase9 ' "$F" && grep -qx 'current app_0014; head app_0014' "$F" && grep -q '"schema_revision": "app_0014"' "$F" && grep -q '"up_to_date": true' "$F" && echo APP-DB-CHECK-OK || echo "STOP: identity, roles, read-only access or migration state"; fi
 ```
 
 **Expected:**
 
-- `APPDB IDENTITY OK: diski9_phase9 7709758415108948006 24192`;
-- `APPDB TARGET OK …`;
+- `G4 IDENTITY OK: diski9_phase9 7709758415108948006 24192 | …` (twice: the guard, then the helper
+  run that writes the report);
 - `ROLES OK: diski9_app:0000001,diski9_research:0000001|0`;
-- the check report, with `"schema_revision": "app_0014"`, `"head": "app_0014"` and
-  `"up_to_date": true`;
+- `current app_0014; head app_0014`, then the check report with `"schema_revision": "app_0014"`,
+  `"head": "app_0014"` and `"up_to_date": true`;
+- `READ-ONLY CONNECTIONS: 3 (each forced and verified)`, then `EXIT 0`;
 - `APP-DB-CHECK-OK`.
 
 **12.2 Stage 2 left the application tables unchanged.** The final checksums are compared with
@@ -1112,9 +1378,41 @@ F="$APPDB/post/g4-checks-$G4TS.txt"; if [ -z "$G4TS" ] || [ -e "$F" ] || [ -L "$
 | `policies` | eight policies | The web role's own runs, revisions, ledger, threads and rounds; the research role's own runs, revisions and ledger. |
 | `apptables` | `diski9_app:46` | The web role's grants cover all 46 `app` tables. The research role has none there. |
 | `schemas` | as shown | USAGE without CREATE. The research role has no access to `app`. |
-| `secdef` | as shown | Of the `SECURITY DEFINER` functions, neither runtime role can execute `purge_expired` or `run_last_activity`. Both can execute `run_expired`, as the migration defines; it is a boolean retention test used inside the guard triggers that run as those roles. |
+| `secdef` | as shown | Of the `SECURITY DEFINER` functions, neither runtime role can execute `purge_expired` or `run_last_activity`. Both can execute `run_expired`, as the migration defines; it is a boolean retention test used inside the guard triggers that run as those roles. Its cross-owner retention-status disclosure is deferred to CP9.10 (P9-CP910-RUNEXPIRED-REVIEW). |
 | `owned` | `0` | No table, function or schema is owned by a runtime role. |
 | `owners` | `app:diski9,match_research:diski9,db:diski9` | The schemas and the database are owned by the cluster owner that ran the migrations. |
+
+**12.5b Policy behaviour.** This compares every research policy in full: its table, name and role,
+its command scope, permissive or restrictive status, and its `USING` and `WITH CHECK` predicates. It
+also compares the definition of `match_research.current_user_id()`, which those predicates call.
+
+- **Comparison format:** whitespace is normalised; one line per policy, then one for the function.
+- **Source of the expected text:** the `app_0013` and `app_0014` migration definitions. The text was
+  reproduced on a disposable PostgreSQL 16 cluster migrated by the application.
+- **Pass condition:** `diff` prints nothing. Any line it prints is a policy or a predicate that
+  differs.
+
+```bash
+F="$APPDB/post/policies-g4-$G4TS.txt"; if [ -z "$G4TS" ] || [ -e "$F" ] || [ -L "$F" ]; then echo "REFUSED: no G4 timestamp, or the policy report exists"; else pg_ro_on diski9_phase9 -At -c "SELECT tablename||'|'||policyname||'|'||array_to_string(roles, ',')||'|'||cmd||'|'||permissive||'|'||coalesce(regexp_replace(qual, '[[:space:]]+', ' ', 'g'), '-')||'|'||coalesce(regexp_replace(with_check, '[[:space:]]+', ' ', 'g'), '-') FROM pg_policies WHERE schemaname = 'match_research' ORDER BY tablename, policyname" -c "SELECT 'function|'||p.oid::regprocedure::text||'|'||pg_get_function_result(p.oid)||'|'||p.provolatile::text||'|'||p.prosecdef::int||'|'||l.lanname||'|'||btrim(regexp_replace(p.prosrc, '[[:space:]]+', ' ', 'g')) FROM pg_proc p JOIN pg_language l ON l.oid = p.prolang WHERE p.oid = 'match_research.current_user_id()'::regprocedure" > "$F" && diff - "$F" <<'EOF' && echo G4-POLICY-DEFINITIONS-AS-EXPECTED || echo "STOP: a policy or its predicate differs from the migrations (see the diff)"
+judgement_rounds|diski9_app_own_rounds|diski9_app|ALL|PERMISSIVE|(EXISTS ( SELECT 1 FROM match_research.judgement_threads x WHERE (x.id = judgement_rounds.thread_id)))|(EXISTS ( SELECT 1 FROM match_research.judgement_threads x WHERE (x.id = judgement_rounds.thread_id)))
+judgement_threads|diski9_app_own_threads|diski9_app|ALL|PERMISSIVE|(user_id = match_research.current_user_id())|(user_id = match_research.current_user_id())
+revisions|diski9_app_own_revisions|diski9_app|ALL|PERMISSIVE|(EXISTS ( SELECT 1 FROM match_research.runs x WHERE (x.id = revisions.run_id)))|(EXISTS ( SELECT 1 FROM match_research.runs x WHERE (x.id = revisions.run_id)))
+revisions|diski9_research_own_revisions|diski9_research|ALL|PERMISSIVE|(EXISTS ( SELECT 1 FROM match_research.runs x WHERE (x.id = revisions.run_id)))|(EXISTS ( SELECT 1 FROM match_research.runs x WHERE (x.id = revisions.run_id)))
+runs|diski9_app_own_runs|diski9_app|ALL|PERMISSIVE|(user_id = match_research.current_user_id())|(user_id = match_research.current_user_id())
+runs|diski9_research_own_runs|diski9_research|ALL|PERMISSIVE|(user_id = match_research.current_user_id())|(user_id = match_research.current_user_id())
+usage_ledger|diski9_app_own_ledger|diski9_app|ALL|PERMISSIVE|(user_id = match_research.current_user_id())|(user_id = match_research.current_user_id())
+usage_ledger|diski9_research_own_ledger|diski9_research|ALL|PERMISSIVE|(user_id = match_research.current_user_id())|(user_id = match_research.current_user_id())
+function|match_research.current_user_id()|uuid|s|0|sql|SELECT nullif(current_setting('match_research.user_id', true), '')::uuid
+EOF
+fi
+```
+
+**Expected:** no `diff` output, then `G4-POLICY-DEFINITIONS-AS-EXPECTED`. All eight policies are
+`ALL` and `PERMISSIVE`. In each, the `USING` and `WITH CHECK` predicates are identical:
+
+- **runs, ledger and threads:** `user_id = match_research.current_user_id()`;
+- **revisions:** the parent run is visible to the role;
+- **rounds:** the parent thread is visible.
 
 **12.6 Identity, ownership and entitlements are preserved.** This uses the same `identity.sql` as
 G1-R, so the comparison is like for like:
@@ -1128,35 +1426,26 @@ three Lucy features, the three owner-sourced Lucy entitlements and three identit
 
 ### 13. Owner, authoritative ledger identity and zero starting usage (read-only)
 
-**13.1 Owner enumeration**, through the application connection forced read-only:
+**13.1 Owner enumeration**, through the helper. Each account is read with the application's
+authoritative account function (`diski9.backend.auth.accounts.account`). Its entitlements count as
+active only if, at the transaction time, they are:
+
+- not revoked;
+- already valid (`valid_from` not in the future);
+- not expired.
 
 ```bash
-F="$APPDB/post/owners-g4-$G4TS.txt"; if [ -z "$G4TS" ] || [ -e "$F" ] || [ -L "$F" ]; then echo "REFUSED: no G4 timestamp, or the report exists"; else uv run python -I - > "$F" <<'PY'
-from sqlalchemy import text
-from diski9.backend.db import BackendDatabaseSettings, make_app_engine
-eng = make_app_engine(BackendDatabaseSettings()).execution_options(postgresql_readonly=True)
-with eng.connect() as c:
-    db = c.execute(text("SELECT current_database()")).scalar_one()
-    if db != "diski9_phase9":
-        raise SystemExit("REFUSED: not diski9_phase9")
-    rows = c.execute(text(
-        "SELECT u.id::text, coalesce(p.username, '-'), "
-        "coalesce((SELECT string_agg(r.role, ',' ORDER BY r.role) FROM app.user_roles r WHERE r.user_id = u.id), '-'), "
-        "coalesce((SELECT string_agg(g.feature_key, ',' ORDER BY g.feature_key) FROM app.entitlement_grants g "
-        "WHERE g.user_id = u.id AND g.feature_key LIKE 'lucy.%' AND g.revoked_at IS NULL "
-        "AND (g.valid_to IS NULL OR g.valid_to > now())), '-') "
-        "FROM app.users u LEFT JOIN app.profiles p ON p.user_id = u.id WHERE u.deleted_at IS NULL ORDER BY 2")).all()
-for r in rows:
-    print(" | ".join(r))
-PY
-cat "$F"; fi
+F="$APPDB/post/owners-g4-$G4TS.txt"; if [ -z "$G4TS" ] || [ -e "$F" ] || [ -L "$F" ]; then echo "REFUSED: no G4 timestamp, or the report exists"; else g4py owners "$CLUSTER_SID" "$P9_OID_EXPECTED" > "$F" 2>&1; RC=$?; echo "EXIT $RC" >> "$F"; cat "$F"; [ "$RC" = "0" ] && grep -q '^G4 IDENTITY OK: diski9_phase9 ' "$F" && echo OWNERS-LISTED || echo "STOP: the owner listing failed"; fi
 ```
 
-**Expected:** three lines, each `user id | username | roles | active Lucy entitlements`:
+**Expected:** the identity line, then three lines, each
+`user id | username | status | roles | active Lucy entitlements`:
 
-- `Rebel_1124` with `owner` and `lucy.presenter,lucy.research,lucy.voice`;
-- `Claude_1124` with `-` and `-`;
-- `Openai_1124` with `-` and `-`.
+- `Claude_1124 | active | - | -`;
+- `Openai_1124 | active | - | -`;
+- `Rebel_1124 | active | owner | lucy.presenter,lucy.research,lucy.voice`;
+
+then `EXIT 0` and `OWNERS-LISTED`.
 
 Then copy the owner's user id from the `Rebel_1124` line:
 
@@ -1164,69 +1453,57 @@ Then copy the owner's user id from the `Rebel_1124` line:
 OWNER_ID="<the user id on the Rebel_1124 line>"
 ```
 
-**13.2 The authoritative ledger, the research role path and zero starting usage.** The probe uses
-the runner's own functions, on a research repository bound to `diski9_research` and an engine
-forced read-only. It checks:
+**13.2 The authoritative ledger, the research role path and zero starting usage.** The probe runs
+in the helper, after its identity and read-only checks. It uses the application's account and
+permission logic, and the runner's own functions, on a research repository bound to
+`diski9_research`. It checks, in this order, and stops at the first failure:
 
-- **the typed id:** it belongs to an account with the `owner` role and an active `lucy.research`
-  entitlement;
+- **the typed id is the eligible owner:**
+  - it is a canonical user id for an existing account;
+  - the username is exactly `Rebel_1124`;
+  - the status is `active` and the account is not deleted;
+  - it has the `owner` role;
+  - `lucy.research` is effective now under the application's own `require_feature` check. Revoked,
+    expired and future-dated entitlements do not count;
 - **R6 role probe:** the transaction really runs as `diski9_research`, not as a superuser, with the
   owner's row-level-security setting and its ledger privileges;
-- **R5 ledger identity:** read inside that transaction;
-- **the owner's month-to-date usage;**
-- **the cumulative C2 programme position.**
+- **R5 ledger identity:** read inside that transaction. It must equal
+  `pg:<cluster id>/diski9_phase9`;
+- **the owner's month-to-date usage** is zero, with no open investigation;
+- **the cumulative C2 programme position** is zero: no ledger rows and no open reservation.
+
+Onboarding (username, age confirmation and current terms) is shown for information only. The C2a
+runner acts for the owner through its trusted-owner path, which does not use web capabilities.
 
 ```bash
-F="$APPDB/post/ledger-probe-g4-$G4TS.txt"; if [ -z "$G4TS" ] || [ -e "$F" ] || [ -L "$F" ]; then echo "REFUSED: no G4 timestamp, or the report exists"; else uv run python -I - "$OWNER_ID" "pg:$CLUSTER_SID/diski9_phase9" > "$F" <<'PY'
-import sys
-from datetime import UTC, datetime
-from decimal import Decimal
-from diski9.backend.db import BackendDatabaseSettings, make_app_engine
-from diski9.backend.repositories.match_research import PostgresResearchRepository
-from diski9.match_research.budget import BudgetConfig
-from diski9.research_eval import c2a
-from sqlalchemy import text
-uid, want = sys.argv[1], sys.argv[2]
-eng = make_app_engine(BackendDatabaseSettings()).execution_options(postgresql_readonly=True)
-with eng.connect() as c:
-    owner, research = c.execute(text(
-        "SELECT EXISTS (SELECT 1 FROM app.user_roles WHERE user_id = CAST(:u AS uuid) AND role = 'owner'), "
-        "EXISTS (SELECT 1 FROM app.entitlement_grants WHERE user_id = CAST(:u AS uuid) AND feature_key = 'lucy.research' "
-        "AND revoked_at IS NULL AND (valid_to IS NULL OR valid_to > now()))"), {"u": uid}).one()
-print("owner role:", owner, "| lucy.research active:", research)
-repo = PostgresResearchRepository(eng, user_id=uid, db_role=c2a.RESEARCH_ROLE)
-role = c2a.research_role_probe(repo, uid)
-print("research role:", role["effective_role"], "|", role["reason"])
-ident = c2a.ledger_identity_of(repo) if role["ok"] else None
-print("ledger identity:", ident)
-s = repo.usage_summary(datetime.now(UTC), BudgetConfig(monthly_ceiling_usd=Decimal("10")), user_id=uid) if role["ok"] else None
-p = c2a.programme_spend(repo, uid) if role["ok"] else None
-if s is not None:
-    print("month to date committed:", s["committed_usd"], "| open investigations:", s["open_investigation_reservations"]["count"])
-if p is not None:
-    print("C2 programme since", p["programme_start"].isoformat(), ": cumulative", p["cumulative_usd"], "| ledger rows", p["ledger_rows"], "| open", p["open_reservations"]["count"])
-ok = (owner and research and role["ok"] and ident == want and s is not None and Decimal(s["committed_usd"]) == 0
-      and s["open_investigation_reservations"]["count"] == 0 and p is not None
-      and Decimal(p["cumulative_usd"]) == 0 and p["ledger_rows"] == 0)
-print("LEDGER-READY" if ok else "STOP: owner, role, ledger identity or starting usage is not as expected")
-PY
-cat "$F"; fi
+F="$APPDB/post/ledger-probe-g4-$G4TS.txt"; if [ -z "$G4TS" ] || [ -e "$F" ] || [ -L "$F" ]; then echo "REFUSED: no G4 timestamp, or the report exists"; else g4py ledger "$CLUSTER_SID" "$P9_OID_EXPECTED" "$OWNER_ID" Rebel_1124 > "$F" 2>&1; RC=$?; echo "EXIT $RC" >> "$F"; cat "$F"; [ "$RC" = "0" ] && grep -qx "LEDGER-READY pg:$CLUSTER_SID/diski9_phase9" "$F" && echo PROBE-OK || echo "STOP: the probe failed or the ledger is not ready; do not record the ledger identity"; fi
 ```
 
 **Expected:**
 
-- `owner role: True | lucy.research active: True` (the typed id is the owner with the research
-  entitlement);
+- `G4 IDENTITY OK: diski9_phase9 7709758415108948006 24192 | …`;
+- `account: Rebel_1124 | status active | deleted False | onboarded … (information only)`;
+- `owner role: True | lucy.research effective now: True | active Lucy entitlements:
+  lucy.presenter,lucy.research,lucy.voice`;
 - `research role: diski9_research | ok`;
 - `ledger identity: pg:7709758415108948006/diski9_phase9`;
 - `month to date committed: 0 | open investigations: 0`;
 - `C2 programme since 2026-12-05T22:00:00+00:00 : cumulative 0.000000 | ledger rows 0 | open 0`;
-- `LEDGER-READY`.
+- `READ-ONLY CONNECTIONS: …`, then `LEDGER-READY pg:7709758415108948006/diski9_phase9`;
+- `EXIT 0` and `PROBE-OK`.
 
-Only after `LEDGER-READY`, record the authoritative ledger identity (written once):
+**Recording the identity.** Only after `PROBE-OK`, record the authoritative ledger identity. The
+value is **taken from the probe report**, not retyped, and is written once. The record step requires
+all of the following:
+
+- the report is a regular file ending in `EXIT 0`;
+- it contains exactly one `LEDGER-READY` line;
+- that value equals both `pg:$CLUSTER_SID/diski9_phase9` and the gate's pinned
+  `pg:7709758415108948006/diski9_phase9`;
+- no record exists yet.
 
 ```bash
-F="$APPDB/post/ledger-identity.txt"; if grep -qx 'LEDGER-READY' "$APPDB/post/ledger-probe-g4-$G4TS.txt" && [ ! -e "$F" ] && [ ! -L "$F" ]; then (umask 077 && echo "pg:$CLUSTER_SID/diski9_phase9" > "$F") && cat "$F"; else echo "REFUSED: the probe did not report LEDGER-READY, or the identity record exists"; fi
+P="$APPDB/post/ledger-probe-g4-$G4TS.txt"; F="$APPDB/post/ledger-identity.txt"; ID="$(grep -x 'LEDGER-READY pg:[0-9]*/diski9_phase9' "$P" 2>/dev/null | cut -d' ' -f2)"; if [ -n "$G4TS" ] && [ -f "$P" ] && [ ! -L "$P" ] && [ "$(tail -1 "$P")" = "EXIT 0" ] && [ "$(grep -c '^LEDGER-READY' "$P")" = "1" ] && [ "$ID" = "pg:$CLUSTER_SID/diski9_phase9" ] && [ "$ID" = "pg:7709758415108948006/diski9_phase9" ] && [ ! -e "$F" ] && [ ! -L "$F" ]; then (umask 077 && set -o noclobber && echo "$ID" > "$F") && cat "$F"; else echo "REFUSED: the probe did not finish ready (EXIT 0 and one LEDGER-READY line with the verified identity), or the identity record exists"; fi
 ```
 
 **Expected:** `pg:7709758415108948006/diski9_phase9`.
@@ -1255,11 +1532,13 @@ F="$APPDB/post/original_g4_$G4TS.tsv"; if [ -z "$G4TS" ] || [ -e "$F" ] || [ -L 
 - `APP-SCHEMA-UNCHANGED-BY-STAGE-2`;
 - `NEW-VALUES-UNCHANGED-SINCE-STAGE-1`;
 - `G4-SCHEMA-AND-PRIVILEGES-AS-EXPECTED`;
+- `G4-POLICY-DEFINITIONS-AS-EXPECTED`;
 - `IDENTITY-PRESERVED`;
-- the expected owner listing;
-- `LEDGER-READY`;
+- the expected owner listing and `OWNERS-LISTED`;
+- `LEDGER-READY …` and `PROBE-OK`;
 - the recorded ledger identity;
-- `ORIGINAL-UNCHANGED`.
+- `ORIGINAL-UNCHANGED`;
+- `TARGETS-IDLE` again at the end: run the 8c idle block once more after 13.3.
 
 Anything else: **stop and report**, with no repair and no write.
 

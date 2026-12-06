@@ -4231,3 +4231,103 @@ it changes nothing.
 - **Not authorised now:** any change to the function, the migrations or runtime privileges.
 
 This joins P9-CP910-RLS-REVIEW as outstanding CP9.10 security work.
+
+## 51. G4 refinements after independent review (P9-CP95C2A-G4-REFINE)
+
+ChatGPT reviewed the G4 plan (§49) independently. The owner accepted the approach subject to four
+refinements; G3 stays accepted and closed. The refinements change only runbook 1 (steps 11b–13).
+They change no application code, migration, policy or privilege.
+
+**1. Read-only enforced on every connection G4 opens.**
+
+- **The gap:** the plan's step 12.1 reused `appdb_identity`, `appdb_guard` and the application CLI
+  (`app-db current` and `app-db check`). Those connections were not forced read-only.
+- **Why not `PGOPTIONS`:** the application's engine passes its own startup `options`, which override
+  `PGOPTIONS`, so an environment variable would not reliably apply.
+- **The fix, a G4 read-only helper:** a Python block in the runbook, not part of the application.
+  - **Running it:** it is read from the synced worktree by an extractor (`rbg4`) and run as `g4py`.
+    It creates no file.
+  - **Integrity:** it is pinned by SHA-256 (`d856fedc71602634bc9fa9dea8823b53256655e5d968723e1d4076a0953cb3c2`,
+    `G4-HELPER-OK`).
+  - **Enforcement:** through SQLAlchemy pool events, every connection the process opens, through any
+    engine, is set to `SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY` when created and
+    re-verified on every checkout. Any failure stops the process.
+  - **Identity first:** every run then verifies, through the application connection:
+    - the name, cluster and oid;
+    - that the session and transaction are read-only;
+    - that a harmless temporary-table write is refused (SQLSTATE `25006`).
+- **Coverage:** `app-db current` and `app-db check`, the owner listing and the ledger probe all run
+  inside the helper. `g4_identity` replaces `appdb_identity` and `appdb_guard` in G4. The `psql`
+  reads already used `pg_ro_on` (`default_transaction_read_only=on`).
+
+**2. Authoritative active entitlement.**
+
+- **The gap:** the probes checked `revoked_at` and `valid_to` but not `valid_from`.
+- **The fix:** the owner listing and the probe now use the application's own logic:
+  - accounts are read with `diski9.backend.auth.accounts.account`, whose entitlements are revoked,
+    `valid_from` and `valid_to` checked at the transaction time;
+  - `lucy.research` is checked with `require_feature` on a `Principal`.
+- **The probe requires:**
+  - a canonical id for an existing account;
+  - username exactly `Rebel_1124`;
+  - status `active` and not deleted;
+  - the `owner` role;
+  - `lucy.research` effective now.
+- **Onboarding** (username, age confirmation and current terms) is shown for information only. The
+  C2a runner acts through its trusted-owner path, which does not use web capabilities.
+
+**3. Policy behaviour compared.**
+
+- **What is compared:** the new step 12.5b compares each research policy in full, with whitespace
+  normalised: table, name, role, command, permissive or restrictive, `USING` and `WITH CHECK`. It
+  also compares `match_research.current_user_id()`, which the predicates call. Any difference is
+  shown line by line with `diff`.
+- **Expected text:** taken from the `app_0013` and `app_0014` definitions and reproduced on a
+  disposable PostgreSQL 16 cluster.
+- **Limit:** the comparison relies on PostgreSQL 16's deparsed text. A different major version could
+  format it differently, which would stop G4 safely rather than pass it.
+
+**4. Fail-closed probes and identity.**
+
+- **Exit status recorded:** every helper run's exit status is appended to its report (`EXIT <code>`),
+  and each block requires `EXIT 0` together with its marker. A Python error prints
+  `STOP: the G4 helper failed (<type>)` and exits non-zero.
+- **The recorded identity comes from the probe:** the value is the probe's single
+  `LEDGER-READY pg:<cluster>/diski9_phase9` line, compared with both `pg:$CLUSTER_SID/diski9_phase9`
+  and the pinned `pg:7709758415108948006/diski9_phase9`. It is written once with `noclobber`.
+- **Each probe re-verifies identity and read-only access first,** before doing anything else.
+- **Idle throughout:** G4 now checks that both databases are idle and no application process runs, at
+  the start (11b step 7) and again after 13.3.
+
+**Disposable-cluster validation (Linux, interactive zsh 5.9, Docker simulated; not the Mac).**
+
+- **The fixture:** PostgreSQL 16, migrated by the application to `app_0006`, copied, then migrated
+  through both stages to `app_0014`. `diski9_app` was pre-existing. The data was the G4 owner
+  fixture.
+- **Normal path:** every pass marker printed, including:
+  - `G4-HELPER-OK` and `G4 IDENTITY OK … write refused (25006)`;
+  - `READ-ONLY CONNECTIONS: 3`;
+  - all ten `OK` lines and `G4-POLICY-DEFINITIONS-AS-EXPECTED`;
+  - `OWNERS-LISTED`, `PROBE-OK` and the recorded identity;
+  - `ORIGINAL-UNCHANGED`, and `TARGETS-IDLE` at both points.
+- **Refused as intended:**
+  - **entitlement and account:** a future-dated, expired or revoked `lucy.research`; a suspended or
+    deleted account; the owner role removed; a non-owner id; a malformed id; another account given
+    the owner role and `lucy.research` (refused on the username);
+  - **probe failure:** an unreachable database gave `STOP … (OperationalError)` and `EXIT 2`;
+  - **identity:** a wrong database name, a wrong cluster, a wrong oid;
+  - **the record step:** after every failed probe; for synthetic reports (`EXIT 1`, a mismatched
+    identity, two `LEDGER-READY` lines); and when an identity record already exists;
+  - **predicate:** a changed predicate with the same name and role. 12.5 still passed, and 12.5b
+    stopped with the exact differing line;
+  - **carried over from §49:** an extra DELETE grant, an identity drift, reruns over existing reports
+    and an altered helper (`STOP: the G4 helper differs`).
+- **Read-only enforcement:**
+  - without the helper, the application engine's transactions were read-write;
+  - with it, `research-purge --execute` through the CLI and an INSERT through the application's
+    `transaction()` were both refused by the server (`25006`);
+  - a connection switched to read-write was refused at its next checkout.
+- **Shell:** zero shell errors.
+
+G5 is still unnecessary if G4 passes. No database, provider or football data was touched. Nothing
+was pushed and no CI ran.
