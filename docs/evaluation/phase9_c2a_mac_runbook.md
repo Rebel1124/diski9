@@ -5,10 +5,12 @@ This runbook covers the **preflight**, which makes no provider call and changes 
 - **The live investigation (step 9)** runs only after the owner has reviewed the preflight output
   and approved the run separately.
 - **Bindings to the reviewed preflight:** `run` is tied to the preflight you review. It requires
-  three values from that preflight: the credential fingerprint (R4), the authoritative ledger
-  identity (R5) and the canonical baseline stamp. It also refuses unless research transactions
-  actually run as `diski9_research` (R6). These were implemented at `89cb7dc` and await owner
-  acceptance.
+  four values from that preflight: the credential fingerprint (R4), the authoritative ledger
+  identity (R5), the canonical baseline stamp and the **baseline fingerprint** of the exact
+  forecast record you reviewed. It also refuses unless research transactions actually run as
+  `diski9_research` (R6). R4 to R6 and the stamp were implemented at `89cb7dc` and accepted
+  (P9-CP95C2A-BIND-ACCEPT). The baseline fingerprint was implemented at `18818f8`
+  (P9-CP95C2A-BASELINE-RECORD) and awaits owner review.
 
 The runner is `python -m diski9.research_eval.c2a` (`src/diski9/research_eval/c2a.py`). It drives
 the production research path with the accepted investigation settings, none of which the runner can
@@ -38,7 +40,9 @@ key or database password. **No comments inside command blocks** (zsh).
   bindings R4, R5, R6 and the baseline stamp (implemented at `89cb7dc`, formally accepted as
   P9-CP95C2A-BIND-ACCEPT) were pushed to `feature/phase-9-lucy` on 6 Dec 2026, together with these
   runbooks. Use the current remote head of that branch.
-- **Not yet run:** the integrated suite (expected collection 4,546). No CI workflow ran, since every
+- **The forecast-record binding** (`18818f8`) and the G2 runbook corrections are committed
+  locally and **not yet pushed**; they need owner review and push approval first.
+- **Not yet run:** the integrated suite (expected collection 4,597). No CI workflow ran, since every
   commit carries `[skip ci]`.
 - **Execution environment:** your existing Phase 9 worktree, `~/Desktop/diski9-p9`. The main
   checkout is not used.
@@ -138,8 +142,8 @@ uv run python -m diski9.research_eval.c2a candidates
 
 ## 6. Choose the fixture (owner, with Claude)
 
-Use the criteria in runbook 2, step 12. Note the `fixture_id`, the exact `Home v Away` names and the
-stamp.
+Use the criteria in runbook 2, step 12. Note the `fixture_id`, the exact `Home v Away` names, the
+stamp and the baseline fingerprint.
 
 ## 7. Provider-side position (read from the OpenAI dashboard yourself)
 
@@ -196,15 +200,16 @@ uv run python -m diski9.research_eval.c2a preflight \
 | `research role: transactions run as diski9_research (no owner or superuser fallback)` | `OK`. Otherwise the preflight is not ready (R6), and the ledger is not read. |
 | `ledger: authoritative identity read from the research transaction` | `OK`, with `pg:<cluster id>/diski9_phase9` |
 | `research_database_role` | `diski9_research` |
-| `values_for_run` | three values to copy **exactly** into `run`: `--expected-credential-fingerprint` (`sha256:` plus 12 hex characters), `--expected-ledger-identity` (equal to runbook 1, step 13) and `--expected-baseline-stamp` (`1.1\|<fixture>\|<home>\|<away>`) |
-| `fixture` | your chosen fixture: State A, Goal Model 1.1, the expected stamp, kickoff in the future |
+| `fixture: baseline bound to one verified forecast record (fingerprint)` | `OK`, with `bfp1:` and 64 hex characters |
+| `values_for_run` | four values to copy **exactly** into `run`: `--expected-credential-fingerprint` (`sha256:` plus 12 hex characters), `--expected-ledger-identity` (equal to runbook 1, step 13), `--expected-baseline-stamp` (`1.1\|<fixture>\|<home>\|<away>`) and `--expected-baseline-fingerprint` (`bfp1:` plus 64 hex characters) |
+| `fixture` | your chosen fixture: State A, Goal Model 1.1, the expected stamp, kickoff in the future, `baseline_fingerprint`, and `forecast_record`: the record id, content hash, calculation time, data cutoff, Goal Model version, parameter hash and the estimated goals at stored precision. Review these. |
 | `c2_programme_before` | cumulative US$0.00, with the fixed programme start |
 
 **Send the full preflight output to Claude.** It contains no key and no password. Then **stop**.
 
 ## 9. The single live investigation (only after separate owner approval)
 
-### Bindings to the reviewed preflight (R4, R5, R6 and the baseline stamp)
+### Bindings to the reviewed preflight (R4, R5, R6, the baseline stamp and the baseline fingerprint)
 
 `run` refuses unless every one of these holds. Missing or malformed values refuse **before
 anything is loaded**. Every other failure refuses **before any provider request**, and nothing is
@@ -215,50 +220,74 @@ sent.
 | `--expected-credential-fingerprint` | the credential the in-run preflight resolved; then the provider client's own key | before the client is built; again immediately before the request (pre-send guard) |
 | `--expected-ledger-identity` | the identity read inside a research transaction (cluster identifier and database name, not the URL) | in the in-run preflight; again immediately before the investigation |
 | `--expected-baseline-stamp` | the in-run preflight's fixture stamp; a freshly read baseline (state A, the same Goal Model version and parameter hash, kickoff still in the future); the fixture and estimated goals in the outgoing request | before the client is built; immediately before the investigation; pre-send |
+| `--expected-baseline-fingerprint` | the fingerprint of the exact forecast record: in the in-run preflight; recomputed from a fresh, re-verified read; and, in the pre-send guard, recomputed again, with the baseline actually in the request checked against that record | before the client is built; immediately before the investigation; pre-send |
 | Research role | every research transaction runs as `diski9_research`, not a superuser, with its ledger privileges and the owner's row-level-security setting | in the in-run preflight; again immediately before the investigation |
 
-**What the baseline binding guarantees (exactly as implemented):**
+**What the baseline binding guarantees (exactly as implemented, P9-CP95C2A-BASELINE-RECORD):**
 
-- **The stamp's contents.** The canonical stamp is `Goal Model version | fixture id | home
-  estimated goals | away estimated goals`, with the goals to two decimals. A `research.stamp/2`
-  matchup marker is appended where the identity history starts late.
-- **Guaranteed: numerical consistency with the reviewed preflight.** The run refuses unless all of
-  these match the reviewed values:
-  - the fixture identity;
-  - the Goal Model version;
-  - both estimated goals, to two decimals (and any matchup marker);
-  - State A.
-  These are checked at three points: the in-run preflight, a fresh read just before the
-  investigation, and the outgoing request.
-- **Guaranteed within the run:** the parameter hash and Goal Model version read immediately before
-  the investigation must equal those of the in-run preflight.
-- **Not guaranteed by the binding: forecast-record identity.**
-  - A recalculation that produces the **same** rounded goals under the same model version gives an
-    **identical stamp**, and passes. That covers, for example, recalculated cache rows, a
-    different calculation time or cutoff, or changed inputs that round to the same goals.
-  - The parameter hash is not part of the expected values, so it is not compared with the
-    **reviewed** preflight. It is compared only within the run.
-  - So a recalculation does not necessarily cause a refusal.
-- **How forecast-record identity is covered in C2a, procedurally:**
-  - The store is sealed read-only after the refresh.
-  - Runbook 2, step 13 requires `STORE-UNCHANGED-SINCE-SEALING`, a checksum of the whole store, in
-    the same session as the preflight and the run. An unchanged store cannot hold a recalculated
-    baseline.
-  - The run report records the in-run preflight's fixture facts (stamp, Goal Model version,
-    parameter hash). Compare them with the reviewed preflight saved in
-    `~/Diski9-Phase9-eval/preflight-reviewed.json`.
-- **This is a recorded limitation, not a silent claim** (P9-CP95C2A-BIND-ACCEPT). Binding the
-  parameter hash or cache-row identity to the reviewed preflight would be a further runner change,
-  for separate decision.
-- **A changed baseline is never substituted.** If the stamp differs, the run refuses, and a new
-  owner-reviewed preflight is needed.
+- **The forecast record.** The State A baseline comes from one row of the football store's
+  `screener_results` table: the active Goal Model calculation for the fixture. Rows are append-only:
+  a changed result supersedes the row and inserts a new one, so the row id names one calculation.
+  Only `verified_at` (a re-verification of identical content) and `superseded_at` ever change.
+- **Verified on every read.** The run refuses unless:
+  - there is exactly one active record;
+  - its stored content hash equals the hash inside the content **and** a recomputation from the
+    content;
+  - the content names this fixture;
+  - its request and data-cutoff times agree with the row;
+  - the Goal Model version and parameter hash are present and current;
+  - the estimate is complete.
+- **The research baseline must derive from that record:** the same version and parameter hash,
+  two-place goals rounded from the stored values, the same probabilities and the same information
+  cutoff.
+- **The fingerprint** (`c2a.baseline-binding/1`) is `bfp1:` plus the SHA-256 of the canonical
+  material:
+  - the record id, basis and engine version;
+  - the content hash;
+  - the request time, data cutoff and calculation time;
+  - the Goal Model version and parameter hash;
+  - both estimated goals at stored precision;
+  - the research stamp.
+
+  A different record, content, parameter hash or stored-precision goal gives a different
+  fingerprint, even when the rounded goals and the stamp are identical. `verified_at` is excluded.
+- **Enforced at three points, before any request:**
+  - the in-run preflight must show the reviewed fingerprint;
+  - a fresh, re-verified read immediately before the investigation must produce it again;
+  - the pre-send guard re-reads and re-verifies the record, requires the reviewed fingerprint, and
+    checks the baseline **actually in the outgoing request** against that record (goals,
+    probabilities in the research input's canonical form, information cutoff) and the request's own
+    input fingerprint.
+- **The existing checks are kept:** the stamp (fixture, Goal Model version, two-place goals, State
+  A), the in-run parameter hash and the sealed store checksum (runbook 2, step 13).
+- **On any change, missing value or inconsistency, the run refuses before a request.** It never
+  recalculates, refreshes, substitutes or rebases a forecast. A legitimately changed forecast needs
+  a new preflight and your explicit approval.
+- **A refusal at the pre-send guard** happens after the reservation and run record were created.
+  The reservation is released unsent (charged US$0, `charge_basis: not_sent`), a failed sealed
+  record remains, and the single-run lock is consumed. Another attempt needs separate owner
+  authorisation.
+
+**Remaining limitations (recorded):**
+
+- **The store, not a signature.** The record is identified and verified inside the football store.
+  Someone with write access who rewrote a row's content *and* its stored content hash consistently
+  would change the fingerprint (content hash and stored-precision goals are in it), so the run would
+  refuse. They could not make a different forecast pass, but nothing outside the store attests to
+  the record. The sealed store checksum (runbook 2, step 13) remains the procedural control for the
+  whole store.
+- **The binding covers State A only.** C2a uses State A. State B and C fixtures are refused by the
+  preflight.
+- **Data freshness is a separate property.** A bound, verified forecast can still rest on stale
+  results (P9-FRESHNESS-DISTINCTION). The manual official comparison in runbook 2, step 13 still
+  applies.
 
 **What the fingerprint proves:** it shows the credential is consistent between the reviewed
 preflight and the run. It does not independently prove which OpenAI project owns the key.
 
 ### Command
 
-Copy the three values from the reviewed preflight's `values_for_run`:
+Copy the four values from the reviewed preflight's `values_for_run`:
 
 ```bash
 LUCY_RESEARCH_ENABLED=1 LUCY_MONTHLY_BUDGET_USD=10 \
@@ -271,6 +300,7 @@ uv run python -m diski9.research_eval.c2a run \
   --expected-credential-fingerprint <sha256:…> \
   --expected-ledger-identity <pg:…/diski9_phase9> \
   --expected-baseline-stamp "<1.1|fixture|home|away>" \
+  --expected-baseline-fingerprint <bfp1:…> \
   --out-dir c2a-output
 ```
 
@@ -286,7 +316,9 @@ uv run python -m diski9.research_eval.c2a run \
     odds for home, draw, away, BTTS Yes/No and Over/Under 2.5;
   - the C2 programme position before and after;
   - a `bindings` section: the expected, in-run and client fingerprints; the ledger identity
-    before and after; the expected and sealed baseline stamp; the effective research role;
+    before and after; the expected and sealed baseline stamp; the baseline fingerprint
+    expected, in the in-run preflight, before the investigation and after the run, the forecast
+    record and the sealed parameter hash; the effective research role;
 - leaves `c2a-output/c2a-single-run.lock`, which blocks a second run from that directory;
 - applies nothing to Your View, selections or portfolios, and produces no market comparison.
 

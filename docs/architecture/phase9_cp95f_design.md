@@ -3475,3 +3475,142 @@ a local Git origin.
 - every source and target safeguard;
 - the creation and restore records;
 - the recovery restrictions and stop conditions.
+
+## 42. Binding the run to the exact reviewed forecast record (P9-CP95C2A-BASELINE-RECORD)
+
+**Owner decision (6 Dec 2026):** before the first live investigation, bind Lucy's run to the exact
+forecast reviewed in preflight, not merely to a forecast with the same rounded goals. This closes
+the gap reported in §40.3.
+
+- **Scope:** forecast provenance only. No change to the Goal Model, the methodology or the
+  qualitative framework.
+- **Implemented:** `18818f8` (local, not pushed), awaiting owner review.
+- **Requirements met:** no migration and no new dependency.
+
+### 42.1 The metadata used, and why
+
+**The record.** The State A baseline is read from the football store's `screener_results` row:
+`research_input.cached_payload`, the active `overall` row of the current engine version.
+
+- **Append-only by construction (`screener.cache.refresh`):**
+  - a changed result supersedes the active row and inserts a new one;
+  - identical content only moves `verified_at`;
+  - rows are never deleted.
+- **So the row id names one immutable calculation.** The application never updates its content.
+
+**Considered and not used:** the insert-only `forecast_snapshots` table (Engine 3.0, trigger
+protected). It records the official pre-kickoff forecast for monitoring and is written only when a
+forecast changes. The research baseline does not read it, so it does not identify the baseline
+Lucy actually receives.
+
+| Owner-requested item | Bound through | Why |
+|---|---|---|
+| Fixture identity | `fixture_id` in the material, the content's own fixture id checked | the record must belong to the reviewed fixture |
+| Goal Model version | `goal_model_version` (content), must be current | provenance (P9-CP95-GMV-PROVENANCE) |
+| Estimated goals at stored precision | the stored floats (exact shortest representation) | separates forecasts that round to the same goals |
+| Model parameter hash | `params_hash` (content), must equal the current parameters | provenance |
+| Immutable record identifier | the row id, with basis and engine version | a recalculation with identical content is still a different record |
+| Content hash | the stored `inputs_hash`, verified against the hash inside the content **and** a recomputation (`screener.engine.inputs_hash`) | the existing verified content hash; it covers all content except the request and cutoff times |
+| Generation time and data cutoff | `calculated_at`, `as_of` and `cutoff`, checked against the content's own times | not covered by the content hash, so bound explicitly |
+
+**Avoiding redundancy:** probabilities and the rest of the content are protected by the verified
+content hash and are not repeated in the material.
+
+**Deliberately excluded:** `verified_at`, because a re-verification of identical content is not a
+new forecast.
+
+### 42.2 Fingerprint and verification
+
+- **Format:** `c2a.baseline-binding/1`. The fingerprint is `bfp1:` plus the SHA-256 of the
+  canonical JSON (sorted keys, compact) of the material in §42.1 plus the research stamp.
+- **Strict parsing:** `--expected-baseline-fingerprint` is required; a trailing newline is refused.
+- **`forecast_record()` fails closed on:**
+  - other than exactly one active record;
+  - an unreadable or malformed content;
+  - a malformed stored hash;
+  - a mismatch between the stored, embedded and recomputed hashes;
+  - another fixture;
+  - missing, naive or inconsistent times;
+  - missing or non-current provenance;
+  - an incomplete estimate.
+- **`bind_baseline()`** additionally requires the research baseline to derive from the record:
+  - the same version and parameter hash;
+  - two-place goals rounded from the stored values exactly as `Baseline.from_starting_point`;
+  - the same probabilities;
+  - the same information cutoff.
+- **Exposed in the preflight:**
+  - `forecast_record`, the human-readable material;
+  - `baseline_fingerprint`;
+  - `baseline_binding_problem`;
+  - a readiness check;
+  - the fourth value in `values_for_run`.
+
+### 42.3 The three enforcement points (all before any provider request)
+
+1. **In-run preflight:** its fingerprint must equal the expected value, along with the stamp.
+2. **Immediately before the investigation:** a fresh, re-verified read must produce the expected
+   fingerprint, along with the existing stamp, parameter-hash, version and kickoff checks.
+3. **Pre-send guard:** wrapped around the provider for the single run.
+   - It re-reads and re-verifies the record and requires the expected fingerprint.
+   - It checks the baseline **actually in the outgoing request** against that record:
+     - two-place goals;
+     - probabilities in the research input's canonical form (`sealing.plain`, 12 places) of the
+       stored values;
+     - the information cutoff;
+     - the request's own input fingerprint, recomputed.
+   - So it never merely compares two copies of an expected value.
+
+- **Reported:** the run report records the fingerprint at every point and after the run, plus the
+  forecast record and the sealed parameter hash.
+- **Never done:** recalculating, refreshing, substituting or rebasing a forecast.
+
+**A pre-send refusal:**
+
+- happens after the reservation and run record;
+- releases the reservation unsent (US$0, `not_sent`);
+- leaves a failed sealed record;
+- consumes the single-run lock.
+
+**Unchanged:** the stamp checks, the sealed store checksum, the freshness checks, R4, R5, R6, the
+budget controls, accounting, the lock and the no-retry policy.
+
+### 42.4 Evidence (offline)
+
+- **New tests:** 41 in `tests/test_c2a_baseline_binding.py`, each on its own copy of the
+  synthetic store, changed the way the cache does or tampered with directly. Plus 10
+  malformed-fingerprint cases in `tests/test_c2a_runner.py`.
+- **They cover:**
+  - the exact approved forecast passing every point;
+  - a different record with identical content and goals;
+  - stored-precision goals that round the same;
+  - content changed in place, with a recomputed hash;
+  - a different parameter hash;
+  - changed content without a rehash;
+  - another fixture, inconsistent times, missing provenance and malformed goals;
+  - a baseline not derived from the record;
+  - a missing record and an unreadable store;
+  - a wrong expected fingerprint;
+  - a change after the in-run preflight;
+  - a change between the point-2 check and sending;
+  - an altered request baseline (probabilities, cutoff, missing probabilities, goal form);
+  - a wrong request input fingerprint;
+  - the guard without a store.
+  - Every binding failure makes no provider request.
+- **Mutations:** 16 of 16 code mutations killed. These removed each enforcement point, each guard
+  comparison, the hash recomputation, the record id, the stored precision, the fixture check, the
+  time check, the derivation check, the parse validation and the preflight check.
+- **Regression:** 1,197 related offline tests pass, including the existing credential, ledger,
+  role, budget, lock and accounting tests. Lint is clean.
+- **Expected integrated collection:** 4,597 (was 4,546). It has not been run.
+
+### 42.5 Remaining limitations
+
+- **The record is verified inside the football store,** not attested outside it.
+  - A consistent rewrite of a row's content and stored hash changes the fingerprint, so it is
+    refused.
+  - The sealed whole-store checksum stays the procedural control.
+- **State A only:** C2a uses State A.
+- **Not data freshness:** the binding does not establish data freshness (P9-FRESHNESS-DISTINCTION).
+  The manual official comparison still applies.
+- **Records written before this change** need no migration. The fingerprint is computed from
+  existing columns.

@@ -37,7 +37,7 @@
 |---|---|---|
 | **Underlying data freshness** | Are the stored results complete and recent? Every match that has kicked off has a final result, or is a genuine postponement. | **Only by step 10 of this runbook**, repeated in step 13 before the live run |
 | **Calculation freshness** | Has any fixture of the same competition changed in the store since the estimate was calculated? | The State A check (`statistics_stale`), automatically |
-| **Provenance and validity** | Which model, parameters and fixture produced the estimate, and is the canonical stamp valid? | The State A check, automatically (Goal Model 1.1, parameter hash, stamp) |
+| **Provenance and validity** | Which model, parameters and fixture produced the estimate, and is the canonical stamp valid? Which exact forecast record is it? | The State A check, automatically (Goal Model 1.1, parameter hash, stamp), and the C2a baseline fingerprint of the verified forecast record (P9-CP95C2A-BASELINE-RECORD) |
 
 **Dry-run finding:** on a store with results only up to 8 November, running the Goal Model step
 **alone** produced valid State A candidates. The calculation was fresh and the provenance valid,
@@ -819,7 +819,9 @@ DISKI9_DATABASE_URL="sqlite:///$EVAL" uv run python -m diski9.research_eval.c2a 
 ```
 
 **Expected:** upcoming Premier League fixtures, each with `"state": "A"`,
-`"goal_model_version": "1.1"`, `model_params_hash`, the canonical stamp and a future kickoff.
+`"goal_model_version": "1.1"`, `model_params_hash`, the canonical stamp, a future kickoff and a
+`baseline_fingerprint` (`bfp1:…`) with its `forecast_record`. A candidate whose
+`baseline_fingerprint` is `null` has a `baseline_binding_problem` and cannot be used.
 
 **State A here means calculation freshness and provenance only.** Data freshness comes from
 step 10.
@@ -862,7 +864,10 @@ DISKI9_DATABASE_URL="sqlite:///$EVAL" uv run python -m diski9.research_eval.c2a 
 
 Proceed only if all of these hold:
 
-1. **The store is unchanged since sealing:** `STORE-UNCHANGED-SINCE-SEALING` is printed.
+1. **The store is unchanged since sealing:** `STORE-UNCHANGED-SINCE-SEALING` is printed. This is
+   the whole-store procedural control. The C2a runner separately binds the run to the exact
+   forecast record you reviewed (its baseline fingerprint), so a recalculated forecast is refused
+   even if it rounds to the same goals.
 2. **`pre_run_check.py` exited `0`**, or `3` with every listed match confirmed as genuinely
    postponed, cancelled or abandoned.
 3. **Manual comparison with the official Premier League results and fixture list** (owner;
@@ -881,7 +886,8 @@ Proceed only if all of these hold:
      (P9-FRESHNESS-RUNTIME remains open).
    - The script evaluates the complete set of the two teams' stored fixtures.
    - The general `verify_eval.py` report is context only. It is not the basis for this decision.
-4. **The chosen fixture is still listed** as State A, with the same stamp.
+4. **The chosen fixture is still listed** as State A, with the same stamp and the same baseline
+   fingerprint as in the reviewed preflight.
 5. **Kickoff is still in the future**, with enough time for the run. The C2a preflight and run
    re-check State A and kickoff.
 
