@@ -182,3 +182,15 @@ before mandatory coverage), the report will recommend revised limits with:
 
 Nothing changes without explicit approval: no automatic increase, retry or additional
 expenditure.
+
+## 9. CP9.5-F1 structured findings (planning only)
+
+C2a evaluates the CP9.5-F1 structured output: findings completeness for both teams, accuracy of
+statistics against their cited sources (spot checks; an evidence reference is not verification),
+fabricated-statistic rate, matchup usefulness, weather investigation quality, coverage honesty
+(self-reported versus evidence-backed versus measured activity), the findings' share of output
+and truncation. The F1 synthetic estimate is about 4,000-4,300 visible tokens for a complete
+output (67-71% of the 6,000-token limit before reasoning;
+[`phase9_cp95f1_effective_prompts.md`](phase9_cp95f1_effective_prompts.md)), so truncation is a
+material risk to measure. Limits stay unchanged until C2a evidence supports a proposal (D12).
+

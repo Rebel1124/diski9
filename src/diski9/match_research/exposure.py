@@ -171,6 +171,9 @@ def assess_proposal(proposal, state: str, grounding=None) -> Exposure:
         if strong_hits("\n".join(item)):
             exp.evidence_with_market_content.append(e.id)
         general += item
+    sf = getattr(proposal, "structured_findings", None)
+    if sf is not None:  # CP9.5-F1: every finding text is scanned like the rest
+        general += sf.texts()
     everything = "\n".join(t for t in general + adjustment if t)
     for cat, hits in strong_hits(everything).items():
         _add(exp, cat, hits)

@@ -795,7 +795,12 @@ class ResearchService:
             raise LifecycleError("a revision follows the sealed research")
         ctx = replace(run.context, as_of=at)
         grounding, observed = _original_grounding(run)
-        outcome = validate(raw_proposal, ctx, grounding=grounding, observed=observed)
+        original = run.outcome.proposal if run.outcome is not None else None
+        outcome = validate(
+            raw_proposal, ctx, grounding=grounding, observed=observed,
+            findings_mode="revision",
+            findings_reference=getattr(original, "structured_findings", None),
+        )  # fmt: skip
         if outcome.kind != "proposal_accepted":
             raise RevisionRejected(outcome)
         guard = _revision_guard(run, outcome.proposal, grounded=grounding is not None)

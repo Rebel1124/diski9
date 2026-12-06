@@ -1,9 +1,10 @@
 # CP9.5-F: structured research and collaborative analytical infrastructure (design record)
 
-**Status: F0 design approved by the owner, with refinements (P9-CP95F-F0, 6 Dec 2026).** Sections
-0-19 are the reviewed CP9.5-F0 proposal. Section 20 records the approved refinements and owner
-decisions D1-D12; where section 20 differs from sections 0-19, section 20 governs. F1 is
-authorised; F2-F5 are not started and each needs its own approval gate. CP9.5-F follows the single
+**Status: F0 design approved by the owner, with refinements (P9-CP95F-F0, 6 Dec 2026). F1
+implemented locally (section 21), awaiting owner and ChatGPT review; not pushed.** Sections 0-19
+are the reviewed CP9.5-F0 proposal. Section 20 records the approved refinements and owner
+decisions D1-D12; where section 20 differs from sections 0-19, section 20 governs. F2-F5 are not
+started and each needs its own approval gate. CP9.5-F follows the single
 integrated CI strategy (section 20.12).
 
 Baseline: CP9.5-E formally accepted at `d8bf03d` (CI 211; implementation commits `b6717a4` and
@@ -1288,3 +1289,102 @@ accepted 4,118 baseline, and the separately identifiable 75-to-90-minute timeout
 rationale; no CI redesign. Only after explicit approval at the F5 gate are the commits pushed
 together and exactly one full integrated CI run started. A failure is reported without automatic
 correction or retry. No acceptance criterion, assertion or coverage is weakened to save runtime.
+
+---
+
+## 21. F1 implementation record (P9-CP95F-F1-IMPL; local, awaiting review)
+
+### 21.1 Production changes
+
+| File | Change |
+|---|---|
+| `match_research/findings.py` (new) | Structured findings contract (dataclasses), structural parser, current-contract checks (`check_findings`) and adjustment alignment (`check_alignment`) |
+| `match_research/policy.py` | Findings tables (schema id, `FINDINGS_REQUIRED`, six coverage statuses, coverage factors, caps, statistic metrics, units and ranges, periods, forecast kinds) folded into `POLICY_VERSION` as `cp95f` |
+| `match_research/contracts.py` | Optional proposal field `structured_findings` (parsed through `findings.parse_findings`), `PROPOSAL_OPTIONAL` |
+| `match_research/sealing.py` | Fields marked `omit_if_none` are left out while unset; no field had the marker before, so every existing canonical form is unchanged |
+| `match_research/validation.py` | `findings_mode` (`required` by default; `revision`) and `findings_reference`; mandatory findings for new research; findings checks and alignment; revision handling |
+| `match_research/exposure.py` | Every finding text is scanned with the existing M0-M6 matrix |
+| `match_research/lifecycle.py` | Revisions validated in `revision` mode against the original run's sealed findings |
+| `match_research/schema.py` | Strict provider schema for `structured_findings` (state-specific coverage statuses; statistic values as text) |
+| `match_research/methodology.py` | Findings, statistics, structured weather and structured coverage instructions; key-player and matchup recording moved to structured findings |
+| `research_eval/builders.py`, `research_eval/structured_examples.py` (new) | Synthetic outputs carry consistent structured findings; four complete representative outputs |
+
+No migration, schema (database) change, provider configuration change, CI change, UI or
+collaborative-judgement code. Shared Match Lab behaviour and the five adjustment categories are
+unchanged.
+
+### 21.2 Rules as implemented
+
+- **Trusted contract.** `validate()` defaults to `findings_mode="required"`; new research without
+  `structured_findings` is `output_invalid`. The mode is a code-level argument; the output cannot
+  carry or claim a contract or policy version (unknown fields are rejected). Parsing stored
+  records keeps the field optional.
+- **Revisions.** A revision may omit the findings or repeat the original's exactly (the copy is
+  dropped, not sealed again); changed findings, or findings on a revision of a run sealed without
+  them, are rejected (`structured_findings_in_revision`): findings stay immutable and are never
+  backfilled. Adjustment alignment for revisions uses the original's sealed coverage.
+- **Statistics.** Enumerated metric, unit per metric, plausibility range, whole numbers where
+  applicable, percentages 0-100, per-90 rates at most 20, decimal text with at most three
+  places, period form (season `2026` or `2026/27`, competition, `n` bounds, date ranges ending
+  by the research time), data date not after the research time, at least one usable evidence
+  item, evidence about the profile's team (every cited item), weather metrics only in the weather
+  object with forecast periods and weather evidence, football metrics never resting on weather
+  evidence only, provider xG and xA needing a statistics-provider source. Derived statistics name
+  the operation (sum, difference, ratio, per_90, percentage) and reported operands in the same
+  container, are recomputed to half a unit of the stated last decimal place, and may cite only
+  their operands' evidence; anything else is `stat_derivation_unverifiable`. `other` metric and
+  `other_unit` labels are screened for model and market quantities.
+- **Profiles, matchups, insights.** Profiles cite usable evidence about their own team; matchups
+  cite evidence or are inferences with premises; insights are evidence-based (with evidence) or
+  inferences (with premises); premises must resolve to evidence or finding ids; ids are unique
+  across findings and distinct from evidence ids; caps enforced.
+- **Weather.** Investigated statuses need usable weather evidence, retrieval time, target period,
+  scope and reported conditions; `insufficient_evidence`, `not_applicable` and `not_investigated`
+  need a note and carry no measurements (the last two no evidence); local kickoff must be the
+  fixture's instant with its offset, the IANA time zone must give that offset at kickoff,
+  forecast issue precedes retrieval, both precede the research time, and the target period
+  includes kickoff (kickoff hour at most 3 h, match window 6 h, daily 36 h). The status equals
+  the weather coverage entry.
+- **Coverage.** Each of the 17 mandatory items (seven team factors for each side, three fixture
+  factors) exactly once; `already_reflected` rejected in State C; material and already-reflected
+  entries need usable evidence all concerning the entry's team (or both or neither); not
+  investigated cites none; not investigated and insufficient evidence need a note.
+- **Alignment.** Only `investigated_material` supports an effect; the supporting entry's
+  `affects` must include the effect's side (default own side, both for fixture items) and its
+  evidence must overlap the effect's; cross-team support only through an explicit `affects` on
+  the opponent's entry. States A and B: if every factor of a category relevant to a side is not
+  investigated, the value is 0.00 with `insufficient_evidence`. Flags only: zero-reason and
+  coverage mismatches, key players material without a profile, State C directions without
+  material coverage.
+
+### 21.3 Versions
+
+| Item | CP9.5-E (accepted) | CP9.5-F1 |
+|---|---|---|
+| Methodology A | `bcf46e0285ed6500` | `b050138259d47a40` |
+| Methodology B | `35bc53520265ba06` | `f488facb1500bd5f` |
+| Methodology C | `39c6105e71c811cd` | `b8b225567cb5da76` |
+| Policy | `fb4f1e694e935760` | `28ab02661eaf56ff` |
+| Run and revision record schemas | `match_research.run/1`, `match_research.revision/1` | unchanged |
+| Findings schema | none | `match_research.structured_findings/1` |
+
+Older research is refused for reuse (`methodology_changed`, `policy_changed`); its seals and
+revision chains verify unchanged.
+
+### 21.4 Output size (estimate) and resources
+
+Complete synthetic outputs (`phase9_cp95f1_effective_prompts.md`): about 16,100-17,100 compact
+JSON characters, of which structured findings about 9,800 (57-61%), roughly 4,000-4,300 visible
+tokens at four characters per token: about 67-71% of the 6,000-token output limit before any
+reasoning. Instructions grow to about 4,900-7,300 tokens and the strict schema to about 15,800
+characters (input). Real outputs may be larger. Truncation is a material risk to be measured in
+C2a; limits are unchanged (D12).
+
+### 21.5 Limitations
+
+- Evidence references are validated structurally and by team, type and usability; whether a
+  source actually states a figure is not verified (C2a spot checks).
+- Coverage is self-reported; only its evidence backing is checked.
+- Derived statistics are verified only against operands recorded in the same container.
+- Model judgement, research quality and output size in real use are untested offline.
+

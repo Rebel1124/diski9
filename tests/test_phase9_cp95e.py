@@ -35,8 +35,15 @@ PRE_CP95E_METHODOLOGY = {
     "B": "4638f38735f0dcfd",
     "C": "249a3d949f458635",
 }
-# Validation behaviour is unchanged, so the policy identity is unchanged (P9-CP95E-VERSION)
+# CP9.5-E left validation unchanged (P9-CP95E-VERSION); CP9.5-F1 changes it (mandatory
+# structured findings), so the policy identity moves on from both
 POLICY_VERSION_CP95D = "fb4f1e694e935760"
+# Methodology versions accepted with CP9.5-E (CI 211, deaebc0); CP9.5-F1 supersedes them
+CP95E_METHODOLOGY = {
+    "A": "bcf46e0285ed6500",
+    "B": "35bc53520265ba06",
+    "C": "39c6105e71c811cd",
+}
 FACT_CHECK_SHA256 = "4e7d2474532ab29d56d4d4825511d9b99802347418e00f5b08c0562d7c628942"
 
 
@@ -106,11 +113,13 @@ def test_expanded_checklist_covers_the_review_gaps():
     assert set(methodology.CHECKLIST) == set(RESEARCH_KEYS)
 
 
-def test_key_players_are_flexible_descriptive_and_carried_in_existing_fields():
+def test_key_players_are_flexible_descriptive_and_recorded_with_their_evidence():
+    # CP9.5-F1: profiles move to structured_findings.players; their sources stay
+    # evidence items (event_key player:<side>:<name> for an item about one player)
     k = methodology.KEY_PLAYERS_GUIDANCE
     assert "two to four" in k and "not a quota" in k
     assert "expected to play" in k and "not only absentees" not in k  # wording check
-    assert "claim_type other" in k and "event_key player:" in k
+    assert "structured_findings.players" in k and "event_key player:" in k
     assert "worth keeping even when they change nothing" in k
     assert "never value, overpriced, underpriced or odds-on" in k
     for state in "AB":
@@ -275,11 +284,13 @@ def test_provider_request_shape_and_limits_unchanged():
 
 
 # ====================================================== versions, reuse and old seals
-def test_methodology_versions_bumped_for_all_states_policy_unchanged():
+def test_methodology_versions_bumped_for_all_states():
     now = {s: lifecycle.methodology_version(s) for s in STATES}
     for s in STATES:
         assert now[s] != PRE_CP95E_METHODOLOGY[s]
-    assert policy.POLICY_VERSION == POLICY_VERSION_CP95D
+        assert now[s] != CP95E_METHODOLOGY[s]  # superseded by CP9.5-F1
+    # CP9.5-E kept the CP9.5-D policy; CP9.5-F1 changes validation, so it moves on
+    assert policy.POLICY_VERSION != POLICY_VERSION_CP95D
 
 
 # ================================================ existing validator, existing fields
@@ -451,6 +462,7 @@ def _weather_effect_case(**weather_kw):
     eff2 = b.effect("away", -0.05, "weather_pitch", ["w1"])
     raw["categories"][4] = b.category("conditions", -0.05, -0.05, effects=[eff, eff2],
                                       rationale="Both: investigated, material (wind).")  # fmt: skip
+    raw["structured_findings"] = b.auto_findings(raw)  # CP9.5-F1: coverage follows the edit
     return validate(raw, b.context(b.baseline_a()))
 
 
@@ -625,16 +637,17 @@ def test_weather_precedence_is_explicit():
 
 @pytest.mark.parametrize("state", STATES)
 def test_coverage_terms_are_distinct_and_defined(state):
+    # CP9.5-F1: the same six distinctions, now as structured coverage statuses
     g = methodology.coverage_guidance(state)
-    for term in ('"investigated, material" (checked, and a finding that matters)',
-                 '"investigated, nothing material" (checked, nothing found that matters)',
-                 '"insufficient evidence after a search" (checked, but no reliable evidence',
-                 '"not applicable" (the item does not arise for this match)',
-                 '"not investigated" (no check was made)',
+    for term in ("investigated_material (checked, and a finding that matters)",
+                 "investigated_nothing_material (checked, nothing found that matters)",
+                 "insufficient_evidence (checked, but no reliable evidence",
+                 "not_applicable (the item does not arise for this match)",
+                 "not_investigated (no check was made",
                  "Not investigated is never the same as investigated with nothing material"):  # fmt: skip
         assert term in g, term
-    assert ('"already reflected"' in g) == (state != "C")
-    assert ("A zero reason does not record coverage" in g) == (state != "C")
+    assert ("already_reflected (checked" in g) == (state != "C")
+    assert ("zero reason insufficient_evidence" in g) == (state != "C")
     assert "zero reason" not in g if state == "C" else True
 
 

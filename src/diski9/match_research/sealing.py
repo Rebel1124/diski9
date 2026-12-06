@@ -24,7 +24,14 @@ TWO = Decimal("0.01")
 
 def plain(obj):
     if dataclasses.is_dataclass(obj) and not isinstance(obj, type):
-        return {f.name: plain(getattr(obj, f.name)) for f in dataclasses.fields(obj)}
+        # a field marked ``omit_if_none`` (CP9.5-F1) is left out while unset, so adding
+        # an optional contract field never changes the canonical form of records that
+        # do not carry it; no field had this marker before, so nothing else changes
+        return {
+            f.name: plain(getattr(obj, f.name))
+            for f in dataclasses.fields(obj)
+            if not (f.metadata.get("omit_if_none") and getattr(obj, f.name) is None)
+        }
     if isinstance(obj, dict):
         return {str(k): plain(v) for k, v in obj.items()}
     if isinstance(obj, (list, tuple)):

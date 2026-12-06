@@ -28,11 +28,12 @@ owner's judgement at review.
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, time, timedelta
 from decimal import Decimal
 
-from . import calculation, exposure, leakage, policy
+from . import calculation, exposure, leakage, policy, sealing
+from . import findings as structured
 from .contracts import (
     CategoryAssessment,
     Effect,
@@ -433,6 +434,8 @@ def validate(
     grounding: Grounding | None = None,
     observed=None,
     freshness_at: datetime | None = None,
+    findings_mode: str = "required",
+    findings_reference=None,
 ) -> Outcome:
     """``grounding`` (CP9.5-B): the provider call's grounding; None only for legacy and
     test providers (every source then counts as before). Production callers always
@@ -441,11 +444,48 @@ def validate(
     provider timing (``provider.ObservedTiming``); None keeps the legacy timing rules.
     ``freshness_at`` (CP9.5-B reuse refinement): measure evidence age for the freshness
     guidelines at this time instead of ``ctx.as_of``; every cutoff, exclusion, timing and
-    schedule-known rule stays anchored at ``ctx.as_of``. None: unchanged behaviour."""
+    schedule-known rule stays anchored at ``ctx.as_of``. None: unchanged behaviour.
+
+    ``findings_mode`` (CP9.5-F1, P9-CP95F-F0 section 20.10) is fixed by trusted code,
+    never by the output or a stored record: ``"required"`` (the default: new research,
+    reuse revalidation, offline evaluation) makes ``structured_findings`` mandatory
+    under the current contract (``policy.FINDINGS_REQUIRED``); ``"revision"`` (formal
+    revisions) forbids them, because findings stay immutable, and checks adjustment
+    coverage against ``findings_reference``, the original run's sealed findings (None
+    for runs sealed before CP9.5-F1). A revision may repeat the original findings
+    unchanged (the copy is dropped, not sealed again); changed findings, or findings on
+    a revision of a run sealed without them (no backfill), are rejected."""
+    if findings_mode not in ("required", "revision"):
+        raise ValueError(f"unknown findings mode {findings_mode!r}")
     try:
         proposal = parse_proposal(raw)
     except StructureError as exc:
         return Outcome("output_invalid", reasons=exc.reasons)
+    if (
+        findings_mode == "revision"
+        and proposal.structured_findings is not None
+        and findings_reference is not None
+        and sealing.plain(proposal.structured_findings) == sealing.plain(findings_reference)
+    ):
+        # an unchanged copy of the original findings: accepted and not sealed again
+        # (findings stay immutable; any difference, or findings added to a run sealed
+        # without them, is rejected below)
+        proposal = replace(proposal, structured_findings=None)
+    if (
+        findings_mode == "required"
+        and policy.FINDINGS_REQUIRED
+        and proposal.structured_findings is None
+    ):
+        return Outcome(
+            "output_invalid",
+            reasons=(
+                Reason(
+                    "missing_field",
+                    "proposal.structured_findings",
+                    "structured findings are required under the current research contract",
+                ),
+            ),
+        )
 
     reasons: list[Reason] = []
     flags: list[Reason] = []
@@ -608,6 +648,30 @@ def validate(
                 "declared exceptional but no exceptional adjustment found",
             )
         )
+
+    # structured findings (CP9.5-F1): descriptive, never a calculation input
+    sf = proposal.structured_findings
+    if findings_mode == "required" and sf is not None:
+        r, fl = structured.check_findings(sf, proposal, ctx, infos, state, Reason)
+        reasons += r
+        flags += fl
+        r, fl = structured.check_alignment(sf, proposal, state, Reason)
+        reasons += r
+        flags += fl
+    elif findings_mode == "revision":
+        if sf is not None:
+            reasons.append(
+                Reason(
+                    "structured_findings_in_revision",
+                    "proposal.structured_findings",
+                    "revisions adjust numbers; the original structured findings stay immutable "
+                    "(omit them, or repeat them unchanged)",
+                )
+            )
+        if findings_reference is not None:
+            r, fl = structured.check_alignment(findings_reference, proposal, state, Reason)
+            reasons += r
+            flags += fl
 
     # final estimated goals: mathematically valid scenario (never clipped)
     preview = None

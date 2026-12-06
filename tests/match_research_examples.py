@@ -168,7 +168,10 @@ def category(key: str, home=0.0, away=0.0, effects=(), **kw) -> dict:
     return cat
 
 
-def proposal(state: str = "A", cats=(), evidence_items=(), **kw) -> dict:
+def proposal(state: str = "A", cats=(), evidence_items=(), *, findings: bool = True,
+             **kw) -> dict:  # fmt: skip
+    """``findings`` (CP9.5-F1): attach structured findings consistent with the effects
+    unless given explicitly; ``findings=False`` builds a legacy-shaped output."""
     given = {c["key"]: c for c in cats}
     empty = (None, None) if state == "C" else (0.0, 0.0)
     out = {
@@ -181,6 +184,10 @@ def proposal(state: str = "A", cats=(), evidence_items=(), **kw) -> dict:
         "exceptional": False,
     }
     out.update(kw)
+    if findings and "structured_findings" not in kw:
+        from diski9.research_eval.builders import auto_findings
+
+        out["structured_findings"] = auto_findings(out)
     return out
 
 

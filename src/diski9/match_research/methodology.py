@@ -241,7 +241,8 @@ SEARCH_PLAN_GUIDANCE = (
     "sources that cover several items at once (official club and league pages, a "
     "national weather service, reputable match previews without betting content) and "
     "avoid repeated searches for the same item. Keep the output concise so it is not cut "
-    "off: short claims, one evidence item per player profile, no repeated text."
+    "off: short claims and profiles, one evidence item cited by every finding it supports "
+    "rather than repeated, no repeated text."
 )
 
 CHECKLIST = {
@@ -304,9 +305,12 @@ KEY_PLAYERS_GUIDANCE = (
     "creation, passing, pressing, dribbling, defensive or goalkeeping contributions), "
     "their strengths, and why they matter in this match and against this opponent. "
     "Separate sustained performance from short-term form, verify statistics and expected "
-    "participation, and say when a figure could not be verified. Record each profile as "
-    "one evidence item: claim_type other, categories squad (add tactics for a matchup), "
-    "event_key player:<home or away>:<name>, fixture_relevant true, with its sources. "
+    "participation, and say when a figure could not be verified. Record each profile in "
+    "structured_findings.players (team, position, role, profile_kind established, "
+    "emerging or noteworthy, availability, summary, strengths, tactical importance and "
+    "statistics) and cite the evidence items that support it: their team is the "
+    "player's team (or both), and an item about one player uses event_key "
+    "player:<home or away>:<name>. "
     "Profiles are descriptive discussion material, worth keeping even when they change "
     "nothing in the assessment. Describe players and transfers without betting "
     "vocabulary (never value, overpriced, underpriced or odds-on)."
@@ -318,10 +322,11 @@ MATCHUP_GUIDANCE = (
     "centre-backs, aerial and set-piece strengths against weaknesses, press-resistant "
     "players against an aggressive press) and the team mechanisms (pressing against a "
     "weak build-up, counter-attacks against a high line, wide play against vulnerable "
-    "full-backs, midfield numerical advantages). Explain their plausible implications in "
-    "the Tactics & Management rationale, citing the player profiles; distinguish observed "
-    "patterns from predictions and do not repeat availability points made under Squad & "
-    "Availability."
+    "full-backs, midfield numerical advantages). Record each in structured_findings.matchups "
+    "with its insight and significance: cite evidence for observed facts, or set inference "
+    "true and list its premises (evidence or finding ids) for an analytical judgement. "
+    "Distinguish observed patterns from predictions and do not repeat availability points "
+    "made under Squad & Availability."
 )
 
 WEATHER_GUIDANCE = (
@@ -350,7 +355,40 @@ WEATHER_GUIDANCE = (
     "repeat the search, and never describe unavailable evidence as ordinary conditions. "
     "These research-specific weather instructions take precedence over any general "
     "example about weather and scoring: assess the match-specific conditions, football "
-    "mechanisms and uncertainty."
+    "mechanisms and uncertainty. Record it in structured_findings.weather with the same "
+    "status as the weather coverage entry: venue; local kickoff with its UTC offset and "
+    "IANA timezone; forecast issue and retrieval times; a target period that includes "
+    "kickoff and the forecast's scope; reported conditions; measurements; forecast "
+    "uncertainty; and the football implications (an inference with no predetermined "
+    "direction). Searched without a reliable forecast: insufficient_evidence with a note, "
+    "no evidence and no measurements; not searched: not_investigated with a note."
+)
+
+# CP9.5-F1 (P9-CP95F-F0): structured findings and typed statistics, every state.
+STRUCTURED_FINDINGS_GUIDANCE = (
+    "Structured findings (mandatory): record player profiles, matchups, weather, coverage "
+    "and insights in structured_findings. They are descriptive discussion material: they "
+    "never set an estimated-goal value or add a category, and they cite evidence ids "
+    "instead of copying sources. Give each finding and statistic a short unique id (P1, "
+    "M1, I1, P1.s1). Bounds are maximums, not targets "
+    f"({policy.FINDINGS_CAPS['players_per_team']} profiles per team, "
+    f"{policy.FINDINGS_CAPS['matchups']} matchups, "
+    f"{policy.FINDINGS_CAPS['stats_per_profile']} statistics per profile, "
+    f"{policy.FINDINGS_CAPS['insights']} insights): omit rather than pad. Insights are "
+    "discussion points that need not affect the assessment: cite evidence, or mark them "
+    "inference with their premises."
+)
+
+STATISTICS_GUIDANCE = (
+    "Statistics: record descriptive figures as typed statistics with their source's "
+    "evidence id, period and data date, for the right player, team and competition. "
+    "Include one only when a consulted source reports it; omit rather than estimate. A "
+    "derived figure names its operation and the reported statistics it uses (in the same "
+    "profile, insight or weather object) and is recomputed. provider_xg and provider_xa "
+    "are a statistics provider's shot-based figures, not Diski 9 estimated goals. Never "
+    "record odds, prices, result probabilities, fair odds, expected value, edge, estimated "
+    "goals or adjustments as statistics. Allowed in every state; a cited source makes a "
+    "figure traceable, not verified."
 )
 
 # CP9.5-E refinement (owner-approved wording, P9-CP95E-REFINE): matchup insights are
@@ -377,32 +415,46 @@ def matchup_guidance(state: str) -> str:
 
 
 def coverage_guidance(state: str) -> str:
+    team = [f for f, _, s in policy.COVERAGE_FACTORS if s == "team"]
+    fixture = [f for f, _, s in policy.COVERAGE_FACTORS if s == "fixture"]
     terms = (
-        '"investigated, material" (checked, and a finding that matters); "investigated, '
-        'nothing material" (checked, nothing found that matters); '
+        "investigated_material (checked, and a finding that matters); "
+        "investigated_nothing_material (checked, nothing found that matters); "
     )
     if state in ("A", "B"):
-        terms += '"already reflected" (checked; the baseline already captures it); '
+        terms += "already_reflected (checked; the baseline already captures it); "
     terms += (
-        '"insufficient evidence after a search" (checked, but no reliable evidence was '
-        'found); "not applicable" (the item does not arise for this match); "not '
-        'investigated" (no check was made)'
+        "insufficient_evidence (checked, but no reliable evidence was found); "
+        "not_applicable (the item does not arise for this match); not_investigated (no "
+        "check was made; cite no evidence)"
     )
     text = (
-        "Coverage disclosure (existing fields): in each category rationale, say for each "
-        f"team what was investigated and with what result, using these terms: {terms}. "
-        "Not investigated is never the same as investigated with nothing material or as "
-        "insufficient evidence. In uncertainty, say whether availability, line-ups, "
-        "weather and key players were covered for both teams, and list any checklist item "
-        "not investigated and why (for example, the search budget ran out). Never claim "
-        "coverage you did not undertake: coverage statements are checked against the "
-        "sources actually consulted."
+        "Coverage disclosure (structured_findings.coverage, each item once): "
+        f"{', '.join(team)} for each team; {', '.join(fixture)} for the fixture. Status: "
+        f"{terms}; add a note for the last two kinds of gap. Not investigated is never the "
+        "same as investigated with nothing material or as insufficient evidence. Cite the "
+        "evidence behind investigated_material"
+        + (" and already_reflected" if state in ("A", "B") else "")
+        + ". affects lists the sides whose scoring a finding concerns (default: the "
+        "entry's own side; both for fixture items). In uncertainty, list any checklist item "
+        "not investigated and why. Never claim coverage you did not undertake: coverage is "
+        "self-reported, compared with the sources consulted, and complete coverage does not "
+        "prove a comprehensive investigation."
     )
     if state in ("A", "B"):
         text += (
-            " A zero reason does not record coverage: a category that was not investigated "
-            "still uses an existing zero reason (normally insufficient_evidence), and its "
-            "rationale must say not investigated."
+            " Only investigated_material coverage supports an adjustment: each non-zero "
+            "effect needs such an entry of its category that affects that side and cites the "
+            "effect's evidence; for an effect on the other team (an away defender's absence "
+            "raising home estimated goals), list that side in affects. Information already "
+            "appropriately reflected never justifies an extra adjustment. If every item of a "
+            "category relevant to a side was not investigated, that side is 0.00 with zero "
+            "reason insufficient_evidence and the rationale says not investigated."
+        )
+    if state == "B":
+        text += (
+            " An under- or overcompensation is investigated_material, with market_assessment "
+            "and market_rationale on the effect."
         )
     return text
 
@@ -417,9 +469,10 @@ def final_check(state: str) -> str:
         "Before returning, check: the correct fixture and venue; both teams covered in "
         "every category; current availability and line-up status; key players; schedules; "
         "tactics and matchups; weather; competition context; the internal context; "
-        "evidence dates against the cutoff and kickoff; nothing counted twice; limitations "
-        f"disclosed; the {rules}; no market content; the output format. Never say a check "
-        "was done if it was not."
+        "evidence dates against the cutoff and kickoff; nothing counted twice; structured "
+        "findings complete, cited and consistent with the coverage and weather status; "
+        f"limitations disclosed; the {rules}; no market content; the output format. Never "
+        "say a check was done if it was not."
     )
 
 
@@ -545,7 +598,8 @@ C_GUIDANCE = (
     "reasons are null. For each team give the likely direction of the category's effect "
     "on that team's scoring (up, down or none), or unclear when the evidence does not "
     "support a direction: do not force one. Factual statistics (results, positions, goals "
-    "and individual player figures) may be cited. Never state estimated goals, "
+    "and individual player figures) may be cited and recorded as typed statistics in "
+    "structured_findings. Never state estimated goals, "
     "adjustments of any size (including zero), probabilities, fair odds, expected value or "
     "edge, and never build a substitute baseline. There is no baseline to compare with: "
     'set baseline_incorporation to uncertain with incorporation_basis "no numerical '
@@ -626,6 +680,7 @@ def methodology_text(state: str) -> str:
     lines += _categories(state)
     lines.append(FITNESS_SCHEDULE_GUIDANCE if numeric else FITNESS_SCHEDULE_QUALITATIVE)
     lines += [KEY_PLAYERS_GUIDANCE, matchup_guidance(state), WEATHER_GUIDANCE]
+    lines += [STRUCTURED_FINDINGS_GUIDANCE, STATISTICS_GUIDANCE]
     if state == "A":
         lines.append(FACTORS_NOTE)
     if numeric:

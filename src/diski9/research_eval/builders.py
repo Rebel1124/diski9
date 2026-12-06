@@ -156,7 +156,11 @@ def category(key: str, home=0.0, away=0.0, effects=(), **kw) -> dict:
     return cat
 
 
-def proposal(state: str = "A", cats=(), evidence_items=(), **kw) -> dict:
+def proposal(state: str = "A", cats=(), evidence_items=(), *, findings: bool = True,
+             **kw) -> dict:  # fmt: skip
+    """A synthetic research output. ``findings`` (CP9.5-F1): attach structured findings
+    consistent with the effects (``auto_findings``) unless ``structured_findings`` is
+    given; ``findings=False`` builds a pre-CP9.5-F1 (legacy-shaped) output."""
     given = {c["key"]: c for c in cats}
     empty = (None, None) if state == "C" else (0.0, 0.0)
     out = {
@@ -169,4 +173,91 @@ def proposal(state: str = "A", cats=(), evidence_items=(), **kw) -> dict:
         "exceptional": False,
     }
     out.update(kw)
+    if findings and "structured_findings" not in kw:
+        out["structured_findings"] = auto_findings(out)
     return out  # fmt: skip
+
+
+# ------------------------------------------------- structured findings (CP9.5-F1)
+# Mechanism -> coverage factor, used only to build realistic synthetic coverage.
+MECHANISM_FACTOR = {
+    "form_trend": "form_standings_h2h", "standings_context": "form_standings_h2h",
+    "head_to_head": "form_standings_h2h", "availability_quality": "availability",
+    "lineup_change": "expected_lineup", "fatigue_rotation": "fitness_schedule",
+    "schedule_travel": "fitness_schedule", "managerial_change": "managerial_tactical",
+    "tactical_setup": "managerial_tactical", "style_matchup": "matchups",
+    "weather_pitch": "venue_pitch", "venue": "venue_pitch", "motivation": "motivation",
+}  # fmt: skip
+
+
+def coverage_entry(factor: str, side: str, status: str = "investigated_nothing_material",
+                   evidence_ids=(), affects=(), note=None) -> dict:  # fmt: skip
+    if note is None and status in ("not_investigated", "insufficient_evidence"):
+        note = "synthetic case: " + status.replace("_", " ")
+    return {"factor": factor, "side": side, "status": status,
+            "evidence_ids": list(evidence_ids), "affects": list(affects), "note": note}  # fmt: skip
+
+
+def weather_not_investigated() -> dict:
+    return {"status": "not_investigated", "venue": None, "kickoff_local": None,
+            "timezone": None, "forecast_issued_at": None, "retrieved_at": None,
+            "forecast_target": None, "forecast_scope": None, "reported_conditions": None,
+            "measurements": [], "forecast_uncertainty": None, "football_implications": None,
+            "evidence_ids": [], "note": "synthetic case: weather not investigated"}  # fmt: skip
+
+
+def auto_findings(raw: dict) -> dict:
+    """Minimal structured findings consistent with a synthetic output's effects: every
+    mandatory coverage item recorded (investigated, nothing material by default), and
+    each effect supported by an investigated_material entry of its category, citing
+    the effect's evidence (an explicit ``affects`` when the evidence concerns the other
+    team). No profiles, matchups, insights or weather measurements are invented."""
+    from diski9.match_research.findings import MANDATORY_COVERAGE
+    from diski9.match_research.policy import COVERAGE_FACTORS
+
+    evidence = {e["id"]: e for e in raw.get("evidence", []) if isinstance(e, dict)}
+    entries = {key: coverage_entry(*key) for key in MANDATORY_COVERAGE}
+    entries[("weather", "fixture")] = coverage_entry("weather", "fixture", "not_investigated")
+    for c in raw.get("categories", []):
+        for f in c.get("effects", []) or []:
+            factor = MECHANISM_FACTOR.get(f.get("mechanism"))
+            ids = [r for r in f.get("evidence_ids", []) if r in evidence]
+            if factor is None or not ids:
+                continue
+            side = f.get("side")
+            if (factor, "fixture") in entries:
+                key = (factor, "fixture")
+            else:
+                team = evidence[ids[0]].get("team")
+                key = (factor, team if team in ("home", "away") else side)
+            e = entries[key]
+            e["status"] = "investigated_material"
+            e["note"] = None
+            e["evidence_ids"] = sorted(set(e["evidence_ids"]) | set(ids))
+            if key[1] in ("home", "away") and side != key[1]:
+                e["affects"] = sorted(set(e["affects"]) | {key[1], side})
+    # zero reasons "already_reflected" get matching coverage where evidence supports it
+    first_factor = {}
+    for f, cat, scope in COVERAGE_FACTORS:
+        if scope == "team":
+            first_factor.setdefault(cat, f)
+    for c in raw.get("categories", []):
+        for side in ("home", "away"):
+            if c.get(f"zero_reason_{side}") != "already_reflected" or c["key"] not in first_factor:
+                continue
+            ids = sorted(
+                e["id"]
+                for e in evidence.values()
+                if c["key"] in e.get("categories", []) and e.get("team") in (side, "both")
+            )
+            entry = entries[(first_factor[c["key"]], side)]
+            if ids and entry["status"] == "investigated_nothing_material":
+                entry.update(status="already_reflected", evidence_ids=ids, note=None)
+    return {
+        "schema": "match_research.structured_findings/1",
+        "players": [],
+        "matchups": [],
+        "weather": weather_not_investigated(),
+        "insights": [],
+        "coverage": [entries[k] for k in MANDATORY_COVERAGE],
+    }

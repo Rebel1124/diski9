@@ -18,7 +18,7 @@ rejected while its factual findings stay available (decision D4).
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -640,6 +640,11 @@ class ResearchProposal:
     summary: str
     uncertainty: str
     exceptional: bool
+    # CP9.5-F1 (P9-CP95F-F0, P9-CP95F-NAMING): descriptive structured findings, sealed
+    # with the proposal. Omitted (not null) from the serialised proposal when absent, so
+    # legacy proposals and revision chains keep their exact canonical form and seals.
+    # Never read by ``calculation``.
+    structured_findings: Any = field(default=None, metadata={"omit_if_none": True})
 
     def category(self, key: str) -> CategoryAssessment:
         return next(c for c in self.categories if c.key == key)
@@ -810,6 +815,9 @@ PROPOSAL_FIELDS = (
     "uncertainty",
     "exceptional",
 )
+# CP9.5-F1: optional when parsing (stored legacy records); mandatory for new research
+# under the current contract (``validation.validate``), never decided by the output.
+PROPOSAL_OPTIONAL = ("structured_findings",)
 
 
 def _source(p: _Parser, d, where) -> Source | None:
@@ -964,7 +972,7 @@ def parse_proposal(raw: Any) -> ResearchProposal:
     categories exactly once (Section D never), unique evidence ids and references to
     known evidence. Numbers are range-checked by ``validation``."""
     p = _Parser()
-    d = p.obj(raw, "proposal", PROPOSAL_FIELDS)
+    d = p.obj(raw, "proposal", PROPOSAL_FIELDS, PROPOSAL_OPTIONAL)
     if d is None:
         raise StructureError(p.errors)
     cats_raw = d.get("categories")
@@ -1012,6 +1020,11 @@ def parse_proposal(raw: Any) -> ResearchProposal:
             for ref in f.evidence_ids:
                 if ref not in known:
                     p.err("unknown_evidence_ref", f"{c.key}.effects[{i}]", ref)
+    structured = None
+    if d.get("structured_findings") is not None:
+        from .findings import parse_findings  # local import: findings uses this parser
+
+        structured = parse_findings(p, d["structured_findings"], known)
     state = p.enum(d.get("state"), "proposal.state", STATES) or "C"
     overlap = p.text(d.get("overlap_note"), "overlap_note", policy.MAX_RATIONALE, nonempty=False)
     summary = p.text(d.get("summary"), "summary", policy.MAX_SUMMARY)
@@ -1027,4 +1040,5 @@ def parse_proposal(raw: Any) -> ResearchProposal:
         summary=summary or "",
         uncertainty=uncertainty or "",
         exceptional=exceptional,
+        structured_findings=structured,
     )

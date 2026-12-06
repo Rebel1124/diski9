@@ -183,6 +183,129 @@ CP95D_RULES = {
 }
 
 
+# ------------------------------------------------- structured findings (CP9.5-F1)
+# Owner-approved F0 design (P9-CP95F-F0, section 20): descriptive research findings
+# (player profiles, matchups, weather, coverage, insights) sealed inside the research
+# output. Descriptive only: never a calculation input or an adjustment category. These
+# tables change validation behaviour, so they are part of the policy identity. The
+# mandatory-findings rule is fixed here by trusted code, never by research output.
+FINDINGS_SCHEMA = "match_research.structured_findings/1"
+FINDINGS_REQUIRED = True
+
+COVERAGE_STATUSES = (
+    "investigated_material",
+    "investigated_nothing_material",
+    "already_reflected",  # States A and B only
+    "insufficient_evidence",
+    "not_applicable",
+    "not_investigated",
+)
+COVERAGE_STATUSES_C = tuple(s for s in COVERAGE_STATUSES if s != "already_reflected")
+
+# (factor, category, scope): "team" factors are recorded per side, "fixture" factors once
+COVERAGE_FACTORS = (
+    ("availability", "squad", "team"),
+    ("expected_lineup", "squad", "team"),
+    ("key_players", "squad", "team"),
+    ("fitness_schedule", "fitness", "team"),
+    ("managerial_tactical", "tactics", "team"),
+    ("matchups", "tactics", "fixture"),
+    ("weather", "conditions", "fixture"),
+    ("venue_pitch", "conditions", "fixture"),
+    ("motivation", "conditions", "team"),
+    ("form_standings_h2h", "context", "team"),
+)
+
+FINDINGS_CAPS = {
+    "players_per_team": 6,
+    "matchups": 6,
+    "stats_per_profile": 8,
+    "insights": 8,
+    "stats_per_insight": 4,
+    "weather_measurements": 8,
+    "strengths": 5,
+}
+
+STAT_UNITS = (
+    "count", "minutes", "per_90", "percent", "ratio", "points", "position",
+    "degrees_celsius", "km_per_hour", "metres_per_second", "millimetres", "hectopascals",
+    "other_unit",
+)  # fmt: skip
+
+# metric -> (family, units, (low, high), integer). Ranges are plausibility bounds, not
+# expectations. "player" metrics may appear in player profiles and team insights.
+_COUNT = ("count",)
+STAT_METRICS = {
+    "appearances": ("football", _COUNT, (0, 2000), True),
+    "starts": ("football", _COUNT, (0, 2000), True),
+    "minutes": ("football", ("minutes",), (0, 200000), True),
+    "goals": ("football", ("count", "per_90"), (0, 2000), False),
+    "assists": ("football", ("count", "per_90"), (0, 2000), False),
+    "clean_sheets": ("football", _COUNT, (0, 2000), True),
+    "yellow_cards": ("football", _COUNT, (0, 2000), True),
+    "red_cards": ("football", _COUNT, (0, 500), True),
+    "shots": ("football", ("count", "per_90"), (0, 20000), False),
+    "shots_on_target": ("football", ("count", "per_90"), (0, 20000), False),
+    "provider_xg": ("football", ("count", "per_90"), (0, 2000), False),
+    "provider_xa": ("football", ("count", "per_90"), (0, 2000), False),
+    "goals_conceded": ("football", ("count", "per_90"), (0, 5000), False),
+    "league_position": ("football", ("position",), (1, 40), True),
+    "points": ("football", ("points",), (0, 400), True),
+    "wins": ("football", _COUNT, (0, 2000), True),
+    "draws": ("football", _COUNT, (0, 2000), True),
+    "losses": ("football", _COUNT, (0, 2000), True),
+    "pass_completion": ("football", ("percent",), (0, 100), False),
+    "temperature": ("weather", ("degrees_celsius",), (-40, 55), False),
+    "feels_like_temperature": ("weather", ("degrees_celsius",), (-50, 60), False),
+    "wind_speed": ("weather", ("km_per_hour", "metres_per_second"), (0, 200), False),
+    "wind_gust": ("weather", ("km_per_hour", "metres_per_second"), (0, 250), False),
+    "humidity": ("weather", ("percent",), (0, 100), False),
+    "precipitation_probability": ("weather", ("percent",), (0, 100), False),
+    "precipitation_amount": ("weather", ("millimetres",), (0, 500), False),
+    "pressure": ("weather", ("hectopascals",), (850, 1100), False),
+    "other": ("other", STAT_UNITS, (-1000000, 1000000), False),
+}
+STAT_PER_90_MAX = 20  # plausibility bound for any per-90 rate
+STAT_PERIOD_KINDS = (
+    "season", "competition_season", "last_n_matches", "last_n_days", "career",
+    "date_range", "forecast_at_kickoff", "forecast_window",
+)  # fmt: skip
+WEATHER_PERIOD_KINDS = ("forecast_at_kickoff", "forecast_window")
+STAT_SCOPES = ("player", "team", "fixture")
+STAT_DERIVATIONS = ("reported", "derived")
+STAT_OPERATIONS = ("sum", "difference", "ratio", "per_90", "percentage")
+STAT_PRECISION = ("exact", "approximate", "forecast")
+STAT_MAX_DECIMALS = 3
+
+FORECAST_TARGET_KINDS = ("kickoff_hour", "match_window", "daily", "regional_daily")
+FORECAST_SCOPES = ("venue_specific", "nearby_location", "city", "regional")
+PLAYER_POSITIONS = ("goalkeeper", "defender", "midfielder", "forward", "unknown")
+PROFILE_KINDS = ("established", "emerging", "noteworthy")
+PLAYER_AVAILABILITY = ("available", "doubtful", "unavailable", "suspended", "unknown")
+IMPORTANCE = ("high", "medium", "low", "unclear")
+MATCHUP_KINDS = ("individual", "unit", "tactical")
+INSIGHT_BASES = ("evidence", "inference")
+
+CP95F_RULES = {
+    "schema": FINDINGS_SCHEMA,
+    "required": FINDINGS_REQUIRED,
+    "statuses": COVERAGE_STATUSES,
+    "factors": COVERAGE_FACTORS,
+    "caps": FINDINGS_CAPS,
+    "metrics": {k: [f, list(u), list(r), i] for k, (f, u, r, i) in STAT_METRICS.items()},
+    "per_90_max": STAT_PER_90_MAX,
+    "periods": STAT_PERIOD_KINDS,
+    "decimals": STAT_MAX_DECIMALS,
+    "alignment": "only investigated_material supports an effect; affects declares the "
+    "analytical sides (default own side, fixture both); effect evidence overlaps the "
+    "supporting entry; all relevant factors not investigated require 0.00 "
+    "insufficient_evidence",
+    "derived": "recomputed from reported operands in the same container; otherwise rejected",
+    "exposure": "structured findings text scanned with the M0-M6 matrix",
+    "revisions": "revisions carry no structured findings; alignment uses the original's",
+}
+
+
 def _version() -> str:
     blob = json.dumps(
         {
@@ -211,6 +334,8 @@ def _version() -> str:
             # CP9.5-D: identity contract, historical State B and unsupported market
             # claims change validation behaviour
             "cp95d": CP95D_RULES,
+            # CP9.5-F1: mandatory structured findings, coverage and statistics rules
+            "cp95f": CP95F_RULES,
         },
         sort_keys=True,
     )

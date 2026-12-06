@@ -301,7 +301,9 @@ def test_schema_and_parser_share_fields_and_values():
     assert set(cat["properties"]) == set(contracts.CATEGORY_FIELDS)
     eff = cat["properties"]["effects"]["items"]
     assert set(eff["properties"]) == set(contracts.EFFECT_FIELDS) | set(contracts.EFFECT_OPTIONAL)
-    assert set(a["properties"]) == set(contracts.PROPOSAL_FIELDS)
+    # CP9.5-F1: structured_findings is optional for the parser (stored records) and
+    # required in the provider schema (new research)
+    assert set(a["properties"]) == set(contracts.PROPOSAL_FIELDS) | set(contracts.PROPOSAL_OPTIONAL)
     assert ev["properties"]["evidence_class"]["enum"] == list(contracts.EVIDENCE_CLASSES)
     assert cat["properties"]["key"]["enum"] == list(contracts.RESEARCH_KEYS)
     assert "manual" not in cat["properties"]["key"]["enum"]
