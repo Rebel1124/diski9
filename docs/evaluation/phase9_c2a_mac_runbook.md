@@ -14,6 +14,11 @@ the production research path with the accepted investigation settings:
 
 None of these can be changed from the runner.
 
+**Prerequisites (separately approved):**
+
+- `docs/evaluation/phase9_c2a_appdb_migration_runbook.md`: the local application database backed up and migrated to `app_0014`;
+- `docs/evaluation/phase9_c2a_football_eval_runbook.md`: the isolated football evaluation store, refreshed, with Goal Model 1.1 baselines.
+
 Placeholders in angle brackets (`<...>`) are values you fill in. Nothing below prints your OpenAI
 key or database password.
 
@@ -71,7 +76,7 @@ uv sync --extra server --extra lucy
 ## 3. Point the runner at your existing local data (read-only for the football store)
 
 ```bash
-export DISKI9_DATABASE_URL="sqlite:///<absolute path to your football store, e.g. /Users/you/.../data/diski9.sqlite>"
+export DISKI9_DATABASE_URL="sqlite:///$HOME/Diski9-Phase9-eval/football/diski9-phase9-eval.sqlite"
 ```
 
 ```bash
@@ -82,6 +87,10 @@ export DISKI9_APP_DATABASE_URL="postgresql+psycopg://<user>:<password>@127.0.0.1
 export DISKI9_APP_ENVIRONMENT=development
 ```
 
+- **The football store** is the isolated evaluation copy from runbook 2, never the original
+  `~/Desktop/diski9/data/diski9.sqlite`. The runner opens it read-only.
+- **Load only the application database URL** from the main checkout's `.env`, as in runbook 1,
+  step 0.
 - **The application database** must be your normal local application database, which holds the
   research usage ledger. It must not be a `*_test` database or a test environment; the runner
   refuses both.
@@ -118,8 +127,10 @@ uv run python -m diski9.research_eval.c2a candidates
 This lists upcoming **State A Premier League** fixtures from your stored data. Each entry shows its
 kickoff, the Goal Model 1.1 baseline estimated goals and its provenance stamp. No prices are shown.
 
-**If the list is empty, stop.** Your stored data is stale or has no Goal Model 1.1 baselines.
-Refreshing data is a separate owner decision and is not part of this runbook.
+**If the list is empty, stop.** Your stored data has no Goal Model 1.1 baselines.
+
+**A non-empty list does not prove the data is fresh.** State A checks model provenance, not how
+recent the results are. Freshness is verified in runbook 2, step 10.
 
 ## 7. Provider-side position (read from the OpenAI dashboard yourself)
 

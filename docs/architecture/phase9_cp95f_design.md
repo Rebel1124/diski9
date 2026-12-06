@@ -3019,3 +3019,48 @@ No further runner implementation is required unless a genuine defect is found. A
 of `7fd24c8` and this documentation-only record to `feature/phase-9-lucy` is authorised; no CI run,
 merge, migration, data refresh, API-Football request, forecast generation or provider call is
 authorised by this acceptance.
+
+## 37. Local database preparation runbooks (P9-CP95C2A-DBPREP; prepared, awaiting owner review)
+
+Two Mac runbooks were prepared offline. Nothing in them has been executed or authorised.
+
+- **`docs/evaluation/phase9_c2a_appdb_migration_runbook.md`** covers the owner's local application
+  database `diski9`, moving it from `app_0006` to `app_0014`.
+  - Steps: read-only identification and pre-migration snapshot; custom-format backup and a
+    disposable restore drill; optional `NOLOGIN` role creation; a two-stage upgrade
+    (`app_0012`, then `app_0014`); before-and-after row counts and content checksums; owner,
+    entitlement, ledger and privilege checks; recovery by renaming the failed database and
+    restoring.
+  - **Dry run:** the SQL and both stages were run against a disposable local PostgreSQL 16
+    cluster seeded at `app_0006`.
+    - Stage 1 showed exactly the expected differences.
+    - Stage 2 left the `app` schema unchanged.
+    - Privileges and policies matched the design, and the restore drill reproduced identical
+      checksums.
+- **`docs/evaluation/phase9_c2a_football_eval_runbook.md`** covers an isolated evaluation copy of
+  the original football store.
+  - Steps:
+    - a pristine backup through the SQLite backup API (read-only source), verified per table;
+    - the local upgrade from `0004` to `0005`;
+    - a Premier League-only refresh: `GET /fixtures` and `GET /standings`, **2 requests expected
+      and 2 maximum**, with retries at 0 and a per-command budget of 1;
+    - Goal Model 1.1 baselines and forecasts, with requests blocked;
+    - a freshness and history verification;
+    - sealing the copy read-only, a post-refresh backup, and recovery.
+  - **Dry run:** every step except the two real requests was run against a copy of the stale cloud
+    store. It confirmed the backup, comparison, migration, zero-budget refusal before sending,
+    calculation, read-only sealing and candidate listing.
+
+**Finding (freshness):** on stale data (results to 8 November), the Goal Model step alone still
+produced valid State A candidates. The State A check proves model provenance and calculation
+freshness only (P9-FRESHNESS-DISTINCTION). The results refresh and the runbook's explicit
+results-freshness check are therefore the controls for baseline credibility; the C2a preflight
+cannot provide that.
+
+**Material dependencies for the owner:**
+
+- **D1:** migrate directly only if the main checkout is at Phase 8 (`app_0012` code); otherwise use
+  a separate application database copy.
+- **D2:** create `diski9_research` (and `diski9_app` if absent) before migrating, or research runs
+  connect as the superuser.
+- **Timing:** run the refresh after the current matchday's last match.
