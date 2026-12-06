@@ -1067,6 +1067,7 @@ Then repeat the **original-unchanged** check from 8c: `ORIGINAL-UNCHANGED`, with
 commit. It is read straight from the synced worktree, so you do not type or paste it, and it creates
 no file. Every helper run is a fresh process that verifies identity and read-only access first.
 
+<!-- fmt:off -->
 <!-- g4-helper -->
 ```python
 """G4 read-only helper (runbook 1, G4; P9-CP95C2A-G4-REFINE). Not part of the application.
@@ -1272,6 +1273,7 @@ except Exception as exc:  # noqa: BLE001 - the type only; never a URL or a value
     print(f"STOP: the G4 helper failed ({type(exc).__name__})")
     sys.exit(2)
 ```
+<!-- fmt:on -->
 
 Define the extractor and the runner, then check the helper's SHA-256:
 
