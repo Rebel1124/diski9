@@ -3849,3 +3849,85 @@ No recovery operation was needed.
   the catalogue (§46).
 
 G2 acceptance does not authorise G3.
+
+## 46. G3 execution plan (prepared for owner review; execution not authorised)
+
+The G3 section of runbook 1 (steps 8b to 11) is revised. Proposed refinements to the accepted
+runbook, for owner approval:
+
+1. **Identity guard with the oid** (`appdb_identity`), through the application connection itself
+   and the catalogue. It requires all of these to agree with the G2 creation and restore records and
+   the oid the owner types from the accepted G2 report (`24192`):
+   - the database name;
+   - the cluster identifier;
+   - the oid.
+
+   The records must be regular files, not symlinks. The guard runs before the role creation and
+   before each migration stage, alongside `appdb_guard`.
+2. **Pre-execution checks:**
+   - `ORIGINAL-UNCHANGED`;
+   - `COPY-UNCHANGED-SINCE-G2`;
+   - `TARGETS-IDLE` (no other session on either database, no application process);
+   - a G3 timestamp created once.
+3. **Role creation limited to `diski9_research`,** with every attribute explicit, and refused
+   unless `diski9_app` exists and `diski9_research` does not.
+   - **Deviation:** this replaces the earlier `DO` block, which also covered `diski9_app`. The
+     result for the missing role is the same, and no statement names `diski9_app`.
+4. **The cluster-wide effect is bounded and checked:**
+   - all cluster roles are snapshotted before and after, and the difference must be exactly
+     `> diski9_research|f|f|f|f|f|f|t` (`ROLE-CHANGE-EXACT`);
+   - the role must have zero privileges and memberships in `diski9` and `diski9_phase9` before the
+     migration.
+5. **Stage 2 refuses unless `diski9_research` exists.** Reason: `app_0013` and `app_0014` grant and
+   create policies only for roles that exist at that moment (`IF EXISTS … pg_roles`). Without the
+   role, its grants and policies would be skipped silently.
+   - After stage 2, a quick check (`6|3|5`) confirms the conditional grants and policies took
+     effect.
+   - Full verification remains G4.
+6. **Stage 1 is classified mechanically** (`STAGE1-CHANGES-AS-EXPECTED`). Expected:
+   - exactly `championship_freezes` (empty) removed;
+   - the six named tables added, with `celebration_acks` = 9 and the others 0;
+   - only `round_schedules` changed (2 → 3 rows);
+   - 39 tables unchanged;
+   - the footer 41 → 46.
+7. **No overwrites:** every log, snapshot and report path refuses an existing file or symlink.
+   Stage logs use the G3 timestamp. `stage1_counts_checksums.tsv` keeps the name G4 expects.
+8. **The original is verified unchanged** before the role, after stage 1 and after stage 2.
+
+**Expected effects inside `diski9_phase9` only:**
+
+- the `btree_gist` extension (`app_0008`);
+- the `match_research` schema, its five tables, functions, grants and policies (`app_0013`,
+  `app_0014`).
+
+Each revision runs in its own transaction (`transaction_per_migration`).
+
+**Evidence (Linux, not the Mac).** Every G3 block, extracted verbatim from the runbook, was run in an
+interactive zsh 5.9. The setting was a disposable PostgreSQL 16 cluster whose `diski9` was migrated
+by the application to `app_0006`, with three users, weekend v1 closed and v2 open, restored into
+`diski9_phase9` with G2-format records.
+
+- **Main path:**
+  - identity OK;
+  - `ORIGINAL-UNCHANGED`, `COPY-UNCHANGED-SINCE-G2`, `TARGETS-IDLE`;
+  - `ROLE-CHANGE-EXACT`, with zero privileges in both databases;
+  - stage 1 to `app_0012`: `unchanged tables: 39`, `STAGE1-CHANGES-AS-EXPECTED`, and new values all
+    as labelled (9/9/9; app 46);
+  - stage 2 to `app_0014`: `6|3|5`, `ORIGINAL-UNCHANGED`;
+  - G4's stage-2 comparison: `APP-SCHEMA-UNCHANGED-BY-STAGE-2`;
+  - extensions `btree_gist` and `plpgsql`.
+- **Refusals:**
+  - a wrong typed oid;
+  - a second role creation;
+  - stage 2 without `diski9_research` (refused before any migration);
+  - an existing stage log.
+- **Zero shell errors.**
+- **The real data differs** (more rows and content). The classifier's expectations come from the
+  migration code and the accepted G1-R facts. Any other difference stops G3.
+
+**Unchanged:**
+
+- the migration, security and acceptance expectations;
+- recovery R1 to R3. R1 does not remove the cluster role; it would then hold no privileges
+  anywhere.
+- G4 and G5 remain separately gated.

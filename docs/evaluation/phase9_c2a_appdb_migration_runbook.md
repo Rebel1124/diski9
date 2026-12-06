@@ -40,7 +40,7 @@
 |---|---|---|
 | G1-R (read-only; executed by the owner and **formally accepted and closed**, 6 Dec 2026, P9-CP95C2A-G1R-ACCEPT) | 0 to 4: terminal, target identification, original-database snapshot, roles and prerequisites | Local report files only |
 | G2 **executed and formally accepted** (P9-CP95C2A-G2-EXEC-ACCEPT, 6 Dec 2026): `diski9_phase9` (cluster `7709758415108948006`, oid `24192`) restored from backup `20261206T121300Z` | 4a to 8: pre-execution recheck, backup, create and restore `diski9_phase9`, verify the copy equals the original, Phase 9 connection file | Backup files, a new database, the connection file |
-| G3 | 9 to 11: roles if absent, then a two-stage migration of `diski9_phase9` only | `diski9_phase9`, plus cluster roles |
+| **G3 (next; plan prepared, execution not authorised)** | 8b to 11: identity guard (name, cluster, oid), pre-checks, `diski9_research` only, two-stage migration of `diski9_phase9` only | `diski9_phase9`, plus one cluster role |
 | G4 | 12 to 13: verification, original-unchanged proof, ledger identity | None |
 | G5 | 14: owner and entitlements in the copy, only if needed | `diski9_phase9` (audited); separate approval |
 
@@ -724,86 +724,245 @@ The connection file is loaded explicitly instead.
 
 ## G3 — roles and migration of `diski9_phase9` only (separate approval)
 
-### 9. Roles (cluster-wide; only if step 3 showed one missing)
+**Scope.** G3 creates one cluster role (`diski9_research`) and migrates **only** `diski9_phase9`,
+the database created and restored in G2 (cluster `7709758415108948006`, oid `24192`), in two stages:
+`app_0006` → `app_0012`, then `app_0012` → `app_0014`. The original `diski9` is never written; it is
+verified unchanged before, between and after the stages. G4 (read-only verification) and G5 stay
+separately gated.
 
-**Effects of cluster-wide roles:**
+**Why the role must exist before stage 2.** `app_0013` and `app_0014` grant privileges and create
+policies **only for roles that exist at that moment** (`IF EXISTS … pg_roles`). Without
+`diski9_research`, its grants and policies would be silently skipped. Stage 2 therefore refuses
+unless the role exists.
 
-- Roles exist across the whole PostgreSQL instance. Creating them grants **nothing** in `diski9`,
-  `diski9_test` or any other database, because privileges are per-database objects.
-- They are `NOLOGIN`, so they cannot connect on their own.
-- The `app_0013` and `app_0014` grants and policies are created **only in `diski9_phase9`**, which
-  is the only database migrated.
-- The statements below are identical to the repository's
-  `docker/postgres/init/01-roles-and-test-database.sql`.
+**Cluster-wide effects of the role, and how they are controlled:**
+
+- A role exists across the whole PostgreSQL instance, not per database. Creating
+  `diski9_research` adds one row to `pg_roles` and nothing else. It is `NOLOGIN`, not superuser, and
+  cannot create databases or roles, replicate or bypass row-level security; it has no members.
+- It receives privileges **only** where they are granted. The migrations grant them only in
+  `diski9_phase9`. Like every role, it is implicitly part of `PUBLIC`, but as `NOLOGIN` with no
+  members it cannot connect; only a superuser connection (the application's, through
+  `SET LOCAL ROLE`, R6) can act as it.
+- `diski9_app` already exists (G1-R) and is **not touched**: no statement in G3 names it, and its
+  restored grants stay as they are. The migrations add its grants on the new tables in
+  `diski9_phase9` only.
+- **Controls:** a snapshot of all cluster roles is taken before, and the change must be **exactly**
+  one added row, `diski9_research|f|f|f|f|f|f|t` (`ROLE-CHANGE-EXACT`). Its privileges in `diski9`
+  and `diski9_phase9` are checked to be zero before the migration.
+- **Persistence:** the role outlives `diski9_phase9`. Recovery R1 (dropping the database) does not
+  remove it; it then holds no privileges anywhere. Dropping the role is not part of any procedure.
+
+**Other expected effects inside `diski9_phase9` only:** `app_0008` creates the `btree_gist`
+extension (per database); `app_0013`/`app_0014` create the `match_research` schema, its five tables,
+functions, grants and policies. Each revision runs in its own transaction: a failed revision is
+rolled back, earlier revisions stay (R2).
+
+### 8b. G3 terminal setup (repeat in every new terminal)
+
+1. Sync the worktree to the commit you approved for G3 with step 4a's sync block (`SYNC-OK`).
+2. Repeat step 0, and reload the cluster identifier (step 1, second block): `CLUSTER OK:
+   7709758415108948006`.
+3. Load the Phase 9 connection file and define `appdb_guard` (step 8).
+
+Type the oid recorded for `diski9_phase9` in the accepted G2 report:
 
 ```bash
-docker exec -i diski9-postgres-1 psql -U diski9 -d diski9_phase9 -X -v ON_ERROR_STOP=1 <<'SQL' && echo STEP-OK || echo STEP-FAILED
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'diski9_app') THEN
-    CREATE ROLE diski9_app NOLOGIN;
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'diski9_research') THEN
-    CREATE ROLE diski9_research NOLOGIN;
-  END IF;
-END $$;
-SQL
+P9_OID_EXPECTED="24192"
+```
+
+Show the G2 creation and restore records (read-only):
+
+```bash
+for f in "$APPDB/phase9-created.txt" "$APPDB/phase9-restored.txt"; do if [ -f "$f" ] && [ ! -L "$f" ]; then printf '%s: %s\n' "${f##*/}" "$(cat "$f")"; else echo "STOP: ${f##*/} is missing or a symlink"; fi; done
+```
+
+**Expected:** `phase9-created.txt: 7709758415108948006 24192 20261206T121300Z` and
+`phase9-restored.txt: 7709758415108948006 24192 20261206T121300Z restored`. If the format differs
+(for example, because of the refined G2 commands), **stop and report**; nothing is changed.
+
+Define the identity guard. Through the **application connection itself** it requires the database
+name, the cluster identifier and the oid to equal the G2 records and the typed oid; it also checks
+the oid in the catalogue:
+
+```bash
+appdb_identity() { local got; [ -f "$APPDB/phase9-created.txt" ] && [ ! -L "$APPDB/phase9-created.txt" ] && [ -f "$APPDB/phase9-restored.txt" ] && [ ! -L "$APPDB/phase9-restored.txt" ] && read -r M_SID M_OID M_TS < "$APPDB/phase9-created.txt" && [ "$M_SID" = "$CLUSTER_SID" ] && [ "$M_OID" = "$P9_OID_EXPECTED" ] && [ "$(cat "$APPDB/phase9-restored.txt")" = "$M_SID $M_OID $M_TS restored" ] && got="$(uv run python -c 'import os; from sqlalchemy import create_engine, text; from sqlalchemy.engine import make_url; u=make_url(os.environ["DISKI9_APP_DATABASE_URL"]); assert u.database=="diski9_phase9"; c=create_engine(u).connect(); print(*c.execute(text("SELECT current_database(), (SELECT system_identifier FROM pg_control_system()), (SELECT oid FROM pg_database WHERE datname = current_database())")).one()); c.close()' 2>/dev/null)" && [ "$got" = "diski9_phase9 $CLUSTER_SID $M_OID" ] && [ "$(pg_ro_on postgres -Atc "SELECT oid FROM pg_database WHERE datname = 'diski9_phase9'")" = "$M_OID" ] && echo "APPDB IDENTITY OK: $got" || { echo "REFUSED: the target is not the diski9_phase9 created and restored in G2 (name, cluster or oid)"; return 1; }; }
+```
+
+### 8c. G3 pre-execution checks (read-only)
+
+```bash
+appdb_identity && appdb_guard && uv run diski9 app-db current
+```
+
+**Expected:** `APPDB IDENTITY OK: diski9_phase9 7709758415108948006 24192`, `APPDB TARGET OK: …`,
+then `current app_0006; head app_0014`.
+
+The original is unchanged (the step 7 check):
+
+```bash
+pg_ro_on diski9 -A -F $'\t' < "$APPDB/sql/counts_checksums.sql" > "$APPDB/post/original_pre_g3.tsv" && diff "$APPDB/pre/original_counts_checksums.tsv" "$APPDB/post/original_pre_g3.tsv" && [ "$(pg_ro_on diski9 -Atc "SELECT version_num FROM public.app_alembic_version")" = "app_0006" ] && echo ORIGINAL-UNCHANGED || echo "STOP: the original changed"
+```
+
+The copy is unchanged since G2:
+
+```bash
+pg_ro_on diski9_phase9 -A -F $'\t' < "$APPDB/sql/counts_checksums.sql" > "$APPDB/post/phase9_pre_g3.tsv" && diff "$APPDB/pre/copy_counts_checksums.tsv" "$APPDB/post/phase9_pre_g3.tsv" && echo COPY-UNCHANGED-SINCE-G2 || echo "STOP: diski9_phase9 changed since G2"
+```
+
+No other session on either database and no application process:
+
+```bash
+SESS="$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_stat_activity WHERE datname IN ('diski9','diski9_phase9') AND pid <> pg_backend_pid()")"; PROCS="$(ps aux | grep -E 'diski9 (serve|scheduler|jobs|ops)|gunicorn|waitress|flask' | grep -v grep | wc -l | tr -d ' ')"; echo "sessions=$SESS processes=$PROCS"; [ "$SESS" = "0" ] && [ "$PROCS" = "0" ] && echo TARGETS-IDLE || echo "STOP: a session or application process is present"
+```
+
+**Expected:** `ORIGINAL-UNCHANGED`, `COPY-UNCHANGED-SINCE-G2`, `sessions=0 processes=0`,
+`TARGETS-IDLE`. Anything else: stop.
+
+The G3 timestamp, created once (reload it in a new terminal with the second block):
+
+```bash
+if [ -e "$APPDB/g3-ts.txt" ] || [ -L "$APPDB/g3-ts.txt" ]; then echo "REFUSED: a G3 timestamp already exists; report it"; else export G3TS="$(date -u +%Y%m%dT%H%M%SZ)" && (umask 077 && echo "$G3TS" > "$APPDB/g3-ts.txt") && echo "$G3TS"; fi
 ```
 
 ```bash
-pg_ro_on diski9_phase9 < "$APPDB/sql/roles.sql" | tee "$APPDB/pre/roles-after-creation.txt"
+G3_READ="$(cat "$APPDB/g3-ts.txt")"; case "$G3_READ" in [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) export G3TS="$G3_READ" && echo "G3TS OK: $G3TS";; *) echo "REFUSED: G3 timestamp record missing or malformed";; esac
 ```
 
-**Expected:**
+Snapshot every cluster role before the change:
 
-- both roles are present;
-- `canlogin`, `super`, `createrole`, `createdb`, `bypassrls` and `replication` are all `f`, and
-  `rolinherit` is `t` (the PostgreSQL default, expected);
-- no memberships;
-- no `match_research` privileges yet.
+```bash
+F="$APPDB/pre/cluster-roles-before-g3-$G3TS.txt"; if [ -z "$G3TS" ] || [ -e "$F" ] || [ -L "$F" ]; then echo "REFUSED: no G3 timestamp, or the snapshot exists"; else pg_ro_on postgres -Atc "SELECT rolname, rolcanlogin, rolsuper, rolcreaterole, rolcreatedb, rolbypassrls, rolreplication, rolinherit FROM pg_roles ORDER BY rolname" > "$F" && grep '^diski9' "$F"; fi
+```
+
+**Expected:** a `diski9|t|t|…` line (the cluster's bootstrap superuser; its other attributes depend
+on the image) and `diski9_app|f|f|f|f|f|f|t`, and **no** `diski9_research` line. If `diski9_research` already exists,
+stop and report.
+
+### 9. Create `diski9_research` (cluster-wide; the only role change)
+
+Only `diski9_research` is created, with every attribute explicit (the same result as the
+repository's `docker/postgres/init/01-roles-and-test-database.sql`). The command refuses unless the
+target identity holds, `diski9_app` exists and `diski9_research` does not:
+
+```bash
+appdb_identity && [ "$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_roles WHERE rolname = 'diski9_app'")" = "1" ] && [ "$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_roles WHERE rolname = 'diski9_research'")" = "0" ] && docker exec -i diski9-postgres-1 psql -U diski9 -d diski9_phase9 -X -q -v ON_ERROR_STOP=1 -c "CREATE ROLE diski9_research NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS INHERIT" && echo STEP-OK || echo "STEP-FAILED or REFUSED (identity, diski9_app missing, or diski9_research already exists)"
+```
+
+The cluster change must be exactly that one role:
+
+```bash
+A="$APPDB/post/cluster-roles-after-g3-$G3TS.txt"; if [ -e "$A" ] || [ -L "$A" ]; then echo "REFUSED: the snapshot exists"; else pg_ro_on postgres -Atc "SELECT rolname, rolcanlogin, rolsuper, rolcreaterole, rolcreatedb, rolbypassrls, rolreplication, rolinherit FROM pg_roles ORDER BY rolname" > "$A" && RD="$(diff "$APPDB/pre/cluster-roles-before-g3-$G3TS.txt" "$A" | grep '^[<>]')"; echo "$RD"; [ "$RD" = "> diski9_research|f|f|f|f|f|f|t" ] && echo ROLE-CHANGE-EXACT || echo "STOP: the cluster role change is not exactly the new diski9_research"; fi
+```
+
+It has no privileges or memberships yet, in either database:
+
+```bash
+for db in diski9 diski9_phase9; do printf '%s %s\n' "$db" "$(pg_ro_on "$db" -Atc "SELECT (SELECT count(*) FROM information_schema.role_table_grants WHERE grantee = 'diski9_research') + (SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid IN (m.member, m.roleid) WHERE r.rolname = 'diski9_research')")"; done
+```
+
+```bash
+F="$APPDB/pre/roles-after-creation.txt"; if [ -e "$F" ] || [ -L "$F" ]; then echo "REFUSED: the report exists"; else pg_ro_on diski9_phase9 < "$APPDB/sql/roles.sql" | tee "$F"; fi
+```
+
+**Expected:** `> diski9_research|f|f|f|f|f|f|t`, `ROLE-CHANGE-EXACT`, `diski9 0`, `diski9_phase9 0`;
+in the roles report, both roles with `canlogin`, `super`, `createrole`, `createdb`, `bypassrls` and
+`replication` all `f` and `rolinherit` `t`, no memberships, no `match_research` privileges or
+policies yet, `diski9_app` with grants on 41 `app` tables and `diski9_research` with none.
 
 ### 10. Migration stage 1: `diski9_phase9` from app_0006 to app_0012
 
 ```bash
-appdb_guard && uv run diski9 app-db upgrade --revision app_0012 2>&1 | tee "$APPDB/post/upgrade-stage1-$TS.log" | tail -1 && echo STEP-OK || echo STEP-FAILED
+L="$APPDB/post/upgrade-stage1-$G3TS.log"; if [ -z "$G3TS" ] || [ -e "$L" ] || [ -L "$L" ]; then echo "REFUSED: no G3 timestamp, or the log exists"; else appdb_identity && appdb_guard && [ "$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_stat_activity WHERE datname IN ('diski9','diski9_phase9') AND pid <> pg_backend_pid()")" = "0" ] && uv run diski9 app-db upgrade --revision app_0012 2>&1 | tee "$L" | tail -1 && echo STEP-OK || echo STEP-FAILED; fi
 ```
 
-**Expected:** `APPDB TARGET OK …`, then `competition schema at app_0012 (…/diski9_phase9)`, then
-`STEP-OK`.
+**Expected:** `APPDB IDENTITY OK …`, `APPDB TARGET OK …`, then
+`competition schema at app_0012 (postgresql+psycopg://diski9:***@127.0.0.1:5432/diski9_phase9)`,
+then `STEP-OK`. **On `STEP-FAILED`, stop (R2):** no retry, no downgrade.
+
+```bash
+appdb_identity && uv run diski9 app-db current
+```
+
+**Expected:** `current app_0012; head app_0014`.
 
 **Expected changes after stage 1:**
 
 | Change | Detail |
 |---|---|
 | Tables in `app` | 41 → **46**. Six added (`championships`, `championship_rounds`, `championship_versions`, `championship_standings`, `submission_views`, `celebration_acks`); one dropped (`championship_freezes`, empty). |
-| New rows | `celebration_acks`: non-deleted users × 3, all `baseline_pending`. `round_schedules`: weekend v3 (`a3-432-v1`). |
+| New rows | `celebration_acks`: **9** (three non-deleted users × 3), all `baseline_pending`. `round_schedules`: weekend v3 (`a3-432-v1`). |
 | Changed rows | `round_schedules` weekend v2: `active_to` set to the migration instant. |
-| New columns | `profiles.portfolio_sharing` false and `…_changed_at` NULL; `round_snapshots.edition` 1; `snapshot_offers.oldest_observation_at` NULL. |
-| Everything else | Identical row counts and content checksums. |
+| New columns | `profiles.portfolio_sharing` false and `…_changed_at` NULL; `round_snapshots.edition` 1; `snapshot_offers.oldest_observation_at` NULL; `score_sets` and `round_scores` columns (both tables empty). These are the columns excluded from the checksums. |
+| Extension | `btree_gist` |
+| Everything else | Identical row counts and content checksums (39 tables). |
+
+The comparison is classified mechanically against that table:
 
 ```bash
-pg_ro_on diski9_phase9 -A -F $'\t' < "$APPDB/sql/counts_checksums.sql" > "$APPDB/post/stage1_counts_checksums.tsv" && diff "$APPDB/pre/copy_counts_checksums.tsv" "$APPDB/post/stage1_counts_checksums.tsv"
+S1="$APPDB/post/stage1_counts_checksums.tsv"; if [ -e "$S1" ] || [ -L "$S1" ]; then echo "REFUSED: the stage 1 snapshot exists"; else pg_ro_on diski9_phase9 -A -F $'\t' < "$APPDB/sql/counts_checksums.sql" > "$S1" && uv run python -I -c 'import sys
+def load(p):
+    rows = {}; foot = None
+    for i, l in enumerate(open(p).read().splitlines()):
+        if i == 0: continue
+        if l.startswith("("): foot = l; continue
+        t, c, h = l.split("\t"); rows[t] = (int(c), h)
+    return rows, foot
+a, fa = load(sys.argv[1]); b, fb = load(sys.argv[2])
+new = {"championships", "championship_rounds", "championship_versions", "championship_standings", "submission_views", "celebration_acks"}
+p = []
+if set(a) - set(b) != {"championship_freezes"}: p.append("removed %s" % sorted(set(a) - set(b)))
+if set(b) - set(a) != new: p.append("added %s" % sorted(set(b) - set(a)))
+if a.get("championship_freezes", (None,))[0] != 0: p.append("championship_freezes was not empty")
+for t in sorted(new & set(b)):
+    want = 9 if t == "celebration_acks" else 0
+    if b[t][0] != want: p.append("%s rows %s, expected %s" % (t, b[t][0], want))
+changed = sorted(t for t in set(a) & set(b) if a[t] != b[t])
+if changed != ["round_schedules"]: p.append("changed %s" % changed)
+elif (a["round_schedules"][0], b["round_schedules"][0]) != (2, 3): p.append("round_schedules rows %s to %s" % (a["round_schedules"][0], b["round_schedules"][0]))
+if (fa, fb) != ("(41 rows)", "(46 rows)"): p.append("footer %s to %s" % (fa, fb))
+print("unchanged tables: %d" % sum(1 for t in set(a) & set(b) if a[t] == b[t]))
+print("STAGE1-CHANGES-AS-EXPECTED" if not p else "STOP: " + "; ".join(p))' "$APPDB/pre/copy_counts_checksums.tsv" "$S1"; fi
 ```
+
+**Expected:** `unchanged tables: 39`, then `STAGE1-CHANGES-AS-EXPECTED`.
 
 ```bash
-pg_ro_on diski9_phase9 < "$APPDB/sql/new_values.sql" | tee "$APPDB/post/new_values-stage1.txt"
+F="$APPDB/post/new_values-stage1.txt"; if [ -e "$F" ] || [ -L "$F" ]; then echo "REFUSED: the report exists"; else pg_ro_on diski9_phase9 < "$APPDB/sql/new_values.sql" | tee "$F"; fi
 ```
 
-**Expected:**
+**Expected** (the runbook's values govern, as labelled in the file): `sharing_on 0`,
+`changed_at_set 0`; `not_edition_1 0`; offers `set 0`; results tables `0 | 0`; `expected_rows`,
+`rows` and `pending` all `9`, `non_default 0`; v3 `t | t | a3-432-v1 | t`; table count `app | 46`.
 
-- the `diff` lists only the changes in the table above, and the footer `(41 rows)` → `(46 rows)`;
-- the new-value checks are all as labelled, with table count `app 46`.
-
-Anything else: **stop** (R).
+Then repeat the **original-unchanged** check from 8c: `ORIGINAL-UNCHANGED`. Anything else: **stop**
+(R).
 
 ### 11. Migration stage 2: `diski9_phase9` from app_0012 to app_0014
 
+Stage 2 refuses unless `diski9_research` exists (its grants and policies depend on it):
+
 ```bash
-appdb_guard && uv run diski9 app-db upgrade --revision app_0014 2>&1 | tee "$APPDB/post/upgrade-stage2-$TS.log" | tail -1 && echo STEP-OK || echo STEP-FAILED
+L="$APPDB/post/upgrade-stage2-$G3TS.log"; if [ -z "$G3TS" ] || [ -e "$L" ] || [ -L "$L" ]; then echo "REFUSED: no G3 timestamp, or the log exists"; else appdb_identity && appdb_guard && [ "$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_roles WHERE rolname IN ('diski9_app','diski9_research')")" = "2" ] && [ "$(uv run diski9 app-db current)" = "current app_0012; head app_0014" ] && [ "$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_stat_activity WHERE datname IN ('diski9','diski9_phase9') AND pid <> pg_backend_pid()")" = "0" ] && uv run diski9 app-db upgrade --revision app_0014 2>&1 | tee "$L" | tail -1 && echo STEP-OK || echo STEP-FAILED; fi
 ```
 
-Then repeat the **original-unchanged** check from step 7. **Expected:** `ORIGINAL-UNCHANGED`, with
-`diski9` still at `app_0006`.
+**Expected:** `APPDB IDENTITY OK …`, `APPDB TARGET OK …`, then
+`competition schema at app_0014 (postgresql+psycopg://diski9:***@127.0.0.1:5432/diski9_phase9)`,
+then `STEP-OK`. **On `STEP-FAILED`, stop (R2).**
+
+```bash
+appdb_identity && uv run diski9 app-db current && pg_ro_on diski9_phase9 -Atc "SELECT (SELECT count(*) FROM information_schema.role_table_grants WHERE grantee = 'diski9_research' AND table_schema = 'match_research'), (SELECT count(*) FROM pg_policies WHERE schemaname = 'match_research' AND 'diski9_research' = ANY (roles)), (SELECT count(*) FROM pg_policies WHERE schemaname = 'match_research' AND 'diski9_app' = ANY (roles))"
+```
+
+**Expected:** `current app_0014; head app_0014`, then `6|3|5`: the research role's six table
+privileges (`revisions`, `runs`, `usage_ledger`: INSERT and SELECT each) and three policies were
+created, and the web role's five policies. This only confirms the conditional grants took effect;
+the full role, privilege and policy verification is G4.
+
+Then repeat the **original-unchanged** check from 8c: `ORIGINAL-UNCHANGED`, with `diski9` still at
+`app_0006`.
+
+**Stop. G3 ends here. G4 (read-only verification and the ledger identity) needs separate approval.**
 
 ---
 
