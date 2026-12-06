@@ -4113,3 +4113,89 @@ The checks covered:
 
 They are not an exhaustive security or schema audit; G4 performs the detailed verification. G3
 acceptance does not authorise G4.
+
+## 49. G4 execution plan (prepared for owner review; execution not authorised)
+
+The G4 section of runbook 1 (steps 11b–13) has been rewritten as a read-only verification. It
+writes nothing to any database:
+
+- **Database reads:** every read uses `pg_ro_on`. Reads through the application connection use an
+  engine forced read-only (`postgresql_readonly`; a write attempt was shown to be refused by the
+  server).
+- **Reports:** every report is written once, under a G4 timestamp, and existing paths are refused.
+- **Setup:** repeats the G3 safeguards: approved-commit sync, dependency checks, cluster identifier,
+  connection-file mode, `appdb_identity` (oid `24192`), `roles_ok` and the six-file manifest.
+
+**Checks:**
+
+- **12.1** identity, roles, `current app_0014; head app_0014` and `app-db check`
+  (`"up_to_date": true`): `APP-DB-CHECK-OK`;
+- **12.2** final application-table checksums equal stage 1's: `APP-SCHEMA-UNCHANGED-BY-STAGE-2`;
+- **12.3** every new-value section unchanged since stage 1, with table counts `app 46` and
+  `match_research 5`;
+- **12.4** human-readable `post` and `roles` reports kept as evidence;
+- **12.5** ten exact canonical comparisons and `roles_ok`, giving
+  `G4-SCHEMA-AND-PRIVILEGES-AS-EXPECTED`:
+  - schema state: the revision, the dropped table, the table counts, all five research tables
+    empty, no unvalidated constraints, the extensions;
+  - row-level security: enabled and not forced on all five tables;
+  - the exact table grants and column-level UPDATE grants of both runtime roles;
+  - the eight exact policies;
+  - `diski9_app` grants on 46 `app` tables;
+  - schema USAGE and CREATE;
+  - EXECUTE on `SECURITY DEFINER` functions;
+  - no object owned by a runtime role;
+  - schema and database owners.
+- **12.6** identity, roles and entitlements equal to G1-R: `IDENTITY-PRESERVED`;
+- **13.1** owner enumeration (read-only);
+- **13.2** a read-only probe using the runner's own R5 and R6 functions, giving `LEDGER-READY`:
+  - the typed id has the `owner` role and an active `lucy.research` entitlement;
+  - the research transaction runs as `diski9_research`;
+  - the ledger identity is `pg:7709758415108948006/diski9_phase9`;
+  - month-to-date committed is 0 with no open investigation;
+  - the C2 cumulative is 0 with no ledger rows.
+
+  The ledger identity is then recorded once in `post/ledger-identity.txt`, the path the C2a runbook
+  reads.
+- **13.3** a fresh, separately named original verification: `ORIGINAL-UNCHANGED`.
+
+**Expected values.** The canonical strings come from the migration code and were reproduced on a
+disposable PostgreSQL 16 cluster migrated by the application from `app_0006` through `app_0012` to
+`app_0014`, with `diski9_app` pre-existing as on the Mac.
+
+**Defect found and fixed while preparing the plan.** The draft probe would have reported
+`LEDGER-READY` for any typed user id. It now requires the id to belong to the owner with an active
+`lucy.research` entitlement.
+
+**Observation for owner decision; not a G4 blocker.**
+
+- **What:** `match_research.run_expired(uuid)` is `SECURITY DEFINER` and executable by both runtime
+  roles, as `app_0013` defines. It is called inside the guard triggers that run as those roles.
+- **Effect:** a runtime-role caller can learn whether a given run id has passed retention, across
+  owners. It returns only a boolean and cannot read or change data.
+- **In G4:** this is recorded in the `secdef` expectation, so any change is detected.
+- **Suggested home:** a review in the CP9.10 security closure, unless the owner decides otherwise.
+
+**Evidence (interactive zsh 5.9 on Linux; Docker simulated; not a Mac run):**
+
+- **Normal path:**
+  - `APP-DB-CHECK-OK`, `APP-SCHEMA-UNCHANGED-BY-STAGE-2`, `NEW-VALUES-UNCHANGED-SINCE-STAGE-1`;
+  - both reports written;
+  - ten `OK` lines, `ROLES OK` and `G4-SCHEMA-AND-PRIVILEGES-AS-EXPECTED`;
+  - `IDENTITY-PRESERVED`;
+  - the expected owner listing;
+  - `LEDGER-READY` and the ledger identity recorded;
+  - `ORIGINAL-UNCHANGED`.
+- **Refusals:**
+  - a non-owner id gives `STOP`;
+  - recording the identity after a non-ready probe is refused;
+  - recording the identity a second time is refused;
+  - rerunning blocks over existing reports is refused;
+  - an extra DELETE grant gives `STOP grants`, showing the found and expected values;
+  - a changed username gives an identity `STOP`;
+  - a wrong typed oid is refused.
+- **Zero shell errors,** and no `!` hazards.
+
+**G5 is unnecessary if G4 passes.** `IDENTITY-PRESERVED` and the owner listing show `Rebel_1124` as
+owner with the three Lucy entitlements. G5 remains conditional on a failure of 12.6 or 13.1, with
+separate approval.

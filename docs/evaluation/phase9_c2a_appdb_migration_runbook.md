@@ -41,8 +41,8 @@
 | G1-R (read-only; executed by the owner and **formally accepted and closed**, 6 Dec 2026, P9-CP95C2A-G1R-ACCEPT) | 0 to 4: terminal, target identification, original-database snapshot, roles and prerequisites | Local report files only |
 | G2 **executed and formally accepted** (P9-CP95C2A-G2-EXEC-ACCEPT, 6 Dec 2026): `diski9_phase9` (cluster `7709758415108948006`, oid `24192`) restored from backup `20261206T121300Z` | 4a to 8: pre-execution recheck, backup, create and restore `diski9_phase9`, verify the copy equals the original, Phase 9 connection file | Backup files, a new database, the connection file |
 | G3 **executed and formally accepted** (P9-CP95C2A-G3-EXEC-ACCEPT, 6 Dec 2026): `diski9_research` created (`ROLE-CHANGE-EXACT`); `diski9_phase9` at `app_0014`; original unchanged | 8b to 11: identity guard (name, cluster, oid), pre-checks, `diski9_research` only, two-stage migration of `diski9_phase9` only | `diski9_phase9`, plus one cluster role |
-| G4 | 12 to 13: verification, original-unchanged proof, ledger identity | None |
-| G5 | 14: owner and entitlements in the copy, only if needed | `diski9_phase9` (audited); separate approval |
+| **G4 (next; plan prepared, execution not authorised)** | 11b to 13: identity and roles, migration state, exact schema, RLS, privilege, policy and ownership checks, identity preservation, owner, ledger identity and zero usage, original unchanged | None (read-only; local report files only) |
+| G5 | owner and entitlements in the copy, **only if G4 12.6 or 13.1 fails** | `diski9_phase9` (audited); separate approval |
 
 **Recovery** is section R.
 
@@ -1015,62 +1015,221 @@ Then repeat the **original-unchanged** check from 8c: `ORIGINAL-UNCHANGED`, with
 
 ## G4 — verification and the authoritative ledger identity (read-only)
 
-### 12. Verification of `diski9_phase9`
+**Scope.** G4 changes nothing.
+
+- **Read-only access:** every database read uses the read-only helper (`pg_ro_on`). Reads through
+  the application connection use an engine forced read-only (`postgresql_readonly`), so the server
+  would refuse any write.
+- **No overwrites:** every report is written once, under the G4 timestamp; an existing path is
+  refused.
+- **Coverage:** the stated invariants, privileges, policies and identity. This is not an exhaustive
+  PostgreSQL security or schema audit.
+
+### 11b. G4 terminal setup (repeat in every new terminal)
+
+1. Sync the worktree to the commit you approved for G4 with step 4a's sync block (`SYNC-OK`).
+2. Repeat step 4a's dependency checks (block B): `LOCK-UNCHANGED`, then
+   `3.12.16 2.1.8 3.3.9 3.62.2`.
+3. Repeat step 0 and reload the cluster identifier: `CLUSTER OK: 7709758415108948006`.
+4. Run the connection-file check from 8b (`CONNECTION-FILE-OK`), load the file and define
+   `appdb_guard` (step 8).
+5. Type `P9_OID_EXPECTED="24192"` and define `appdb_identity` and `roles_ok` (8b).
+6. Revalidate the approved six-file manifest (8c): six `OK` lines, then `MANIFEST-OK`.
+
+Create the G4 timestamp once (in a new terminal, reload it with the second block):
 
 ```bash
-appdb_guard && uv run diski9 app-db current && uv run diski9 app-db check
+if [ -e "$APPDB/g4-ts.txt" ] || [ -L "$APPDB/g4-ts.txt" ]; then echo "REFUSED: a G4 timestamp already exists; report it"; else export G4TS="$(date -u +%Y%m%dT%H%M%SZ)" && (umask 077 && echo "$G4TS" > "$APPDB/g4-ts.txt") && echo "$G4TS"; fi
 ```
 
-**Expected:** `current app_0014; head app_0014`, and `"up_to_date": true`.
-
 ```bash
-pg_ro_on diski9_phase9 -A -F $'\t' < "$APPDB/sql/counts_checksums.sql" > "$APPDB/post/final_counts_checksums.tsv" && diff "$APPDB/post/stage1_counts_checksums.tsv" "$APPDB/post/final_counts_checksums.tsv" && echo APP-SCHEMA-UNCHANGED-BY-STAGE-2
+G4_READ="$(cat "$APPDB/g4-ts.txt")"; case "$G4_READ" in [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) export G4TS="$G4_READ" && echo "G4TS OK: $G4TS";; *) echo "REFUSED: G4 timestamp record missing or malformed";; esac
 ```
 
+The comparison helper prints `OK <name>`, or `STOP <name>` with the value found and the value
+expected:
+
 ```bash
-pg_ro_on diski9_phase9 < "$APPDB/sql/new_values.sql" | tail -6 && pg_ro_on diski9_phase9 < "$APPDB/sql/post.sql" | tee "$APPDB/post/post.txt"
+expect() { if [ "$3" = "$2" ]; then echo "OK $1"; else echo "STOP $1"; echo "  found:    $3"; echo "  expected: $2"; return 1; fi; }
+```
+
+### 12. Verification of `diski9_phase9` (read-only)
+
+**12.1 Identity, roles and migration state.**
+
+```bash
+F="$APPDB/post/app-db-check-$G4TS.json"; if [ -z "$G4TS" ] || [ -e "$F" ] || [ -L "$F" ]; then echo "REFUSED: no G4 timestamp, or the report exists"; else appdb_identity && appdb_guard && roles_ok && [ "$(uv run diski9 app-db current)" = "current app_0014; head app_0014" ] && uv run diski9 app-db check > "$F" && grep -q '"schema_revision": "app_0014"' "$F" && grep -q '"up_to_date": true' "$F" && cat "$F" && echo APP-DB-CHECK-OK || echo "STOP: identity, roles or migration state"; fi
 ```
 
 **Expected:**
 
-- table counts `app 46`, `match_research 5`;
-- `app_0014`, and `championship_freezes` null;
-- all research counts 0;
-- `relrowsecurity` `t` for all five tables;
-- no unvalidated constraints.
+- `APPDB IDENTITY OK: diski9_phase9 7709758415108948006 24192`;
+- `APPDB TARGET OK …`;
+- `ROLES OK: diski9_app:0000001,diski9_research:0000001|0`;
+- the check report, with `"schema_revision": "app_0014"`, `"head": "app_0014"` and
+  `"up_to_date": true`;
+- `APP-DB-CHECK-OK`.
+
+**12.2 Stage 2 left the application tables unchanged.** The final checksums are compared with
+stage 1's:
 
 ```bash
-pg_ro_on diski9_phase9 < "$APPDB/sql/roles.sql" | tee "$APPDB/post/roles.txt"
+F="$APPDB/post/final_counts_checksums-$G4TS.tsv"; if [ -z "$G4TS" ] || [ -e "$F" ] || [ -L "$F" ]; then echo "REFUSED: no G4 timestamp, or the report exists"; else pg_ro_on diski9_phase9 -A -F $'\t' < "$APPDB/sql/counts_checksums.sql" > "$F" && diff "$APPDB/post/stage1_counts_checksums.tsv" "$F" && echo APP-SCHEMA-UNCHANGED-BY-STAGE-2 || echo "STOP: the application tables changed after stage 1"; fi
 ```
 
-**Expected** (reproduced exactly in the disposable-cluster dry run):
-
-| Item | Expected value |
-|---|---|
-| Attributes, both roles | `canlogin`, `super`, `createrole`, `createdb`, `bypassrls`, `replication` all `f`; `rolinherit` `t` (default, expected) |
-| Memberships | none |
-| `diski9_app` table privileges | `judgement_rounds` INSERT,SELECT · `judgement_threads` INSERT,SELECT · `revisions` INSERT,SELECT · `runs` SELECT |
-| `diski9_research` table privileges | `revisions` INSERT,SELECT · `runs` INSERT,SELECT · `usage_ledger` INSERT,SELECT |
-| Column-level UPDATE | `diski9_app`: `revisions` (decided_at, decided_by, decision); `runs` (revealed_at). `diski9_research`: `runs` (completed_at, outcome_kind, record, record_hash, status). |
-| DELETE, TRUNCATE, `usage_ledger` UPDATE | none |
-| `app` tables with grants | `diski9_app` 46 (or 5, if it was created at G3); `diski9_research` none |
-| Policies | `diski9_app_own_runs`, `_own_revisions`, `_own_ledger`, `_own_threads`, `_own_rounds`; `diski9_research_own_runs`, `_own_revisions`, `_own_ledger` |
+**12.3 The new values are unchanged since stage 1.** Every section is compared except the table
+counts, which now include `match_research`:
 
 ```bash
-pg_ro_on diski9_phase9 < "$APPDB/sql/identity.sql" > "$APPDB/post/identity.txt" && diff "$APPDB/pre/original_identity.txt" "$APPDB/post/identity.txt" && echo IDENTITY-PRESERVED
+F="$APPDB/post/new_values-g4-$G4TS.txt"; if [ -z "$G4TS" ] || [ -e "$F" ] || [ -L "$F" ]; then echo "REFUSED: no G4 timestamp, or the report exists"; else pg_ro_on diski9_phase9 < "$APPDB/sql/new_values.sql" > "$F" && diff <(sed '/== table counts by schema/,$d' "$APPDB/post/new_values-stage1.txt") <(sed '/== table counts by schema/,$d' "$F") && sed -n '/== table counts by schema/,$p' "$F" && echo NEW-VALUES-UNCHANGED-SINCE-STAGE-1 || echo "STOP: the new values changed after stage 1"; fi
 ```
+
+**Expected:** the table counts `app | 46` and `match_research | 5`, then
+`NEW-VALUES-UNCHANGED-SINCE-STAGE-1`.
+
+**12.4 Human-readable reports.** These are kept as evidence; the exact checks are in 12.5.
 
 ```bash
-appdb_guard && uv run python -m diski9.research_eval.c2a owners
+for n in post roles; do F="$APPDB/post/$n-g4-$G4TS.txt"; if [ -z "$G4TS" ] || [ -e "$F" ] || [ -L "$F" ]; then echo "REFUSED: no G4 timestamp, or ${F##*/} exists"; else pg_ro_on diski9_phase9 < "$APPDB/sql/$n.sql" > "$F" && echo "WROTE ${F##*/}"; fi; done
 ```
 
-Repeat the step 7 **original-unchanged** check.
+**12.5 Exact checks: schema state, row-level security, privileges, policies and ownership.**
 
-### 13. The authoritative C2 ledger identity (R5)
+- **How it works:** each line compares one canonical string with the value the migrations produce.
+  The expected values come from the migration code and were reproduced on a disposable cluster.
+- **Pass condition:** all ten lines must print `OK`, and `roles_ok` must pass.
 
 ```bash
-echo "pg:$CLUSTER_SID/diski9_phase9" | tee "$APPDB/post/ledger-identity.txt"
+F="$APPDB/post/g4-checks-$G4TS.txt"; if [ -z "$G4TS" ] || [ -e "$F" ] || [ -L "$F" ]; then echo "REFUSED: no G4 timestamp, or the checks report exists"; else { expect state "app_0014|1|app:46,match_research:5|00000|0|btree_gist,plpgsql" "$(pg_ro_on diski9_phase9 -Atc "SELECT (SELECT version_num FROM public.app_alembic_version)||'|'||(to_regclass('app.championship_freezes') IS NULL)::int||'|'||(SELECT string_agg(table_schema||':'||n, ',' ORDER BY table_schema) FROM (SELECT table_schema, count(*) AS n FROM information_schema.tables WHERE table_schema IN ('app','match_research') AND table_type = 'BASE TABLE' GROUP BY 1) x)||'|'||(SELECT count(*) FROM match_research.runs)||(SELECT count(*) FROM match_research.revisions)||(SELECT count(*) FROM match_research.usage_ledger)||(SELECT count(*) FROM match_research.judgement_threads)||(SELECT count(*) FROM match_research.judgement_rounds)||'|'||(SELECT count(*) FROM pg_constraint WHERE connamespace IN ('app'::regnamespace, 'match_research'::regnamespace) AND NOT convalidated)||'|'||(SELECT string_agg(extname, ',' ORDER BY extname) FROM pg_extension)")"; expect rls "judgement_rounds:10,judgement_threads:10,revisions:10,runs:10,usage_ledger:10" "$(pg_ro_on diski9_phase9 -Atc "SELECT string_agg(c.relname||':'||c.relrowsecurity::int||c.relforcerowsecurity::int, ',' ORDER BY c.relname) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'match_research' AND c.relkind = 'r'")"; expect grants "diski9_app:judgement_rounds:INSERT,SELECT;diski9_app:judgement_threads:INSERT,SELECT;diski9_app:revisions:INSERT,SELECT;diski9_app:runs:SELECT;diski9_research:revisions:INSERT,SELECT;diski9_research:runs:INSERT,SELECT;diski9_research:usage_ledger:INSERT,SELECT" "$(pg_ro_on diski9_phase9 -Atc "SELECT string_agg(grantee||':'||table_name||':'||privs, ';' ORDER BY grantee, table_name) FROM (SELECT grantee, table_name, string_agg(privilege_type, ',' ORDER BY privilege_type) AS privs FROM information_schema.role_table_grants WHERE grantee IN ('diski9_app','diski9_research') AND table_schema = 'match_research' GROUP BY 1, 2) x")"; expect colupdate "diski9_app:revisions:decided_at,decided_by,decision;diski9_app:runs:revealed_at;diski9_research:runs:completed_at,outcome_kind,record,record_hash,status" "$(pg_ro_on diski9_phase9 -Atc "SELECT string_agg(grantee||':'||table_name||':'||cols, ';' ORDER BY grantee, table_name) FROM (SELECT grantee, table_name, string_agg(column_name, ',' ORDER BY column_name) AS cols FROM information_schema.column_privileges WHERE grantee IN ('diski9_app','diski9_research') AND table_schema = 'match_research' AND privilege_type = 'UPDATE' GROUP BY 1, 2) x")"; expect policies "judgement_rounds:diski9_app_own_rounds:diski9_app;judgement_threads:diski9_app_own_threads:diski9_app;revisions:diski9_app_own_revisions:diski9_app;revisions:diski9_research_own_revisions:diski9_research;runs:diski9_app_own_runs:diski9_app;runs:diski9_research_own_runs:diski9_research;usage_ledger:diski9_app_own_ledger:diski9_app;usage_ledger:diski9_research_own_ledger:diski9_research" "$(pg_ro_on diski9_phase9 -Atc "SELECT string_agg(tablename||':'||policyname||':'||array_to_string(roles, ','), ';' ORDER BY tablename, policyname) FROM pg_policies WHERE schemaname = 'match_research'")"; expect apptables "diski9_app:46" "$(pg_ro_on diski9_phase9 -Atc "SELECT string_agg(grantee||':'||n, ',' ORDER BY grantee) FROM (SELECT grantee, count(DISTINCT table_name) AS n FROM information_schema.role_table_grants WHERE grantee IN ('diski9_app','diski9_research') AND table_schema = 'app' GROUP BY 1) x")"; expect schemas "diski9_app:app:10,diski9_app:match_research:10,diski9_research:app:00,diski9_research:match_research:10" "$(pg_ro_on diski9_phase9 -Atc "SELECT string_agg(r||':'||s||':'||has_schema_privilege(r, s, 'USAGE')::int||has_schema_privilege(r, s, 'CREATE')::int, ',' ORDER BY r, s) FROM unnest(ARRAY['diski9_app','diski9_research']) r, unnest(ARRAY['app','match_research']) s")"; expect secdef "purge_expired:diski9_app:0,purge_expired:diski9_research:0,run_expired:diski9_app:1,run_expired:diski9_research:1,run_last_activity:diski9_app:0,run_last_activity:diski9_research:0" "$(pg_ro_on diski9_phase9 -Atc "SELECT string_agg(p.proname||':'||r||':'||has_function_privilege(r, p.oid, 'EXECUTE')::int, ',' ORDER BY p.proname, r) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace, unnest(ARRAY['diski9_app','diski9_research']) r WHERE n.nspname = 'match_research' AND p.prosecdef")"; expect owned "0" "$(pg_ro_on diski9_phase9 -Atc "SELECT (SELECT count(*) FROM pg_class c JOIN pg_roles o ON o.oid = c.relowner WHERE o.rolname IN ('diski9_app','diski9_research')) + (SELECT count(*) FROM pg_proc p JOIN pg_roles o ON o.oid = p.proowner WHERE o.rolname IN ('diski9_app','diski9_research')) + (SELECT count(*) FROM pg_namespace s JOIN pg_roles o ON o.oid = s.nspowner WHERE o.rolname IN ('diski9_app','diski9_research'))")"; expect owners "app:diski9,match_research:diski9,db:diski9" "$(pg_ro_on diski9_phase9 -Atc "SELECT (SELECT string_agg(nspname||':'||pg_get_userbyid(nspowner), ',' ORDER BY nspname) FROM pg_namespace WHERE nspname IN ('app','match_research'))||',db:'||(SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = current_database())")"; roles_ok; } > "$F" 2>&1; cat "$F"; [ "$(grep -c '^OK ' "$F")" = "10" ] && grep -q '^ROLES OK: ' "$F" && [ "$(grep -c '^STOP\|^REFUSED' "$F")" = "0" ] && echo G4-SCHEMA-AND-PRIVILEGES-AS-EXPECTED || echo "STOP: a G4 check failed (see the report)"; fi
 ```
+
+| Check | Expected value | Meaning |
+|---|---|---|
+| `state` | `app_0014\|1\|app:46,match_research:5\|00000\|0\|btree_gist,plpgsql` | The revision; `championship_freezes` gone; 46 `app` tables and 5 research tables; all five research tables **empty** (runs, revisions, ledger, threads, rounds); no unvalidated constraints in `app` or `match_research`; the extensions. |
+| `rls` | every research table `10` | Row-level security enabled but not forced. By design the schema owner (migrations and the restricted purge) is exempt. |
+| `grants` | as shown | The runtime roles' table privileges in `match_research`. No DELETE, TRUNCATE or table-level UPDATE. |
+| `colupdate` | as shown | The only UPDATE rights are column-level. The web role has `revisions` (decided_at, decided_by, decision) and `runs` (revealed_at). The research role has `runs` (completed_at, outcome_kind, record, record_hash, status). |
+| `policies` | eight policies | The web role's own runs, revisions, ledger, threads and rounds; the research role's own runs, revisions and ledger. |
+| `apptables` | `diski9_app:46` | The web role's grants cover all 46 `app` tables. The research role has none there. |
+| `schemas` | as shown | USAGE without CREATE. The research role has no access to `app`. |
+| `secdef` | as shown | Of the `SECURITY DEFINER` functions, neither runtime role can execute `purge_expired` or `run_last_activity`. Both can execute `run_expired`, as the migration defines; it is a boolean retention test used inside the guard triggers that run as those roles. |
+| `owned` | `0` | No table, function or schema is owned by a runtime role. |
+| `owners` | `app:diski9,match_research:diski9,db:diski9` | The schemas and the database are owned by the cluster owner that ran the migrations. |
+
+**12.6 Identity, ownership and entitlements are preserved.** This uses the same `identity.sql` as
+G1-R, so the comparison is like for like:
+
+```bash
+F="$APPDB/post/identity-g4-$G4TS.txt"; if [ -z "$G4TS" ] || [ -e "$F" ] || [ -L "$F" ]; then echo "REFUSED: no G4 timestamp, or the report exists"; else pg_ro_on diski9_phase9 < "$APPDB/sql/identity.sql" > "$F" && diff "$APPDB/pre/original_identity.txt" "$F" && echo IDENTITY-PRESERVED || echo "STOP: identity, roles or entitlements differ from G1-R"; fi
+```
+
+**Expected:** `IDENTITY-PRESERVED`. The report holds the three accounts, `Rebel_1124` as owner, the
+three Lucy features, the three owner-sourced Lucy entitlements and three identity links.
+
+### 13. Owner, authoritative ledger identity and zero starting usage (read-only)
+
+**13.1 Owner enumeration**, through the application connection forced read-only:
+
+```bash
+F="$APPDB/post/owners-g4-$G4TS.txt"; if [ -z "$G4TS" ] || [ -e "$F" ] || [ -L "$F" ]; then echo "REFUSED: no G4 timestamp, or the report exists"; else uv run python -I - > "$F" <<'PY'
+from sqlalchemy import text
+from diski9.backend.db import BackendDatabaseSettings, make_app_engine
+eng = make_app_engine(BackendDatabaseSettings()).execution_options(postgresql_readonly=True)
+with eng.connect() as c:
+    db = c.execute(text("SELECT current_database()")).scalar_one()
+    if db != "diski9_phase9":
+        raise SystemExit("REFUSED: not diski9_phase9")
+    rows = c.execute(text(
+        "SELECT u.id::text, coalesce(p.username, '-'), "
+        "coalesce((SELECT string_agg(r.role, ',' ORDER BY r.role) FROM app.user_roles r WHERE r.user_id = u.id), '-'), "
+        "coalesce((SELECT string_agg(g.feature_key, ',' ORDER BY g.feature_key) FROM app.entitlement_grants g "
+        "WHERE g.user_id = u.id AND g.feature_key LIKE 'lucy.%' AND g.revoked_at IS NULL "
+        "AND (g.valid_to IS NULL OR g.valid_to > now())), '-') "
+        "FROM app.users u LEFT JOIN app.profiles p ON p.user_id = u.id WHERE u.deleted_at IS NULL ORDER BY 2")).all()
+for r in rows:
+    print(" | ".join(r))
+PY
+cat "$F"; fi
+```
+
+**Expected:** three lines, each `user id | username | roles | active Lucy entitlements`:
+
+- `Rebel_1124` with `owner` and `lucy.presenter,lucy.research,lucy.voice`;
+- `Claude_1124` with `-` and `-`;
+- `Openai_1124` with `-` and `-`.
+
+Then copy the owner's user id from the `Rebel_1124` line:
+
+```bash
+OWNER_ID="<the user id on the Rebel_1124 line>"
+```
+
+**13.2 The authoritative ledger, the research role path and zero starting usage.** The probe uses
+the runner's own functions, on a research repository bound to `diski9_research` and an engine
+forced read-only. It checks:
+
+- **the typed id:** it belongs to an account with the `owner` role and an active `lucy.research`
+  entitlement;
+- **R6 role probe:** the transaction really runs as `diski9_research`, not as a superuser, with the
+  owner's row-level-security setting and its ledger privileges;
+- **R5 ledger identity:** read inside that transaction;
+- **the owner's month-to-date usage;**
+- **the cumulative C2 programme position.**
+
+```bash
+F="$APPDB/post/ledger-probe-g4-$G4TS.txt"; if [ -z "$G4TS" ] || [ -e "$F" ] || [ -L "$F" ]; then echo "REFUSED: no G4 timestamp, or the report exists"; else uv run python -I - "$OWNER_ID" "pg:$CLUSTER_SID/diski9_phase9" > "$F" <<'PY'
+import sys
+from datetime import UTC, datetime
+from decimal import Decimal
+from diski9.backend.db import BackendDatabaseSettings, make_app_engine
+from diski9.backend.repositories.match_research import PostgresResearchRepository
+from diski9.match_research.budget import BudgetConfig
+from diski9.research_eval import c2a
+from sqlalchemy import text
+uid, want = sys.argv[1], sys.argv[2]
+eng = make_app_engine(BackendDatabaseSettings()).execution_options(postgresql_readonly=True)
+with eng.connect() as c:
+    owner, research = c.execute(text(
+        "SELECT EXISTS (SELECT 1 FROM app.user_roles WHERE user_id = CAST(:u AS uuid) AND role = 'owner'), "
+        "EXISTS (SELECT 1 FROM app.entitlement_grants WHERE user_id = CAST(:u AS uuid) AND feature_key = 'lucy.research' "
+        "AND revoked_at IS NULL AND (valid_to IS NULL OR valid_to > now()))"), {"u": uid}).one()
+print("owner role:", owner, "| lucy.research active:", research)
+repo = PostgresResearchRepository(eng, user_id=uid, db_role=c2a.RESEARCH_ROLE)
+role = c2a.research_role_probe(repo, uid)
+print("research role:", role["effective_role"], "|", role["reason"])
+ident = c2a.ledger_identity_of(repo) if role["ok"] else None
+print("ledger identity:", ident)
+s = repo.usage_summary(datetime.now(UTC), BudgetConfig(monthly_ceiling_usd=Decimal("10")), user_id=uid) if role["ok"] else None
+p = c2a.programme_spend(repo, uid) if role["ok"] else None
+if s is not None:
+    print("month to date committed:", s["committed_usd"], "| open investigations:", s["open_investigation_reservations"]["count"])
+if p is not None:
+    print("C2 programme since", p["programme_start"].isoformat(), ": cumulative", p["cumulative_usd"], "| ledger rows", p["ledger_rows"], "| open", p["open_reservations"]["count"])
+ok = (owner and research and role["ok"] and ident == want and s is not None and Decimal(s["committed_usd"]) == 0
+      and s["open_investigation_reservations"]["count"] == 0 and p is not None
+      and Decimal(p["cumulative_usd"]) == 0 and p["ledger_rows"] == 0)
+print("LEDGER-READY" if ok else "STOP: owner, role, ledger identity or starting usage is not as expected")
+PY
+cat "$F"; fi
+```
+
+**Expected:**
+
+- `owner role: True | lucy.research active: True` (the typed id is the owner with the research
+  entitlement);
+- `research role: diski9_research | ok`;
+- `ledger identity: pg:7709758415108948006/diski9_phase9`;
+- `month to date committed: 0 | open investigations: 0`;
+- `C2 programme since 2026-12-05T22:00:00+00:00 : cumulative 0.000000 | ledger rows 0 | open 0`;
+- `LEDGER-READY`.
+
+Only after `LEDGER-READY`, record the authoritative ledger identity (written once):
+
+```bash
+F="$APPDB/post/ledger-identity.txt"; if grep -qx 'LEDGER-READY' "$APPDB/post/ledger-probe-g4-$G4TS.txt" && [ ! -e "$F" ] && [ ! -L "$F" ]; then (umask 077 && echo "pg:$CLUSTER_SID/diski9_phase9" > "$F") && cat "$F"; else echo "REFUSED: the probe did not report LEDGER-READY, or the identity record exists"; fi
+```
+
+**Expected:** `pg:7709758415108948006/diski9_phase9`.
 
 - **The authoritative ledger:** this is the only C2 research ledger for C2a and C2b.
 - **Preflight confirmation:** the C2a preflight reads the identity independently, inside the
@@ -1081,8 +1240,32 @@ echo "pg:$CLUSTER_SID/diski9_phase9" | tee "$APPDB/post/ledger-identity.txt"
   separate owner approval **and** reconciliation of all previous C2 spending (P9-CP95C2A-LEDGER).
 - **Residual risk:** a cluster identifier and database name cannot detect every possible restore or
   replacement under the same name, so this rule covers what the identity check cannot.
-- **Starting position:** cumulative C2 spending is US$0.00. No live investigation has ever run, so
-  nothing earlier needs reconciling.
+- **Starting position:** cumulative C2 spending is US$0.00 and the ledger is empty. No live
+  investigation has ever run, so nothing earlier needs reconciling.
+
+**13.3 The original is unchanged.** This writes a fresh, separately named report:
+
+```bash
+F="$APPDB/post/original_g4_$G4TS.tsv"; if [ -z "$G4TS" ] || [ -e "$F" ] || [ -L "$F" ]; then echo "REFUSED: no G4 timestamp, or the report exists"; else pg_ro_on diski9 -A -F $'\t' < "$APPDB/sql/counts_checksums.sql" > "$F" && diff "$APPDB/pre/original_counts_checksums.tsv" "$F" && [ "$(pg_ro_on diski9 -Atc "SELECT version_num FROM public.app_alembic_version")" = "app_0006" ] && echo ORIGINAL-UNCHANGED || echo "STOP: the original changed"; fi
+```
+
+**G4 passes** when all of these are printed:
+
+- `APP-DB-CHECK-OK`;
+- `APP-SCHEMA-UNCHANGED-BY-STAGE-2`;
+- `NEW-VALUES-UNCHANGED-SINCE-STAGE-1`;
+- `G4-SCHEMA-AND-PRIVILEGES-AS-EXPECTED`;
+- `IDENTITY-PRESERVED`;
+- the expected owner listing;
+- `LEDGER-READY`;
+- the recorded ledger identity;
+- `ORIGINAL-UNCHANGED`.
+
+Anything else: **stop and report**, with no repair and no write.
+
+**G5 is then unnecessary.** `IDENTITY-PRESERVED` and the owner listing already show `Rebel_1124` as
+owner with all three Lucy entitlements in the copy. G5 applies only if 12.6 or 13.1 shows otherwise,
+and then needs separate approval.
 
 ---
 
