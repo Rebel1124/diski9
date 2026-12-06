@@ -17,7 +17,8 @@
   approved for C2a until step 12b selects it and step 13 passes (see below).
 
 - **Approach accepted.** Scope approved in principle: one fixtures-and-results request plus one
-  standings request, at most two in total (D4). Timing approved in principle (D5).
+  standings request **per cycle** (D4, as revised by P9-CP95C2A-FOOTBALL-TIMING): at most 2 in
+  Cycle A, at most 2 more in a conditional Cycle B, at most 4 in total. Timing as revised above.
 - **Not authorised yet:** execution. Each gate needs explicit approval, and the API-Football
   requests need their own authorisation.
 - **What the refresh is:** explicitly authorised **administrative data maintenance**. It is separate
@@ -102,7 +103,7 @@ These are two different decisions, recorded separately.
 |---|---|---|
 | **Question** | Does the preparation pipeline work correctly on the data available at the refresh? | Is the selected fixture's football data complete and current enough for Lucy's first live investigation? |
 | **Judged as of** | The refresh (the fixtures run's finish time) | Now, immediately before the preflight and run |
-| **Evidence** | F3 `TECHNICAL-OK` (or `-CONFIRM`, confirmed); F4 `TECHNICAL-OK` with forecasts; F5 seal, backup, fingerprints stable across sealing | Step 12 readiness of the candidates; step 12b final-store selection; step 13 (sealed store unchanged, `pre_run_check.py`, manual official comparison, unchanged fingerprint, future kickoff) |
+| **Evidence** | F3 `TECHNICAL-OK` (or `-CONFIRM`, confirmed); F4 `TECHNICAL-OK` with forecasts; F5 seal, backup, fingerprints stable across sealing | Step 12 readiness of the candidates; step 12a preliminary assessment of the intended fixture (before any selection); step 12b final-store selection; step 13 (sealed store unchanged, `pre_run_check.py`, manual official comparison, unchanged fingerprint, future kickoff) |
 | **An incomplete current matchday** | Not a failure. Matches still in play, or just kicking off, at the refresh are listed as `unfinished_at_refresh` | A failure for a selected team: `pre_run_check.py` stops on any missing result, unchanged (matchday completion stays required unless the owner approves a revised criterion) |
 | **Genuine data problems** | `TECHNICAL-FAIL`: a final status without a score; a match still live more than 4 hours, or still `NS`/`TBD` more than 30 minutes, after kickoff; an unknown status; a changed historical result; the wrong teams; extra or missing requests | Also stop, as before |
 
@@ -147,7 +148,8 @@ These are two different decisions, recorded separately.
 | F4 | 9 to 10: Goal Model 1.1 forecasts, verification, technical check | The cycle's copy only | 0 (blocked) |
 | F5 | 11 to 12: seal, post-refresh backup, fingerprints, candidates and their readiness | Permissions and a backup | 0 |
 | Cycle B | B1 to B2, then 8 to 12 again (only if required; separately authorised) | Cycle B files only | **maximum 2 more** |
-| — | 12b: select the final store (owner decision) | One write-once record | 0 |
+| — | 12a: preliminary research-readiness assessment of the intended fixture (read-only) | No | 0 |
+| — | 12b: select the final store (owner decision, only after 12a) | One write-once record | 0 |
 | — | 13: freshness and eligibility re-check immediately before the live run | No | 0 |
 
 Recovery is section R. **Never run several gates in one sitting without review.** Recovery acts
@@ -182,8 +184,10 @@ only on the loaded cycle; a technically accepted Cycle A store is never retired 
   An offline test of 13 cases (symbolic link to the original, hard link, symlinked parent
   directory, wrong path, overwrite, a stale `-wal` file, retire with and without approval) behaved
   as specified.
-- **API-Football credential:** loaded only in step 8, inside a one-command subshell. It is never
-  exported, printed, or present while Lucy's runner or any research command runs.
+- **API-Football credential:** loaded only in step 8, and exported **only inside the isolated
+  one-command administrative subshell** that runs the single request. It is never printed, never
+  exported into your parent terminal (step 8 checks this afterwards), and never available to Lucy,
+  the research service, the C2a runner or any research command.
 
 ---
 
@@ -224,15 +228,25 @@ reset or check out anything else.
 git diff --quiet 831afc7 HEAD -- uv.lock pyproject.toml && echo LOCK-UNCHANGED || echo "STOP: the dependency lock or project file changed"
 ```
 
-**Expected:** `LOCK-UNCHANGED`.
+```bash
+uv sync --extra server --extra lucy --frozen && uv run python -c "import sys, sqlalchemy, psycopg, openai; print(sys.version.split()[0], sqlalchemy.__version__, psycopg.__version__, openai.__version__)"
+```
+
+**Expected:** `LOCK-UNCHANGED`, then `3.12.16 2.1.8 3.3.9 3.62.2` (the frozen environment used in
+G4). Anything else: stop and report.
 
 ```bash
 unset DISKI9_DATABASE_URL DISKI9_APP_DATABASE_URL DISKI9_API_FOOTBALL_KEY DISKI9_API_FOOTBALL_BASE_URL DISKI9_API_FOOTBALL_REQUEST_BUDGET DISKI9_API_FOOTBALL_MAX_RETRIES OPENAI_API_KEY
 ```
 
 ```bash
-export ORIG="$HOME/Desktop/diski9/data/diski9.sqlite" EVALDIR="$HOME/Diski9-Phase9-eval/football" && mkdir -p "$EVALDIR/backups" "$EVALDIR/scripts" "$EVALDIR/reports" && chmod -R go-rwx "$HOME/Diski9-Phase9-eval" && echo "$ORIG" && echo "$EVALDIR"
+export ORIG="$HOME/Desktop/diski9/data/diski9.sqlite" EVALDIR="$HOME/Diski9-Phase9-eval/football" && mkdir -p "$EVALDIR/backups" "$EVALDIR/scripts" "$EVALDIR/reports" && chmod -R go-rwx "$EVALDIR" && ls -ld "$HOME/Diski9-Phase9-eval" "$EVALDIR" && echo "$ORIG"
 ```
+
+**Expected:** both directories `drwx------`, then the original's path. Permissions are changed only
+inside the football folder; the accepted application-database evidence under
+`~/Diski9-Phase9-eval/appdb` is not touched. If the parent is not `drwx------`, stop and report
+(do not change it).
 
 **Definitions** (define them in every terminal; they only read):
 
@@ -829,7 +843,8 @@ print("\n== research readiness (information only; decided in steps 12, 12b and 1
 now = datetime.now(UTC)
 open_now = [r for r in fx if r[2] not in FINAL + NOT_PLAYED and ts(r[1]) < now]
 print("kicked off before now without a final result in the store:", len(open_now))
-print("matchday complete at the refresh:", "yes" if not cls["unfinished_at_refresh"] else "no")
+print("no match in play or just kicking off at the refresh:", "yes" if not cls["unfinished_at_refresh"] else "no",
+      "(this does not show the matchday is complete; confirm that on the official results)")
 for f in fails:
     print("FAIL:", f)
 if fails:
@@ -844,10 +859,10 @@ PY
 ```
 
 ```bash
-ls -l "$EVALDIR/scripts" && for f in guard backup_store compare_stores verify_eval pre_run_check allowance technical_check; do uv run python -I -m py_compile "$EVALDIR/scripts/$f.py" || echo "STOP: $f.py does not compile"; done && echo SCRIPTS-COMPILE
+ls -l "$EVALDIR/scripts" && FAIL=0 && for f in guard backup_store compare_stores verify_eval pre_run_check allowance technical_check; do if [ ! -f "$EVALDIR/scripts/$f.py" ] || [ -L "$EVALDIR/scripts/$f.py" ] || ! uv run python -I -m py_compile "$EVALDIR/scripts/$f.py"; then echo "STOP: $f.py is missing, a symbolic link, or does not compile"; FAIL=1; fi; done; [ "$FAIL" = "0" ] && echo SCRIPTS-COMPILE || echo "STOP: not all seven helper scripts compile; do not continue"
 ```
 
-**Expected:** the seven `.py` files, then `SCRIPTS-COMPILE`. No store or cycle exists yet; the
+**Expected:** the seven `.py` files, then `SCRIPTS-COMPILE`, printed only if all seven compile. No store or cycle exists yet; the
 guard and allowance are first used in step 4.
 
 ### 2. Processes using the original store (read-only)
@@ -978,14 +993,14 @@ The same blocks serve Cycle A and, if authorised, Cycle B. Load the cycle first 
 `cycle_load`, `pristine_ok`). Every path, marker and allowance claim below comes from the loaded
 cycle.
 
-### 8.1 Requests (scope approved in principle, D4)
+### 8.1 Requests per cycle (D4, as revised by P9-CP95C2A-FOOTBALL-TIMING)
 
 | # | Command | Endpoint | Purpose | Expected | Maximum |
 |---|---|---|---|---|---|
 | 1 | `ingest-fixtures --competitions 39 --seasons 2026` | `GET /fixtures?league=39&season=2026` | Results since mid-November, postponements and status changes, kickoff updates | 1 | 1 |
 | 2 | `sync-standings --competitions 39 --season 2026` | `GET /standings?league=39&season=2026` | The current table, for consistent research facts | 1 | 1 |
 | | `screener-refresh` (step 9) | none | Local calculation | 0 | 0 |
-| | **Total** | | | **2** | **2** |
+| | **Total per cycle** | | | **2** | **2** (Cycle B, if authorised, at most 2 more; at most 4 across both cycles) |
 
 - **No pagination:** each command issues a single request.
 - **No retries:** `DISKI9_API_FOOTBALL_MAX_RETRIES=0`.
@@ -1114,8 +1129,10 @@ F="$REPORTS/f3-technical-$TS.txt"; if [ -e "$F" ] || [ -L "$F" ]; then echo "REF
 `F3-TECHNICAL-VALIDATED`.
 
 - **Exit 3:** confirm every listed postponed match on the official results before F3 acceptance.
-- **The research-readiness lines** (kicked off without a final result now; matchday complete at the
-  refresh) are information only.
+- **The research-readiness lines** (kicked off without a final result now; whether any match was in
+  play or just kicking off at the refresh) are information only. Neither shows that the matchday is
+  complete: matches may not have kicked off yet. Matchday completion is confirmed manually on the
+  official results, as a final research-readiness requirement (steps 12a and 13).
 
 **F3 to F4 transition:**
 
@@ -1233,10 +1250,13 @@ F="$REPORTS/candidates-$TS.json"; sealed_ok "$EVALDIR/cycle-$CYCLE" "$TS" && [ !
 ```
 
 **Fingerprints unchanged by sealing:** the baseline fingerprint of every candidate after sealing
-equals the one before sealing (F4):
+equals the one before sealing (F4). It exits non-zero if they differ, or if any candidate lacks a
+valid `bfp1:` fingerprint. With no candidates before and after, it prints
+`NO-CANDIDATES-FOR-FINGERPRINT-VALIDATION`: an acceptable technical outcome, but nothing was
+validated.
 
 ```bash
-uv run python -I -c 'import json,sys; a,b=(json.load(open(p)) for p in sys.argv[1:3]); m=lambda x: {r["fixture_id"]: r.get("baseline_fingerprint") for r in x}; A,B=m(a),m(b); print("candidates before/after sealing:", len(A), len(B)); print("FINGERPRINTS-STABLE-ACROSS-SEALING" if A==B and all(v and v.startswith("bfp1:") for v in B.values()) else "STOP: fingerprints differ across sealing, or a candidate has no fingerprint")' "$REPORTS/candidates-preseal-$TS.json" "$REPORTS/candidates-$TS.json"
+uv run python -I -c 'import json,re,sys; a,b=(json.load(open(p)) for p in sys.argv[1:3]); m=lambda x: {r["fixture_id"]: r.get("baseline_fingerprint") for r in x}; A,B=m(a),m(b); print("candidates before/after sealing:", len(A), len(B)); ok=A==B and all(isinstance(v,str) and re.fullmatch("bfp1:[0-9a-f]{64}",v) for v in B.values()); print(("NO-CANDIDATES-FOR-FINGERPRINT-VALIDATION (no fingerprint was validated)" if not B else "FINGERPRINTS-STABLE-ACROSS-SEALING") if ok else "STOP: fingerprints differ across sealing, or a candidate has no valid fingerprint"); sys.exit(0 if ok else 1)' "$REPORTS/candidates-preseal-$TS.json" "$REPORTS/candidates-$TS.json"; echo "exit $?"
 ```
 
 **Research readiness of each candidate, now** (information only; nothing is weakened). For each
@@ -1320,11 +1340,44 @@ step 12, confirm Cycle A is still intact:
 sealed_ok "$EVALDIR/cycle-A" "$TSA" && echo CYCLE-A-PRESERVED
 ```
 
+## 12a. Preliminary research-readiness assessment (read-only; required before 12b)
+
+Selecting the final store is write-once, and Cycle B is refused after it. So **before** writing
+`final-store.txt`, the owner assesses, against the **proposed** sealed cycle and read-only:
+
+1. **The store** is that cycle's verified sealed store (`SEALED OK`).
+2. **The intended fixture** is listed with a valid `bfp1:` fingerprint (step 12 output).
+3. **`pre_run_check.py`** for that fixture exits `0`, or `3` with every listed match confirmed.
+4. **The manual official comparison** (as in step 13, condition 3): each team's latest completed
+   match, no completed match missing, and the fixture's teams, date and kickoff.
+5. **Current matchday completion** is confirmed on the official results (or an owner-approved
+   revised fixture-specific criterion is recorded).
+6. **The decision on Cycle B:** if any of 2 to 5 fails because the data is not yet current, decide
+   whether Cycle B is needed. Then do **not** run 12b now.
+
+```bash
+PROPOSED_CYCLE="<A or B>"
+```
+
+```bash
+FID="<the intended fixture id>"
+```
+
+```bash
+( CYCLE="$PROPOSED_CYCLE" && cycle_load && sealed_ok "$EVALDIR/cycle-$CYCLE" "$TS" && grep -q "\"fixture_id\": $FID," "$REPORTS/candidates-$TS.json" && uv run python -I "$EVALDIR/scripts/pre_run_check.py" "$EVAL" "$FID"; echo "pre_run_check exit: $?" )
+```
+
+**Expected:** `SEALED OK: cycle-<A or B> …`, the fixture's readiness lines and
+`pre_run_check exit: 0` (or `3`, with each listed match confirmed). This writes nothing and
+selects nothing. Step 13 repeats the mandatory checks after selection, immediately before the
+preflight and the run.
+
 ## 12b. Select the final store for C2a (owner decision; write-once)
 
-After the owner has accepted the relevant cycle technically and decided it is the store for C2a
-(Cycle A if no Cycle B was run; normally Cycle B if it was), record the selection once. It cannot be
-changed afterwards without a separate decision and a new procedure.
+Only after step 12a is satisfied for the intended fixture, and the owner has accepted the relevant
+cycle technically and decided it is the store for C2a (Cycle A if no Cycle B is needed; normally
+Cycle B if it was run), record the selection once. It cannot be changed afterwards without a
+separate decision and a new procedure, and Cycle B is refused once it exists.
 
 ```bash
 FINAL_CYCLE="<A or B>"

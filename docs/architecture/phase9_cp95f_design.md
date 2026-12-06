@@ -4627,3 +4627,68 @@ call).**
   recalculation.
 - **Not exercised:** real API-Football responses, and macOS-specific tools (`stat -f` and `ls -l`
   formatting were exercised in their Linux equivalents).
+
+## 55. Football runbook acceptance and final refinements (P9-CP95C2A-FOOTBALL-FINAL)
+
+**Owner, 6 Dec 2026, after review with ChatGPT.** The owner accepted:
+
+- the Cycle A/B architecture and the separation of technical acceptance from research readiness;
+- the timestamp persistence, the pristine verification and the conditional final-store selection;
+- the disposable validation of §54.
+
+**Owner decisions:**
+
+- the 4-hour in-play threshold and the 30-minute kickoff grace;
+- sealed mode `0400`;
+- separate Cycle A and B directories, timestamps, evidence and allowances;
+- Cycle B from a byte-identical copy of sealed Cycle A;
+- the exact-HEAD sync in the C2a Mac runbook as well;
+- full CI by manual dispatch after the approved push.
+
+The current matchday need not finish before Cycle A technical validation.
+
+**Final refinements** (runbook 2 and the C2a Mac runbook; documentation only):
+
+- **A. Compilation fails closed:** `SCRIPTS-COMPILE` is printed only if all seven helpers exist, are
+  not links and compile.
+- **B. Indicator relabelled:** the technical check's line now reads "no match in play or just
+  kicking off at the refresh", with an explicit note that it does not show the matchday is
+  complete. Matchday completion stays a manual official confirmation for research readiness.
+- **C. New step 12a:** a read-only preliminary research-readiness assessment of the intended
+  fixture on the proposed sealed cycle, required **before** the write-once 12b. It covers
+  `sealed_ok`, the candidate fingerprint, `pre_run_check.py`, the manual official comparison,
+  current matchday completion and the Cycle B decision. Step 13 repeats the checks after selection.
+- **D. Fingerprint comparison:** exits non-zero on any difference or on an invalid or missing
+  `bfp1:` fingerprint. Empty before and after prints `NO-CANDIDATES-FOR-FINGERPRINT-VALIDATION`
+  (exit 0, nothing validated).
+- **E. Credential wording corrected:** the key is exported only inside the isolated one-command
+  administrative subshell. It is never printed, never in the parent terminal, and never available
+  to Lucy or research execution. The architecture is unchanged.
+- **F. Terminal setup:**
+  - the frozen sync and version check (`3.12.16 2.1.8 3.3.9 3.62.2`) are retained in runbook 2,
+    step 0, and in the C2a Mac runbook;
+  - the C2a Mac runbook uses the exact-HEAD sync and checks that `18818f8` is present;
+  - permissions are changed only inside `football/` (no recursive change to the application
+    database evidence);
+  - the request-total wording is reconciled (2 per cycle, at most 4 across both).
+
+**Validation (disposable files only; Linux interactive zsh):**
+
+- **Compilation:** an invalid helper and a missing helper each gave `STOP` without
+  `SCRIPTS-COMPILE`; seven valid helpers gave `SCRIPTS-COMPILE`.
+- **Fingerprint comparison:**
+  - normal: exit 0;
+  - one fingerprint changed: exit 1;
+  - one missing: exit 1;
+  - empty before and after: `NO-CANDIDATES-…`, exit 0;
+  - empty before, some after: exit 1.
+- **Step 12a:**
+  - a candidate fixture on the sealed proposed cycle: `pre_run_check exit: 0`;
+  - a non-candidate fixture: refused before the check;
+  - a store made writable: `REFUSED`;
+  - no selection was written.
+- **Other checks:** the relabelled indicator appeared in the F3 report; the evidence-file mode in a
+  sibling `appdb/` folder was unchanged by step 0; the exact-HEAD block is the one validated in §54.
+- **Shell:** zero shell errors.
+- **Scope:** Cycle A was re-run only to obtain a sealed store for 12a and D. The rest of the §54
+  exercise was not repeated.

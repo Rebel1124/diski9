@@ -61,21 +61,44 @@ set -o pipefail && cd ~/Desktop/diski9-p9 && git status --short
 
 **Expected:** empty. If anything is listed, stop. Do not discard anything.
 
+**Exact approved HEAD.** Type the full 40-character commit identifier the owner approved for this
+session (from the review, never from the remote):
+
 ```bash
-git fetch origin feature/phase-9-lucy && git merge --ff-only origin/feature/phase-9-lucy && git log --oneline -1 && git rev-parse --abbrev-ref HEAD && git status --short
+APPROVED_HEAD="<the approved 40-character commit id>"
 ```
 
-**Expected:** the current remote head of `feature/phase-9-lucy`, which includes `89cb7dc` (check with
-`git merge-base --is-ancestor 89cb7dc HEAD && echo BINDINGS-PRESENT`). Also branch
-`feature/phase-9-lucy` and an empty status.
+The sync refuses unless:
+
+- the branch is `feature/phase-9-lucy` and the tree is clean;
+- the identifier is well formed;
+- the fetched remote head is exactly the approved commit;
+- it is a fast-forward of the current head.
+
+It then checks the resulting HEAD and a clean tree. This is the same block as runbook 2, step 0.
+
+```bash
+cd ~/Desktop/diski9-p9 && [ "$(git rev-parse --abbrev-ref HEAD)" = "feature/phase-9-lucy" ] && [ -z "$(git status --porcelain)" ] && case "$APPROVED_HEAD" in *[^0-9a-f]*|'') false;; *) [ ${#APPROVED_HEAD} -eq 40 ];; esac && git fetch origin feature/phase-9-lucy && [ "$(git rev-parse FETCH_HEAD)" = "$APPROVED_HEAD" ] && git merge-base --is-ancestor HEAD FETCH_HEAD && git merge --ff-only FETCH_HEAD && [ "$(git rev-parse HEAD)" = "$APPROVED_HEAD" ] && [ -z "$(git status --porcelain)" ] && echo "SYNC-OK $(git log --oneline -1)" || echo "SYNC-REFUSED: wrong branch, unclean tree, malformed approved id, or the remote head is not exactly the approved commit"
+```
+
+**Expected:** `SYNC-OK <approved commit> …`. On `SYNC-REFUSED`, stop and report. Do not merge,
+reset or check out anything else.
+
+```bash
+git merge-base --is-ancestor 18818f8 HEAD && echo BINDINGS-PRESENT && git diff --quiet 831afc7 HEAD -- uv.lock pyproject.toml && echo LOCK-UNCHANGED || echo "STOP: bindings missing, or the dependency lock or project file changed"
+```
+
+**Expected:** `BINDINGS-PRESENT`, then `LOCK-UNCHANGED`.
 
 ```bash
 if [ -e .env ] || [ -L .env ]; then echo "STOP: a .env exists in the Phase 9 worktree (not printed, not changed)"; else echo "NO .env IN THE PHASE 9 WORKTREE"; fi
 ```
 
 ```bash
-uv sync --extra server --extra lucy --frozen
+uv sync --extra server --extra lucy --frozen && uv run python -c "import sys, sqlalchemy, psycopg, openai; print(sys.version.split()[0], sqlalchemy.__version__, psycopg.__version__, openai.__version__)"
 ```
+
+**Expected:** `3.12.16 2.1.8 3.3.9 3.62.2`. Anything else: stop and report.
 
 ## 2. Point the runner at the evaluation data
 
