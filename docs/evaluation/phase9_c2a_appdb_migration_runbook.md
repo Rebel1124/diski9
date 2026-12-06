@@ -39,7 +39,7 @@
 | Gate | Steps | Writes |
 |---|---|---|
 | G1-R (read-only; executed by the owner and **formally accepted and closed**, 6 Dec 2026, P9-CP95C2A-G1R-ACCEPT) | 0 to 4: terminal, target identification, original-database snapshot, roles and prerequisites | Local report files only |
-| **G2 (next).** Runbook formally accepted (P9-CP95C2A-G2-ACCEPT, 6 Dec 2026); **execution not yet authorised** | 4a to 8: pre-execution recheck, backup, create and restore `diski9_phase9`, verify the copy equals the original, Phase 9 connection file | Backup files, a new database, the connection file |
+| **G2 (in progress, paused at step 4a).** Runbook formally accepted (P9-CP95C2A-G2-ACCEPT); SQL helper exception P9-CP95C2A-G2-SQL-EXCEPTION approved, 6 Dec 2026; **resumes only after this revision is pushed and synced** | 4a to 8: pre-execution recheck, backup, create and restore `diski9_phase9`, verify the copy equals the original, Phase 9 connection file | Backup files, a new database, the connection file |
 | G3 | 9 to 11: roles if absent, then a two-stage migration of `diski9_phase9` only | `diski9_phase9`, plus cluster roles |
 | G4 | 12 to 13: verification, original-unchanged proof, ledger identity | None |
 | G5 | 14: owner and entitlements in the copy, only if needed | `diski9_phase9` (audited); separate approval |
@@ -426,6 +426,10 @@ set -o pipefail && cd ~/Desktop/diski9-p9 && [ "$(git rev-parse --abbrev-ref HEA
 **Expected:** `SYNC-OK <approved commit> …`. **On `SYNC-REFUSED`, stop and report;** do not
 merge, reset or check out anything else.
 
+**Resuming a paused G2:** a worktree already at an earlier approved commit (for example
+`7a08801150e5d74c916698ace89f1e36b51126c8`) is synced with this same block. `APPROVED_HEAD` is the
+newly approved commit, which must be a fast-forward of it.
+
 **B. Dependencies.** The lock and project file must be unchanged since the verified `831afc7`, and the
 sync keeps the `server` and `lucy` extras already installed (a sync without them would remove them):
 
@@ -442,28 +446,62 @@ uv sync --extra server --extra lucy --frozen && uv run python -c "import sys, sq
 Repeat step 0 in full (the `.env` check, `unset`, `APPDB`, `pg_ro_on`), then reload and validate the
 cluster identifier from its record (step 1, second block). **Expected:** `CLUSTER OK: <id>`.
 
-The six SQL helper files written in G1-R are reused unchanged. Their hashes must be exactly the
-runbook's:
+**SQL helper files: approved manifest (exception P9-CP95C2A-G2-SQL-EXCEPTION, owner-approved
+6 Dec 2026).**
 
-```bash
-(cd "$APPDB/sql" && shasum -a 256 counts_checksums.sql identity.sql new_values.sql post.sql preconditions.sql roles.sql)
-```
-
-**Expected:**
+- **Why an exception:** during the incremental G1-R execution, four helper files were entered with
+  formatting and `\echo` heading differences, and `new_values.sql` and `post.sql` were not created.
+- **The review:** checks V1 to V6 (design §44) showed that the four files' SQL is token-for-token
+  identical to this runbook's, differing only in seven `\echo` heading texts.
+- **The headings are labels only.** The expectations stated in this runbook stay authoritative,
+  even where a shortened heading omits them.
+- **Keep untouched:** the four Mac files and every G1-R report. G2 step 7 and G4 compare
+  `original_identity.txt` with fresh output from the **same** `identity.sql`, so replacing it would
+  make those comparisons fail falsely.
+- **Historical reference:** the hashes this runbook's own file content produces, kept unchanged.
+  `new_values.sql` and `post.sql` are still created from that content, so their approved hashes are
+  these originals.
 
 ```text
-1248c460ee5af3b939d36317a8bc1b7c86a9b74b4cb3f1f78550c289ba80bcf2  counts_checksums.sql
-edade9090a97cbac8ccebf193832f2f3ed672ceb726b228f9a03d5aa832a8701  identity.sql
-efa52286d15da9f6674bec2b3606503f6cf3b3e71d5d3c8a454502ec94ede72a  new_values.sql
-a2ab8f12abdc88445660817294879951697607e37922f7b6ea0b0a6821fc8453  post.sql
-d4e4e9d2224baadf1226de4a9313bc9a8560b2d670ad797489d5052c5dd3f83c  preconditions.sql
-06b92f5a5d67e322a6d3f0f50200e78a7519f8cc2fad5df58a1caa1805489db8  roles.sql
+1248c460ee5af3b939d36317a8bc1b7c86a9b74b4cb3f1f78550c289ba80bcf2  counts_checksums.sql (runbook text; superseded on the Mac by the exception)
+edade9090a97cbac8ccebf193832f2f3ed672ceb726b228f9a03d5aa832a8701  identity.sql (runbook text; superseded on the Mac by the exception)
+efa52286d15da9f6674bec2b3606503f6cf3b3e71d5d3c8a454502ec94ede72a  new_values.sql (runbook text; approved)
+a2ab8f12abdc88445660817294879951697607e37922f7b6ea0b0a6821fc8453  post.sql (runbook text; approved)
+d4e4e9d2224baadf1226de4a9313bc9a8560b2d670ad797489d5052c5dd3f83c  preconditions.sql (runbook text; superseded on the Mac by the exception)
+06b92f5a5d67e322a6d3f0f50200e78a7519f8cc2fad5df58a1caa1805489db8  roles.sql (runbook text; superseded on the Mac by the exception)
 ```
 
-On any difference or missing file, **stop and report the difference**. Some files may have been
-entered with formatting differences during the incremental G1-R execution. Do not rewrite or
-replace a file, do not change an expected hash, and do not accept a file as functionally
-equivalent: the actual differences are reviewed with the owner before anything proceeds.
+Define the extractor. It prints a helper exactly as written in step 3 of this runbook, read from the
+committed file:
+
+```bash
+rbsql() { uv run python -I -c 'import re,sys; t=open(sys.argv[1]).read(); m=re.search(r"cat > \"\$APPDB/sql/"+re.escape(sys.argv[2])+r"\" <<.SQL.\n(.*?)\nSQL\n", t, re.S); sys.stdout.write(m.group(1)+"\n") if m else sys.exit("REFUSED: not found in the runbook")' ~/Desktop/diski9-p9/docs/evaluation/phase9_c2a_appdb_migration_runbook.md "$1"; }
+```
+
+Create the two missing helpers from the runbook. Each command refuses an existing file or symlink
+and never overwrites:
+
+```bash
+f="$APPDB/sql/new_values.sql"; if [ -e "$f" ] || [ -L "$f" ]; then echo "REFUSED: new_values.sql exists or is a symlink"; else (umask 077 && set -o noclobber && rbsql new_values.sql > "$f") && echo "CREATED new_values.sql"; fi
+```
+
+```bash
+f="$APPDB/sql/post.sql"; if [ -e "$f" ] || [ -L "$f" ]; then echo "REFUSED: post.sql exists or is a symlink"; else (umask 077 && set -o noclobber && rbsql post.sql > "$f") && echo "CREATED post.sql"; fi
+```
+
+**Expected:** `CREATED new_values.sql`, then `CREATED post.sql`. **On `REFUSED`, stop and report;**
+do not remove or replace anything.
+
+Verify all six files against the approved manifest. Four are the G1-R files (exception); two are
+from the runbook, with their original approved hashes:
+
+```bash
+printf '%s  %s\n' 6277e8faeec21885d1e768b2edc0bd337237cef3702e8c9b03ee04988604ac59 counts_checksums.sql e090857e1d7962711f4c92598023ba016a5fd179a25914fa1ab8d15977f73a42 identity.sql efa52286d15da9f6674bec2b3606503f6cf3b3e71d5d3c8a454502ec94ede72a new_values.sql a2ab8f12abdc88445660817294879951697607e37922f7b6ea0b0a6821fc8453 post.sql 205a2b0f67075d7134e43741e52e645051d75679e825fa3e081bbdb806c9b517 preconditions.sql 828c544410d2b4616eb118a7aaace9d55308cf55840a5d0c94484b91fd919dba roles.sql | (cd "$APPDB/sql" && shasum -a 256 -c -) && echo MANIFEST-OK || echo "STOP: MANIFEST MISMATCH"
+```
+
+**Expected:** six `OK` lines, then `MANIFEST-OK`. **On any `FAILED` or missing file, stop and report
+the difference.** Never rewrite or replace a file, change an expected hash or accept a file as
+functionally equivalent without owner review.
 
 The recorded cluster identifier from G1-R is `7709758415108948006`. Step 4a's reload block
 verifies it independently against the live cluster.

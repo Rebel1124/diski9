@@ -3681,3 +3681,106 @@ expanded unless a material defect is found.
 
 The owner's Mac stays at `831afc7` until G2 is authorised. Step 4a then syncs it only to the exact
 approved remote head.
+
+## 44. G2 SQL helper exception (P9-CP95C2A-G2-SQL-EXCEPTION)
+
+### 44.1 What happened
+
+- **G2 began on the Mac:** synced to `7a08801150e5d74c916698ace89f1e36b51126c8` (`SYNC-OK`), lock
+  unchanged, dependencies and versions confirmed, the cluster identifier `7709758415108948006`
+  verified against the record and the live cluster.
+- **It stopped at step 4a,** as designed, because the SQL helper hashes did not match.
+- **The cause:** during the incremental G1-R execution, four helpers were entered with formatting
+  and `\echo` heading differences, and `new_values.sql` and `post.sql` (not needed by G1-R) were not
+  created.
+- **Nothing was changed.** No file or expected hash was altered, and no backup, database or
+  provider action took place.
+
+### 44.2 Evidence (owner-executed on the Mac, independently assessed)
+
+| Check | Result |
+|---|---|
+| V1 | Worktree at the approved commit, clean |
+| V2 | The runbook extractor reproduced all six original hashes, so the comparison reference is exact |
+| V3 | Unified diffs of the four files against the runbook (reviewed by ChatGPT; not received by Claude) |
+| V4 | `HEADINGS-MATCH` for `original_identity.txt`, `original_preconditions.txt` and `roles.txt`: the reports were produced by the current scripts |
+| V5 | Each script was last modified before its report (6 to 12 seconds); all files `0600` |
+| V6 | Token comparison, excluding `\echo` lines and comments, with string literals exact: **all four SQL-TOKENS-IDENTICAL** (231, 178, 337, 264 tokens; 1,010 in total) |
+
+**Independent corroboration of V6.**
+
+- The token counts match the committed runbook's reference exactly (231, 178, 337, 264), as do
+  the heading counts (0, 4, 8, 6).
+- Every "runbook" heading V6 printed is verbatim the reference heading at that position.
+- So the comparison ran against the true reference, although the helper was reformatted on the
+  Mac with added failure handling.
+
+**V4 and V5 are supporting evidence of provenance, not conclusive cryptographic proof.** The source
+content is still rechecked against the G1-R snapshot before any backup (step 4a,
+`SOURCE-UNCHANGED-SINCE-G1R`).
+
+### 44.3 The seven heading differences (labels only; no SQL difference)
+
+| File | # | Runbook | Mac |
+|---|---|---|---|
+| `identity.sql` | 4 | `== Supabase identity links (count only; ids are not printed)` | `== Supabase identity links` |
+| `preconditions.sql` | 5 | `== app_0009 needs exactly one open weekend row: v2, broad60-432-v1, settle/v1, points-150-75-v2` | `== app_0009 schedule prerequisites` |
+| `preconditions.sql` | 8 | `== accounts that app_0011 will baseline (non-deleted users)` | `== accounts that app_0011 will baseline` |
+| `roles.sql` | 1 | `== runtime roles: attributes (expected: canlogin, super, createrole, createdb, bypassrls, replication all f; rolinherit t is the PostgreSQL default and expected)` | `== runtime roles: attributes` |
+| `roles.sql` | 2 | `== memberships of the runtime roles (expected: none)` | `== memberships of the runtime roles` |
+| `roles.sql` | 3 | `== table privileges of the runtime roles in match_research` | `== table privileges in match_research` |
+| `roles.sql` | 5 | `== app-schema tables with grants, per runtime role (diski9_research expected 0 / absent)` | `== app-schema tables with grants per runtime role` |
+
+**Classification:** every difference is non-substantive for the queries. The headings are printed
+into the reports, and the effects follow from that:
+
+- **`identity.sql`:** consistent, because every later identity comparison (G2 step 7, G4) uses the
+  same file.
+- **`preconditions.sql` and `roles.sql`:** their reports are read, not compared by `diff`.
+- **The `counts_checksums.sql` exclusion list** (nine pairs) and its checksum expression are
+  token-identical.
+
+**The runbook's expectations remain authoritative** where a shortened heading omits them:
+
+- the role attributes (all `f`, `rolinherit t`);
+- no memberships;
+- `diski9_research` with 0 or no app-schema grants;
+- the single open weekend v2 row;
+- the non-deleted-user count;
+- that identity links are counted without ids.
+
+### 44.4 Resolution (approved)
+
+- **Keep untouched:** the four Mac scripts and all G1-R evidence. Replacing `identity.sql` would
+  make the identity comparisons fail falsely.
+- **Recorded:** the four Mac hashes as the approved exception. The six original runbook hashes are
+  kept as the historical reference.
+- **The two missing helpers** are created from the runbook's own text by a guarded extractor that
+  refuses existing files and symlinks. They keep their original approved hashes:
+  - `new_values.sql` `efa52286d15da9f6674bec2b3606503f6cf3b3e71d5d3c8a454502ec94ede72a`;
+  - `post.sql` `a2ab8f12abdc88445660817294879951697607e37922f7b6ea0b0a6821fc8453`.
+  - It was checked that extraction from the revised runbook still yields all six original hashes.
+- **Step 4a** verifies all six files against the manifest automatically (`shasum -c`), then
+  continues unchanged.
+
+| File | Approved SHA-256 | Basis |
+|---|---|---|
+| `counts_checksums.sql` | `6277e8faeec21885d1e768b2edc0bd337237cef3702e8c9b03ee04988604ac59` | exception |
+| `identity.sql` | `e090857e1d7962711f4c92598023ba016a5fd179a25914fa1ab8d15977f73a42` | exception |
+| `new_values.sql` | `efa52286d15da9f6674bec2b3606503f6cf3b3e71d5d3c8a454502ec94ede72a` | runbook (original) |
+| `post.sql` | `a2ab8f12abdc88445660817294879951697607e37922f7b6ea0b0a6821fc8453` | runbook (original) |
+| `preconditions.sql` | `205a2b0f67075d7134e43741e52e645051d75679e825fa3e081bbdb806c9b517` | exception |
+| `roles.sql` | `828c544410d2b4616eb118a7aaace9d55308cf55840a5d0c94484b91fd919dba` | exception |
+
+**Unchanged:**
+
+- every migration, security, integrity and acceptance expectation;
+- every source and target safeguard;
+- the creation and restore records;
+- the recovery restrictions and stop conditions.
+
+**Status:**
+
+- the documentation is committed locally;
+- push approval is separate;
+- G2 resumes only after this revision is pushed and the Mac fast-forwards from `7a08801…` to it.
