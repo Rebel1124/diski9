@@ -1,9 +1,10 @@
 # CP9.5-F: structured research and collaborative analytical infrastructure (design record)
 
 **Status: F0 design approved by the owner, with refinements (P9-CP95F-F0, 6 Dec 2026). F1
-implemented locally (section 21), awaiting owner and ChatGPT review; not pushed.** Sections 0-19
+formally accepted at local `d3907ec` (P9-CP95F-F1-ACCEPT, section 23; not pushed, no CI). F2
+authorised.** Sections 0-19
 are the reviewed CP9.5-F0 proposal. Section 20 records the approved refinements and owner
-decisions D1-D12; where section 20 differs from sections 0-19, section 20 governs. F2-F5 are not
+decisions D1-D12; where section 20 differs from sections 0-19, section 20 governs. F3-F5 are not
 started and each needs its own approval gate. CP9.5-F follows the single
 integrated CI strategy (section 20.12).
 
@@ -1478,3 +1479,29 @@ is comprehensive, reliable research rather than minimal token use.
 | Policy | `28ab02661eaf56ff` | `014415ac9f495137` |
 | Provider output schema | unchanged | unchanged |
 
+
+---
+
+## 23. Formal F1 acceptance (P9-CP95F-F1-ACCEPT)
+
+Accepted by the owner on 6 Dec 2026 after owner and ChatGPT review of the F1 refinement report and
+the regenerated effective prompts.
+
+| Item | Value |
+|---|---|
+| Accepted local HEAD | `d3907ec` (F1 refinement), on `34d2b22` (F1) and `e0061cd` (F0 record) |
+| Accepted decisions | Formal revisions that legitimately depart from the original structured coverage are flagged (`revision_departs_from_original_coverage`), not rejected; the refined team-specific evidence attribution rules; the preserved research methodology (section 22.3) |
+| Versions | methodology A `42b35db55a9fe8d5`, B `8b0809bf159480a6`, C `65787850ec37e927`; policy `014415ac9f495137`; provider output schema as at F1 |
+| Evidence | Local only: offline regression, local PostgreSQL research and upgrade tests, 32 of 32 mutations caught, lint and format clean; expected integrated collection 4,252 |
+| CI | None (single integrated CI strategy, section 20.12; the F1 commits are validated by the one integrated F5 run) |
+
+CP9.5-E acceptance (P9-CP95E-ACCEPT) is unchanged: tested commit
+`deaebc0a8de2928c4cad915d61bb14b9b18432f8` (implementation `b6717a4`), CI 211 (run ID
+47596309924, job ID 145913997306), 4,118 collected and passed with no failures, skips or errors,
+acceptance record `d8bf03d` (pushed; the remote Phase 9 branch position).
+
+**F2 authorised** (read-only research summary and presentation contract; deterministic revision
+coverage-departure recomputation). Not authorised: F3-F5, collaborative judgement logic,
+judgement persistence, Your View application, conversational orchestration, UI changes, provider
+calls, migrations, data refresh mechanisms, pushes, CI, deployment and expenditure. The C2a
+resource-calibration gate (section 22.4) and existing provider limits are retained.
