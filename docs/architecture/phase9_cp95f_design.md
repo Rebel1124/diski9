@@ -3,7 +3,8 @@
 **Status: F0 design approved by the owner, with refinements (P9-CP95F-F0, 6 Dec 2026). F1
 formally accepted at local `d3907ec` (P9-CP95F-F1-ACCEPT, section 23; not pushed, no CI). F2
 formally accepted at local `aa32a04` (P9-CP95F-F2-ACCEPT, section 25); F2 refinement section 26. F3
-implemented locally (section 27), awaiting owner and ChatGPT review; not pushed.** Sections 0-19
+implemented locally (section 27) with a refinement (section 28), awaiting owner and ChatGPT review;
+not pushed; F3 not yet accepted.** Sections 0-19
 are the reviewed CP9.5-F0 proposal. Section 20 records the approved refinements and owner
 decisions D1-D12; where section 20 differs from sections 0-19, section 20 governs. F4-F5 are not
 started and each needs its own approval gate. CP9.5-F follows the single
@@ -1833,3 +1834,193 @@ No new numerical limits, multipliers or adjustment methods were introduced.
 | C2a, C2b | 12–20 | 16 |
 | CP9.6 to CP9.10 | 74–126 | 100 |
 | **Remaining Phase 9 total** | **105–176** | **140.5** |
+
+---
+
+## 28. F3 refinement and clarification (P9-CP95F-F3-REFINE; local, awaiting review)
+
+Owner review of 6 Dec 2026, items 1-8. Committed separately from `db6ced0`. F3 is not yet
+accepted.
+
+### 28.1 Override counting (owner decision, implemented)
+
+- **What is validated.** An override's collaborative magnitude is the absolute departure of the
+  replacement from the research effect in the thread's sealed anchor:
+  `magnitude = |replacement - anchor research effect|`.
+  - Owner examples: research -0.80 to -0.05, 0.00, +0.20 and -0.95 give 0.75, 0.80, 1.00 and
+    0.15; research +0.10 to +0.05 gives 0.05.
+- **Same rules applied to the departure.** The approved bands, evidence and confidence
+  requirements and the magnitude-basis rule apply to that departure. No new numbers.
+- **Three values recorded on every adjustment:** `value` (the addition, or for an override the
+  replacement research effect), `departure` (signed change from the anchor) and `magnitude`
+  (its absolute value, which is what is validated).
+- **Hard limits** still apply to the complete scenario, which contains the replacement value:
+  category, event-team total and finals.
+- **A legitimate override stays possible.** A supported override can withdraw (0.00) or reverse
+  a research effect. For example, -0.80 to +0.20 with an accepted verified fact and medium
+  confidence is Substantial (1.00) and is accepted; the same on an owner observation alone is
+  refused.
+
+### 28.2 Cumulative changes and circumvention
+
+**How it works now:**
+- **Measured from the fixed anchor.** The active layer is the complete set of active
+  collaborative changes, always measured against the fixed anchor. Each replacement supersedes
+  the earlier change, and its departure is measured from the anchor, never from the previous
+  snapshot, so an allowance never resets because another round occurs. Overriding -1.00 to
+  -0.75 is Small (0.25); a later replacement to -0.50 is a 0.50 departure, needs Moderate, and is
+  refused on subjective judgement (tested).
+- **Same-slot changes.** Adding beside an active or pending change in the same category, side and
+  event is rejected (replace instead).
+- **One underlying event.** Changes on the same event and team share one collaborative
+  component. Changes are joined across argument ids, mechanisms, categories and key names through:
+  - the declared event key;
+  - the events of their basis evidence;
+  - shared basis elements, including Lucy's own;
+  - the slot targeted by the argument the basis element belongs to (added in this refinement);
+  - any research effect they override.
+- **Each effect must also meet its own band on its own basis** (added; F0 7.2 says "per effect,
+  and per event and team in total"). A subjective change cannot ride on a stronger basis attached
+  to another change in the same event.
+- **Unchanged.** Independent mechanisms on different events keep separate allowances, and a
+  change can be increased when stronger evidence arrives (a subjective -0.25 replaced by a
+  verified-fact -0.60 at Substantial is accepted). No aggregate limit across unrelated events was
+  added.
+
+**Enforced mathematically:**
+- departure from the anchor;
+- per-effect and per-event bands;
+- no implicit accumulation;
+- the listed event links.
+
+**Not enforceable deterministically (C2b and CP9.6):** semantic duplication or deliberate
+splitting into differently named events with fresh elements and fresh arguments.
+
+### 28.3 Incremental impact and double counting
+
+- **The original examples did reuse already-priced facts.**
+  - Full agreement used the striker absence (already -0.15) as the basis.
+  - Partial agreement cited a deputy "starting 11 games", which is not in the research.
+- **Corrections:**
+  - **Incremental rationale.** `incremental_rationale` ("what the anchor does not already
+    reflect") is now required on every override and on every change whose underlying event
+    already carries a research effect. It is distinct from the research effect's own rationale.
+  - **Bearing.** Element assessments and Lucy's own elements carry a `bearing` (supports,
+    counters, context), so supporting and countervailing evidence in her rationale is
+    represented.
+  - **Already-priced facts.** In the regenerated examples an already-priced fact is marked
+    `context` and is not the basis of the extra change.
+- **Only structure is checked.** The validator checks that the rationale and structure are
+  present, not their football truth; that is assessed in C2b.
+
+### 28.4 Conditional scenarios
+
+- **Probabilities for every view.** The scenario (all conditions holding), the unconditional
+  view and every partial combination of conditions each expose deterministic probabilities and
+  fair odds from `goal_model.markets`, with no provider call.
+- **Each condition combination is checked:**
+  - independent and shared conditions produce every combination short of all holding;
+  - a conditional change applies only when all of its conditions hold;
+  - every combination must meet the hard limits, so an invalid intermediate scenario is rejected,
+    never presented.
+- **Restoration.** Removing a conditional override restores the research effect it supersedes
+  (tested).
+- **Smallest safe additions:**
+  - **Mutual exclusion:** a condition may declare `excludes`. Exclusive conditions are never
+    combined in one scenario (`incompatible_conditions`); alternative conditional views belong in
+    separate threads from the same anchor (F0 8.2).
+  - **Bound:** at most 4 distinct active conditions per scenario (16 combinations). This is a
+    structural bound, not a numerical adjustment limit.
+
+### 28.5 Factual grounding of the examples
+
+The exchanges were rewritten so every fact presented as verified is in the sealed synthetic
+research (e1, e2, e3, s1, s2; profiles P1-P4; M2; I1; coverage):
+
+- **Disagreement:** the unsupported "shot volume unchanged" claim was replaced by what the
+  research records (Rovers' managerial and tactical situation investigated, nothing material;
+  no evidence on attacking output).
+- **Reconsideration:** now argued from new match-specific information (a 120-minute cup tie
+  three days earlier, with a rest-days pattern). A timing split alone ("60% of goals after 60
+  minutes") is not used as evidence of more goals, and Lucy says so in round 1.
+- **Partial agreement:** the extra +0.05 is now tied to set-piece vulnerability (I1, M2),
+  tempered by Harbour City's own missing striker (countervailing). The unsupported deputy
+  statistic was removed.
+- **Override:** the deputy's experience is labelled as the owner's knowledge, not research.
+
+Lucy's factual claims meet the same rule as the owner's: a verified fact needs usable sealed
+evidence. A cited id establishes traceability only; whether the claim represents the source is a
+C2a and C2b check.
+
+### 28.6 Carry-forward and substantive reassessment (minimal approach, implemented for approval)
+
+- **Pending, not active.** Carried adjustments now enter the new thread as
+  `pending_reassessment`. They are excluded from the values and never treated as reassessed
+  because they validate numerically. They occupy their slot, and become active only when a later
+  Lucy assessment replaces them (re-stating the basis and incremental rationale against the new
+  anchor) or withdraws them.
+- **Recorded reasons:**
+  - `carried_requires_reassessment` (always);
+  - `anchor_research_effect_changed` (a research effect of the same event changed between the
+    anchors, including an overridden reference);
+  - `research_ref_invalid_in_new_anchor`;
+  - `state_b_incorporation_review`.
+- **Owner's example:** research -0.15, collaboration -0.10, revision -0.25 incorporating the
+  point. The carried thread shows the revision alone (-0.15 net squad, not -0.35), with the
+  change pending; Lucy then withdraws it, or reaffirms a different increment.
+- **Preserved:** the original thread, source snapshot, provenance and the explicit owner
+  decision. No provider call or orchestration.
+- **This is a contract addition** (pending state; replace and withdraw may target pending items)
+  and is offered for approval.
+
+### 28.7 Derived analytics reproducibility
+
+**Replays identically:**
+- the snapshot body: anchor, active and pending layers with departures and magnitudes, values,
+  finals, conditional views, flags, collaborative policy version;
+- the round chain.
+
+**Derived outputs** (probabilities and fair odds for every view):
+- They are outside the hash and record their function (`goal_model.markets`) and the
+  `goal_model_version`.
+- With the same Goal Model they must reproduce exactly, so tampering is detected.
+- If the Goal Model changes, the hashed snapshot (finals included) still verifies, but the
+  recomputed derived outputs may differ. `verify_report` reports this as a notice naming both
+  versions, not as an integrity failure.
+
+Historical scenario analytics can therefore change under a future Goal Model while the verified
+scenario does not. Sealing or persisting derived outputs is optional for F4; the finals remain the
+integrity anchor.
+
+### 28.8 Versions and contract implications
+
+| Item | Change |
+|---|---|
+| Research methodology A/B/C, research policy | Unchanged (`42b35db55a9fe8d5`, `8b0809bf159480a6`, `65787850ec37e927`; `014415ac9f495137`) |
+| Collaborative policy version | `e8f48831acc4bff1` (F3) to `4e32024813beac85` (rules table extended) |
+| `judgement/1` contract | Additive optional fields: element `bearing`, adjustment `incremental_rationale`, condition `excludes`; replace and withdraw may target pending items |
+| Snapshot | New fields: `pending_reassessment`, `condition_scenarios`, per-adjustment `departure`, `magnitude`, `effect_band`; derived outputs restructured with provenance |
+| Persistence | None exists, so no stored data is affected |
+
+Also fixed: a parsed `0.00` value was normalised to `0` (`Decimal("0.00")` is falsy). Zero
+replacements are now kept as written.
+
+### 28.9 Verification (local)
+
+| Check | Result |
+|---|---|
+| `tests/test_phase9_cp95f3.py` (updated) and `tests/test_phase9_cp95f3r.py` (new) | 55 + 29 passed |
+| Research, football tools, owner-tool isolation and F1/F2/F3 suites | 842 passed |
+| F3 mutations | 37 of 39 caught (12 new). The survivors are the accepted overlapping confidence pair (removing both together is caught) |
+| Lint and formatting | Clean |
+| Collection | 4,386 = 4,357 + 29 |
+
+### 28.10 Remaining effort (provisional; hours)
+
+| Checkpoint | Range | Midpoint |
+|---|---|---|
+| F4 persistence `app_0014` (needs separate approval; now also stores pending and departures) | 15–24 | 19.5 |
+| F5 integrated acceptance, timeout change, one CI | 5–8 | 6.5 |
+| C2a, C2b | 12–20 | 16 |
+| CP9.6 to CP9.10 | 74–126 | 100 |
+| **Remaining Phase 9 total** | **106–178** | **142** |

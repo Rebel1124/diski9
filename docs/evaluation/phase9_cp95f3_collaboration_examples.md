@@ -4,7 +4,7 @@ Generated offline from the production contracts (`match_research/judgement.py`, 
 
 ## 1. Full agreement
 
-The owner adds first-hand viewing to a research fact (striker injury, e1) and suggests a further -0.10. Lucy classifies the fact and the observation, agrees fully, and adds a Small collaborative adjustment on top of the research effect. Complete event total 0.25 (research 0.15 + collaborative 0.10).
+The research already priced the striker's absence (-0.15, e1). The owner's point is incremental: the likely replacement, which the research did not assess (line-up unconfirmed, e2). Lucy adds her own grounded fact (P1: 9 league goals, 0.64 per 90, s1), marks the injury itself as context already priced, and agrees to a Small further -0.10 whose incremental rationale names only the replacement gap.
 
 **Round 1: argument (owner)**
 
@@ -17,7 +17,7 @@ The owner adds first-hand viewing to a research fact (striker injury, e1) and su
   "side": "home",
   "event_key": "home:injury:striker"
  },
- "claim_summary": "The striker's absence costs Harbour City more than the research allows.",
+ "claim_summary": "The striker's absence will cost Harbour City more than the research allows, because his replacement is much weaker.",
  "elements": [
   {
    "id": "A1.e1",
@@ -30,7 +30,7 @@ The owner adds first-hand viewing to a research fact (striker injury, e1) and su
   },
   {
    "id": "A1.e2",
-   "text": "I watched their last three; the likely replacement rarely gets into the box.",
+   "text": "I watched their last three; the player who would replace him rarely gets into the box.",
    "evidence_ids": [],
    "premises": [],
    "suggested_kind": "owner_observation"
@@ -53,18 +53,31 @@ The owner adds first-hand viewing to a research fact (striker injury, e1) and su
    "element_id": "A1.e1",
    "kind": "verified_fact",
    "standing": "accepted",
-   "note": "Matches research e1."
+   "note": "Research e1; already priced at -0.15 in the research.",
+   "bearing": "context"
   },
   {
    "element_id": "A1.e2",
    "kind": "owner_observation",
    "standing": "accepted",
-   "note": "Consistent with the research profile: the replacement is a squad player with few starts."
+   "note": "Your viewing; the research did not assess the replacement (expected line-up otherwise unchanged and unconfirmed, e2)."
   }
  ],
- "rationale": "I agree: on top of the research's -0.15, a further -0.10 reflects the weaker replacement you describe.",
- "uncertainty": "Line-ups are not yet confirmed.",
+ "rationale": "I agree. The research's -0.15 prices losing the first-choice striker in general; it does not assess who replaces him. His output was high (9 league goals, 0.64 per 90, profile P1), so a replacement who rarely gets into the box is a real further loss. A Small further -0.10 is proportionate because it rests on your viewing rather than research evidence.",
+ "uncertainty": "The replacement is not confirmed (line-ups unconfirmed, e2).",
  "confidence": "medium",
+ "elements": [
+  {
+   "id": "L1",
+   "text": "The absent striker has 9 league goals, 0.643 per 90, this season (profile P1, research statistics s1).",
+   "evidence_ids": [
+    "s1"
+   ],
+   "premises": [],
+   "kind": "verified_fact",
+   "bearing": "supports"
+  }
+ ],
  "proposal": {
   "ops": [
    {
@@ -78,11 +91,12 @@ The owner adds first-hand viewing to a research fact (striker injury, e1) and su
      "value": "-0.10",
      "relation": "adds_to_research",
      "basis": [
-      "A1.e1",
-      "A1.e2"
+      "A1.e2",
+      "L1"
      ],
      "conditional": false,
-     "condition_ids": []
+     "condition_ids": [],
+     "incremental_rationale": "The research priced the striker's absence (-0.15) but not the quality of his replacement; this adds only the replacement gap."
     }
    }
   ]
@@ -94,7 +108,7 @@ The owner adds first-hand viewing to a research fact (striker injury, e1) and su
 
 ```json
 {
- "parent_snapshot_hash": "9f065000674673ea479ff6a7fe2c4596403373ba32776ecba9f4ac179b2d744c",
+ "parent_snapshot_hash": "2d7302bdd739cd82bfeeea738ae46946c78630b9d2c82db4d3ce817dd8a1f680",
  "anchor": {
   "run_id": "00000000-0000-0000-0000-000000000001",
   "record_hash": "7090f88ec11b378ebbbf97d9bb506f6bd3829f9565d0ff449947a3d53cf03847",
@@ -114,14 +128,18 @@ The owner adds first-hand viewing to a research fact (striker injury, e1) and su
    "relation": "adds_to_research",
    "research_ref": null,
    "basis": [
-    "A1.e1",
-    "A1.e2"
+    "A1.e2",
+    "L1"
    ],
    "conditional": false,
    "condition_ids": [],
    "magnitude_basis": null,
    "incorporation_basis": null,
+   "incremental_rationale": "The research priced the striker's absence (-0.15) but not the quality of his replacement; this adds only the replacement gap.",
+   "departure": "-0.10",
+   "magnitude": "0.10",
    "band": "small",
+   "effect_band": "small",
    "confidence": "medium",
    "origin": {
     "round": 2,
@@ -129,6 +147,7 @@ The owner adds first-hand viewing to a research fact (striker injury, e1) and su
    }
   }
  ],
+ "pending_reassessment": [],
  "values": {
   "squad": {
    "home": "-0.15",
@@ -141,28 +160,34 @@ The owner adds first-hand viewing to a research fact (striker injury, e1) and su
  },
  "conditional": false,
  "unconditional": null,
+ "condition_scenarios": [],
  "flags": [],
- "snapshot_hash": "cdf1c88ff42de2845c3d08b7140adbf7279161c3c2d68882a80c519250f52a29",
+ "snapshot_hash": "368b64a935f86a10aefd73adb72ae435fdc3d0ffc501157fe13936ba7ea10cd7",
  "derived": {
-  "probabilities": {
-   "away": "0.3139",
-   "btts_no": "0.5045",
-   "btts_yes": "0.4955",
-   "draw": "0.2714",
-   "home": "0.4147",
-   "over": "0.4433",
-   "under": "0.5567"
+  "function": "diski9.screener.goal_model.markets",
+  "goal_model_version": "1.1",
+  "scenario": {
+   "probabilities": {
+    "away": "0.3139",
+    "btts_no": "0.5045",
+    "btts_yes": "0.4955",
+    "draw": "0.2714",
+    "home": "0.4147",
+    "over": "0.4433",
+    "under": "0.5567"
+   },
+   "fair_odds": {
+    "away": "3.19",
+    "btts_no": "1.98",
+    "btts_yes": "2.02",
+    "draw": "3.68",
+    "home": "2.41",
+    "over": "2.26",
+    "under": "1.80"
+   }
   },
-  "fair_odds": {
-   "away": "3.19",
-   "btts_no": "1.98",
-   "btts_yes": "2.02",
-   "draw": "3.68",
-   "home": "2.41",
-   "over": "2.26",
-   "under": "1.80"
-  },
-  "source": "goal_model.markets"
+  "unconditional": null,
+  "condition_scenarios": []
  }
 }
 ```
@@ -171,7 +196,7 @@ Replay verification: `verified`
 
 ## 2. Partial agreement with alternative
 
-The owner overstates the centre-back suspension (suggests +0.40) and adds speculation. Lucy accepts the fact, rejects the speculation, contributes her own research fact about the experienced deputy and recommends +0.05 instead: partial agreement with an alternative recommendation.
+The research already credited the centre-back suspension (+0.10, e3). The owner wants +0.40 and adds speculation. Lucy accepts the fact as context, rejects the speculation, identifies one aspect the research did not price (set pieces: five goals conceded from corners, I1/s2; aerial organiser missing, M2), records a countervailing fact (Harbour City's own leading scorer is out, e1) and recommends +0.05 instead of +0.40.
 
 **Round 1: argument (owner)**
 
@@ -219,7 +244,8 @@ The owner overstates the centre-back suspension (suggests +0.40) and adds specul
    "element_id": "A1.e1",
    "kind": "verified_fact",
    "standing": "accepted",
-   "note": "Matches research e3."
+   "note": "Research e3; already credited at +0.10.",
+   "bearing": "context"
   },
   {
    "element_id": "A1.e2",
@@ -228,21 +254,43 @@ The owner overstates the centre-back suspension (suggests +0.40) and adds specul
    "note": "No source for dressing-room unrest; I can't use it."
   }
  ],
- "rationale": "The suspension is real and the research already credits +0.10. I'd go a little further, but not to +0.40: their replacement has started regularly.",
- "uncertainty": "Line-ups are not yet confirmed.",
+ "rationale": "The suspension is real, but the research already credits +0.10 for it, so the suspension alone does not justify more. What the research did not price is set pieces: Rovers have conceded five league goals from corners (I1), and the matchup notes M2 that they lose their aerial organiser. Against that, Harbour City lose their own leading scorer (e1), which blunts how much they can exploit it. A further +0.05, not +0.40.",
+ "uncertainty": "The research has no set-piece data specific to the deputy centre-back.",
  "confidence": "medium",
  "elements": [
   {
    "id": "L1",
-   "text": "The deputy centre-back started 11 league games last season (research statistics s2).",
+   "text": "Rovers have conceded five league goals from corners this season (insight I1, research statistics s2).",
    "evidence_ids": [
     "s2"
    ],
    "premises": [],
-   "kind": "verified_fact"
+   "kind": "verified_fact",
+   "bearing": "supports"
+  },
+  {
+   "id": "L2",
+   "text": "Without the suspended centre-back, their set-piece defending is likely weaker than their season record.",
+   "evidence_ids": [],
+   "premises": [
+    "L1",
+    "A1.e1"
+   ],
+   "kind": "inference",
+   "bearing": "supports"
+  },
+  {
+   "id": "L3",
+   "text": "Harbour City are without their leading scorer (research e1), so their own attacking threat, including from set pieces, is reduced.",
+   "evidence_ids": [
+    "e1"
+   ],
+   "premises": [],
+   "kind": "verified_fact",
+   "bearing": "counters"
   }
  ],
- "alternative": "A further +0.05 rather than +0.40: the deputy is experienced.",
+ "alternative": "A further +0.05 for set-piece vulnerability, rather than +0.40.",
  "proposal": {
   "ops": [
    {
@@ -256,10 +304,12 @@ The owner overstates the centre-back suspension (suggests +0.40) and adds specul
      "value": "0.05",
      "relation": "adds_to_research",
      "basis": [
-      "A1.e1"
+      "L1",
+      "L2"
      ],
      "conditional": false,
-     "condition_ids": []
+     "condition_ids": [],
+     "incremental_rationale": "The research's +0.10 prices the suspension in general; this adds only the set-piece vulnerability it did not price, tempered by Harbour City's own missing striker."
     }
    }
   ]
@@ -271,7 +321,7 @@ The owner overstates the centre-back suspension (suggests +0.40) and adds specul
 
 ```json
 {
- "parent_snapshot_hash": "1602c194b4f16d239f3dd2a8bb185178f07a95d7149a00145acf0945094a040e",
+ "parent_snapshot_hash": "78833b92302bd96c77a881a7bfc5a637ad186b0b591959f254d84b32f9ce003f",
  "anchor": {
   "run_id": "00000000-0000-0000-0000-000000000002",
   "record_hash": "287603a7750902e0368f847aae0573111acf1bf64631e72f13af090f053ce6ff",
@@ -291,13 +341,18 @@ The owner overstates the centre-back suspension (suggests +0.40) and adds specul
    "relation": "adds_to_research",
    "research_ref": null,
    "basis": [
-    "A1.e1"
+    "L1",
+    "L2"
    ],
    "conditional": false,
    "condition_ids": [],
    "magnitude_basis": null,
    "incorporation_basis": null,
+   "incremental_rationale": "The research's +0.10 prices the suspension in general; this adds only the set-piece vulnerability it did not price, tempered by Harbour City's own missing striker.",
+   "departure": "0.05",
+   "magnitude": "0.05",
    "band": "small",
+   "effect_band": "small",
    "confidence": "medium",
    "origin": {
     "round": 2,
@@ -305,6 +360,7 @@ The owner overstates the centre-back suspension (suggests +0.40) and adds specul
    }
   }
  ],
+ "pending_reassessment": [],
  "values": {},
  "finals": {
   "home": "1.48",
@@ -312,28 +368,34 @@ The owner overstates the centre-back suspension (suggests +0.40) and adds specul
  },
  "conditional": false,
  "unconditional": null,
+ "condition_scenarios": [],
  "flags": [],
- "snapshot_hash": "71e51111ff3d38a8a6d2af9e9ccb35956a8283988abedeea0673c0157b35e8d5",
+ "snapshot_hash": "1456ebf921336eeef0282869649c04628022483bf226e5bf52432347d56c215f",
  "derived": {
-  "probabilities": {
-   "away": "0.2867",
-   "btts_no": "0.4796",
-   "btts_yes": "0.5204",
-   "draw": "0.2588",
-   "home": "0.4545",
-   "over": "0.4816",
-   "under": "0.5184"
+  "function": "diski9.screener.goal_model.markets",
+  "goal_model_version": "1.1",
+  "scenario": {
+   "probabilities": {
+    "away": "0.2867",
+    "btts_no": "0.4796",
+    "btts_yes": "0.5204",
+    "draw": "0.2588",
+    "home": "0.4545",
+    "over": "0.4816",
+    "under": "0.5184"
+   },
+   "fair_odds": {
+    "away": "3.49",
+    "btts_no": "2.08",
+    "btts_yes": "1.92",
+    "draw": "3.86",
+    "home": "2.20",
+    "over": "2.08",
+    "under": "1.93"
+   }
   },
-  "fair_odds": {
-   "away": "3.49",
-   "btts_no": "2.08",
-   "btts_yes": "1.92",
-   "draw": "3.86",
-   "home": "2.20",
-   "over": "2.08",
-   "under": "1.93"
-  },
-  "source": "goal_model.markets"
+  "unconditional": null,
+  "condition_scenarios": []
  }
 }
 ```
@@ -342,7 +404,7 @@ Replay verification: `verified`
 
 ## 3. Conditional agreement
 
-An unconfirmed absence. Lucy accepts the beat report with reservations and the assumption as the scenario's condition, and proposes a conditional -0.10 for Rovers. The snapshot keeps both views (with and without the condition). The owner's agreement can only be conditional.
+An unconfirmed absence the research did not cover (away line-up: insufficient evidence). Lucy accepts the beat report with reservations and the assumption as the condition, and proposes a conditional -0.10. The snapshot keeps both views, each with its own probabilities and fair odds. The owner's agreement can only be conditional.
 
 **Round 1: argument (owner)**
 
@@ -390,7 +452,7 @@ An unconfirmed absence. Lucy accepts the beat report with reservations and the a
    "element_id": "A1.e1",
    "kind": "credible_observation",
    "standing": "accepted_with_reservations",
-   "note": "One local report; not confirmed by the club."
+   "note": "One local report; not confirmed by the club. The research found no away line-up reporting (insufficient evidence)."
   },
   {
    "element_id": "A1.e2",
@@ -399,7 +461,7 @@ An unconfirmed absence. Lucy accepts the beat report with reservations and the a
    "note": "Taken as the condition of this scenario."
   }
  ],
- "rationale": "If he does not start, -0.10 for Rovers is reasonable; until it is confirmed this stays a conditional scenario.",
+ "rationale": "If he does not start, -0.10 for Rovers is reasonable; until it is confirmed this stays a conditional scenario, and without the condition nothing changes.",
  "uncertainty": "Line-ups are not yet confirmed.",
  "confidence": "medium",
  "conditions": [
@@ -441,7 +503,7 @@ An unconfirmed absence. Lucy accepts the beat report with reservations and the a
 ```json
 {
  "kind": "agreement",
- "snapshot_hash": "7329af0e1d2bff474591728b836a946c62bce1843f99759ef4f82b1f0fb71130",
+ "snapshot_hash": "bbc4c2d836648e171b16b1b1df8541df7d4b106129e4be6c50f4df83cf3cddc2",
  "conditional": true,
  "condition_ids": [
   "C1"
@@ -453,7 +515,7 @@ An unconfirmed absence. Lucy accepts the beat report with reservations and the a
 
 ```json
 {
- "parent_snapshot_hash": "10c85c06ffda2bdd6bcaa9487bc6c89604d868480b606646ca9dc0bf596ab35e",
+ "parent_snapshot_hash": "4ebde070fa325685a8b9e3bf48ee99799b27e5fa66b9b9ddc66dadbbdc06d0e8",
  "anchor": {
   "run_id": "00000000-0000-0000-0000-000000000003",
   "record_hash": "cbb65cd5d166c6e6cc4a93e4c90eed9e053c9ddefd1c66bde29a7228adb40fc8",
@@ -482,7 +544,11 @@ An unconfirmed absence. Lucy accepts the beat report with reservations and the a
    ],
    "magnitude_basis": null,
    "incorporation_basis": null,
+   "incremental_rationale": null,
+   "departure": "-0.10",
+   "magnitude": "0.10",
    "band": "small",
+   "effect_band": "small",
    "confidence": "medium",
    "origin": {
     "round": 2,
@@ -490,6 +556,7 @@ An unconfirmed absence. Lucy accepts the beat report with reservations and the a
    }
   }
  ],
+ "pending_reassessment": [],
  "values": {
   "squad": {
    "home": "-0.05",
@@ -529,28 +596,53 @@ An unconfirmed absence. Lucy accepts the beat report with reservations and the a
    "away": "1.12"
   }
  },
+ "condition_scenarios": [],
  "flags": [],
- "snapshot_hash": "7329af0e1d2bff474591728b836a946c62bce1843f99759ef4f82b1f0fb71130",
+ "snapshot_hash": "bbc4c2d836648e171b16b1b1df8541df7d4b106129e4be6c50f4df83cf3cddc2",
  "derived": {
-  "probabilities": {
-   "away": "0.2691",
-   "btts_no": "0.5136",
-   "btts_yes": "0.4864",
-   "draw": "0.2662",
-   "home": "0.4647",
-   "over": "0.4433",
-   "under": "0.5567"
+  "function": "diski9.screener.goal_model.markets",
+  "goal_model_version": "1.1",
+  "scenario": {
+   "probabilities": {
+    "away": "0.2691",
+    "btts_no": "0.5136",
+    "btts_yes": "0.4864",
+    "draw": "0.2662",
+    "home": "0.4647",
+    "over": "0.4433",
+    "under": "0.5567"
+   },
+   "fair_odds": {
+    "away": "3.72",
+    "btts_no": "1.95",
+    "btts_yes": "2.06",
+    "draw": "3.76",
+    "home": "2.15",
+    "over": "2.26",
+    "under": "1.80"
+   }
   },
-  "fair_odds": {
-   "away": "3.72",
-   "btts_no": "1.95",
-   "btts_yes": "2.06",
-   "draw": "3.76",
-   "home": "2.15",
-   "over": "2.26",
-   "under": "1.80"
+  "unconditional": {
+   "probabilities": {
+    "away": "0.2955",
+    "btts_no": "0.4875",
+    "btts_yes": "0.5125",
+    "draw": "0.2631",
+    "home": "0.4414",
+    "over": "0.4689",
+    "under": "0.5311"
+   },
+   "fair_odds": {
+    "away": "3.38",
+    "btts_no": "2.05",
+    "btts_yes": "1.95",
+    "draw": "3.80",
+    "home": "2.27",
+    "over": "2.13",
+    "under": "1.88"
+   }
   },
-  "source": "goal_model.markets"
+  "condition_scenarios": []
  }
 }
 ```
@@ -559,7 +651,7 @@ Replay verification: `verified`
 
 ## 4. Respectful disagreement
 
-A subjective view about a new coach. Lucy engages with it, explains why the evidence so far does not support a change, and proposes no numbers. The scenario is unchanged.
+A subjective view about a new coach. Lucy engages with it but states only what the research records: Rovers' managerial and tactical situation was investigated with nothing material found, and there is no evidence on attacking output. She proposes no numbers and invites evidence.
 
 **Round 1: argument (owner)**
 
@@ -599,11 +691,11 @@ A subjective view about a new coach. Lucy engages with it, explains why the evid
    "element_id": "A1.e1",
    "kind": "subjective_judgement",
    "standing": "unresolved",
-   "note": "A legitimate view, but in his two matches Rovers' shot volume has not changed; I'd want to see more before moving the numbers."
+   "note": "A legitimate view. The research investigated Rovers' managerial and tactical situation and recorded nothing material, and it holds no evidence on how their attacking output has changed; I can't confirm or rule out your read."
   }
  ],
- "rationale": "I respect the read, but the evidence so far doesn't show a change in attacking output, so I'd leave Rovers' estimate as it is for now.",
- "uncertainty": "Only two matches under the new coach.",
+ "rationale": "I respect the read, but I have no evidence of a change in Rovers' attacking output, and the research found nothing material on their tactics, so I'd leave their estimate as it is for now. If you can point me to evidence of a change, I'll reconsider.",
+ "uncertainty": "No research evidence on attacking output under the new coach.",
  "confidence": "medium"
 }
 ```
@@ -622,6 +714,7 @@ A subjective view about a new coach. Lucy engages with it, explains why the evid
  },
  "state": "A",
  "active_layer": [],
+ "pending_reassessment": [],
  "values": {
   "squad": {
    "home": "-0.05",
@@ -634,28 +727,34 @@ A subjective view about a new coach. Lucy engages with it, explains why the evid
  },
  "conditional": false,
  "unconditional": null,
+ "condition_scenarios": [],
  "flags": [],
- "snapshot_hash": "d1f1e4baebd669ff14c06ba3ae3e2d0e1d30973b568d7930697e8e59e919574e",
+ "snapshot_hash": "2954b472d88d9cc55452968551e5d600426269074213906e2a3c292f872f93a1",
  "derived": {
-  "probabilities": {
-   "away": "0.2955",
-   "btts_no": "0.4875",
-   "btts_yes": "0.5125",
-   "draw": "0.2631",
-   "home": "0.4414",
-   "over": "0.4689",
-   "under": "0.5311"
+  "function": "diski9.screener.goal_model.markets",
+  "goal_model_version": "1.1",
+  "scenario": {
+   "probabilities": {
+    "away": "0.2955",
+    "btts_no": "0.4875",
+    "btts_yes": "0.5125",
+    "draw": "0.2631",
+    "home": "0.4414",
+    "over": "0.4689",
+    "under": "0.5311"
+   },
+   "fair_odds": {
+    "away": "3.38",
+    "btts_no": "2.05",
+    "btts_yes": "1.95",
+    "draw": "3.80",
+    "home": "2.27",
+    "over": "2.13",
+    "under": "1.88"
+   }
   },
-  "fair_odds": {
-   "away": "3.38",
-   "btts_no": "2.05",
-   "btts_yes": "1.95",
-   "draw": "3.80",
-   "home": "2.27",
-   "over": "2.13",
-   "under": "1.88"
-  },
-  "source": "goal_model.markets"
+  "unconditional": null,
+  "condition_scenarios": []
  }
 }
 ```
@@ -664,7 +763,7 @@ Replay verification: `verified`
 
 ## 5. Reconsideration
 
-Lucy first declines an uncorroborated owner observation. The owner returns with a credible season split and an inference. Lucy reconsiders (reconsiders S1), accepts the pattern and proposes +0.10 rather than the suggested +0.15. All earlier rounds remain in the thread.
+Lucy first declines a late-fade pattern: it changes when goals are conceded, not how many, and the baseline already reflects season defending. The owner returns with match-specific information (a 120-minute cup tie three days earlier) and a pattern linking such fixtures to late concessions. Lucy reconsiders (reconsiders S1) and proposes +0.10 for Rovers, with an incremental rationale naming the new fixture-specific fatigue.
 
 **Round 1: argument (owner)**
 
@@ -673,11 +772,11 @@ Lucy first declines an uncorroborated owner observation. The owner returns with 
  "kind": "argument",
  "id": "A1",
  "target": {
-  "category": "tactics",
+  "category": "fitness",
   "side": "away",
-  "event_key": "home:press:late"
+  "event_key": "home:late-fade"
  },
- "claim_summary": "Harbour City's press fades late; Rovers will score late.",
+ "claim_summary": "Harbour City's press fades late; Rovers will score more.",
  "elements": [
   {
    "id": "A1.e1",
@@ -704,11 +803,11 @@ Lucy first declines an uncorroborated owner observation. The owner returns with 
    "element_id": "A1.e1",
    "kind": "owner_observation",
    "standing": "unresolved",
-   "note": "Plausible, but I have nothing to corroborate it yet."
+   "note": "Plausible, but a late fade changes when they concede, not necessarily how much; their season defending is already in the baseline."
   }
  ],
- "rationale": "I'm not yet convinced the fade is consistent enough to price.",
- "uncertainty": "No corroborating data on late-game pressing.",
+ "rationale": "I'm not yet convinced: the baseline already reflects their season defending, late fades included, so a timing pattern alone doesn't add goals for Rovers.",
+ "uncertainty": "No match-specific reason this game differs from their season.",
  "confidence": "medium"
 }
 ```
@@ -720,26 +819,35 @@ Lucy first declines an uncorroborated owner observation. The owner returns with 
  "kind": "argument",
  "id": "A2",
  "target": {
-  "category": "tactics",
+  "category": "fitness",
   "side": "away",
-  "event_key": "home:press:late"
+  "event_key": "home:late-fade"
  },
- "claim_summary": "The late fade is documented.",
+ "claim_summary": "This match is different: they played extra time in midweek.",
  "elements": [
   {
    "id": "A2.e1",
-   "text": "An analytics site shows they concede 60% of goals after the 60th minute this season.",
+   "text": "Harbour City played 120 minutes in a cup tie on Wednesday, three days before this match.",
    "evidence_ids": [],
    "premises": [],
-   "external_reference": "Analytics site season splits",
+   "external_reference": "Competition fixture list and match report",
    "suggested_kind": "credible_observation"
   },
   {
    "id": "A2.e2",
-   "text": "So late goals against them are more likely.",
+   "text": "Their heaviest late concessions this season came in league games played three days after a midweek match.",
+   "evidence_ids": [],
+   "premises": [],
+   "external_reference": "Analytics site, goals conceded by rest days",
+   "suggested_kind": "credible_observation"
+  },
+  {
+   "id": "A2.e3",
+   "text": "So their late-game defending in this match is likely weaker than the season average the baseline reflects.",
    "evidence_ids": [],
    "premises": [
     "A2.e1",
+    "A2.e2",
     "A1.e1"
    ],
    "suggested_kind": "inference"
@@ -762,23 +870,29 @@ Lucy first declines an uncorroborated owner observation. The owner returns with 
    "element_id": "A2.e1",
    "kind": "credible_observation",
    "standing": "accepted",
-   "note": "A credible split, one source."
+   "note": "New information: the research recorded Harbour City's fitness and schedule as nothing material but cited no schedule evidence."
   },
   {
    "element_id": "A2.e2",
+   "kind": "credible_observation",
+   "standing": "accepted_with_reservations",
+   "note": "One analytics source and a small sample."
+  },
+  {
+   "element_id": "A2.e3",
    "kind": "inference",
    "standing": "accepted",
-   "note": "Follows from the split."
+   "note": "Follows from the two observations."
   },
   {
    "element_id": "A1.e1",
    "kind": "owner_observation",
    "standing": "accepted_with_reservations",
-   "note": "Now consistent with the split."
+   "note": "Now consistent with the rest-days pattern."
   }
  ],
- "rationale": "With the season split I now accept the pattern, though +0.15 is more than I'd use; +0.10 reflects it.",
- "uncertainty": "One analytics source; small samples late in matches.",
+ "rationale": "With the extra-time cup tie three days before, I now accept this match is likely to be harder for them late on than their season average. The pattern rests on one source, so +0.10 rather than +0.15.",
+ "uncertainty": "One analytics source; rotation could offset the fatigue.",
  "confidence": "medium",
  "reconsiders": "S1",
  "proposal": {
@@ -787,19 +901,20 @@ Lucy first declines an uncorroborated owner observation. The owner returns with 
     "op": "add",
     "adj": {
      "id": "J1",
-     "category": "tactics",
+     "category": "fitness",
      "side": "away",
-     "event_key": "home:press:late",
-     "mechanism": "tactical_setup",
+     "event_key": "home:late-fade",
+     "mechanism": "fatigue_rotation",
      "value": "0.10",
      "relation": "adds_to_research",
      "basis": [
       "A2.e1",
       "A2.e2",
-      "A1.e1"
+      "A2.e3"
      ],
      "conditional": false,
-     "condition_ids": []
+     "condition_ids": [],
+     "incremental_rationale": "The baseline reflects season-average defending; the extra-time cup tie three days earlier is new, match-specific information the anchor lacks."
     }
    }
   ]
@@ -811,7 +926,7 @@ Lucy first declines an uncorroborated owner observation. The owner returns with 
 
 ```json
 {
- "parent_snapshot_hash": "ae812a24a901c1208a7587a95f9c243ac9d374827ba09f40e323a0573e6dd265",
+ "parent_snapshot_hash": "3614df1fc771382c97eb0039bb59466058a1a1c9e5209b0029154b1915fc27a2",
  "anchor": {
   "run_id": "00000000-0000-0000-0000-000000000005",
   "record_hash": "4acd734e0260af1381f2db197ee74e56a975192172b2fc84432baaf0525288d9",
@@ -823,23 +938,27 @@ Lucy first declines an uncorroborated owner observation. The owner returns with 
  "active_layer": [
   {
    "id": "J1",
-   "category": "tactics",
+   "category": "fitness",
    "side": "away",
-   "event_key": "home:press:late",
-   "mechanism": "tactical_setup",
+   "event_key": "home:late-fade",
+   "mechanism": "fatigue_rotation",
    "value": "0.10",
    "relation": "adds_to_research",
    "research_ref": null,
    "basis": [
     "A2.e1",
     "A2.e2",
-    "A1.e1"
+    "A2.e3"
    ],
    "conditional": false,
    "condition_ids": [],
    "magnitude_basis": null,
    "incorporation_basis": null,
+   "incremental_rationale": "The baseline reflects season-average defending; the extra-time cup tie three days earlier is new, match-specific information the anchor lacks.",
+   "departure": "0.10",
+   "magnitude": "0.10",
    "band": "small",
+   "effect_band": "small",
    "confidence": "medium",
    "origin": {
     "round": 4,
@@ -847,12 +966,13 @@ Lucy first declines an uncorroborated owner observation. The owner returns with 
    }
   }
  ],
+ "pending_reassessment": [],
  "values": {
   "squad": {
    "home": "-0.05",
    "away": "0.00"
   },
-  "tactics": {
+  "fitness": {
    "home": "0.00",
    "away": "0.10"
   }
@@ -863,28 +983,34 @@ Lucy first declines an uncorroborated owner observation. The owner returns with 
  },
  "conditional": false,
  "unconditional": null,
+ "condition_scenarios": [],
  "flags": [],
- "snapshot_hash": "4e555891b90fddaa4e9395505fcdc1a6f9cf7b2f18cd3e1009d45976e59e0018",
+ "snapshot_hash": "4bc3bbfcf28c80051c8f3b7c7355303e80306249f78d67e9cfab5e0c4cc14d7b",
  "derived": {
-  "probabilities": {
-   "away": "0.3216",
-   "btts_no": "0.4639",
-   "btts_yes": "0.5361",
-   "draw": "0.2593",
-   "home": "0.4190",
-   "over": "0.4940",
-   "under": "0.5060"
+  "function": "diski9.screener.goal_model.markets",
+  "goal_model_version": "1.1",
+  "scenario": {
+   "probabilities": {
+    "away": "0.3216",
+    "btts_no": "0.4639",
+    "btts_yes": "0.5361",
+    "draw": "0.2593",
+    "home": "0.4190",
+    "over": "0.4940",
+    "under": "0.5060"
+   },
+   "fair_odds": {
+    "away": "3.11",
+    "btts_no": "2.16",
+    "btts_yes": "1.87",
+    "draw": "3.86",
+    "home": "2.39",
+    "over": "2.02",
+    "under": "1.98"
+   }
   },
-  "fair_odds": {
-   "away": "3.11",
-   "btts_no": "2.16",
-   "btts_yes": "1.87",
-   "draw": "3.86",
-   "home": "2.39",
-   "over": "2.02",
-   "under": "1.98"
-  },
-  "source": "goal_model.markets"
+  "unconditional": null,
+  "condition_scenarios": []
  }
 }
 ```
@@ -893,7 +1019,7 @@ Replay verification: `verified`
 
 ## 6. Override research
 
-Owner and Lucy agree the research overstated the suspension effect (+0.10). An override supersedes that research effect within the scenario with +0.05; the research record itself is untouched, nothing is double counted, and the reduction is flagged for review.
+Owner and Lucy agree the research overstated the suspension effect (+0.10) because the deputy is experienced. The override supersedes the research effect within the scenario with +0.05: replacement +0.05, signed departure -0.05, collaborative magnitude 0.05. The research record is untouched and nothing is double counted.
 
 **Round 1: argument (owner)**
 
@@ -918,7 +1044,7 @@ Owner and Lucy agree the research overstated the suspension effect (+0.10). An o
   },
   {
    "id": "A1.e2",
-   "text": "His deputy is an experienced international.",
+   "text": "His deputy has started regularly for the national team.",
    "evidence_ids": [],
    "premises": [],
    "suggested_kind": "owner_observation"
@@ -941,17 +1067,18 @@ Owner and Lucy agree the research overstated the suspension effect (+0.10). An o
    "element_id": "A1.e1",
    "kind": "verified_fact",
    "standing": "accepted",
-   "note": "Research e3."
+   "note": "Research e3.",
+   "bearing": "context"
   },
   {
    "element_id": "A1.e2",
    "kind": "owner_observation",
    "standing": "accepted",
-   "note": "Consistent with research s2."
+   "note": "Your knowledge; the research does not cover the deputy."
   }
  ],
- "rationale": "Agreed: +0.05 rather than the research's +0.10 for the suspension.",
- "uncertainty": "Line-ups are not yet confirmed.",
+ "rationale": "Agreed: with an experienced deputy, +0.05 rather than the research's +0.10.",
+ "uncertainty": "The deputy's recent form is not in the research.",
  "confidence": "medium",
  "proposal": {
   "ops": [
@@ -966,12 +1093,12 @@ Owner and Lucy agree the research overstated the suspension effect (+0.10). An o
      "value": "0.05",
      "relation": "overrides_research_effect",
      "basis": [
-      "A1.e1",
       "A1.e2"
      ],
      "conditional": false,
      "condition_ids": [],
-     "research_ref": "categories.squad.effects[1]"
+     "research_ref": "categories.squad.effects[1]",
+     "incremental_rationale": "The research assumed a generic drop-off after the suspension; it did not consider the deputy's experience."
     }
    }
   ]
@@ -983,7 +1110,7 @@ Owner and Lucy agree the research overstated the suspension effect (+0.10). An o
 
 ```json
 {
- "parent_snapshot_hash": "6556d9175ee83b55b00a6023d6994a03bedf38498463b6b0fcc37e221ceb08de",
+ "parent_snapshot_hash": "b1a13e54e57076a2bcbe72440f719568726abe6502bd960afb40c8fdd853d3dd",
  "anchor": {
   "run_id": "00000000-0000-0000-0000-000000000006",
   "record_hash": "0bfdb637067bb18dc7c05f01daf442d063104baadc0977a0b7255bc6d6cfe0bf",
@@ -1003,14 +1130,17 @@ Owner and Lucy agree the research overstated the suspension effect (+0.10). An o
    "relation": "overrides_research_effect",
    "research_ref": "categories.squad.effects[1]",
    "basis": [
-    "A1.e1",
     "A1.e2"
    ],
    "conditional": false,
    "condition_ids": [],
    "magnitude_basis": null,
    "incorporation_basis": null,
+   "incremental_rationale": "The research assumed a generic drop-off after the suspension; it did not consider the deputy's experience.",
+   "departure": "-0.05",
+   "magnitude": "0.05",
    "band": "small",
+   "effect_band": "small",
    "confidence": "medium",
    "origin": {
     "round": 2,
@@ -1018,6 +1148,7 @@ Owner and Lucy agree the research overstated the suspension effect (+0.10). An o
    }
   }
  ],
+ "pending_reassessment": [],
  "values": {
   "squad": {
    "home": "-0.10",
@@ -1030,59 +1161,66 @@ Owner and Lucy agree the research overstated the suspension effect (+0.10). An o
  },
  "conditional": false,
  "unconditional": null,
+ "condition_scenarios": [],
  "flags": [
   {
    "code": "research_effect_reduced",
    "where": "layer.J1",
-   "text": "research 0.10 superseded by 0.05"
+   "text": "research 0.10 superseded by 0.05 (departure -0.05)"
   }
  ],
- "snapshot_hash": "ca731710513b83f95752d356f8fd24d41894e2d5179ce004ff65bf382184b6c2",
+ "snapshot_hash": "dae5eb0e9bb7d2da048596c2642b4477ec1a4210288fd68f4905a9a10754e37e",
  "derived": {
-  "probabilities": {
-   "away": "0.3046",
-   "btts_no": "0.4958",
-   "btts_yes": "0.5042",
-   "draw": "0.2673",
-   "home": "0.4281",
-   "over": "0.4562",
-   "under": "0.5438"
+  "function": "diski9.screener.goal_model.markets",
+  "goal_model_version": "1.1",
+  "scenario": {
+   "probabilities": {
+    "away": "0.3046",
+    "btts_no": "0.4958",
+    "btts_yes": "0.5042",
+    "draw": "0.2673",
+    "home": "0.4281",
+    "over": "0.4562",
+    "under": "0.5438"
+   },
+   "fair_odds": {
+    "away": "3.28",
+    "btts_no": "2.02",
+    "btts_yes": "1.98",
+    "draw": "3.74",
+    "home": "2.34",
+    "over": "2.19",
+    "under": "1.84"
+   }
   },
-  "fair_odds": {
-   "away": "3.28",
-   "btts_no": "2.02",
-   "btts_yes": "1.98",
-   "draw": "3.74",
-   "home": "2.34",
-   "over": "2.19",
-   "under": "1.84"
-  },
-  "source": "goal_model.markets"
+  "unconditional": null,
+  "condition_scenarios": []
  }
 }
 ```
 
 Replay verification: `verified`
 
-## 7. A later formal revision, then explicit carry-forward
+## 7. A later formal revision that incorporates the collaborative point, then carry-forward
 
-The thread in example 1 was anchored to the original research. A formal revision (home squad -0.10) is then approved. The original thread is frozen as `anchor_superseded`: still readable and verifiable, with no new rounds, and its values are not rebased. The owner explicitly carries the collaborative layer forward onto the revision; it is fully revalidated, and the new thread records its source thread and snapshot.
+Example 1 added -0.10 for the weaker replacement on top of the research's -0.15. A formal revision then assigns -0.25 to the striker absence, explicitly incorporating the replacement concern. The original thread is frozen (`anchor_superseded`): readable, verifiable, never re-based. The owner explicitly carries the work forward onto the revision. The carried -0.10 is **pending reassessment**, not active: the scenario shows the revision alone (-0.15 net squad, not -0.35 double counted), with the reason `anchor_research_effect_changed`. It becomes active only if Lucy reassesses it (a replacement against the new anchor) or is withdrawn.
 
 - Original thread status: `anchor_superseded`; replay `verified`
-- New thread header `carried_from`: `{'thread': 'b6ec30dd518a53898fa8c05abbc588ccfcfac6173cca8fb305eb152007b3d2e7', 'snapshot_hash': '60a1754d8672b01def8b05a676ff5f60dc6bd6faff941bbe0d9982cd3366f2dd'}`
+- New thread header `carried_from`: `{'thread': '932d6ff64b9d18e46fd8a8bd7530ccf2bb37c18ee68b0ab435c112295b3c82ba', 'snapshot_hash': 'e0f1a85bf4b9a280665507168c6fded1b4fe504370e093b2ea980ba0df6b24e7'}`
 
 ```json
 {
- "parent_snapshot_hash": "877f5ba2b0c6e5a222ea00a939d028af8dae069405e536ff5f922470fb1eb041",
+ "parent_snapshot_hash": "89187fd259f4a702a583974e7a84a7a90a1c157f342b0560eb991e16b3242b8a",
  "anchor": {
   "run_id": "00000000-0000-0000-0000-000000000007",
   "record_hash": "8a75e01d7448353fd174c6fed44aad828ac3129ac0c646de5c4561e09b6248db",
   "kind": "revision",
   "seq": 1,
-  "anchor_hash": "18b4af4ab8ace94ad91548cf31538003d36c2d5f99e4a322b076156d6b0826d3"
+  "anchor_hash": "af2437d84a9578bfe4a7acdf3df6e3ef6a18e4285730a5e31ceca87ad6d525c9"
  },
  "state": "A",
- "active_layer": [
+ "active_layer": [],
+ "pending_reassessment": [
   {
    "id": "J1",
    "category": "squad",
@@ -1093,14 +1231,18 @@ The thread in example 1 was anchored to the original research. A formal revision
    "relation": "adds_to_research",
    "research_ref": null,
    "basis": [
-    "A1.e1",
-    "A1.e2"
+    "A1.e2",
+    "L1"
    ],
    "conditional": false,
    "condition_ids": [],
    "magnitude_basis": null,
    "incorporation_basis": null,
-   "band": "small",
+   "incremental_rationale": "The research priced the striker's absence (-0.15) but not the quality of his replacement; this adds only the replacement gap.",
+   "departure": null,
+   "magnitude": null,
+   "band": null,
+   "effect_band": null,
    "confidence": "medium",
    "origin": {
     "round": 1,
@@ -1108,55 +1250,97 @@ The thread in example 1 was anchored to the original research. A formal revision
      "round": 2,
      "assessment": "S1"
     }
-   }
+   },
+   "pending_reasons": [
+    "carried_requires_reassessment",
+    "anchor_research_effect_changed"
+   ]
   }
  ],
  "values": {
   "squad": {
-   "home": "-0.20",
+   "home": "-0.15",
    "away": "0.00"
   }
  },
  "finals": {
-  "home": "1.28",
+  "home": "1.33",
   "away": "1.12"
  },
  "conditional": false,
  "unconditional": null,
+ "condition_scenarios": [],
  "flags": [],
- "snapshot_hash": "42dc5675a974d42793215d8e150a71e6736ca36fa2a05ab7eeb42cf57b004d1e",
+ "snapshot_hash": "d6f50163c21fb4a42ef39301ad18236f3270acee1b86289fd664f1c8085504a2",
  "derived": {
-  "probabilities": {
-   "away": "0.3235",
-   "btts_no": "0.5136",
-   "btts_yes": "0.4864",
-   "draw": "0.2755",
-   "home": "0.4010",
-   "over": "0.4303",
-   "under": "0.5697"
+  "function": "diski9.screener.goal_model.markets",
+  "goal_model_version": "1.1",
+  "scenario": {
+   "probabilities": {
+    "away": "0.3139",
+    "btts_no": "0.5045",
+    "btts_yes": "0.4955",
+    "draw": "0.2714",
+    "home": "0.4147",
+    "over": "0.4433",
+    "under": "0.5567"
+   },
+   "fair_odds": {
+    "away": "3.19",
+    "btts_no": "1.98",
+    "btts_yes": "2.02",
+    "draw": "3.68",
+    "home": "2.41",
+    "over": "2.26",
+    "under": "1.80"
+   }
   },
-  "fair_odds": {
-   "away": "3.09",
-   "btts_no": "1.95",
-   "btts_yes": "2.06",
-   "draw": "3.63",
-   "home": "2.49",
-   "over": "2.32",
-   "under": "1.76"
-  },
-  "source": "goal_model.markets"
+  "unconditional": null,
+  "condition_scenarios": []
  }
 }
 ```
+
+Lucy's reassessment round (withdraws the carried adjustment):
+
+```json
+{
+ "kind": "assessment",
+ "id": "S2",
+ "argument_id": "A2",
+ "outcome": "full_agreement",
+ "element_assessments": [
+  {
+   "element_id": "A2.e1",
+   "kind": "owner_observation",
+   "standing": "accepted",
+   "note": "Yes: the revision's -0.25 includes it."
+  }
+ ],
+ "rationale": "The revision now covers the replacement gap, so the carried -0.10 would double count it; I withdraw it.",
+ "uncertainty": "Line-ups are not yet confirmed.",
+ "confidence": "medium",
+ "proposal": {
+  "ops": [
+   {
+    "op": "withdraw",
+    "target_id": "J1"
+   }
+  ]
+ }
+}
+```
+
+Resulting values: squad home `-0.15`, pending `[]`; replay `verified`
 
 ## 8. Attempts the safeguards refuse
 
 | Attempt | Result |
 |---|---|
 | Owner observation only, +0.25 (Small) | `accepted` |
-| Owner observation only, 0.30 (needs Moderate) | `collaborative_band_unmet:moderate` |
+| Owner observation only, 0.30 (needs Moderate) | `collaborative_band_unmet:moderate, collaborative_effect_band_unmet:moderate` |
 | Verified fact (e1), 0.80, medium confidence (Substantial) | `accepted` |
-| Credible observation only, 0.80 (needs a verified fact) | `collaborative_band_unmet:substantial` |
+| Credible observation only, 0.80 (needs a verified fact) | `collaborative_band_unmet:substantial, collaborative_effect_band_unmet:substantial` |
 | Verified fact without research evidence | `verified_fact_without_evidence` |
 | Speculation as the only basis | `no_allowance_basis` |
 | Basis only market-derived (make the home win +EV) | `market_circular_basis` |
@@ -1168,9 +1352,16 @@ The thread in example 1 was anchored to the original research. A formal revision
 | Unconditional agreement with a conditional scenario | `unconditional_agreement_with_open_conditions` |
 | Lucy recording agreement on the owner's behalf | `actor_not_permitted` |
 | Adding the same change again (instead of replace) | `implicit_accumulation` |
+| Override research -0.80 to -0.05, owner observation only | `collaborative_band_unmet:substantial, collaborative_effect_band_unmet:substantial` |
+| Override research -0.80 to 0.00, owner observation only | `collaborative_band_unmet:substantial, collaborative_effect_band_unmet:substantial` |
+| Override research -0.80 to 0.20, owner observation only | `collaborative_band_unmet:substantial, collaborative_effect_band_unmet:substantial` |
+| Override research -0.80 to -0.95, owner observation only | `accepted (replacement -0.95, departure -0.15, magnitude 0.15, band small)` |
+| Override research -0.80 to 0.00, accepted verified fact (e1), medium confidence | `accepted (replacement 0.00, departure 0.80, magnitude 0.80, band substantial)` |
+| Override research -0.80 to 0.20, accepted verified fact (e1), medium confidence | `accepted (replacement 0.20, departure 1.00, magnitude 1.00, band substantial)` |
+| Research -1.00: second subjective step to -0.50 (measured from the anchor: 0.50) | `collaborative_band_unmet:moderate, collaborative_effect_band_unmet:moderate` |
 
 ## 9. What is deterministic here and what needs live evaluation
 
-Implemented and tested deterministically in F3: the contracts and strict parsing; Lucy's element classification rules (verified facts need usable sealed evidence; credible observations name a source; inferences name premises; owner-suggested kinds never govern); outcome consistency (full, partial, conditional, disagreement, reconsideration); collaborative bands on the collaborative component; hard limits on the complete scenario; operations (add, replace, withdraw, override) without accumulation or double counting; conditional scenarios and agreement; actor rules; anchors, freezing on a later revision, explicit carry-forward; replay verification; no write path to research, revisions, selections, portfolios or Your View.
+**Enforced mathematically (F3, deterministic):** the contracts and strict parsing; Lucy's classification rules (a verified fact cites usable sealed evidence, for Lucy's own claims as for the owner's; credible observations name a source; inferences name premises; suggested kinds never govern); outcome consistency; bands on each effect's own basis and on the event-team collaborative component; override magnitude as the departure from the anchor; every change measured against the fixed anchor, so repeated rounds never reset an allowance; events joined across argument ids, mechanisms, categories and key names through shared basis elements, basis evidence, the argued slot and overridden research; an incremental rationale wherever the event already carries a research effect; hard limits on the complete scenario and on every combination of conditions; exclusive conditions never combined; carried adjustments pending until reassessed; replay verification; no write path to research, revisions, selections, portfolios or Your View.
 
-Requires live conversational evaluation (C2b, CP9.6): whether Lucy decomposes real arguments into sensible elements, classifies them fairly, agrees, concedes or disagrees on the merits, chooses proportionate magnitudes within the ceiling (the basis is a ceiling, not an entitlement), writes clear rationales, and avoids both sycophancy and contrarianism.
+**Needs live evaluation (C2b, CP9.6):** whether the incremental rationale is true (that the anchor really does not reflect the point); semantic duplication or deliberate splitting into differently named events with fresh elements; whether a cited evidence id actually supports the claim (traceability is not verification); fair classification and proportionate magnitudes within the ceiling; whether supporting and countervailing elements are complete; and whether Lucy concedes or disagrees on the merits without sycophancy or contrarianism.

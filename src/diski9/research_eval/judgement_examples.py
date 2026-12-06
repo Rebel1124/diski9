@@ -50,22 +50,21 @@ def sealed(name: str = "A"):
     return svc, run
 
 
-def approved_revision(svc, run, home_squad="-0.10"):
-    """Approve a formal revision of the State A/B example (home striker reassessed)."""
+def approved_revision(svc, run, striker="-0.25", reason=None):
+    """Approve a formal revision of the striker effect (State A/B example). By default
+    the revision assigns -0.25 to the striker absence, explicitly incorporating the
+    weaker-replacement concern."""
     raw, _, _ = X.case("A" if run.context.baseline.state == "A" else "B_fresh")
     rev = {k: v for k, v in raw.items() if k != "structured_findings"}
     rev["categories"] = [dict(c) for c in rev["categories"]]
     squad = dict(rev["categories"][1])
-    squad["effects"] = [
-        dict(squad["effects"][0], value=float(home_squad) - 0.10),
-        squad["effects"][1],
-    ]
-    squad["home"] = float(home_squad)
+    squad["effects"] = [dict(squad["effects"][0], value=float(striker)), squad["effects"][1]]
+    squad["home"] = round(float(striker) + 0.10, 2)
     rev["categories"][1] = squad
     r = svc.propose_revision(
         run.id,
         rev,
-        reason="striker absence reassessed",
+        reason=reason or "striker absence reassessed, including the weaker replacement",
         proposed_by_kind="assistant",
         proposed_by="lucy",
         at=REVISED_AT,
@@ -86,8 +85,8 @@ def el(id, text, *, evidence=(), premises=(), ref=None, suggested=None):
     return d
 
 
-def lucy_el(id, text, kind, **kw):
-    return {**el(id, text, **kw), "kind": kind}
+def lucy_el(id, text, kind, *, bearing="supports", **kw):
+    return {**el(id, text, **kw), "kind": kind, "bearing": bearing}
 
 
 def argument(id, claim, elements, *, category=None, side=None, event_key=None, value=None):
@@ -108,10 +107,12 @@ def argument(id, claim, elements, *, category=None, side=None, event_key=None, v
     return d
 
 
-def ea(element_id, kind, standing, note, *, market=False):
+def ea(element_id, kind, standing, note, *, market=False, bearing=None):
     d = {"element_id": element_id, "kind": kind, "standing": standing, "note": note}
     if market:
         d["market_basis"] = True
+    if bearing:
+        d["bearing"] = bearing
     return d
 
 
@@ -130,6 +131,7 @@ def adj(
     conditions=(),
     magnitude=None,
     incorporation=None,
+    incremental=None,
 ):
     d = {
         "id": id,
@@ -149,6 +151,8 @@ def adj(
         d["magnitude_basis"] = magnitude
     if incorporation:
         d["incorporation_basis"] = incorporation
+    if incremental:
+        d["incremental_rationale"] = incremental
     return d
 
 
@@ -200,20 +204,25 @@ def agreement(snapshot_hash, *, conditional=False, conditions=()):
 
 
 # ------------------------------------------------------------------------ exchanges
+# Grounding: every fact Lucy or the owner states as a verified fact is one the sealed
+# synthetic research records (evidence e1, e2, e3, s1, s2; profiles P1-P4; matchup M2;
+# insight I1; coverage). A cited evidence id makes a claim traceable; it does not prove
+# the claim represents the source accurately (C2a and C2b spot checks).
 STRIKER = "home:injury:striker"
 CB = "away:suspension:cb"
 
 
 def full_agreement():
-    """The owner adds first-hand viewing to a research fact; Lucy agrees fully and adds
-    a small collaborative adjustment on top of the research effect."""
+    """The research already priced the striker's absence (-0.15). The owner's point is
+    incremental: the likely replacement, which the research did not assess."""
     return [
         (
             "argument",
             "owner",
             argument(
                 "A1",
-                "The striker's absence costs Harbour City more than the research allows.",
+                "The striker's absence will cost Harbour City more than the research allows, "
+                "because his replacement is much weaker.",
                 [
                     el(
                         "A1.e1",
@@ -223,8 +232,8 @@ def full_agreement():
                     ),
                     el(
                         "A1.e2",
-                        "I watched their last three; the likely replacement rarely gets "
-                        "into the box.",
+                        "I watched their last three; the player who would replace him rarely "
+                        "gets into the box.",
                         suggested="owner_observation",
                     ),
                 ],
@@ -242,17 +251,38 @@ def full_agreement():
                 "A1",
                 "full_agreement",
                 [
-                    ea("A1.e1", "verified_fact", "accepted", "Matches research e1."),
+                    ea(
+                        "A1.e1",
+                        "verified_fact",
+                        "accepted",
+                        "Research e1; already priced at -0.15 in the research.",
+                        bearing="context",
+                    ),
                     ea(
                         "A1.e2",
                         "owner_observation",
                         "accepted",
-                        "Consistent with the research "
-                        "profile: the replacement is a squad player with few starts.",
+                        "Your viewing; the research did not assess the replacement (expected "
+                        "line-up "
+                        "otherwise unchanged and unconfirmed, e2).",
                     ),
                 ],
-                "I agree: on top of the research's -0.15, a further -0.10 reflects the weaker "
-                "replacement you describe.",
+                "I agree. The research's -0.15 prices losing the first-choice striker in general; "
+                "it does not assess who replaces him. His output was high (9 league goals, 0.64 "
+                "per 90, profile P1), so a replacement who rarely gets into the box is a real "
+                "further loss. A Small further -0.10 is proportionate because it rests on your "
+                "viewing rather than research evidence.",
+                elements=[
+                    lucy_el(
+                        "L1",
+                        "The absent striker has 9 league goals, 0.643 per 90, this "
+                        "season (profile P1, research statistics s1).",
+                        "verified_fact",
+                        evidence=["s1"],
+                        bearing="supports",
+                    )
+                ],
+                uncertainty="The replacement is not confirmed (line-ups unconfirmed, e2).",
                 ops=[
                     {
                         "op": "add",
@@ -263,7 +293,10 @@ def full_agreement():
                             STRIKER,
                             "availability_quality",
                             "-0.10",
-                            ["A1.e1", "A1.e2"],
+                            ["A1.e2", "L1"],
+                            incremental="The research priced the striker's absence (-0.15) but "
+                            "not the "
+                            "quality of his replacement; this adds only the replacement gap.",
                         ),
                     }
                 ],
@@ -273,9 +306,10 @@ def full_agreement():
 
 
 def partial_agreement_with_alternative():
-    """The owner overstates the centre-back suspension and adds speculation. Lucy
-    accepts the fact, rejects the speculation, contributes her own research fact and
-    recommends a smaller change than the owner suggests."""
+    """The research already credited the centre-back suspension (+0.10). The owner wants
+    +0.40 and adds speculation. Lucy accepts the fact, rejects the speculation, finds one
+    incremental aspect (set-piece defending), weighs a countervailing one and recommends
+    a much smaller change."""
     return [
         (
             "argument",
@@ -309,7 +343,13 @@ def partial_agreement_with_alternative():
                 "A1",
                 "partial_agreement",
                 [
-                    ea("A1.e1", "verified_fact", "accepted", "Matches research e3."),
+                    ea(
+                        "A1.e1",
+                        "verified_fact",
+                        "accepted",
+                        "Research e3; already credited at +0.10.",
+                        bearing="context",
+                    ),
                     ea(
                         "A1.e2",
                         "speculation",
@@ -317,23 +357,56 @@ def partial_agreement_with_alternative():
                         "No source for dressing-room unrest; I can't use it.",
                     ),
                 ],
-                "The suspension is real and the research already credits +0.10. I'd go a little "
-                "further, but not to +0.40: their replacement has started regularly.",
-                alternative="A further +0.05 rather than +0.40: the deputy is experienced.",
+                "The suspension is real, but the research already credits +0.10 for it, so the "
+                "suspension alone does not justify more. What the research did not price is set "
+                "pieces: Rovers have conceded five league goals from corners (I1), and the matchup "
+                "notes M2 that they lose their aerial organiser. Against that, Harbour City lose "
+                "their own leading scorer (e1), which blunts how much they can exploit it. A "
+                "further "
+                "+0.05, not +0.40.",
+                alternative="A further +0.05 for set-piece vulnerability, rather than +0.40.",
                 elements=[
                     lucy_el(
                         "L1",
-                        "The deputy centre-back started 11 league games last "
-                        "season (research statistics s2).",
+                        "Rovers have conceded five league goals from corners this season "
+                        "(insight I1, research statistics s2).",
                         "verified_fact",
                         evidence=["s2"],
-                    )
+                    ),
+                    lucy_el(
+                        "L2",
+                        "Without the suspended centre-back, their set-piece defending is "
+                        "likely weaker than their season record.",
+                        "inference",
+                        premises=["L1", "A1.e1"],
+                    ),
+                    lucy_el(
+                        "L3",
+                        "Harbour City are without their leading scorer (research e1), so "
+                        "their own attacking threat, including from set pieces, is reduced.",
+                        "verified_fact",
+                        evidence=["e1"],
+                        bearing="counters",
+                    ),
                 ],
+                uncertainty="The research has no set-piece data specific to the deputy "
+                "centre-back.",
                 ops=[
                     {
                         "op": "add",
                         "adj": adj(
-                            "J1", "squad", "home", CB, "availability_quality", "0.05", ["A1.e1"]
+                            "J1",
+                            "squad",
+                            "home",
+                            CB,
+                            "availability_quality",
+                            "0.05",
+                            ["L1", "L2"],
+                            incremental="The research's +0.10 prices the suspension in general; "
+                            "this adds "
+                            "only the set-piece vulnerability it did not price, tempered by "
+                            "Harbour City's "
+                            "own missing striker.",
                         ),
                     }
                 ],
@@ -343,9 +416,9 @@ def partial_agreement_with_alternative():
 
 
 def conditional_agreement():
-    """An unconfirmed absence: Lucy agrees only if it is confirmed; the owner's
-    agreement is necessarily conditional."""
-    steps = [
+    """An unconfirmed absence the research did not cover (away line-up: insufficient
+    evidence). Lucy agrees only if it is confirmed; the owner's agreement is conditional."""
+    return [
         (
             "argument",
             "owner",
@@ -379,7 +452,8 @@ def conditional_agreement():
                         "A1.e1",
                         "credible_observation",
                         "accepted_with_reservations",
-                        "One local report; not confirmed by the club.",
+                        "One local report; not confirmed by the club. The research found no away "
+                        "line-up reporting (insufficient evidence).",
                     ),
                     ea(
                         "A1.e2",
@@ -389,7 +463,7 @@ def conditional_agreement():
                     ),
                 ],
                 "If he does not start, -0.10 for Rovers is reasonable; until it is confirmed this "
-                "stays a conditional scenario.",
+                "stays a conditional scenario, and without the condition nothing changes.",
                 conditions=[
                     {
                         "id": "C1",
@@ -416,11 +490,11 @@ def conditional_agreement():
             ),
         ),
     ]
-    return steps
 
 
 def respectful_disagreement():
-    """A subjective view Lucy engages with but does not accept as a basis for numbers."""
+    """A subjective view Lucy engages with but does not use for numbers. Her factual
+    statements are only what the research records."""
     return [
         (
             "argument",
@@ -453,28 +527,35 @@ def respectful_disagreement():
                         "A1.e1",
                         "subjective_judgement",
                         "unresolved",
-                        "A legitimate view, but in his two matches Rovers' shot volume "
-                        "has not changed; I'd want to see more before moving the numbers.",
+                        "A legitimate view. The research investigated Rovers' managerial and "
+                        "tactical "
+                        "situation and recorded nothing material, and it holds no evidence on "
+                        "how their "
+                        "attacking output has changed; I can't confirm or rule out your read.",
                     )
                 ],
-                "I respect the read, but the evidence so far doesn't show a change in attacking "
-                "output, so I'd leave Rovers' estimate as it is for now.",
-                uncertainty="Only two matches under the new coach.",
+                "I respect the read, but I have no evidence of a change in Rovers' attacking "
+                "output, "
+                "and the research found nothing material on their tactics, so I'd leave their "
+                "estimate as it is for now. If you can point me to evidence of a change, I'll "
+                "reconsider.",
+                uncertainty="No research evidence on attacking output under the new coach.",
             ),
         ),
     ]
 
 
 def reconsideration():
-    """Three rounds: Lucy initially declines, the owner adds a credible observation,
-    Lucy reconsiders and agrees in part; the earlier rounds stay in the thread."""
+    """Lucy first declines a timing pattern that does not imply more goals overall. The
+    owner returns with new, match-specific information (a midweek extra-time cup tie)
+    and a pattern linking it to late fades. Lucy reconsiders and agrees in part."""
     return [
         (
             "argument",
             "owner",
             argument(
                 "A1",
-                "Harbour City's press fades late; Rovers will score late.",
+                "Harbour City's press fades late; Rovers will score more.",
                 [
                     el(
                         "A1.e1",
@@ -482,9 +563,9 @@ def reconsideration():
                         suggested="owner_observation",
                     )
                 ],
-                category="tactics",
+                category="fitness",
                 side="away",
-                event_key="home:press:late",
+                event_key="home:late-fade",
                 value="0.15",
             ),
         ),
@@ -500,11 +581,13 @@ def reconsideration():
                         "A1.e1",
                         "owner_observation",
                         "unresolved",
-                        "Plausible, but I have nothing to corroborate it yet.",
+                        "Plausible, but a late fade changes when they concede, not necessarily how "
+                        "much; their season defending is already in the baseline.",
                     )
                 ],
-                "I'm not yet convinced the fade is consistent enough to price.",
-                uncertainty="No corroborating data on late-game pressing.",
+                "I'm not yet convinced: the baseline already reflects their season defending, late "
+                "fades included, so a timing pattern alone doesn't add goals for Rovers.",
+                uncertainty="No match-specific reason this game differs from their season.",
             ),
         ),
         (
@@ -512,25 +595,33 @@ def reconsideration():
             "owner",
             argument(
                 "A2",
-                "The late fade is documented.",
+                "This match is different: they played extra time in midweek.",
                 [
                     el(
                         "A2.e1",
-                        "An analytics site shows they concede 60% of goals after the 60th "
-                        "minute this season.",
-                        ref="Analytics site season splits",
+                        "Harbour City played 120 minutes in a cup tie on Wednesday, three days "
+                        "before this match.",
+                        ref="Competition fixture list and match report",
                         suggested="credible_observation",
                     ),
                     el(
                         "A2.e2",
-                        "So late goals against them are more likely.",
-                        premises=["A2.e1", "A1.e1"],
+                        "Their heaviest late concessions this season came in league games "
+                        "played three days after a midweek match.",
+                        ref="Analytics site, goals conceded by rest days",
+                        suggested="credible_observation",
+                    ),
+                    el(
+                        "A2.e3",
+                        "So their late-game defending in this match is likely weaker than the "
+                        "season average the baseline reflects.",
+                        premises=["A2.e1", "A2.e2", "A1.e1"],
                         suggested="inference",
                     ),
                 ],
-                category="tactics",
+                category="fitness",
                 side="away",
-                event_key="home:press:late",
+                event_key="home:late-fade",
                 value="0.15",
             ),
         ),
@@ -543,31 +634,48 @@ def reconsideration():
                 "partial_agreement",
                 [
                     ea(
-                        "A2.e1", "credible_observation", "accepted", "A credible split, one source."
+                        "A2.e1",
+                        "credible_observation",
+                        "accepted",
+                        "New information: the research recorded Harbour City's fitness and "
+                        "schedule as "
+                        "nothing material but cited no schedule evidence.",
                     ),
-                    ea("A2.e2", "inference", "accepted", "Follows from the split."),
+                    ea(
+                        "A2.e2",
+                        "credible_observation",
+                        "accepted_with_reservations",
+                        "One analytics source and a small sample.",
+                    ),
+                    ea("A2.e3", "inference", "accepted", "Follows from the two observations."),
                     ea(
                         "A1.e1",
                         "owner_observation",
                         "accepted_with_reservations",
-                        "Now consistent with the split.",
+                        "Now consistent with the rest-days pattern.",
                     ),
                 ],
-                "With the season split I now accept the pattern, though +0.15 is more than I'd "
-                "use; +0.10 reflects it.",
+                "With the extra-time cup tie three days before, I now accept this match is "
+                "likely to "
+                "be harder for them late on than their season average. The pattern rests on one "
+                "source, so +0.10 rather than +0.15.",
                 reconsiders="S1",
-                uncertainty="One analytics source; small samples late in matches.",
+                uncertainty="One analytics source; rotation could offset the fatigue.",
                 ops=[
                     {
                         "op": "add",
                         "adj": adj(
                             "J1",
-                            "tactics",
+                            "fitness",
                             "away",
-                            "home:press:late",
-                            "tactical_setup",
+                            "home:late-fade",
+                            "fatigue_rotation",
                             "0.10",
-                            ["A2.e1", "A2.e2", "A1.e1"],
+                            ["A2.e1", "A2.e2", "A2.e3"],
+                            incremental="The baseline reflects season-average defending; the "
+                            "extra-time cup "
+                            "tie three days earlier is new, match-specific information the "
+                            "anchor lacks.",
                         ),
                     }
                 ],
@@ -578,7 +686,8 @@ def reconsideration():
 
 def override_research():
     """Owner and Lucy agree the research overstated an effect: an override supersedes
-    the research effect within the scenario without double counting."""
+    it within the scenario. Its collaborative magnitude is the departure from the
+    research effect (+0.10 to +0.05: 0.05)."""
     return [
         (
             "argument",
@@ -594,7 +703,7 @@ def override_research():
                     ),
                     el(
                         "A1.e2",
-                        "His deputy is an experienced international.",
+                        "His deputy has started regularly for the national team.",
                         suggested="owner_observation",
                     ),
                 ],
@@ -612,10 +721,16 @@ def override_research():
                 "A1",
                 "full_agreement",
                 [
-                    ea("A1.e1", "verified_fact", "accepted", "Research e3."),
-                    ea("A1.e2", "owner_observation", "accepted", "Consistent with research s2."),
+                    ea("A1.e1", "verified_fact", "accepted", "Research e3.", bearing="context"),
+                    ea(
+                        "A1.e2",
+                        "owner_observation",
+                        "accepted",
+                        "Your knowledge; the research does not cover the deputy.",
+                    ),
                 ],
-                "Agreed: +0.05 rather than the research's +0.10 for the suspension.",
+                "Agreed: with an experienced deputy, +0.05 rather than the research's +0.10.",
+                uncertainty="The deputy's recent form is not in the research.",
                 ops=[
                     {
                         "op": "override",
@@ -626,9 +741,12 @@ def override_research():
                             CB,
                             "availability_quality",
                             "0.05",
-                            ["A1.e1", "A1.e2"],
+                            ["A1.e2"],
                             relation="overrides_research_effect",
                             ref="categories.squad.effects[1]",
+                            incremental="The research assumed a generic drop-off after the "
+                            "suspension; it "
+                            "did not consider the deputy's experience.",
                         ),
                     }
                 ],

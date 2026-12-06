@@ -51,6 +51,9 @@ ELEMENT_KINDS = (
     "speculation",  # unsupported conjecture
 )
 STANDINGS = ("accepted", "accepted_with_reservations", "not_accepted", "unresolved")
+# how an element bears on the argued conclusion (Lucy's view): supporting, countervailing
+# or context; recorded for transparent reasoning, not used numerically
+BEARINGS = ("supports", "counters", "context")
 ACCEPTED = ("accepted", "accepted_with_reservations")
 OUTCOMES = (
     "full_agreement",
@@ -98,6 +101,7 @@ class Element:
     suggested_kind: str | None  # the owner's suggestion; never governs
     confidence: str | None  # the author's own confidence, informative only
     kind: str | None = None  # Lucy's classification (her own elements only)
+    bearing: str | None = None  # Lucy's own elements: supports, counters or context
 
 
 @dataclass(frozen=True)
@@ -119,6 +123,7 @@ class ElementAssessment:
     standing: str
     note: str
     market_basis: bool  # relies on market prices, movement or EV as its reason
+    bearing: str = "supports"  # Lucy's view of how the element bears on the claim
 
 
 @dataclass(frozen=True)
@@ -126,6 +131,7 @@ class Condition:
     id: str
     text: str
     kind: str
+    excludes: tuple[str, ...] = ()  # conditions it cannot hold together with
 
 
 @dataclass(frozen=True)
@@ -143,6 +149,9 @@ class Adjustment:
     condition_ids: tuple[str, ...]
     magnitude_basis: str | None
     incorporation_basis: str | None  # State B only
+    # what the analytical anchor does not already reflect (required when the same
+    # underlying event already carries a research effect, and for every override)
+    incremental_rationale: str | None = None
 
 
 @dataclass(frozen=True)
@@ -264,7 +273,12 @@ ELEMENT_OPTIONAL = (
 
 
 def _element(p: _P, d, where, *, lucy: bool) -> Element:
-    d = p.obj(d, where, ELEMENT_FIELDS + (("kind",) if lucy else ()), ELEMENT_OPTIONAL)
+    d = p.obj(
+        d,
+        where,
+        ELEMENT_FIELDS + (("kind",) if lucy else ()),
+        ELEMENT_OPTIONAL + (("bearing",) if lucy else ()),
+    )
     return Element(
         id=p.ident(d.get("id"), f"{where}.id"),
         text=p.text(d, "text", where, limit=policy.MAX_CLAIM),
@@ -278,6 +292,9 @@ def _element(p: _P, d, where, *, lucy: bool) -> Element:
             d.get("confidence"), f"{where}.confidence", policy.CONFIDENCE, optional=True
         ),
         kind=p.enum(d.get("kind"), f"{where}.kind", ELEMENT_KINDS) if lucy else None,
+        bearing=(
+            p.enum(d.get("bearing", "supports"), f"{where}.bearing", BEARINGS) if lucy else None
+        ),
     )
 
 
@@ -340,7 +357,13 @@ ADJ_OPTIONAL = (
     "condition_ids",
     "magnitude_basis",
     "incorporation_basis",
+    "incremental_rationale",
 )
+
+
+def _or_zero(v: Decimal | None) -> Decimal:
+    """Keep a parsed zero as written (Decimal("0.00") is falsy, so never use ``or``)."""
+    return Decimal(0) if v is None else v
 
 
 def _adjustment(p: _P, d, where) -> Adjustment:
@@ -359,7 +382,7 @@ def _adjustment(p: _P, d, where) -> Adjustment:
         side=p.enum(d.get("side"), f"{where}.side", SIDES),
         event_key=p.text(d, "event_key", where, limit=MAX_SHORT),
         mechanism=mechanism if isinstance(mechanism, str) else "",
-        value=p.value(d.get("value"), f"{where}.value") or Decimal(0),
+        value=_or_zero(p.value(d.get("value"), f"{where}.value")),
         relation=p.enum(d.get("relation"), f"{where}.relation", RELATIONS),
         research_ref=p.text(d, "research_ref", where, limit=MAX_SHORT, optional=True),
         basis=p.ids(d.get("basis"), f"{where}.basis", optional=False),
@@ -367,6 +390,7 @@ def _adjustment(p: _P, d, where) -> Adjustment:
         condition_ids=p.ids(d.get("condition_ids"), f"{where}.condition_ids"),
         magnitude_basis=p.text(d, "magnitude_basis", where, optional=True),
         incorporation_basis=p.text(d, "incorporation_basis", where, optional=True),
+        incremental_rationale=p.text(d, "incremental_rationale", where, optional=True),
     )
 
 
@@ -432,7 +456,7 @@ def parse_assessment(raw) -> Assessment:
     parsed_eas = []
     for i, e in enumerate(eas):
         w = f"assessment.element_assessments[{i}]"
-        e = p.obj(e, w, ("element_id", "kind", "standing", "note"), ("market_basis",))
+        e = p.obj(e, w, ("element_id", "kind", "standing", "note"), ("market_basis", "bearing"))
         parsed_eas.append(
             ElementAssessment(
                 element_id=p.ident(e.get("element_id"), f"{w}.element_id"),
@@ -440,6 +464,7 @@ def parse_assessment(raw) -> Assessment:
                 standing=p.enum(e.get("standing"), f"{w}.standing", STANDINGS),
                 note=p.text(e, "note", w, limit=policy.MAX_NOTE),
                 market_basis=p.boolean(e.get("market_basis", False), f"{w}.market_basis"),
+                bearing=p.enum(e.get("bearing", "supports"), f"{w}.bearing", BEARINGS),
             )
         )
     conds = d.get("conditions") or []
@@ -449,12 +474,13 @@ def parse_assessment(raw) -> Assessment:
         conds = []
     for i, c in enumerate(conds):
         w = f"assessment.conditions[{i}]"
-        c = p.obj(c, w, ("id", "text", "kind"))
+        c = p.obj(c, w, ("id", "text", "kind"), ("excludes",))
         parsed_conds.append(
             Condition(
                 p.ident(c.get("id"), f"{w}.id"),
                 p.text(c, "text", w, limit=policy.MAX_NOTE),
                 p.enum(c.get("kind"), f"{w}.kind", CONDITION_KINDS),
+                p.ids(c.get("excludes"), f"{w}.excludes"),
             )
         )
     a = Assessment(
@@ -511,6 +537,7 @@ def parse_agreement_withdrawn(raw) -> AgreementWithdrawn:
 
 __all__ = [
     "ACCEPTED",
+    "BEARINGS",
     "CONTRACT",
     "ELEMENT_KINDS",
     "OUTCOMES",

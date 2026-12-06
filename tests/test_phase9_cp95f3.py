@@ -47,6 +47,7 @@ def lucy(id, arg, outcome, eas, ops=None, **kw):
 
 def add(id, value, basis, *, category="squad", side="home", event_key=STRIKER,
         mechanism="availability_quality", **kw):  # fmt: skip
+    kw.setdefault("incremental", "What the anchor does not already reflect.")
     return {"op": "add", "adj": J.adj(id, category, side, event_key, mechanism, value, basis, **kw)}
 
 
@@ -169,7 +170,7 @@ def test_reconsideration_across_rounds_preserves_earlier_positions(research):
     assert [r.kind for r in t.rounds] == ["argument", "assessment", "argument", "assessment"]
     assert t.rounds[1].content["outcome"] == "constructive_disagreement"
     assert t.rounds[3].content["reconsiders"] == "S1"
-    assert snap(t)["values"]["tactics"]["away"] == "0.10"
+    assert snap(t)["values"]["fitness"]["away"] == "0.10"
     bad = J.reconsideration()
     bad[3][2]["reconsiders"] = "S9"
     with pytest.raises(JudgementRejected) as e:
@@ -397,7 +398,8 @@ def test_repeated_changes_never_accumulate(research):
               lucy("S2", "A2", "full_agreement", [J.ea("A2.e1", "owner_observation", "accepted", "x")],
                    ops=[{"op": "replace", "target_id": "J1",
                          "adj": J.adj("J2", "squad", "home", STRIKER, "availability_quality",
-                                      "-0.20", ["A1.e1", "A2.e1"])}]))  # fmt: skip
+                                      "-0.20", ["A1.e1", "A2.e1"],
+                                      incremental="Replacement gap, restated.")}]))  # fmt: skip
     s = snap(t2)
     assert [a["id"] for a in s["active_layer"]] == ["J2"]
     assert s["values"]["squad"]["home"] == "-0.25"  # research -0.05 + J2 only, not J1 + J2
@@ -477,14 +479,18 @@ def test_snapshot_identifies_provenance_and_derived_outputs_are_deterministic(re
     t = J.play(J.full_agreement(), svc, run)
     s = snap(t)
     assert set(s) >= {"anchor", "parent_snapshot_hash", "baseline_fingerprint", "state",
-                      "collaborative_policy", "active_layer", "values", "finals",
-                      "conditional", "unconditional", "flags", "snapshot_hash", "derived"}  # fmt: skip
+                      "collaborative_policy", "active_layer", "pending_reassessment", "values",
+                      "finals", "conditional", "unconditional", "condition_scenarios", "flags",
+                      "snapshot_hash", "derived"}  # fmt: skip
     assert s["collaborative_policy"] == scenario.COLLAB_POLICY_VERSION
     body = {k: v for k, v in s.items() if k not in ("snapshot_hash", "derived")}
     assert sealing.digest(body) == s["snapshot_hash"]
+    d = s["derived"]
+    assert d["function"] == "diski9.screener.goal_model.markets"
+    assert d["goal_model_version"] == goal_model.GOAL_MODEL_VERSION
     expect = goal_model.markets(1.33, 1.12)
-    assert s["derived"]["probabilities"] == {k: f"{v:.4f}" for k, v in sorted(expect.items())}
-    assert s["derived"]["source"] == "goal_model.markets"
+    assert d["scenario"]["probabilities"] == {k: f"{v:.4f}" for k, v in sorted(expect.items())}
+    assert d["unconditional"] is None and d["condition_scenarios"] == []
 
 
 def test_no_market_fields_can_enter_a_contract(research):
@@ -618,7 +624,7 @@ def test_collaboration_starts_from_original_or_an_approved_revision(research):
     t = scenario.open_thread(run, problems, anchor=1)
     assert t.header["anchor"] == {"kind": "revision", "seq": 1,
                                   "anchor_hash": run.revisions[0].revision_hash}  # fmt: skip
-    assert t.initial_snapshot["values"]["squad"]["home"] == "-0.10"  # the revised value
+    assert t.initial_snapshot["values"]["squad"]["home"] == "-0.15"  # the revised value
     t0 = scenario.open_thread(run, problems)  # the original stays available as an anchor
     assert t0.initial_snapshot["values"]["squad"]["home"] == "-0.05"
     with pytest.raises(ThreadRefused):
@@ -626,24 +632,51 @@ def test_collaboration_starts_from_original_or_an_approved_revision(research):
 
 
 def test_a_later_revision_freezes_the_thread_without_rebasing(research):
+    """Research -0.15 for the striker; collaboration adds -0.10 for the weaker
+    replacement; a formal revision then assigns -0.25, incorporating that concern. The
+    old thread is frozen, and carrying forward never re-applies the -0.10 automatically."""
     svc, run, problems = research("A")
     t = J.play(J.full_agreement(), svc, run)
     before = snap(t)
-    run = J.approved_revision(svc, run)
+    run = J.approved_revision(svc, run)  # striker effect -0.25 (was -0.15)
     problems = svc.verify(run.id)
     assert scenario.status(t, run) == "anchor_superseded"
     assert scenario.verify(t, run, problems) == []  # readable and unchanged
     assert snap(t) == before
     with pytest.raises(ThreadRefused):
         step(t, run, problems, "argument", owner_arg("A2", [J.el("A2.e1", "x")]))
-    c = scenario.carry_forward(t, run, problems, anchor=1)  # explicit and revalidated
+    c = scenario.carry_forward(t, run, problems, anchor=1)  # explicit, owner-initiated
     assert c.header["carried_from"] == {"thread": t.header_hash,
                                         "snapshot_hash": before["snapshot_hash"]}  # fmt: skip
     s = snap(c)
-    assert s["anchor"]["kind"] == "revision"
-    assert s["values"]["squad"]["home"] == "-0.20"  # revised -0.10 plus the carried -0.10
-    assert s["active_layer"][0]["origin"]["carried"] == {"round": 2, "assessment": "S1"}
+    assert s["anchor"]["kind"] == "revision" and s["active_layer"] == []
+    assert s["values"]["squad"]["home"] == "-0.15"  # the revision alone: no -0.35 double count
+    pending = s["pending_reassessment"][0]
+    assert pending["id"] == "J1" and pending["origin"]["carried"] == {"round": 2,
+                                                                       "assessment": "S1"}  # fmt: skip
+    assert set(pending["pending_reasons"]) == {"carried_requires_reassessment",
+                                               "anchor_research_effect_changed"}  # fmt: skip
     assert scenario.status(c, run) == "active" and scenario.verify(c, run, problems) == []
+    # Lucy reassesses: the revision now covers the replacement concern, so she withdraws it
+    c2 = step(c, run, problems, "argument", owner_arg("A2", [J.el("A2.e1", "Does the revision "
+                                                              "cover my replacement point?")]))  # fmt: skip
+    eas = [J.ea("A2.e1", "owner_observation", "accepted", "Yes: the revision prices it.")]
+    c3 = step(
+        c2,
+        run,
+        problems,
+        "assessment",
+        lucy("S2", "A2", "full_agreement", eas, ops=[{"op": "withdraw", "target_id": "J1"}]),
+    )
+    assert snap(c3)["pending_reassessment"] == [] and snap(c3)["active_layer"] == []
+    assert snap(c3)["values"]["squad"]["home"] == "-0.15"
+    # or reaffirms with a new rationale against the new anchor (replace activates it)
+    c4 = step(c2, run, problems, "assessment",
+              lucy("S2", "A2", "full_agreement", eas, ops=[{"op": "replace", "target_id": "J1",
+                   "adj": J.adj("J9", "squad", "home", STRIKER, "availability_quality", "-0.05",
+                                ["A2.e1"], incremental="Beyond the revision's -0.25: the second "
+                                "choice is also doubtful.")}]))  # fmt: skip
+    assert snap(c4)["values"]["squad"]["home"] == "-0.20"
 
 
 def test_carry_forward_is_revalidated_against_the_new_anchor(research):
@@ -652,7 +685,9 @@ def test_carry_forward_is_revalidated_against_the_new_anchor(research):
     run = J.approved_revision(svc, run)
     problems = svc.verify(run.id)
     c = scenario.carry_forward(t, run, problems, anchor=1)
-    assert snap(c)["active_layer"][0]["research_ref"] == "categories.squad.effects[1]"
+    p = snap(c)["pending_reassessment"][0]
+    assert p["research_ref"] == "categories.squad.effects[1]"
+    assert p["pending_reasons"] == ["carried_requires_reassessment"]  # that effect unchanged
     with pytest.raises(ThreadRefused):
         other_svc, other_run = J.sealed("A")
         scenario.carry_forward(t, other_run, other_svc.verify(other_run.id), anchor="original")
@@ -720,7 +755,7 @@ def test_category_total_limit_applies_to_the_complete_scenario(research):
     ops = [add("J1", "0.80", ["A1.e1"], category="context", event_key="home:form",
                mechanism="form_trend", magnitude="m", **inc),
            add("J2", "0.25", ["A1.e2"], category="context", event_key="home:crowd",
-               mechanism="standings_context", **inc)]  # fmt: skip
+               mechanism="standings_context", magnitude="m", **inc)]  # fmt: skip
     with pytest.raises(JudgementRejected) as e:
         step(t, run, problems, "assessment", lucy("S1", "A1", "full_agreement", eas, ops=ops))
     assert "category_limit_exceeded" in e.value.codes()

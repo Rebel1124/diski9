@@ -42,6 +42,7 @@ underlying event and team), with the ceiling set by the accepted basis:
 
 from __future__ import annotations
 
+import itertools
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
@@ -75,7 +76,17 @@ COLLAB_RULES = {
     "component": "per underlying event and team, collaborative magnitudes only",
     "complete_event_total_max": str(policy.BANDS[-1][1]),
     "aggregate_flags": [str(policy.AGGREGATE_SUBSTANTIAL), str(policy.AGGREGATE_EXCEPTIONAL)],
+    # F3 refinement (owner decision): an override's collaborative magnitude is its
+    # departure from the anchor's research effect, |replacement - research|
+    "override_magnitude": "abs(replacement - anchor research effect)",
+    "band_scope": "each effect on its own basis, and the event-team component on the union",
+    "event_links": "declared key, basis evidence events, basis elements, argued slot, override",
+    "incremental_rationale": "required where the event already carries a research effect",
+    "max_active_conditions": 4,
+    "exclusive_conditions": "never combined in one scenario",
+    "carry_forward": "carried adjustments stay pending until Lucy reassesses them",
 }
+MAX_ACTIVE_CONDITIONS = COLLAB_RULES["max_active_conditions"]
 COLLAB_POLICY_VERSION = sealing.digest(COLLAB_RULES)[:16]
 
 
@@ -229,6 +240,8 @@ class ElementState:
     kind: str | None = None  # Lucy's classification
     standing: str | None = None
     market_basis: bool = False
+    argument_id: str | None = None  # owner elements: the argument they belong to
+    bearing: str | None = None  # Lucy's view: supports, counters or context
 
 
 @dataclass
@@ -236,10 +249,14 @@ class ActiveAdjustment:
     adj: judgement.Adjustment
     confidence: str
     origin: dict  # {round, assessment}
-    band: str | None = None
+    band: str | None = None  # the band of its event-team collaborative component
+    effect_band: str | None = None  # the band of its own magnitude
+    departure: Decimal | None = None  # signed change from the anchor
+    pending_reasons: tuple[str, ...] = ()
 
     def record(self) -> dict:
         a = self.adj
+        d = self.departure
         return {
             "id": a.id,
             "category": a.category,
@@ -254,9 +271,16 @@ class ActiveAdjustment:
             "condition_ids": list(a.condition_ids),
             "magnitude_basis": a.magnitude_basis,
             "incorporation_basis": a.incorporation_basis,
+            "incremental_rationale": a.incremental_rationale,
+            # value: the adjustment (or, for an override, the replacement research effect);
+            # departure: signed change from the anchor; magnitude: |departure|, validated
+            "departure": None if d is None else str(d),
+            "magnitude": None if d is None else str(abs(d)),
             "band": self.band,
+            "effect_band": self.effect_band,
             "confidence": self.confidence,
             "origin": self.origin,
+            **({"pending_reasons": list(self.pending_reasons)} if self.pending_reasons else {}),
         }
 
 
@@ -269,6 +293,7 @@ class State:
     conditions: dict = field(default_factory=dict)  # id -> Condition
     used_ids: set = field(default_factory=set)
     layer: dict = field(default_factory=dict)  # id -> ActiveAdjustment (insertion order)
+    pending: dict = field(default_factory=dict)  # carried, awaiting Lucy's reassessment
     snapshot: dict | None = None
     agreements: dict = field(default_factory=dict)  # round seq -> {"withdrawn": bool}
     last_assessment: judgement.Assessment | None = None
@@ -407,14 +432,18 @@ class _UF:
         self.p[self.find(a)] = self.find(b)
 
 
+def _departure(anchor: Anchor, adj: judgement.Adjustment) -> Decimal:
+    """The signed change from the anchor: an addition's value, or an override's
+    replacement minus the anchor's research effect (owner decision, F3 refinement)."""
+    if adj.relation == "overrides_research_effect":
+        return adj.value - anchor.effect(adj.research_ref).value
+    return adj.value
+
+
 def _values(anchor: Anchor, layer) -> dict:
     vals = {k: dict(v) for k, v in anchor.values.items()}
     for a in layer:
-        adj = a.adj
-        delta = adj.value
-        if adj.relation == "overrides_research_effect":
-            delta = adj.value - anchor.effect(adj.research_ref).value
-        vals[adj.category][adj.side] += delta
+        vals[a.adj.category][a.adj.side] += _departure(anchor, a.adj)
     return vals
 
 
@@ -456,10 +485,11 @@ def _check_values(anchor: Anchor, vals: dict, where: str, out: list) -> dict | N
 
 
 def _groups(st: State, layer: list[ActiveAdjustment]):
-    """Underlying event groups per team across research and collaborative values:
-    research effects join their evidence events; collaborative adjustments join their
-    declared event, the events of their basis evidence, their basis elements and any
-    research effect they override (so fragmented keys cannot split one event)."""
+    """Underlying event groups per team across research and collaborative values.
+    Research effects join their evidence events; a collaborative adjustment joins its
+    declared event, the events of its basis evidence, its basis elements, the slot its
+    owner argument targets and any research effect it overrides. Different argument
+    ids, mechanisms, categories or key names therefore cannot split one event."""
     uf = _UF()
     anchor = st.anchor
     for e in anchor.effects:
@@ -472,26 +502,65 @@ def _groups(st: State, layer: list[ActiveAdjustment]):
         for b in adj.basis:
             uf.union(node, ("E", b, adj.side))
             el = st.elements.get(b)
-            for r in el.element.evidence_ids if el else ():
+            if el is None:
+                continue
+            for r in el.element.evidence_ids:
                 if r in anchor.evidence:
                     uf.union(node, ("K", anchor.evidence[r].event_key, adj.side))
+            arg = st.arguments.get(el.argument_id) if el.argument_id else None
+            if arg is not None and arg.event_key and arg.side == adj.side:
+                uf.union(node, ("K", arg.event_key, adj.side))
         if adj.research_ref:
             uf.union(node, ("R", adj.research_ref))
     overridden = {a.adj.research_ref for a in layer if a.adj.research_ref}
-    groups = defaultdict(lambda: {"research": [], "collab": []})
+    groups = defaultdict(lambda: {"research": [], "overridden": [], "collab": []})
     for e in anchor.effects:
-        if e.ref not in overridden:
-            groups[uf.find(("R", e.ref))]["research"].append(e)
+        groups[uf.find(("R", e.ref))]["overridden" if e.ref in overridden else "research"].append(e)
     for a in layer:
         groups[uf.find(("J", a.adj.id))]["collab"].append(a)
     return groups
 
 
-def _evaluate(st: State, layer: list[ActiveAdjustment], parent_hash: str | None):
-    """Validate the complete scenario of ``layer``; returns (snapshot, flags) or raises."""
+def _scenario(st: State, layer, where: str, out: list):
+    """Hard limits on one complete scenario: category limits, step, finals and the
+    research plus collaborative total per event and team."""
+    vals = _values(st.anchor, layer)
+    fin = _check_values(st.anchor, vals, where, out)
+    for g in _groups(st, layer).values():
+        if not g["collab"]:
+            continue
+        total = sum((abs(e.value) for e in g["research"]), ZERO) + sum(
+            (abs(a.adj.value) for a in g["collab"]), ZERO
+        )
+        if policy.band(total) == "beyond_limits":
+            out.append(
+                Reason(
+                    "event_total_beyond_limits",
+                    f"{where}.layer.{g['collab'][0].adj.id}",
+                    f"research plus collaborative total {total} exceeds 2.00",
+                )
+            )
+    return vals, fin
+
+
+def _subsets(conds: list[str]):
+    for n in range(len(conds)):
+        yield from itertools.combinations(conds, n)
+
+
+def _active_under(layer, holding) -> list:
+    """The adjustments that apply when exactly the conditions in ``holding`` hold."""
+    return [a for a in layer if not a.adj.conditional or set(a.adj.condition_ids) <= set(holding)]
+
+
+def _evaluate(
+    st: State, layer: list[ActiveAdjustment], parent_hash: str | None, pending: dict | None = None
+):
+    """Validate the complete scenario of ``layer``; returns the snapshot or raises."""
     out: list[Reason] = []
     flags: list[Reason] = []
     anchor = st.anchor
+    pending = pending or {}
     for a in layer:
         adj, w = a.adj, f"layer.{a.adj.id}"
         acc = _accepted_basis(st, adj.basis)
@@ -530,35 +599,71 @@ def _evaluate(st: State, layer: list[ActiveAdjustment], parent_hash: str | None)
                 )
             )
     vals = fin = unconditional = None
+    condition_scenarios: list = []
+    derived = None
     if anchor.state != "C":
-        vals = _values(anchor, layer)
-        fin = _check_values(anchor, vals, "scenario", out)
-        if any(a.adj.conditional for a in layer):
-            u_vals = _values(anchor, [a for a in layer if not a.adj.conditional])
-            u_fin = _check_values(anchor, u_vals, "unconditional", out)
-            unconditional = {"values": _plain_values(u_vals), "finals": _plain_finals(u_fin)}
-        for g in _groups(st, layer).values():
-            collab = g["collab"]
-            total = sum((abs(e.value) for e in g["research"]), ZERO) + sum(
-                (abs(a.adj.value) for a in collab), ZERO
-            )
-            if collab and policy.band(total) == "beyond_limits":
+        for a in layer:
+            a.departure = _departure(anchor, a.adj)
+        conds = sorted({c for a in layer for c in a.adj.condition_ids})
+
+        def excl(c):
+            return st.conditions[c].excludes if c in st.conditions else ()
+
+        for c, x in itertools.combinations(conds, 2):
+            if x in excl(c) or c in excl(x):
                 out.append(
                     Reason(
-                        "event_total_beyond_limits",
-                        f"layer.{collab[0].adj.id}",
-                        f"research plus collaborative total {total} exceeds 2.00",
+                        "incompatible_conditions",
+                        f"conditions.{c}",
+                        f"{c} and {x} cannot hold together: use separate threads",
                     )
                 )
+        vals, fin = _scenario(st, layer, "scenario", out)
+        if len(conds) > MAX_ACTIVE_CONDITIONS:
+            out.append(
+                Reason(
+                    "too_many_active_conditions",
+                    "conditions",
+                    f"at most {MAX_ACTIVE_CONDITIONS} distinct conditions per scenario",
+                )
+            )
+        elif conds:
+            for holding in _subsets(conds):  # every combination short of all holding
+                sub = _active_under(layer, holding)
+                label = "unconditional" if not holding else "conditions[" + ",".join(holding) + "]"
+                s_vals, s_fin = _scenario(st, sub, label, out)
+                entry = {"values": _plain_values(s_vals), "finals": _plain_finals(s_fin)}
+                if not holding:
+                    unconditional = entry
+                else:
+                    condition_scenarios.append({"conditions_holding": list(holding), **entry})
+        groups = _groups(st, layer)
+        for g in groups.values():
+            collab = g["collab"]
             if not collab:
                 continue
-            component = sum((abs(a.adj.value) for a in collab), ZERO)
+            ids = ", ".join(a.adj.id for a in collab)
+            if (
+                g["research"]
+                or g["overridden"]
+                or any(a.adj.relation == "overrides_research_effect" for a in collab)
+            ):
+                for a in collab:
+                    if not a.adj.incremental_rationale:
+                        out.append(
+                            Reason(
+                                "incremental_rationale_required",
+                                f"layer.{a.adj.id}",
+                                "this event already carries a research effect: state "
+                                "what the anchor does not already reflect",
+                            )
+                        )
+            component = sum((abs(a.departure) for a in collab), ZERO)
             required = policy.band(component)
-            if required is None:
-                continue
             for a in collab:
                 a.band = required
-            ids = ", ".join(a.adj.id for a in collab)
+            if required is None:
+                continue
             if required == "beyond_limits":
                 out.append(
                     Reason(
@@ -585,6 +690,28 @@ def _evaluate(st: State, layer: list[ActiveAdjustment], parent_hash: str | None)
                         f"a {required} collaborative component states its magnitude basis",
                     )
                 )
+        for a in layer:  # each effect on its own basis (per effect, as F0 7.2)
+            own = policy.band(abs(a.departure))
+            a.effect_band = own
+            if own in (None, "beyond_limits"):
+                continue
+            ceiling, why = _ceiling(st, [a])
+            if policy.BAND_ORDER.index(own) > policy.BAND_ORDER.index(ceiling):
+                out.append(
+                    Reason(
+                        f"collaborative_effect_band_unmet:{own}",
+                        f"layer.{a.adj.id}",
+                        f"magnitude {abs(a.departure)} needs {own}; {why} allows {ceiling}",
+                    )
+                )
+            if own != "small" and not a.adj.magnitude_basis:
+                out.append(
+                    Reason(
+                        "magnitude_basis_missing",
+                        f"layer.{a.adj.id}",
+                        f"a {own} change states its magnitude basis",
+                    )
+                )
         for s in SIDES:
             net = sum((vals[k][s] - anchor.values[k][s] for k in RESEARCH_KEYS), ZERO)
             if abs(net) > policy.AGGREGATE_EXCEPTIONAL:
@@ -599,7 +726,8 @@ def _evaluate(st: State, layer: list[ActiveAdjustment], parent_hash: str | None)
                         Reason(
                             "research_effect_reduced",
                             f"layer.{a.adj.id}",
-                            f"research {r.value} superseded by {a.adj.value}",
+                            f"research {r.value} superseded by {a.adj.value} "
+                            f"(departure {a.departure})",
                         )
                     )
     if out:
@@ -613,15 +741,19 @@ def _evaluate(st: State, layer: list[ActiveAdjustment], parent_hash: str | None)
         "state": anchor.state,
         "collaborative_policy": COLLAB_POLICY_VERSION,
         "active_layer": [a.record() for a in layer],
+        "pending_reassessment": [a.record() for a in pending.values()],
         "values": _plain_values(vals) if vals is not None else None,
         "finals": _plain_finals(fin) if fin is not None else None,
         "conditional": any(a.adj.conditional for a in layer),
         "unconditional": unconditional,
+        "condition_scenarios": condition_scenarios,
         "flags": [{"code": f.code, "where": f.where, "text": f.text} for f in flags],
     }
     body = sealing.plain(body)
     snap = {**body, "snapshot_hash": sealing.digest(body)}
-    snap["derived"] = derived_outputs(anchor, vals) if vals is not None else None
+    if vals is not None:
+        derived = derived_outputs(anchor, body)
+    snap["derived"] = derived
     return snap
 
 
@@ -633,21 +765,35 @@ def _plain_finals(fin):
     return {s: _two(p.final) for s, p in fin.items()}
 
 
-def derived_outputs(anchor: Anchor, vals: dict) -> dict:
-    """Deterministic scenario probabilities and fair odds from the scenario's own final
-    estimated goals through the Goal Model function (``goal_model.markets``, as
-    ``calculation.preview`` uses for any adjusted scenario). Unlike ``preview`` for an
-    unadjusted scenario, it never copies the baseline's stored probabilities, so a State
-    B market baseline's probabilities are never carried into a judgement. Never a market
-    price; kept outside the snapshot hash and recomputed on replay."""
-    fin = _finals(anchor, vals)
-    pr = goal_model.markets(float(fin["home"].final), float(fin["away"].final))
-    probs = {k: f"{v:.4f}" for k, v in sorted(pr.items())}
-    fair = {k: (f"{1 / v:.2f}" if v > 0 else None) for k, v in sorted(pr.items())}
-    return {"probabilities": probs, "fair_odds": fair, "source": "goal_model.markets"}
+def _markets(finals: dict) -> dict:
+    pr = goal_model.markets(float(Decimal(finals["home"])), float(Decimal(finals["away"])))
+    return {
+        "probabilities": {k: f"{v:.4f}" for k, v in sorted(pr.items())},
+        "fair_odds": {k: (f"{1 / v:.2f}" if v > 0 else None) for k, v in sorted(pr.items())},
+    }
 
 
-# -------------------------------------------------------------------------- rounds
+def derived_outputs(anchor: Anchor, body: dict) -> dict:
+    """Deterministic probabilities and fair odds for the scenario, the unconditional
+    view and every partial-condition view, from each scenario's own final estimated
+    goals through ``goal_model.markets`` (never a stored baseline probability, never a
+    market price, no provider call). Kept outside the snapshot hash: the hashed finals
+    are the integrity anchor, and the Goal Model version that produced these outputs
+    is recorded so a later model change is visible rather than silent."""
+    return {
+        "function": "diski9.screener.goal_model.markets",
+        "goal_model_version": goal_model.GOAL_MODEL_VERSION,
+        "scenario": _markets(body["finals"]),
+        "unconditional": _markets(body["unconditional"]["finals"])
+        if body["unconditional"]
+        else None,
+        "condition_scenarios": [
+            {"conditions_holding": c["conditions_holding"], **_markets(c["finals"])}
+            for c in body["condition_scenarios"]
+        ],
+    }
+
+
 def _new_id(st: State, i: str, where: str, out: list):
     if i in st.used_ids:
         out.append(Reason("duplicate_id", where, f"{i} is already used in this thread"))
@@ -661,7 +807,7 @@ def _argument(st: State, raw) -> None:
     for i, e in enumerate(arg.elements):
         w = f"argument.elements[{i}]"
         _new_id(st, e.id, f"{w}.id", out)
-        st.elements[e.id] = ElementState(e, "owner")
+        st.elements[e.id] = ElementState(e, "owner", argument_id=arg.id)
     for i, e in enumerate(arg.elements):
         w = f"argument.elements[{i}]"
         for r in e.evidence_ids:
@@ -692,7 +838,9 @@ def _assessment(st: State, raw, seq: int) -> list[ActiveAdjustment] | None:
     for i, e in enumerate(a.elements):
         w = f"assessment.elements[{i}]"
         _new_id(st, e.id, f"{w}.id", out)
-        st.elements[e.id] = ElementState(e, "lucy", kind=e.kind, standing="accepted")
+        st.elements[e.id] = ElementState(
+            e, "lucy", kind=e.kind, standing="accepted", bearing=e.bearing
+        )
     for i, e in enumerate(a.elements):
         _check_classification(st, e, e.kind, f"assessment.elements[{i}]", out)
     seen = set()
@@ -707,6 +855,7 @@ def _assessment(st: State, raw, seq: int) -> list[ActiveAdjustment] | None:
             continue
         _check_classification(st, es.element, ea.kind, w, out)
         es.kind, es.standing, es.market_basis = ea.kind, ea.standing, ea.market_basis
+        es.bearing = ea.bearing
     target = [e.id for e in arg.elements]
     missing = [i for i in target if i not in seen]
     if missing:
@@ -873,24 +1022,43 @@ def _check_adj(st: State, adj: judgement.Adjustment, where: str, out: list, *, o
         )
 
 
-def _apply_ops(st: State, ops, a: judgement.Assessment, seq: int) -> list[ActiveAdjustment]:
+def _apply_ops(st: State, ops, a: judgement.Assessment, seq: int):
+    """Apply operations to copies of the active and pending layers. Replace and withdraw
+    may target a pending (carried) adjustment: replacing it is Lucy's reassessment."""
     out: list[Reason] = []
     layer = {k: replace(v) for k, v in st.layer.items()}
+    pending = {k: replace(v) for k, v in st.pending.items()}
     origin = {"round": seq, "assessment": a.id}
+
+    def occupied(slot):
+        return any(
+            (x.adj.category, x.adj.side, x.adj.event_key) == slot
+            for x in (*layer.values(), *pending.values())
+        )
+
     for i, o in enumerate(ops):
         w = f"assessment.proposal.ops[{i}]"
-        if o.op in ("replace", "withdraw") and o.target_id not in layer:
-            out.append(Reason("target_not_active", w, f"{o.target_id} is not an active adjustment"))
+        if (
+            o.op in ("replace", "withdraw")
+            and o.target_id not in layer
+            and o.target_id not in pending
+        ):
+            out.append(
+                Reason(
+                    "target_not_active", w, f"{o.target_id} is not an active or pending adjustment"
+                )
+            )
             continue
         if o.op == "withdraw":
-            del layer[o.target_id]
+            layer.pop(o.target_id, None)
+            pending.pop(o.target_id, None)
             continue
         adj = o.adj
         _new_id(st, adj.id, f"{w}.adj.id", out)
         _check_adj(st, adj, f"{w}.adj", out, op=o.op)
         slot = (adj.category, adj.side, adj.event_key)
         if o.op == "replace":
-            old = layer[o.target_id].adj
+            old = (layer.pop(o.target_id, None) or pending.pop(o.target_id)).adj
             if (old.category, old.side, old.event_key) != slot:
                 out.append(
                     Reason(
@@ -899,18 +1067,17 @@ def _apply_ops(st: State, ops, a: judgement.Assessment, seq: int) -> list[Active
                         "a replacement keeps the category, side and event",
                     )
                 )
-            del layer[o.target_id]
-        elif any((x.adj.category, x.adj.side, x.adj.event_key) == slot for x in layer.values()):
+        elif occupied(slot):
             out.append(
                 Reason(
                     "implicit_accumulation",
                     w,
-                    "an active adjustment already covers this category, side and event: "
-                    "replace it instead",
+                    "an active or pending adjustment already covers this category, "
+                    "side and event: replace it instead",
                 )
             )
         if o.op == "override" and any(
-            x.adj.research_ref == adj.research_ref for x in layer.values()
+            x.adj.research_ref == adj.research_ref for x in (*layer.values(), *pending.values())
         ):
             out.append(
                 Reason("duplicate_override", w, "this research effect is already overridden")
@@ -918,7 +1085,7 @@ def _apply_ops(st: State, ops, a: judgement.Assessment, seq: int) -> list[Active
         layer[adj.id] = ActiveAdjustment(adj, a.confidence, origin)
     if out:
         raise JudgementRejected(out)
-    return list(layer.values())
+    return list(layer.values()), pending
 
 
 # -------------------------------------------------------------------------- threads
@@ -1009,13 +1176,15 @@ def _process(st: State, kind: str, content: dict, seq: int, parent_hash: str) ->
         _argument(st, content)
         return None
     if kind == "assessment":
-        layer = _assessment(st, content, seq)
-        if layer is None:
+        result = _assessment(st, content, seq)
+        if result is None:
             if st.layer:  # re-validate: a reassessment may remove an active basis
-                _evaluate(st, list(st.layer.values()), parent_hash)
+                _evaluate(st, list(st.layer.values()), parent_hash, st.pending)
             return None
-        snap = _evaluate(st, layer, parent_hash)
+        layer, pending = result
+        snap = _evaluate(st, layer, parent_hash, pending)
         st.layer = {a.adj.id: a for a in layer}
+        st.pending = pending
         return snap
     if kind == "agreement":
         ag = judgement.parse_agreement(content)
@@ -1086,14 +1255,20 @@ def _process(st: State, kind: str, content: dict, seq: int, parent_hash: str) ->
 
 
 def _carry(st: State, content: dict, seq: int, parent_hash: str) -> dict:
-    """Owner-initiated carry-forward onto a new anchor (D6): the copied elements (with
-    Lucy's standing), conditions and active layer are fully re-validated against the new
-    anchor. Provenance (source thread and snapshot) is in the thread header."""
+    """Owner-initiated carry-forward onto a new anchor (D6). The copied elements (with
+    Lucy's standing) and conditions are re-validated against the new anchor, but every
+    carried adjustment enters as **pending reassessment**: excluded from the values and
+    never treated as substantively reassessed just because it is numerically valid. It
+    becomes active only when a later Lucy assessment replaces it (re-stating its basis
+    and incremental rationale against the new anchor) or is withdrawn. Reasons record
+    research effects of the same event that changed between the anchors, override
+    references the new anchor no longer supports and State B incorporation reviews."""
     if seq != 1:
         raise JudgementRejected(
             [Reason("carry_forward_not_first", "kind", "only as the first round")]
         )
     out: list[Reason] = []
+    anchor = st.anchor
     for i, d in enumerate(content.get("elements") or ()):
         try:
             e = judgement._element(
@@ -1109,6 +1284,7 @@ def _carry(st: State, content: dict, seq: int, parent_hash: str) -> dict:
             kind=d.get("kind"),
             standing=d.get("standing"),
             market_basis=bool(d.get("market_basis")),
+            bearing=d.get("bearing"),
         )
         if es.kind not in judgement.ELEMENT_KINDS or es.standing not in judgement.STANDINGS:
             out.append(Reason("invalid_carried_element", f"carry.elements[{i}]", e.id))
@@ -1117,23 +1293,56 @@ def _carry(st: State, content: dict, seq: int, parent_hash: str) -> dict:
         if e.kind:
             _check_classification(st, e.element, e.kind, f"carry.elements.{e.element.id}", out)
     for c in content.get("conditions") or ():
-        cond = judgement.Condition(c["id"], c["text"], c["kind"])
+        cond = judgement.Condition(c["id"], c["text"], c["kind"], tuple(c.get("excludes") or ()))
         st.conditions[cond.id] = cond
         st.used_ids.add(cond.id)
-    layer = []
+    old = {e["ref"]: e for e in content.get("source_anchor_effects") or ()}
+    pending = {}
     for i, d in enumerate(content.get("active_layer") or ()):
         p = judgement._P()
         adj = judgement._adjustment(p, d.get("adj"), f"carry.active_layer[{i}]")
         if p.reasons:
             raise JudgementRejected(p.reasons)
         _new_id(st, adj.id, f"carry.active_layer[{i}]", out)
-        op = "override" if adj.relation == "overrides_research_effect" else "add"
-        _check_adj(st, adj, f"carry.active_layer[{i}]", out, op=op)
-        layer.append(ActiveAdjustment(adj, d["confidence"], {"round": seq, "carried": d["origin"]}))
+        reasons = ["carried_requires_reassessment"]
+        keys = {adj.event_key} | {
+            anchor.evidence[r].event_key
+            for b in adj.basis
+            if b in st.elements
+            for r in st.elements[b].element.evidence_ids
+            if r in anchor.evidence
+        }
+        if adj.relation == "overrides_research_effect":
+            new_eff = anchor.effect(adj.research_ref)
+            before = old.get(adj.research_ref)
+            if new_eff is None or (new_eff.category, new_eff.side) != (adj.category, adj.side):
+                reasons.append("research_ref_invalid_in_new_anchor")
+            elif before is None or str(new_eff.value) != before["value"]:
+                reasons.append("anchor_research_effect_changed")
+        now = sorted(
+            (e.ref, str(e.value))
+            for e in anchor.effects
+            if e.side == adj.side and keys & set(e.event_keys)
+        )
+        then = sorted(
+            (e["ref"], e["value"])
+            for e in old.values()
+            if e["side"] == adj.side and keys & set(e["event_keys"])
+        )
+        if now != then and "anchor_research_effect_changed" not in reasons:
+            reasons.append("anchor_research_effect_changed")
+        if anchor.state == "B":
+            reasons.append("state_b_incorporation_review")
+        pending[adj.id] = ActiveAdjustment(
+            adj,
+            d["confidence"],
+            {"round": seq, "carried": d["origin"]},
+            pending_reasons=tuple(reasons),
+        )
     if out:
         raise JudgementRejected(out)
-    snap = _evaluate(st, layer, parent_hash)
-    st.layer = {a.adj.id: a for a in layer}
+    snap = _evaluate(st, [], parent_hash, pending)
+    st.layer, st.pending = {}, pending
     return snap
 
 
@@ -1219,37 +1428,66 @@ def append(
     return replace(thread, rounds=(*thread.rounds, r))
 
 
-def verify(thread: Thread, run, problems) -> list[str]:
-    """Re-hash the header and chain and replay every round from the anchor, requiring
-    each stored snapshot to be reproduced exactly (derived outputs included)."""
-    out = []
+def verify_report(thread: Thread, run, problems) -> dict:
+    """Re-hash the header and chain and replay every round from the anchor. Each stored
+    snapshot's hashed body must be reproduced exactly. Derived outputs (probabilities and
+    fair odds, outside the hash) must also match when they were produced by the current
+    Goal Model version; under a different version they are reported as a notice, never
+    as an integrity failure, because the hashed finals are unchanged."""
+    problems_out: list[str] = []
+    notices: list[str] = []
     if sealing.digest(thread.header) != thread.header_hash:
-        out.append("thread header does not match its hash")
+        problems_out.append("thread header does not match its hash")
     try:
         an = _anchor_for(thread, run, problems)
     except ThreadRefused as exc:
-        return out + [str(exc)]
-    if _initial(an) != thread.initial_snapshot:
-        out.append("initial snapshot does not reproduce")
+        return {"problems": problems_out + [str(exc)], "notices": notices}
+
+    def compare(label, got, stored):
+        if got is None or stored is None:
+            if got != stored:
+                problems_out.append(f"{label} does not reproduce")
+            return
+        body = lambda s: {k: v for k, v in s.items() if k != "derived"}  # noqa: E731
+        if body(got) != body(stored):
+            problems_out.append(f"{label} does not reproduce")
+            return
+        gd, sd = got.get("derived"), stored.get("derived")
+        if gd == sd:
+            return
+        if sd and gd and sd.get("goal_model_version") != gd.get("goal_model_version"):
+            notices.append(
+                f"{label}: derived outputs recorded under Goal Model "
+                f"{sd.get('goal_model_version')}, recomputed under "
+                f"{gd.get('goal_model_version')}"
+            )
+        else:
+            problems_out.append(f"{label} derived outputs do not reproduce")
+
+    compare("initial snapshot", _initial(an), thread.initial_snapshot)
     st = State(an, snapshot=_initial(an))
     previous = thread.header_hash
     for r in thread.rounds:
         if r.previous_hash != previous:
-            out.append(f"round {r.seq} is not linked to its predecessor")
+            problems_out.append(f"round {r.seq} is not linked to its predecessor")
         try:
             snap = _process(st, r.kind, r.content, r.seq, st.snapshot["snapshot_hash"])
         except (JudgementRejected, JudgementInvalid) as exc:
-            out.append(f"round {r.seq} no longer validates: {exc}")
-            return out
-        if snap != r.snapshot:
-            out.append(f"round {r.seq} snapshot does not reproduce")
+            problems_out.append(f"round {r.seq} no longer validates: {exc}")
+            return {"problems": problems_out, "notices": notices}
+        compare(f"round {r.seq} snapshot", snap, r.snapshot)
         if snap is not None:
             st.snapshot = snap
         expect = _round(thread.header_hash, r.seq, r.kind, r.actor, r.content, previous, snap)
         if expect.round_hash != r.round_hash or expect.content_hash != r.content_hash:
-            out.append(f"round {r.seq} does not match its hash")
+            problems_out.append(f"round {r.seq} does not match its hash")
         previous = r.round_hash
-    return out
+    return {"problems": problems_out, "notices": notices}
+
+
+def verify(thread: Thread, run, problems) -> list[str]:
+    """Integrity problems only (see :func:`verify_report` for derived-output notices)."""
+    return verify_report(thread, run, problems)["problems"]
 
 
 def current_snapshot(thread: Thread) -> dict:
@@ -1268,7 +1506,8 @@ def carry_forward(source: Thread, run, problems, *, anchor) -> Thread:
     src_anchor = _anchor_for(source, run, problems)
     st = _replay_state(source, src_anchor)
     snap = current_snapshot(source)
-    needed, stack = set(), [b for a in st.layer.values() for b in a.adj.basis]
+    carried = [*st.layer.values(), *st.pending.values()]
+    needed, stack = set(), [b for a in carried for b in a.adj.basis]
     while stack:
         i = stack.pop()
         if i in needed or i not in st.elements:
@@ -1281,19 +1520,29 @@ def carry_forward(source: Thread, run, problems, *, anchor) -> Thread:
             "kind": st.elements[i].kind,
             "standing": st.elements[i].standing,
             "market_basis": st.elements[i].market_basis,
+            "bearing": st.elements[i].bearing,
         }
         for i in st.elements
         if i in needed
     ]
-    cond_ids = {c for a in st.layer.values() for c in a.adj.condition_ids}
+    cond_ids = {c for a in carried for c in a.adj.condition_ids}
     conditions = [
-        {"id": c.id, "text": c.text, "kind": c.kind}
+        {"id": c.id, "text": c.text, "kind": c.kind, "excludes": list(c.excludes)}
         for c in st.conditions.values()
         if c.id in cond_ids
     ]
     layer = [
-        {"adj": _adj_input(a.adj), "confidence": a.confidence, "origin": a.origin}
-        for a in st.layer.values()
+        {"adj": _adj_input(a.adj), "confidence": a.confidence, "origin": a.origin} for a in carried
+    ]
+    source_effects = [
+        {
+            "ref": e.ref,
+            "category": e.category,
+            "side": e.side,
+            "value": str(e.value),
+            "event_keys": list(e.event_keys),
+        }
+        for e in src_anchor.effects
     ]
     new = open_thread(
         run,
@@ -1312,6 +1561,7 @@ def carry_forward(source: Thread, run, problems, *, anchor) -> Thread:
             "elements": elements,
             "conditions": conditions,
             "active_layer": layer,
+            "source_anchor_effects": source_effects,
         },
     )
 
@@ -1341,7 +1591,7 @@ def _adj_input(a: judgement.Adjustment) -> dict:
         "conditional": a.conditional,
         "condition_ids": list(a.condition_ids),
     }
-    for k in ("research_ref", "magnitude_basis", "incorporation_basis"):
+    for k in ("research_ref", "magnitude_basis", "incorporation_basis", "incremental_rationale"):
         if getattr(a, k) is not None:
             d[k] = getattr(a, k)
     return d
@@ -1362,4 +1612,5 @@ __all__ = [
     "open_thread",
     "status",
     "verify",
+    "verify_report",
 ]
