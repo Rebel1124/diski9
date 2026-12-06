@@ -38,6 +38,7 @@ from typing import Protocol
 from uuid import uuid4
 
 from . import budget, methodology, policy, projection, sealing
+from . import summary as research_summary_contract
 from .contracts import Reason, ResearchContext, ResearchProposal
 from .grounding import Grounding
 from .provider import (
@@ -859,6 +860,15 @@ class ResearchService:
             if rev.decision == "approved":
                 return CurrentProposal("revision", rev.seq, rev.revised_after_reveal, rev.proposal)
         return CurrentProposal("original", None, False, run.outcome.proposal)
+
+    # ------------------------------------------------------------------------ summary
+    def research_summary(self, run_id: str) -> dict:
+        """The read-only ``research.summary/1`` (CP9.5-F2). The seal, input fingerprint
+        and revision chain are verified first; when they do not verify, the summary is
+        withheld (``authoritative: False``) and nothing from the record is presented.
+        Writes nothing."""
+        problems = self.verify(run_id)
+        return research_summary_contract.build(self.repo.get(run_id), problems)
 
     # -------------------------------------------------------------------- verification
     def verify(self, run_id: str) -> list[str]:

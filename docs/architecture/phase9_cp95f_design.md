@@ -2,7 +2,7 @@
 
 **Status: F0 design approved by the owner, with refinements (P9-CP95F-F0, 6 Dec 2026). F1
 formally accepted at local `d3907ec` (P9-CP95F-F1-ACCEPT, section 23; not pushed, no CI). F2
-authorised.** Sections 0-19
+implemented locally (section 24), awaiting owner and ChatGPT review; not pushed.** Sections 0-19
 are the reviewed CP9.5-F0 proposal. Section 20 records the approved refinements and owner
 decisions D1-D12; where section 20 differs from sections 0-19, section 20 governs. F3-F5 are not
 started and each needs its own approval gate. CP9.5-F follows the single
@@ -1505,3 +1505,107 @@ coverage-departure recomputation). Not authorised: F3-F5, collaborative judgemen
 judgement persistence, Your View application, conversational orchestration, UI changes, provider
 calls, migrations, data refresh mechanisms, pushes, CI, deployment and expenditure. The C2a
 resource-calibration gate (section 22.4) and existing provider limits are retained.
+
+---
+
+## 24. F2 implementation record (P9-CP95F-F2-IMPL; local, awaiting review)
+
+### 24.1 What was built
+
+| File | Change |
+|---|---|
+| `match_research/summary.py` (new) | `research.summary/1`: a pure, deterministic function of a verified sealed run record, its fingerprinted research input and its sealed revisions. Not stored; no provider, database or network call; writes nothing |
+| `match_research/findings.py` | `revision_departures(reference, proposal, state, reason_cls)`: the single function that turns coverage-alignment breaches of a revision into `revision_departs_from_original_coverage` flags (plus the alignment flags). Shared by the validator and the summary |
+| `match_research/validation.py` | Revision mode calls `revision_departures` (behaviour identical; no policy or methodology text changed, so no version changes) |
+| `match_research/lifecycle.py` | `ResearchService.research_summary(run_id)`: verifies seal, input fingerprint and revision chain, then builds the summary (withheld when verification fails) |
+| `owner_tools/tools.py` | Seventh read-only owner operation `research_summary(run_id)`: same entitlement, contexts (`conversation`, `post_seal_workflow`), read-only database binding, ownership and row-level security as `compare_with_research`; refused (`not_verified`) when the record does not verify |
+
+Not changed: provider schema, methodology, policy, `RUN_SCHEMA`, `REVISION_SCHEMA`,
+`REVISION_SEALED_FIELDS`, database schema, migrations, UI, conversational orchestration,
+collaborative judgement, Your View application, data refresh, provider limits.
+
+### 24.2 Contract as implemented (differences from section 5 noted)
+
+| Part | Content |
+|---|---|
+| Integrity | `integrity {verified, problems}`, `authoritative`. When the seal, input fingerprint or revision chain does not verify, or the run is not sealed, only `schema, run_id, record_hash, integrity, authoritative: false` are returned: nothing from the record |
+| Identity | `fixture {fixture_id, home, away, kickoff_at, matchup_identity}`, `state`, `baseline_kind` (`goal_model`, `market_fresh`, `market_historical`, `none`), `analytical_frame` (A incremental to the Goal Model; B correction relative to the market-implied baseline; C qualitative only), sealed baseline (estimated goals only; no prices) |
+| Provenance | `versions {run_schema, methodology, policy, findings_schema}`, `provenance {assistant, origin, provider, input_fingerprint, research_as_of, completed_at}`, `evidence_index` (every sealed evidence item with claim, type, team, credibility, confidences, sources and `status: usable | excluded` with the exclusion reason) |
+| Original research | `original_research {label: original_independent_sealed_research, summary, uncertainty, overlap_note, exceptional, structured_findings, adjustments, qualitative, finals}`. Findings are the sealed ones, each item `origin: original` |
+| Findings status | `recorded`, `not_recorded` (accepted legacy research; no findings shown, nothing inferred) or `not_available` (rejected, failed or cancelled research: no proposal and no rejected-proposal diagnostic is presented). `findings_revised: false` always |
+| Facts and interpretation | Profiles split into `facts` (availability, role note), `statistics`, `interpretation` (summary, strengths, tactical importance) and `uncertainty`; statistics labelled `reported_statistic` or `derived_statistic` (with operation and operands); matchups `basis: observed | predicted` with premises; weather `facts` (reported conditions, measurements), `interpretation` (football implications) and `uncertainty`; insights `nature: interpretation`; evidence claims `reported_claim`; coverage `evidence_backed` versus the self-reported status |
+| State restrictions | A and B: adjustments (values, directions, zero reasons, rationale, effects; State B effects keep the research's own market assessment text), finals (baseline, Match Context, categories, final as decimal strings). C: `adjustments`, `finals` and `current` are null; `qualitative` gives directions and rationale only; descriptive statistics, matchups and insights are still presented |
+| Revisions | Every sealed revision with `decision: approved | declined | pending`, proposer, reason, timestamps, `revised_after_reveal`, sealed `policy_version`, `revision_hash`, adjustments, finals, `structured_findings: original_unchanged` and `coverage_departures`. Rejected revisions are never sealed, so never shown |
+| Current | Latest approved revision, else the original (State A and B); nothing is applied |
+| Limitations | `coverage_self_reported`, `evidence_support_not_verified`, `findings_not_recorded`, `no_accepted_research`, `qualitative_only`, `revision_departures_recomputed_not_sealed`, `revision_departures_not_reproducible`, `historical_market_baseline` |
+
+Section 5's per-item `corrected_by` is omitted: findings corrections are deferred (D10), so every
+item is `origin: original`; the field will be added with corrections without changing existing
+fields. No market data: no odds, prices, expected value, edge or comparison.
+
+### 24.3 Revision coverage departures: recomputation and its policy boundary
+
+- `coverage_departures.status`:
+  - `recomputed`: original findings exist and the revision's sealed `policy_version` maps to the
+    ruleset this code implements. Departures carry `code, where, rule, detail`; alignment flags are
+    listed separately.
+  - `not_applicable`: the original research has no structured findings (legacy); no departures can
+    exist.
+  - `not_reproducible`: the revision was sealed under a policy version whose revision-alignment
+    rules this code does not implement; departures are `null`, never recomputed under other rules.
+- Registry: `REVISION_ALIGNMENT_RULESETS = {"014415ac9f495137": "cp95f1-revision-alignment/1"}`.
+  A guard test fails if the current `POLICY_VERSION` is not registered, forcing an explicit
+  decision whenever the policy changes. The pre-refinement F1 policy (`28ab02661eaf56ff`, never
+  pushed) is deliberately absent: it rejected departures, so no revision sealed under it carries
+  one.
+- Equality with proposal time: tests spy on the validator inside `propose_revision` and confirm the
+  recomputed departures and alignment flags equal exactly what was computed when the revision was
+  proposed, for State A and State B departures and for a revision with none, including after a
+  JSON storage round trip and through the PostgreSQL repository.
+- **Correction to the F1 refinement report.** That report said the flags are "returned when the
+  revision is proposed". The validator computes them inside `propose_revision`, but the service's
+  return value (the sealed `Revision`) does not carry them. The F2 summary is now the supported
+  surface for them.
+- **Reproducibility assessment.** Recomputation is a pure function of sealed data (original
+  findings, revision proposal, state) and the alignment ruleset. The only reproducibility risk is a
+  future change to the alignment rules or to the factor-to-category mapping; the policy-keyed
+  registry turns that into an explicit `not_reproducible` result instead of a silent difference.
+  No persistence or schema change is needed now. If a future policy changes the alignment rules,
+  the options are (a) keep the earlier ruleset implementation, or (b) seal departures in revision
+  content (a `REVISION_SEALED_FIELDS` change needing approval). Recommended: (a), decided at that
+  policy change.
+
+### 24.4 Verification (local)
+
+| Check | Result |
+|---|---|
+| `tests/test_phase9_cp95f2.py` | 46 passed |
+| Owner tools (PostgreSQL), including 3 new summary tests | 28 passed |
+| Research, football tools, owner tools and PostgreSQL research suites | all passed (disposable local cluster, removed afterwards) |
+| F2 mutations | 18 of 19 caught; the survivor (owner tool without its own ownership check) is equivalent under PostgreSQL row-level security, which already hides other users' runs (defence in depth, as in `compare_with_research`) |
+| F1 mutations | 32 of 32 caught (two retargeted to the shared `revision_departures`) |
+| Lint and formatting | clean |
+| Collection | 4,301 locally = 4,252 (F1) + 46 + 3; expected integrated F5 count before F3-F4: 4,301 |
+
+The full offline regression was not rerun (the integrated F5 CI covers it); F2 changes no
+calculation, policy, methodology or schema, and the validator change is a behaviour-preserving
+extraction covered by the F1 and F2 suites and mutations.
+
+### 24.5 Limitations
+
+- Departures are recomputed, not sealed (section 24.3).
+- Evidence references show traceability, not that a source states a figure; coverage is
+  self-reported (unchanged from F1).
+- The summary is a contract only; nothing renders it until CP9.6 and CP9.9.
+- Summary size is about 25 KB of canonical JSON for a complete State A run with one revision.
+
+### 24.6 Remaining effort (provisional; hours)
+
+| Checkpoint | Range | Midpoint |
+|---|---|---|
+| F3 Collaborative contracts, bands, scenario operations and replay | 14–22 | 18 |
+| F4 Persistence `app_0014` (needs separate approval), row-level security, retention | 14–22 | 18 |
+| F5 Integrated acceptance, timeout change, one CI | 5–8 | 6.5 |
+| C2a, C2b | 12–20 | 16 |
+| CP9.6 to CP9.10 | 74–126 | 100 |
+| **Remaining Phase 9 total** | **119–198** | **158.5** |

@@ -931,6 +931,70 @@ def test_other_users_research_and_invalid_requests(engine, store, op):
     assert tools(engine, p).compare_with_research(run.id).reason == "football_store_unavailable"
 
 
+# ------------------------------------------------------------------ research summary (CP9.5-F2)
+def test_research_summary_is_the_verified_sealed_research(engine, store, op):
+    """The read-only ``research.summary/1`` through the owner tools equals the service's
+    summary of the same stored run: Lucy's original sealed research, then formal
+    revisions with their decisions; current is the latest approved revision."""
+    p = lucy(engine)
+    run = a_run(engine, store, p)
+    w = web(engine, p)
+    at = S.NOW + timedelta(minutes=10)
+    for i, value in enumerate((-0.10, -0.20)):
+        w.propose_revision(run.id, single("A", "home", value), reason=f"r{i}",
+                           proposed_by_kind="assistant", proposed_by="lucy",
+                           at=at + timedelta(minutes=i))  # fmt: skip
+    w.decide_revision(run.id, 1, user_id=str(p.user_id), decision="approved",
+                      at=at + timedelta(hours=1))  # fmt: skip
+    r = tools(engine, p, store).research_summary(run.id)
+    assert r.status == "ok", r
+    d = r.data
+    assert d == w.research_summary(run.id)  # read-only connection, same stored records
+    assert d["authoritative"] and d["integrity"]["verified"] and d["state"] == "A"
+    assert d["record_hash"] == run.record_hash
+    assert d["original_research"]["label"] == "original_independent_sealed_research"
+    assert d["findings_status"] == "recorded" and d["findings_revised"] is False
+    assert [(x["seq"], x["decision"]) for x in d["revisions"]] == [(1, "approved"), (2, "pending")]
+    assert (d["current"]["source"], d["current"]["seq"]) == ("revision", 1)
+    for x in d["revisions"]:
+        assert x["coverage_departures"]["status"] == "recomputed"
+        assert x["structured_findings"] == "original_unchanged"
+    assert any("Read only" in n for n in r.notes)
+    assert tools(engine, p).research_summary(run.id).status == "ok"  # no football store needed
+
+
+def test_research_summary_state_c_isolation_and_requests(engine, store, op):
+    p, other = lucy(engine), lucy(engine)
+    view, _, _ = publish_rolling(engine, op, seed=4428, transform=remap(WORLD_MAP))
+    c = research(engine, store, p, S.FIX_C, proposal("C", [], []))
+    r = tools(engine, p, store).research_summary(c.id)
+    assert r.status == "ok" and r.data["state"] == "C"
+    assert r.data["original_research"]["finals"] is None and r.data["current"] is None
+    assert any("qualitative only" in n for n in r.notes)
+    t = tools(engine, other, store)
+    miss = t.research_summary(c.id)
+    assert miss.status == "not_found" and miss.reason == "run_not_found" and miss.data is None
+    for bad in ("not-a-uuid", 7, "x" * 65):
+        assert t.research_summary(bad).reason == "invalid_request"
+    assert tools(engine, p, store, context=POST_SEAL).research_summary(c.id).status == "ok"
+    with pytest.raises(OwnerToolsRefused):
+        OwnerTools(engine, p, context=ORIGINAL, store=store, include_development=True)
+
+
+def test_research_summary_of_a_tampered_run_is_refused(engine, store, op):
+    """A run whose stored record no longer matches its seal is never summarised."""
+    p = lucy(engine)
+    run = a_run(engine, store, p)
+    with transaction(engine) as conn:  # a privileged maintenance user bypasses the triggers
+        conn.execute(sa.text("ALTER TABLE match_research.runs DISABLE TRIGGER runs_guard"))
+        conn.execute(sa.text("UPDATE match_research.runs SET record = jsonb_set(record, "
+                             "'{proposal,summary}', '\"tampered\"') WHERE id = :i"),
+                     {"i": run.id})  # fmt: skip
+        conn.execute(sa.text("ALTER TABLE match_research.runs ENABLE TRIGGER runs_guard"))
+    r = tools(engine, p, store).research_summary(run.id)
+    assert r.status == "refused" and r.reason == "not_verified" and r.data is None
+
+
 # ------------------------------------------------------------------ read-only enforcement
 def test_database_refuses_writes_on_every_owner_tool_connection(engine, store, op, caplog):
     """Every connection the tools use is READ ONLY at the database: a write through a
@@ -963,7 +1027,7 @@ def test_database_refuses_writes_on_every_owner_tool_connection(engine, store, o
 
 
 def test_all_tools_issue_no_writes_and_change_nothing(engine, store, op):
-    """Every SQL statement the six tools send is a read, on a read-only connection, and
+    """Every SQL statement the seven tools send is a read, on a read-only connection, and
     no private, frozen or research record changes."""
     p, view, _, _ = _rolling_submission(engine, op, store, 4427)
     stamp, _ = tools(engine, p, store)._live_stamp(S.FIX_A)
@@ -990,6 +1054,7 @@ def test_all_tools_issue_no_writes_and_change_nothing(engine, store, op):
                 t.my_your_view(S.FIX_A, view_context="live"),
                 t.compare_with_research(run.id, round_code=view.code),
                 t.compare_with_research(run.id, round_code=view.code, edition_basis="latest"),
+                t.research_summary(run.id),
             ]
             assert all(r.status == "ok" for r in results), [r for r in results if r.status != "ok"]
     finally:

@@ -1,9 +1,10 @@
 """Read-only owner, Weekly Challenge, portfolio and Your View tools (Phase 9 CP9.4-C).
 
-Six typed, bounded, personality-neutral tools for the trusted principal's **own** data:
+Typed, bounded, personality-neutral tools for the trusted principal's **own** data:
 ``challenge_overview``, ``edition_fixtures``, ``my_selections``,
-``my_portfolio_review``, ``my_your_view`` and ``compare_with_research``. They return the
-CP9.4-A :class:`~diski9.football_tools.envelope.ToolResult` envelope.
+``my_portfolio_review``, ``my_your_view`` and ``compare_with_research`` (CP9.4-C), and
+``research_summary`` (CP9.5-F2: the read-only ``research.summary/1`` of a sealed run).
+They return the CP9.4-A :class:`~diski9.football_tools.envelope.ToolResult` envelope.
 
 Security (D-C1-D-C3, CP9.4-B ``ExecutionContext``):
 
@@ -71,6 +72,7 @@ OPERATIONS = (
     "my_portfolio_review",
     "my_your_view",
     "compare_with_research",
+    "research_summary",
 )
 EDITION_KEYWORDS = ("original", "latest")
 EDITION_BASES = ("submission", "latest", "original")
@@ -935,6 +937,48 @@ class OwnerTools:
         data = {"research": research_info, "live_research": live,
                 "challenge_edition": challenge, "application_supported": False}  # fmt: skip
         return env.ok(data, notes=tuple(notes))
+
+    # ================================================================= research_summary
+    def research_summary(self, run_id: str) -> env.ToolResult:
+        """The presentation-independent ``research.summary/1`` of one of the owner's
+        sealed research runs (CP9.5-F2): Lucy's original independent sealed research,
+        its structured findings, and formal revisions with their decisions and
+        recomputed coverage departures. Read only: no prices, no market comparison, no
+        reveal, nothing applied. Withheld when the seal or revision chain does not
+        verify."""
+        refused = self._check()
+        if refused:
+            return refused
+        try:
+            if not isinstance(run_id, str) or len(run_id) > 64:
+                raise ValueError("run_id")
+            UUID(run_id)
+        except ValueError:
+            return _bad("invalid_request", "Invalid run_id.")
+        service = ResearchService(
+            PostgresResearchRepository(
+                self._engine, user_id=self._principal.user_id, db_role=self._research_db_role
+            )
+        )
+        try:
+            run = service.repo.get(run_id)
+        except LifecycleError:
+            run = None
+        if run is None or str(run.user_id) != str(self._principal.user_id):
+            return env.fail(env.NOT_FOUND, "run_not_found", "No such research run.")
+        summary = service.research_summary(run_id)
+        if not summary["authoritative"]:
+            return env.fail(env.REFUSED, "not_verified",
+                            "Only a sealed, verified research run can be summarised.")  # fmt: skip
+        notes = ["Read only: the original sealed research is shown as recorded; nothing is "
+                 "applied, translated or rebased, and no market data is included."]  # fmt: skip
+        if summary["findings_status"] == "not_recorded":
+            notes.append("Structured findings were not recorded for this research; none are "
+                         "inferred.")  # fmt: skip
+        if summary["state"] == "C":
+            notes.append("State C research is qualitative only: no adjustments or final "
+                         "estimated goals.")  # fmt: skip
+        return env.ok(summary, notes=tuple(notes))
 
     def _challenge_part(self, code, basis, fid, proposals, research_baseline=None) -> dict:
         def unavailable(reason, **kw):

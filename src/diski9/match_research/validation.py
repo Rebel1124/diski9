@@ -674,12 +674,7 @@ def validate(
             # reassessment of the same evidence). Departures are flagged, not rejected;
             # evidence, grounding, freshness, band, double-counting, market and revision
             # guard rules apply unchanged (F1 refinement, P9-CP95F-F1-REFINE).
-            r, fl = structured.check_alignment(findings_reference, proposal, state, Reason)
-            flags += [
-                Reason("revision_departs_from_original_coverage", x.where, f"{x.code}: {x.text}")
-                for x in r
-            ]
-            flags += fl
+            flags += structured.revision_departures(findings_reference, proposal, state, Reason)
 
     # final estimated goals: mathematically valid scenario (never clipped)
     preview = None

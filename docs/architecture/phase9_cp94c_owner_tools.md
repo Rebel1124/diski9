@@ -4,6 +4,8 @@ Status: **formally accepted (owner, 4 Dec 2026, P9-CP94C-FINAL-ACCEPT; CP9.4 ove
 (owner authorisation 4 Dec 2026, P9-CP94C-PLAN-ACCEPT, decisions D-C1 to D-C8).
 Starting point: HEAD `d9d2101` (CP9.4-B formally accepted), migration head `app_0013`.
 
+> **Amended (CP9.5-F2, 6 Dec 2026, P9-CP95F-F2-IMPL; local, awaiting review).** A seventh read-only operation, `research_summary(run_id)`, returns the `research.summary/1` of one of the owner's sealed runs under the same entitlement, contexts, read-only binding and ownership rules as `compare_with_research`. Record: [`phase9_cp95f_design.md`](phase9_cp95f_design.md) section 24.
+
 Package: `src/diski9/owner_tools/` (`tools.py`, `adapters.py`, `compare.py`).
 Tests: `tests/backend/test_backend_owner_tools.py` (PostgreSQL),
 `tests/test_owner_tools_isolation.py` (imports, source rules, pure comparison).

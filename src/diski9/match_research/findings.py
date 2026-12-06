@@ -953,6 +953,22 @@ def check_alignment(sf: StructuredFindings, proposal, state, reason_cls):
     return ck.reasons, ck.flags
 
 
+REVISION_DEPARTURE = "revision_departs_from_original_coverage"
+
+
+def revision_departures(reference: StructuredFindings, proposal, state, reason_cls) -> list:
+    """The flags of a formal revision measured against the original run's sealed
+    coverage (F1 refinement, P9-CP95F-F1-REFINE): every alignment rule the revision
+    breaks becomes a ``revision_departs_from_original_coverage`` flag carrying the rule
+    and location, followed by the alignment flags. Never a rejection.
+
+    A pure function of the original sealed findings, the revision's proposal and the
+    state: the validator calls it when a revision is proposed and the research summary
+    (F2) calls it to recompute the same flags from the sealed records."""
+    r, fl = check_alignment(reference, proposal, state, reason_cls)
+    return [reason_cls(REVISION_DEPARTURE, x.where, f"{x.code}: {x.text}") for x in r] + list(fl)
+
+
 __all__ = [
     "MANDATORY_COVERAGE",
     "CoverageEntry",
@@ -966,4 +982,5 @@ __all__ = [
     "check_alignment",
     "check_findings",
     "parse_findings",
+    "revision_departures",
 ]
