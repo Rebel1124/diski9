@@ -2464,3 +2464,57 @@ superseded, a new key on the frozen thread, a removed entitlement and another ow
 | F1 to F4 suites with the research PostgreSQL store | 385 passed |
 | Lint and formatting | Clean |
 | Collection | **4,465** = 4,386 + 41 + 38 |
+
+---
+
+## 32. Formal F4 acceptance (P9-CP95F-F4-ACCEPT)
+
+The owner accepted F4 on 6 Dec 2026 at local commit `371e088` (close-out, on `edbbdf0`).
+
+**Accepted:**
+
+- immutable historical analytics and their integrity protection;
+- the Goal Model and calculation version compatibility rules;
+- the reference-output regression test that enforces calculation-version discipline;
+- the retention-unit design, with substantive activity extending retention and passive viewing
+  excluded;
+- carry-forward across successive formal revisions;
+- trusted server-side actor identity and the separate owner and Lucy handles;
+- transaction-bound database identity and role isolation;
+- idempotency and the conflicting-request safeguards;
+- transactional thread freezing;
+- the additional research verification safeguard for unsupported historical collaborative policy
+  versions;
+- the 42 of 42 F4 mutation result.
+
+The accepted explanation for the two overlapping F3 confidence mutations is retained. No further F4
+refinement or full offline run is required unless F5 identifies a genuine defect.
+
+**Deferred requirements retained:**
+
+- **`P9-CP95F-CP96-HANDLE` (CP9.6).**
+  - Lucy's runtime receives only the restricted Lucy handle, and trusted server-side context
+    establishes identity and authority.
+  - CP9.6 must include adversarial tests showing that conversational instructions, prompt injection,
+    tool arguments and other untrusted inputs cannot grant Lucy access to owner-only operations.
+- **`P9-CP95F-ERASURE` (CP9.10).**
+  - The authorised account-erasure process must be implemented and validated before private beta
+    access extends to other participants, keeping it distinct from routine retention expiry.
+  - Provider retention, backup treatment, authentication records, dependencies and the applicable
+    legal requirements remain outstanding.
+
+Neither requirement is implemented in F5.
+
+**CP9.5-F5 authorised:**
+
+- the integration review;
+- migration compatibility;
+- CI preparation, with a CI job timeout of at most 90 minutes if needed;
+- one push of `feature/phase-9-lucy`;
+- one complete integrated CI run on the final F5 candidate;
+- documentation and a readiness assessment for C2a and C2b.
+
+**Not authorised:** live provider calls, orchestration, the workspace or UI, voice, the presenter,
+Your View application, account erasure, new database roles, spending or limit increases,
+API-Football requests, merging, deployment and shared or hosted migrations.
+
