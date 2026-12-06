@@ -2626,3 +2626,23 @@ the deterministic contracts (estimated within C2a and C2b).
 | C2a, C2b | 12–20 | 16 |
 | CP9.6 to CP9.10 | 74–126 | 100 |
 | **Remaining Phase 9 total** | **86–146** | **116** |
+
+### 33.7 Integrated CI evidence (CI212; the single authorised run)
+
+| Item | Value |
+|---|---|
+| Tested commit | `323704bbe4ec2c0d08e979b443a21b2ae971a1a6` (F5 candidate; pushed fast-forward from `d8bf03d`; one run triggered by the push, no manual dispatch) |
+| Run and job | Run 47626640626 (CI #212), job 146009497943 (`checks`) |
+| Outcome | Workflow `success`; job `success` |
+| Collection | **4,465 collected**, matching the expected 4,465 exactly (4,386 + 41 + 38) |
+| Results | 4,465 passed; 0 failed, 0 skipped, 0 errors |
+| Time | Job 57 min 14 s (08:12:14 to 09:09:28 UTC); test step 55 min 44 s; pytest 3,341.10 s (55 min 41 s), within the new 90-minute limit |
+| Runner | GitHub-hosted `ubuntu-24.04` (image version 20261129.29.1), PostgreSQL 17 service |
+| Lint and formatting | Passed |
+| Migration step | Passed (upgrade, repeat, check, downgrade to base, upgrade) |
+| Test environment | PostgreSQL required (`DISKI9_REQUIRE_POSTGRES=1`); real Supabase Auth started and required; browser tooling required. All 79 F4 tests ran and passed |
+| Warnings | Node.js deprecation notices from the browser tooling only (`punycode`, `url.parse`), as before; nothing from the application |
+
+The run took 3.2 minutes less in the test step than CI211, despite collecting 347 more tests. The
+difference reflects runner variance and is not attributed to any change. This is evidence for the
+owner's acceptance; **F5 is not formally accepted**.
