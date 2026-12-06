@@ -2646,3 +2646,39 @@ the deterministic contracts (estimated within C2a and C2b).
 The run took 3.2 minutes less in the test step than CI211, despite collecting 347 more tests. The
 difference reflects runner variance and is not attributed to any change. This is evidence for the
 owner's acceptance; **F5 is not formally accepted**.
+
+---
+
+## 34. Formal F5 acceptance (P9-CP95F-F5-ACCEPT)
+
+The owner accepted F5 on 6 Dec 2026, based on integrated CI #212 at
+`323704bbe4ec2c0d08e979b443a21b2ae971a1a6`.
+
+**Evidence:**
+
+- F4 acceptance commit: `aba4ee0`.
+- F5 tested candidate: `323704b`.
+- CI evidence commit: `6566556`.
+- Run 47626640626, job 146009497943.
+- 4,465 collected and 4,465 passed, with zero failures, skips or errors.
+- Migration, lint, formatting, PostgreSQL, Supabase Auth and browser checks all passed.
+
+**Accepted:**
+
+- the approved CI job timeout increase from 75 to 90 minutes;
+- no production or test code changed during F5;
+- the integration review and the known limitations.
+
+**Deferred requirements retained:** `P9-CP95F-CP96-HANDLE` (CP9.6) and `P9-CP95F-ERASURE` (CP9.10).
+
+**Pushing:** the documentation-only commits stay local until the owner approves a push. No further CI
+run is authorised.
+
+**CP9.5-C2a:** **one** controlled live resource-calibration investigation is authorised; this is not
+the full C2a programme.
+
+- The preferred fixture is a State A Premier League match.
+- Limits are unchanged: 12 searches, 6,000 output tokens including reasoning, and 180 s.
+- There are no retries, fallbacks, limit or methodology changes, and no API-Football requests.
+- Execution stops for review after that one investigation.
+
