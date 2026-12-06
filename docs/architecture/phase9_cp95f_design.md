@@ -3614,3 +3614,70 @@ budget controls, accounting, the lock and the no-retry policy.
   The manual official comparison still applies.
 - **Records written before this change** need no migration. The fingerprint is computed from
   existing columns.
+
+## 43. Formal acceptance of the forecast-record binding and the G2 runbook (P9-CP95C2A-BASELINE-RECORD-ACCEPT, P9-CP95C2A-G2-ACCEPT)
+
+### 43.1 Forecast-record binding: accepted (owner, 6 Dec 2026)
+
+**Accepted:** the implementation at `18818f8`, with its documentation (§42) and test evidence.
+
+**Agreed elements:**
+
+- binding the actual `screener_results` record behind the research baseline;
+- the versioned `c2a.baseline-binding/1` fingerprint;
+- the record identity, stored-precision goals, model version, parameter hash, content hash and the
+  relevant timestamps in the material, with `verified_at` excluded;
+- verification of the actual outgoing baseline and the request's input fingerprint;
+- enforcement at all three points;
+- refusal before any provider request on changed, missing or inconsistent provenance;
+- a new reviewed preflight and explicit owner approval when a forecast legitimately changes.
+
+**Accepted limitations:**
+
+- the record is verified within the football store, not externally attested;
+- the binding covers State A only;
+- forecast provenance does not establish underlying data freshness;
+- a pre-send refusal releases the reservation unsent but leaves a failed sealed record and consumes
+  the single-run lock.
+
+**Still mandatory:** the sealed-store checksum and the manual comparison with official results and
+the fixture list.
+
+**Evidence recorded:**
+
+- 41 new binding tests and 10 malformed-fingerprint cases;
+- 16 of 16 mutations detected;
+- 1,197 related offline tests passing; lint clean;
+- 4,597 integrated tests collected, **not executed**;
+- no database migration and no additional dependency.
+
+**This closes the planned baseline-binding development work before C2a.** The scope is not
+expanded unless a material defect is found.
+
+### 43.2 G2 runbook: accepted (owner, 6 Dec 2026)
+
+- **Accepted:** the revised G2 runbook and corrections A to F.
+- **Evidence:** the interactive zsh 5.9 disposable-cluster evidence, recognised as Linux with
+  simulated Docker, not execution on the Mac.
+- **The G1-R cluster identifier:**
+  - The owner ran G1-R incrementally with commands from ChatGPT, not the runbook pasted verbatim.
+  - The recorded identifier is `7709758415108948006`.
+  - Which expression or setting avoided the history-expansion issue cannot be confirmed, so step
+    4a verifies the recorded identifier independently against the live cluster.
+- **SQL helper files:** some may have been entered with formatting differences. If a hash differs:
+  stop and report the difference. Never rewrite the file, change the expected hash or accept
+  functional equivalence; the differences are reviewed first. Runbook 1, step 4a says so.
+
+### 43.3 Approvals kept separate
+
+| Approval | Status |
+|---|---|
+| Implementation acceptance (bindings R4 to R6, stamp, forecast record) | **Accepted** |
+| G2 runbook acceptance | **Accepted** |
+| Repository push of `676ad8c`, `18818f8`, `96922e8`, `e5871e9` and this acceptance commit | **Authorised** (fast-forward only) |
+| G2 execution | **Not authorised**; separate owner approval |
+| G3 to G5, football preparation F1 to F5 | Not authorised |
+| The C2a preflight on real data and the single live investigation | Not authorised; separate approvals |
+
+The owner's Mac stays at `831afc7` until G2 is authorised. Step 4a then syncs it only to the exact
+approved remote head.

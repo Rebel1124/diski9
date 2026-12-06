@@ -39,7 +39,7 @@
 | Gate | Steps | Writes |
 |---|---|---|
 | G1-R (read-only; executed by the owner and **formally accepted and closed**, 6 Dec 2026, P9-CP95C2A-G1R-ACCEPT) | 0 to 4: terminal, target identification, original-database snapshot, roles and prerequisites | Local report files only |
-| **G2 (next; separate approval)** | 4a to 8: pre-execution recheck, backup, create and restore `diski9_phase9`, verify the copy equals the original, Phase 9 connection file | Backup files, a new database, the connection file |
+| **G2 (next).** Runbook formally accepted (P9-CP95C2A-G2-ACCEPT, 6 Dec 2026); **execution not yet authorised** | 4a to 8: pre-execution recheck, backup, create and restore `diski9_phase9`, verify the copy equals the original, Phase 9 connection file | Backup files, a new database, the connection file |
 | G3 | 9 to 11: roles if absent, then a two-stage migration of `diski9_phase9` only | `diski9_phase9`, plus cluster roles |
 | G4 | 12 to 13: verification, original-unchanged proof, ledger identity | None |
 | G5 | 14: owner and entitlements in the copy, only if needed | `diski9_phase9` (audited); separate approval |
@@ -460,7 +460,13 @@ d4e4e9d2224baadf1226de4a9313bc9a8560b2d670ad797489d5052c5dd3f83c  preconditions.
 06b92f5a5d67e322a6d3f0f50200e78a7519f8cc2fad5df58a1caa1805489db8  roles.sql
 ```
 
-On any difference or missing file, stop and report. Do not rewrite or replace the files.
+On any difference or missing file, **stop and report the difference**. Some files may have been
+entered with formatting differences during the incremental G1-R execution. Do not rewrite or
+replace a file, do not change an expected hash, and do not accept a file as functionally
+equivalent: the actual differences are reviewed with the owner before anything proceeds.
+
+The recorded cluster identifier from G1-R is `7709758415108948006`. Step 4a's reload block
+verifies it independently against the live cluster.
 
 No creation or restore record exists (nor a symlink in its place), and no `diski9_phase9`:
 

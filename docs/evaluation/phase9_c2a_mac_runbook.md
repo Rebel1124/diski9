@@ -10,7 +10,7 @@ This runbook covers the **preflight**, which makes no provider call and changes 
   forecast record you reviewed. It also refuses unless research transactions actually run as
   `diski9_research` (R6). R4 to R6 and the stamp were implemented at `89cb7dc` and accepted
   (P9-CP95C2A-BIND-ACCEPT). The baseline fingerprint was implemented at `18818f8`
-  (P9-CP95C2A-BASELINE-RECORD) and awaits owner review.
+  (P9-CP95C2A-BASELINE-RECORD) and formally accepted (P9-CP95C2A-BASELINE-RECORD-ACCEPT).
 
 The runner is `python -m diski9.research_eval.c2a` (`src/diski9/research_eval/c2a.py`). It drives
 the production research path with the accepted investigation settings, none of which the runner can
@@ -40,8 +40,11 @@ key or database password. **No comments inside command blocks** (zsh).
   bindings R4, R5, R6 and the baseline stamp (implemented at `89cb7dc`, formally accepted as
   P9-CP95C2A-BIND-ACCEPT) were pushed to `feature/phase-9-lucy` on 6 Dec 2026, together with these
   runbooks. Use the current remote head of that branch.
-- **The forecast-record binding** (`18818f8`) and the G2 runbook corrections are committed
-  locally and **not yet pushed**; they need owner review and push approval first.
+- **The forecast-record binding** (`18818f8`) and the G2 runbook corrections were formally
+  accepted and pushed to `feature/phase-9-lucy` with a documentation-only acceptance commit
+  (6 Dec 2026). Use the approved remote head reported after that push.
+- **Three separate approvals:** accepting the implementation is not approval to execute G2, and
+  neither is approval of the live investigation. Each needs its own explicit owner approval.
 - **Not yet run:** the integrated suite (expected collection 4,597). No CI workflow ran, since every
   commit carries `[skip ci]`.
 - **Execution environment:** your existing Phase 9 worktree, `~/Desktop/diski9-p9`. The main
