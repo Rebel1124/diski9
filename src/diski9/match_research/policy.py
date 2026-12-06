@@ -302,7 +302,8 @@ CP95F_RULES = {
     "insufficient_evidence",
     "derived": "recomputed from reported operands in the same container; otherwise rejected",
     "exposure": "structured findings text scanned with the M0-M6 matrix",
-    "revisions": "revisions carry no structured findings; alignment uses the original's",
+    "revisions": "revisions omit or repeat the original structured findings unchanged; "
+    "departures from the original coverage are flagged, never rejected",
 }
 
 

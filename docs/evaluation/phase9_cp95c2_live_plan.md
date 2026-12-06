@@ -194,3 +194,14 @@ output (67-71% of the 6,000-token limit before reasoning;
 [`phase9_cp95f1_effective_prompts.md`](phase9_cp95f1_effective_prompts.md)), so truncation is a
 material risk to measure. Limits stay unchanged until C2a evidence supports a proposal (D12).
 
+## 10. Resource-calibration gate (owner, 6 Dec 2026; P9-CP95F-C2A-CALIBRATION)
+
+The first authorised C2a investigation is a calibration gate. Before the remaining authorised
+sample, report: provider-reported input, output, reasoning and cached tokens where available;
+measured search activity; visible structured output size; response status and any incomplete
+reason; research completeness and quality; structured findings completeness; estimated buffered
+expenditure; remaining reservation and budget capacity; and any evidence of truncation or
+resource-constrained research quality. If the limits materially constrain quality, propose
+revised limits, expected expenditure and reservation changes for explicit approval. No automatic
+retry, limit increase, additional request or reduction of substantive research requirements.
+

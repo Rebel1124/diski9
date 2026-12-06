@@ -323,7 +323,8 @@ MATCHUP_GUIDANCE = (
     "players against an aggressive press) and the team mechanisms (pressing against a "
     "weak build-up, counter-attacks against a high line, wide play against vulnerable "
     "full-backs, midfield numerical advantages). Record each in structured_findings.matchups "
-    "with its insight and significance: cite evidence for observed facts, or set inference "
+    "with its insight (the plausible implications for this match) and significance: "
+    "cite evidence for observed facts, or set inference "
     "true and list its premises (evidence or finding ids) for an analytical judgement. "
     "Distinguish observed patterns from predictions and do not repeat availability points "
     "made under Squad & Availability."
@@ -436,9 +437,11 @@ def coverage_guidance(state: str) -> str:
         "evidence behind investigated_material"
         + (" and already_reflected" if state in ("A", "B") else "")
         + ". affects lists the sides whose scoring a finding concerns (default: the "
-        "entry's own side; both for fixture items). In uncertainty, list any checklist item "
-        "not investigated and why. Never claim coverage you did not undertake: coverage is "
-        "self-reported, compared with the sources consulted, and complete coverage does not "
+        "entry's own side; both for fixture items). In uncertainty, say whether availability, "
+        "line-ups, weather and key players were covered for both teams, and list any "
+        "checklist item not investigated and why (for example, the search budget ran out). "
+        "Never claim coverage you did not undertake: coverage is self-reported, it is "
+        "checked against the sources actually consulted, and complete coverage does not "
         "prove a comprehensive investigation."
     )
     if state in ("A", "B"):

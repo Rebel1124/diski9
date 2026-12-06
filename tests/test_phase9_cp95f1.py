@@ -25,8 +25,8 @@ from diski9.research_eval import structured_examples as X
 
 STATES = ("A", "B", "C")
 # CP9.5-F1 versions (digests of the text and of the policy tables)
-F1_METHODOLOGY = {"A": "b050138259d47a40", "B": "f488facb1500bd5f", "C": "b8b225567cb5da76"}
-F1_POLICY = "28ab02661eaf56ff"
+F1_METHODOLOGY = {"A": "42b35db55a9fe8d5", "B": "8b0809bf159480a6", "C": "65787850ec37e927"}
+F1_POLICY = "014415ac9f495137"  # F1 refinement: revision departures flagged
 CP95E_POLICY = "fb4f1e694e935760"
 A = b.context(b.baseline_a())
 C = b.context(b.baseline_c())
@@ -799,22 +799,114 @@ def test_revision_cannot_change_findings(sealed_a):
     assert "structured_findings_in_revision" in e.value.outcome.codes()
 
 
-def test_revision_alignment_uses_the_original_coverage(sealed_a):
-    from diski9.match_research.lifecycle import RevisionRejected
+def _revision_outcome(name, edit):
+    """Validate a revision of a sealed example in revision mode (to inspect its flags)."""
+    raw, ctx, _ = X.case(name)
+    rev = copy.deepcopy(raw)
+    del rev["structured_findings"]
+    edit(rev)
+    original = parse_proposal(raw).structured_findings
+    return validate(rev, ctx, findings_mode="revision", findings_reference=original)
 
+
+def _lineup_reassessment(rev):
+    # the original coverage records home expected line-up as investigated, nothing
+    # material (e2); a revision reassesses that same evidence as a small effect
+    rev["categories"][1]["home"] = -0.10
+    rev["categories"][1]["effects"].append(b.effect("home", -0.05, "lineup_change", ["e2"]))
+
+
+def _form_reassessment(rev):
+    # State B: the original records home form as already reflected (f1); a revision
+    # reassesses the same evidence as an overcompensation by the market
+    c = rev["categories"][0]
+    c.update(home=-0.05, direction_home="down", zero_reason_home=None)
+    c["effects"] = [b.effect("home", -0.05, "form_trend", ["f1"],
+                             market_assessment="overcompensated",
+                             market_rationale="The market-implied baseline may overweight a "
+                             "short winning run.")]  # fmt: skip
+
+
+def test_revision_reassessing_nothing_material_coverage_is_permitted_and_flagged(sealed_a):
     svc, run, raw = sealed_a
     rev = copy.deepcopy(raw)
     del rev["structured_findings"]
-    rev["categories"][1]["home"] = -0.10
-    rev["categories"][1]["effects"][0]["value"] = -0.20
-    assert _revise(svc, run, copy.deepcopy(rev)).seq == 1  # supported by the original
-    rev["categories"][4] = b.category(
-        "conditions", 0.05, 0.0, zero_reason_away="immaterial",
-        effects=[b.effect("home", 0.05, "weather_pitch", ["w1"])],
-    )  # fmt: skip
-    with pytest.raises(RevisionRejected) as e:
-        _revise(svc, run, rev)  # weather was investigated, nothing material
-    assert "effect_without_material_coverage" in e.value.outcome.codes()
+    _lineup_reassessment(rev)
+    assert _revise(svc, run, rev).seq == 1  # not blocked by the original coverage
+    o = _revision_outcome("A", _lineup_reassessment)
+    assert o.kind == "proposal_accepted"
+    assert "revision_departs_from_original_coverage" in o.flag_codes()
+    assert svc.verify(run.id) == []
+
+
+def test_revision_reassessing_already_reflected_coverage_in_state_b():
+    raw, ctx, _ = X.case("B_fresh")
+    svc, run = _sealed(raw, ctx)
+    rev = copy.deepcopy(raw)
+    del rev["structured_findings"]
+    _form_reassessment(rev)
+    assert _revise(svc, run, rev).seq == 1
+    o = _revision_outcome("B_fresh", _form_reassessment)
+    assert o.kind == "proposal_accepted"
+    assert "revision_departs_from_original_coverage" in o.flag_codes()
+
+
+def test_revision_reducing_withdrawing_or_replacing_an_adjustment(sealed_a):
+    svc, run, raw = sealed_a
+
+    def reduce_and_withdraw(rev):
+        squad = rev["categories"][1]
+        squad["home"] = -0.10
+        squad["effects"] = [dict(squad["effects"][0], value=-0.10)]
+
+    rev = copy.deepcopy(raw)
+    del rev["structured_findings"]
+    reduce_and_withdraw(rev)
+    assert _revise(svc, run, rev).seq == 1
+    o = _revision_outcome("A", reduce_and_withdraw)
+    assert o.kind == "proposal_accepted"
+    assert "revision_departs_from_original_coverage" not in o.flag_codes()
+
+    def replace_all(rev):
+        squad = rev["categories"][1]
+        squad.update(home=0.0, direction_home="none", zero_reason_home="too_uncertain")
+        squad["effects"] = []
+
+    assert _revision_outcome("A", replace_all).kind == "proposal_accepted"
+
+
+def test_existing_revision_safeguards_still_reject():
+    def reflected_evidence(rev):  # State A may not adjust on reflected evidence
+        c = rev["categories"][3]
+        c.update(home=0.05, direction_home="up", zero_reason_home=None)
+        c["effects"] = [b.effect("home", 0.05, "style_matchup", ["s2"])]
+
+    o = _revision_outcome("A", reflected_evidence)
+    assert o.kind == "proposal_rejected" and "reflected_evidence_used" in o.codes()
+
+    def wrong_direction(rev):
+        rev["categories"][1]["away"] = -0.05
+        rev["categories"][1]["zero_reason_away"] = None
+        rev["categories"][1]["effects"].append(b.effect("away", -0.05, "availability_quality",
+                                                        ["e3"]))  # fmt: skip
+
+    assert "direction_mismatch" in _revision_outcome("A", wrong_direction).codes()
+
+
+def test_revision_of_a_run_sealed_without_findings_is_unrestricted_by_coverage():
+    import dataclasses
+
+    raw, ctx, _ = X.case("A")
+    svc, run = _sealed(raw, ctx)
+    run.outcome = dataclasses.replace(
+        run.outcome,
+        proposal=dataclasses.replace(run.outcome.proposal, structured_findings=None),
+    )
+    svc.repo.update(run)
+    rev = copy.deepcopy(raw)
+    del rev["structured_findings"]
+    _lineup_reassessment(rev)
+    assert _revise(svc, run, rev).seq == 1
 
 
 def test_findings_are_never_added_to_a_run_sealed_without_them():
@@ -934,3 +1026,81 @@ def test_complete_output_size_is_estimated_not_claimed(name):
     compact = len(json.dumps(raw, separators=(",", ":")))
     findings = len(json.dumps(sf(raw), separators=(",", ":")))
     assert 10_000 < compact < 20_000 and 6_000 < findings < 12_000
+
+
+# ===================================================== team evidence attribution
+def _add_evidence(raw, item):
+    raw["evidence"].append(item)
+
+
+def _h2h():
+    return b.evidence("h1", "Harbour City won three of the last five meetings with Ridgeway "
+                      "Rovers.", team="both", claim_type="results_standings_h2h",
+                      categories=["context"], event_key="h2h:recent",
+                      baseline_incorporation="reflected",
+                      incorporation_basis="past meetings are in the results",
+                      impact_confidence="low")  # fmt: skip
+
+
+def test_head_to_head_evidence_supports_both_teams_coverage():
+    def m(raw):
+        _add_evidence(raw, _h2h())
+        cov(raw, "form_standings_h2h", "away").update(status="investigated_material",
+                                                      evidence_ids=["h1"], note=None)  # fmt: skip
+        cov(raw, "form_standings_h2h", "home")["evidence_ids"] = ["f1", "h1"]
+
+    assert out("A", m).kind == "proposal_accepted"
+
+
+def test_comparative_team_statistic_from_shared_evidence():
+    def m(raw):
+        _add_evidence(raw, _h2h())
+        sf(raw)["insights"].append(
+            {"id": "I3", "topic": "head-to-head",
+             "insight": "The home side has the better recent record in this fixture.",
+             "basis": "evidence", "evidence_ids": ["h1"], "premises": [],
+             "stats": [X._stat("I3.s1", "wins", "3", "count", X.last_n(5), ["h1"],
+                               scope="fixture")],
+             "related_categories": ["context"]})  # fmt: skip
+
+    assert out("A", m).kind == "proposal_accepted"
+
+
+def test_matchups_may_cite_evidence_about_either_team():
+    def m(raw):
+        sf(raw)["matchups"][0]["evidence_ids"] = ["s1", "s2"]
+
+    assert out("A", m).kind == "proposal_accepted"
+
+
+def test_evidence_about_both_teams_or_neither_team_is_accepted_where_appropriate():
+    def m(raw):
+        _add_evidence(raw, b.evidence(
+            "v1", "League confirms the match is played on the venue's natural grass pitch.",
+            team="neither", claim_type="conditions", categories=["conditions"],
+            event_key="venue:pitch", impact_confidence="low"))  # fmt: skip
+        cov(raw, "venue_pitch", "fixture").update(
+            status="investigated_material", evidence_ids=["v1"]
+        )
+        profile(raw, "P2")["evidence_ids"] = ["s1", "v1"]  # league item, no team attribution
+
+    assert out("A", m).kind == "proposal_accepted"
+
+
+def test_shared_weather_and_fixture_conditions_use_fixture_entries():
+    raw, ctx, _ = X.case("C")
+    assert cov(raw, "weather", "fixture")["evidence_ids"] == ["w1"]
+    assert next(e for e in raw["evidence"] if e["id"] == "w1")["team"] == "both"
+    assert validate(raw, ctx).kind == "qualitative_accepted"
+
+
+def test_unrelated_team_evidence_is_never_attributed_to_the_wrong_team():
+    def coverage_mix(raw):
+        cov(raw, "key_players", "home")["evidence_ids"] = ["s1", "s2"]
+
+    assert "coverage_wrong_team" in codes(out("A", coverage_mix))
+
+    def profile_mix(raw):
+        profile(raw, "P2")["evidence_ids"] = ["s1", "s2"]
+
+    assert "profile_wrong_team" in codes(out("A", profile_mix))

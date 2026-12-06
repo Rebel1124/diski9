@@ -1388,3 +1388,93 @@ C2a; limits are unchanged (D12).
 - Derived statistics are verified only against operands recorded in the same container.
 - Model judgement, research quality and output size in real use are untested offline.
 
+---
+
+## 22. F1 clarifications and refinements (P9-CP95F-F1-REFINE; local, awaiting review)
+
+### 22.1 Formal revision compatibility (finding and correction)
+
+**Finding.** As first implemented, F1 validated a revision's adjustments against the original
+run's sealed coverage as hard rejections. That added a restriction the existing revision contract
+does not have: on research sealed under F1, a revision that legitimately reassesses existing
+evidence was rejected only because it departed from the original coverage status. Probed cases:
+
+| Case | Before this correction | After |
+|---|---|---|
+| Original: home expected line-up investigated, nothing material (e2); revision reassesses e2 as a small effect (State A) | Rejected (`effect_evidence_not_in_coverage`) | Accepted; flagged `revision_departs_from_original_coverage` |
+| Original: home form already reflected (f1); revision reassesses it as a market overcompensation (State B) | Rejected (`effect_without_material_coverage`) | Accepted; flagged |
+| Revision reduces, withdraws or replaces an existing adjustment | Accepted | Accepted; no flag when still supported |
+| Revision of a run sealed without structured findings | Accepted (no reference) | Accepted (unchanged) |
+| Revision using reflected evidence in State A, or with a direction mismatch | Rejected by existing rules | Rejected by existing rules (unchanged) |
+
+**Correction (narrowest).** In revision mode, departures from the original coverage are recorded
+as flags (`revision_departs_from_original_coverage`, carrying the underlying rule and location),
+never rejections. Everything else is unchanged: the revision guard (no revival of excluded
+evidence; grounded runs reuse the original evidence), validation of evidence, grounding,
+freshness, bands, double counting, direction, market exposure, approval, structured-findings
+immutability and the no-backfill rule. No evidence-ingestion route and no findings-correction
+functionality was added. New research still requires the full alignment rules. Revision flags
+are returned with the outcome at proposal time; they are not sealed in the revision content
+(`REVISION_SEALED_FIELDS` unchanged), and the F2 summary can recompute departures
+deterministically from the sealed original findings and the sealed revision values. The policy
+version changes because the revision rule text is part of `CP95F_RULES`.
+
+### 22.2 Team evidence attribution
+
+The rule "every cited item concerns the entry's team, both teams or neither" applies to
+team-sided coverage entries, player profiles and profile statistics only. Matchups, insights and
+their statistics, and fixture-level coverage (matchups, weather, venue and pitch) may cite
+evidence about either team. Tests confirm acceptance of cross-team effects through explicit
+`affects`, comparative team statistics, head-to-head evidence (team both) for both teams'
+coverage, matchups citing both teams' evidence, both-team and no-team evidence, and shared weather
+and venue conditions, and rejection of mixed-team evidence in a team entry or a profile.
+
+### 22.3 Methodology traceability
+
+A sentence-level comparison of the CP9.5-E accepted text with the F1 text shows that, in every
+state, only seven sentences changed; all other sentences (scope, investigation sequence, search
+plan, every category checklist, both-team availability and line-ups, fitness, schedules and
+travel, key players including emerging and noteworthy players, managerial and tactical changes,
+kickoff-specific weather, conditions and motivation, form, standings and head-to-head, evidence
+quality and freshness, untrusted content, State A incremental framing, fresh and historical State
+B market-relative framing, State C qualitative conventions and matchup-insight retention) are
+identical. The seven are replaced by equivalent or stronger structured instructions:
+
+| CP9.5-E sentence | F1 replacement |
+|---|---|
+| Concise output, one evidence item per profile | Concise output, one evidence item cited by every finding it supports |
+| Each profile as one evidence item | Each profile in `structured_findings.players`, citing its evidence |
+| Matchup implications in the Tactics rationale | Each matchup recorded with its insight ("the plausible implications for this match"), evidence or premises; observed versus predicted and no repetition kept |
+| Coverage terms stated in each rationale | Structured coverage, 17 items, the same six definitions |
+| Never claim coverage you did not undertake | Kept, with "checked against the sources actually consulted" |
+| A zero reason does not record coverage | Replaced by the enforced rule: nothing investigated means 0.00 with insufficient_evidence and the rationale says not investigated |
+| Final self-check list | Same list plus structured-findings completeness and consistency |
+
+Three phrases trimmed in F1 to respect the input budget were restored in this refinement (matchup
+implications; "say whether availability, line-ups, weather and key players were covered for both
+teams ... (for example, the search budget ran out)"; "actually consulted"). No substantive
+research requirement was removed to save tokens. The State B text remains under a quarter of the
+120,000-character input budget.
+
+### 22.4 C2a resource-calibration gate (recorded requirement)
+
+The first separately authorised C2a investigation is a resource-calibration gate. Before the rest
+of the authorised sample, the report gives: provider-reported input, output, reasoning and cached
+tokens where available; measured search activity; visible structured output size; response status
+and any incomplete reason; research and structured-findings completeness and quality; estimated
+buffered expenditure; remaining reservation and budget capacity; and any evidence of truncation
+or resource-constrained quality. If the limits materially constrain quality, revised limits, the
+expected expenditure and the reservation changes are proposed for explicit approval. No automatic
+retry, limit increase, extra request or reduction of research requirements. The owner's priority
+is comprehensive, reliable research rather than minimal token use.
+
+### 22.5 Versions after the refinement
+
+| Item | F1 (`34d2b22`) | F1 refinement |
+|---|---|---|
+| Methodology A | `b050138259d47a40` | `42b35db55a9fe8d5` |
+| Methodology B | `f488facb1500bd5f` | `8b0809bf159480a6` |
+| Methodology C | `b8b225567cb5da76` | `65787850ec37e927` |
+| Policy | `28ab02661eaf56ff` | `014415ac9f495137` |
+| Provider output schema | unchanged | unchanged |
+
