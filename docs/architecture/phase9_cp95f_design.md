@@ -2982,3 +2982,40 @@ The code pushed at `76c529d` (remote; no workflow triggered, since every pushed 
 
 All 39 pass. Lint and formatting are clean. Expected collection is 4,504 (4,465 + 39).
 
+
+## 36. Formal acceptance of the C2a runner refinements (P9-CP95C2A-REFINE-ACCEPT)
+
+The owner formally accepted the three C2a runner refinements at `7fd24c8` on 6 Dec 2026.
+
+**Accepted:**
+
+- explicit credentials-file precedence over an exported key, with no fallback;
+- refusal of provider routing overrides (`OPENAI_BASE_URL`, `OPENAI_ORG_ID`, `OPENAI_PROJECT_ID`);
+- credential fingerprint verification against the provider client's own key;
+- complete original and adjusted estimated goals;
+- complete deterministic probabilities and full-precision fair odds for all seven outcomes;
+- conservative cumulative programme accounting from the code-fixed start (6 Dec 2026, 00:00 SAST);
+- accounting for failed, incomplete, cancelled and abandoned investigations, outstanding
+  reservations, and the prevention of double counting;
+- the cumulative US$8 review threshold and US$10 programme ceiling;
+- the reported offline evidence: 39 runner tests and 109 related evaluation tests passed; expected
+  integrated collection 4,504.
+
+**Accepted limitations:** other applicable research-ledger spending of the owner is conservatively
+included; spending outside the ledger is visible only through the owner's dashboard figures; a
+credential fingerprint establishes consistency, not independently verified project ownership; the
+runner has not yet been through integrated CI.
+
+**Requirements retained for execution:**
+
+1. The credential fingerprint in the owner-reviewed preflight must match the fingerprint used for
+   the actual investigation (the runner enforces this within a run; the owner compares the reviewed
+   preflight with the run report).
+2. The future C2b execution path must apply the same cumulative US$8 review threshold and US$10
+   programme ceiling. The C2a runner alone is not assumed to enforce C2b spending; C2b tooling must
+   call the same programme accounting (or an equivalent reviewed control) before any C2b request.
+
+No further runner implementation is required unless a genuine defect is found. A fast-forward push
+of `7fd24c8` and this documentation-only record to `feature/phase-9-lucy` is authorised; no CI run,
+merge, migration, data refresh, API-Football request, forecast generation or provider call is
+authorised by this acceptance.
