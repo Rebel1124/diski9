@@ -4692,3 +4692,34 @@ The current matchday need not finish before Cycle A technical validation.
 - **Shell:** zero shell errors.
 - **Scope:** Cycle A was re-run only to obtain a sealed store for 12a and D. The rest of the §54
   exercise was not repeated.
+
+## 56. F1 executed and formally accepted (P9-CP95C2A-F1-ACCEPT)
+
+**Owner, 6 Dec 2026.** F1 (runbook 2, steps 0 to 3) was executed on the Mac at approved HEAD
+`5f6b9f2032639cefd6d55f879e14ec395cf260d7`. **The evidence is owner-executed and owner-reported;
+Claude did not inspect the Mac-local files.**
+
+**Setup:**
+
+- exact-HEAD sync successful; branch `feature/phase-9-lucy`, clean tree;
+- `LOCK-UNCHANGED`; frozen environment Python 3.12.16, SQLAlchemy 2.1.8, Psycopg 3.3.9,
+  OpenAI 3.62.2;
+- the parent and football evaluation directories are owner-only;
+- all four shell functions loaded;
+- all seven helper scripts extracted directly from the approved runbook in Git (not copied by hand)
+  and compiled successfully (`SCRIPTS-COMPILE`), each with mode `0600`.
+
+**Original football store (read-only):**
+
+- no process using it;
+- schema `0004`, integrity `ok`;
+- 256 Goal Model 1.0 forecast snapshots; no stored European fixtures;
+- 22,237,184 bytes, modified 19 Nov 2026 16:54:05, inode 14652950;
+- SHA-256 `e8ae37f1a8d958d1724ec8d54bc86aa2e4b08ef3afdf025931744f0fe2c6c5d9`, recorded as
+  `reports/original-sha256-before.txt`.
+
+**Scope:**
+
+- zero API-Football and zero OpenAI requests;
+- no copy, migration or modification of any database;
+- F2 is separately authorised by the owner and run on the Mac at the same HEAD.
