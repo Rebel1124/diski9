@@ -3931,3 +3931,104 @@ by the application to `app_0006`, with three users, weekend v1 closed and v2 ope
 - recovery R1 to R3. R1 does not remove the cluster role; it would then hold no privileges
   anywhere.
 - G4 and G5 remain separately gated.
+
+## 47. G3 plan refinements after independent review (P9-CP95C2A-G3-REFINE)
+
+The owner and ChatGPT reviewed the G3 plan (§46). The architecture, OID-bound identity guard,
+role strategy, staged migrations and expected changes were accepted in principle, together with the
+conditional-grants safeguard. Targeted refinements, in runbook 1, steps 8b–11 and R4:
+
+**A. Integrity and setup:**
+
+- step 8c revalidates the **exact approved G2 manifest** (six hashes, `shasum -c`) and stops on any
+  mismatch or missing file, with nothing created or rewritten;
+- step 8b repeats step 4a's dependency checks (`LOCK-UNCHANGED`, the frozen sync with the `server`
+  and `lucy` extras, the four versions);
+- step 8b checks the connection file is a regular file of mode `0600` (`CONNECTION-FILE-OK`).
+
+**B. Symmetrical migration guards.** Each stage block runs, in order:
+
+1. the session check;
+2. `appdb_identity` (`diski9_phase9`, cluster `7709758415108948006`, oid `24192`);
+3. `appdb_guard`;
+4. `roles_ok`;
+5. its exact starting revision (stage 1 `current app_0006; head app_0014`, stage 2
+   `current app_0012; head app_0014`).
+
+`roles_ok` requires both runtime roles to have exactly the seven selected attributes (all off
+except inherit) and no memberships in either direction. It is applied before both stages.
+
+- **Ordering defect found and fixed during validation.** With the session check after the block's
+  own probes, a just-closed probe connection could still be listed in `pg_stat_activity`, and stage
+  1 refused spuriously once. The session check now runs first.
+
+**C. Precision:**
+
+- **Wording:** the zero-privileges check proves no **explicit table privileges**
+  (`information_schema.role_table_grants`) and no memberships in either direction. It is not an
+  exhaustive privilege audit; G4 verifies the post-migration privileges and policies.
+- **Membership direction:** the membership query joins on `oid IN (member, roleid)`, so it covers
+  both directions.
+- **The role-snapshot comparison** captures `diff`'s status explicitly and distinguishes:
+  - no change: `STOP`;
+  - a difference: evaluated, `ROLE-CHANGE-EXACT` or `STOP`;
+  - a comparison error: `STOP` with the status.
+
+  The diff is kept as evidence, and existing evidence paths are refused.
+- **Corrected statement:** no G3 *role-management* statement modifies `diski9_app`; read-only checks
+  reference it.
+- **Snapshot scope:** the snapshot covers role names and seven selected attributes, not every role
+  property.
+
+**D. Recovery (R4, stop and review).** After `diski9_research` exists, a repeat of G3 is refused by
+design: the role exists, the evidence files exist, a recreated database would have a new oid, and
+the connection file exists.
+
+- **No automatic action:** no retry, downgrade, database or role drop, or role change.
+- **Preserved:** all evidence is kept.
+- **Reported:** the state is reported read-only.
+- **Recovery needs a separate owner-approved revised plan,** which:
+  - keeps the identity and ledger safeguards unweakened;
+  - presents any new database identity for explicit approval;
+  - never reuses a role merely because its name matches;
+  - writes new evidence under new names;
+  - leaves `diski9` unchanged.
+- **R2:** after G3 starts, R2 defers to R4.
+
+**E. Validation (interactive zsh 5.9, Linux; disposable PostgreSQL 16; not a Mac run).** The fixture
+was rebuilt (`diski9` migrated by the application to `app_0006`, three users, restored into
+`diski9_phase9` with G2-format records). Every modified block was extracted verbatim. In the test
+only, the four exception hashes were substituted with the fixture's runbook-text hashes, because
+the fixture cannot hold the Mac files.
+
+- **Normal path:**
+  - `CONNECTION-FILE-OK`, `MANIFEST-OK`, identity and guard OK;
+  - `ORIGINAL-UNCHANGED`, `COPY-UNCHANGED-SINCE-G2`, `TARGETS-IDLE`;
+  - `ROLE-CHANGE-EXACT`, privileges `0`/`0`;
+  - `ROLES OK: diski9_app:0000001,diski9_research:0000001|0`;
+  - stage 1 `STEP-OK`, `unchanged tables: 39`, `STAGE1-CHANGES-AS-EXPECTED`;
+  - stage 2 `STEP-OK`, `6|3|5`;
+  - `ORIGINAL-UNCHANGED` after each stage.
+- **Refusals, each with no side effect** (no stage log was left by any refused stage):
+  - connection file mode `0644`;
+  - manifest hash mismatch;
+  - manifest missing file;
+  - identical role snapshots;
+  - existing snapshot or diff files;
+  - a `diff` error (status 2, simulated);
+  - `roles_ok` before the role exists;
+  - stage 1 with the research role given LOGIN;
+  - stage 1 with the research role a member of `diski9_app`;
+  - stage 1 with `diski9_app` a member of the research role;
+  - stage 1 from a wrong starting revision (`app_0005`);
+  - stage 1 repeated (log exists);
+  - stage 2 with the research role given LOGIN.
+- **Zero shell errors,** and no `!` history-expansion hazards in any block.
+
+**Remaining limitations:**
+
+- this is Linux evidence, not a Mac run;
+- the fixture's data is smaller than the real database;
+- the selected-attribute and explicit-table-privilege checks are not an exhaustive security audit;
+- the session check is a point-in-time check;
+- G3 execution, the push and G4 remain separately gated.

@@ -744,12 +744,23 @@ unless the role exists.
   `diski9_phase9`. Like every role, it is implicitly part of `PUBLIC`, but as `NOLOGIN` with no
   members it cannot connect; only a superuser connection (the application's, through
   `SET LOCAL ROLE`, R6) can act as it.
-- `diski9_app` already exists (G1-R) and is **not touched**: no statement in G3 names it, and its
-  restored grants stay as they are. The migrations add its grants on the new tables in
-  `diski9_phase9` only.
-- **Controls:** a snapshot of all cluster roles is taken before, and the change must be **exactly**
-  one added row, `diski9_research|f|f|f|f|f|f|t` (`ROLE-CHANGE-EXACT`). Its privileges in `diski9`
-  and `diski9_phase9` are checked to be zero before the migration.
+- `diski9_app` already exists (G1-R) and is **not modified**: no G3 role-management statement
+  touches it (read-only checks do reference it), and its restored grants stay as they are. The
+  migrations add its grants on the new tables in `diski9_phase9` only.
+- **Controls:**
+  - A snapshot of every cluster role's **name and seven selected attributes** (login, superuser,
+    create role, create database, bypass RLS, replication, inherit) is taken before and after. The
+    change must be **exactly** one added row, `diski9_research|f|f|f|f|f|f|t`
+    (`ROLE-CHANGE-EXACT`). The snapshot is not an exhaustive record of every role property
+    (connection limits, password validity and role-level settings are not compared).
+  - Before the migration, the new role must hold **no explicit table privileges** (as listed in
+    `information_schema.role_table_grants`) in `diski9` and `diski9_phase9`, and have **no
+    memberships in either direction**: it is not a member of any role, and no role is a member of
+    it. This is not an exhaustive audit of every privilege type (schema, sequence, function,
+    database, column or default privileges are not enumerated); the full post-migration privilege
+    and policy verification is G4.
+  - Immediately before each migration stage, both runtime roles must still have exactly the
+    expected attributes and no memberships in either direction (`roles_ok`).
 - **Persistence:** the role outlives `diski9_phase9`. Recovery R1 (dropping the database) does not
   remove it; it then holds no privileges anywhere. Dropping the role is not part of any procedure.
 
@@ -761,9 +772,18 @@ rolled back, earlier revisions stay (R2).
 ### 8b. G3 terminal setup (repeat in every new terminal)
 
 1. Sync the worktree to the commit you approved for G3 with step 4a's sync block (`SYNC-OK`).
-2. Repeat step 0, and reload the cluster identifier (step 1, second block): `CLUSTER OK:
+2. Repeat step 4a's dependency checks (block B): `LOCK-UNCHANGED`, then the frozen sync with the
+   `server` and `lucy` extras and `3.12.16 2.1.8 3.3.9 3.62.2`.
+3. Repeat step 0, and reload the cluster identifier (step 1, second block): `CLUSTER OK:
    7709758415108948006`.
-3. Load the Phase 9 connection file and define `appdb_guard` (step 8).
+4. Check the Phase 9 connection file (a regular file, mode `0600`), then load it and define
+   `appdb_guard` (step 8):
+
+```bash
+F="$HOME/.config/diski9/phase9-appdb.env"; if [ -f "$F" ] && [ ! -L "$F" ] && [ "$(ls -l "$F" | cut -c1-10)" = "-rw-------" ]; then echo CONNECTION-FILE-OK; else echo "STOP: the connection file is missing, a symlink, or not mode 0600"; fi
+```
+
+**Expected:** `CONNECTION-FILE-OK`. Do not change its mode or content; report instead.
 
 Type the oid recorded for `diski9_phase9` in the accepted G2 report:
 
@@ -789,7 +809,24 @@ the oid in the catalogue:
 appdb_identity() { local got; [ -f "$APPDB/phase9-created.txt" ] && [ ! -L "$APPDB/phase9-created.txt" ] && [ -f "$APPDB/phase9-restored.txt" ] && [ ! -L "$APPDB/phase9-restored.txt" ] && read -r M_SID M_OID M_TS < "$APPDB/phase9-created.txt" && [ "$M_SID" = "$CLUSTER_SID" ] && [ "$M_OID" = "$P9_OID_EXPECTED" ] && [ "$(cat "$APPDB/phase9-restored.txt")" = "$M_SID $M_OID $M_TS restored" ] && got="$(uv run python -c 'import os; from sqlalchemy import create_engine, text; from sqlalchemy.engine import make_url; u=make_url(os.environ["DISKI9_APP_DATABASE_URL"]); assert u.database=="diski9_phase9"; c=create_engine(u).connect(); print(*c.execute(text("SELECT current_database(), (SELECT system_identifier FROM pg_control_system()), (SELECT oid FROM pg_database WHERE datname = current_database())")).one()); c.close()' 2>/dev/null)" && [ "$got" = "diski9_phase9 $CLUSTER_SID $M_OID" ] && [ "$(pg_ro_on postgres -Atc "SELECT oid FROM pg_database WHERE datname = 'diski9_phase9'")" = "$M_OID" ] && echo "APPDB IDENTITY OK: $got" || { echo "REFUSED: the target is not the diski9_phase9 created and restored in G2 (name, cluster or oid)"; return 1; }; }
 ```
 
+Define the runtime-role check. It requires both roles to exist with exactly the expected selected
+attributes (login, superuser, create role, create database, bypass RLS, replication all off;
+inherit on) and **no memberships in either direction**:
+
+```bash
+roles_ok() { local a m; a="$(pg_ro_on postgres -Atc "SELECT string_agg(format('%s:%s%s%s%s%s%s%s', rolname, rolcanlogin::int, rolsuper::int, rolcreaterole::int, rolcreatedb::int, rolbypassrls::int, rolreplication::int, rolinherit::int), ',' ORDER BY rolname) FROM pg_roles WHERE rolname IN ('diski9_app','diski9_research')")" && m="$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid IN (m.member, m.roleid) WHERE r.rolname IN ('diski9_app','diski9_research')")" && [ "$a|$m" = "diski9_app:0000001,diski9_research:0000001|0" ] && echo "ROLES OK: $a|$m" || { echo "REFUSED: runtime roles are missing or have unexpected attributes or memberships (${a:-?}|${m:-?})"; return 1; }; }
+```
+
 ### 8c. G3 pre-execution checks (read-only)
+
+The six SQL helpers still match the approved G2 manifest. Nothing is created, rewritten or replaced:
+
+```bash
+printf '%s  %s\n' 6277e8faeec21885d1e768b2edc0bd337237cef3702e8c9b03ee04988604ac59 counts_checksums.sql e090857e1d7962711f4c92598023ba016a5fd179a25914fa1ab8d15977f73a42 identity.sql efa52286d15da9f6674bec2b3606503f6cf3b3e71d5d3c8a454502ec94ede72a new_values.sql a2ab8f12abdc88445660817294879951697607e37922f7b6ea0b0a6821fc8453 post.sql 205a2b0f67075d7134e43741e52e645051d75679e825fa3e081bbdb806c9b517 preconditions.sql 828c544410d2b4616eb118a7aaace9d55308cf55840a5d0c94484b91fd919dba roles.sql | (cd "$APPDB/sql" && shasum -a 256 -c -) && echo MANIFEST-OK || echo "STOP: MANIFEST MISMATCH"
+```
+
+**Expected:** six `OK` lines, then `MANIFEST-OK`. On any `FAILED` or missing file: **stop and
+report**.
 
 ```bash
 appdb_identity && appdb_guard && uv run diski9 app-db current
@@ -852,10 +889,11 @@ appdb_identity && [ "$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_roles WHE
 The cluster change must be exactly that one role:
 
 ```bash
-A="$APPDB/post/cluster-roles-after-g3-$G3TS.txt"; if [ -e "$A" ] || [ -L "$A" ]; then echo "REFUSED: the snapshot exists"; else pg_ro_on postgres -Atc "SELECT rolname, rolcanlogin, rolsuper, rolcreaterole, rolcreatedb, rolbypassrls, rolreplication, rolinherit FROM pg_roles ORDER BY rolname" > "$A" && RD="$(diff "$APPDB/pre/cluster-roles-before-g3-$G3TS.txt" "$A" | grep '^[<>]')"; echo "$RD"; [ "$RD" = "> diski9_research|f|f|f|f|f|f|t" ] && echo ROLE-CHANGE-EXACT || echo "STOP: the cluster role change is not exactly the new diski9_research"; fi
+A="$APPDB/post/cluster-roles-after-g3-$G3TS.txt"; DF="$APPDB/post/cluster-roles-diff-g3-$G3TS.txt"; BF="$APPDB/pre/cluster-roles-before-g3-$G3TS.txt"; if [ -z "$G3TS" ] || [ ! -f "$BF" ] || [ -e "$A" ] || [ -L "$A" ] || [ -e "$DF" ] || [ -L "$DF" ]; then echo "REFUSED: no G3 timestamp, no before-snapshot, or an after-snapshot or diff file exists"; elif pg_ro_on postgres -Atc "SELECT rolname, rolcanlogin, rolsuper, rolcreaterole, rolcreatedb, rolbypassrls, rolreplication, rolinherit FROM pg_roles ORDER BY rolname" > "$A"; then diff "$BF" "$A" > "$DF"; RC=$?; case "$RC" in 0) echo "STOP: no role change was recorded";; 1) RD="$(grep '^[<>]' "$DF")"; echo "$RD"; [ "$RD" = "> diski9_research|f|f|f|f|f|f|t" ] && echo ROLE-CHANGE-EXACT || echo "STOP: the cluster role change is not exactly the new diski9_research";; *) echo "STOP: the snapshot comparison failed (diff status $RC)";; esac; else echo "STOP: the after-snapshot could not be read"; fi
 ```
 
-It has no privileges or memberships yet, in either database:
+It holds no explicit table privileges in either database, and has no memberships in either
+direction (member of a role, or a role that is its member):
 
 ```bash
 for db in diski9 diski9_phase9; do printf '%s %s\n' "$db" "$(pg_ro_on "$db" -Atc "SELECT (SELECT count(*) FROM information_schema.role_table_grants WHERE grantee = 'diski9_research') + (SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid IN (m.member, m.roleid) WHERE r.rolname = 'diski9_research')")"; done
@@ -865,7 +903,8 @@ for db in diski9 diski9_phase9; do printf '%s %s\n' "$db" "$(pg_ro_on "$db" -Atc
 F="$APPDB/pre/roles-after-creation.txt"; if [ -e "$F" ] || [ -L "$F" ]; then echo "REFUSED: the report exists"; else pg_ro_on diski9_phase9 < "$APPDB/sql/roles.sql" | tee "$F"; fi
 ```
 
-**Expected:** `> diski9_research|f|f|f|f|f|f|t`, `ROLE-CHANGE-EXACT`, `diski9 0`, `diski9_phase9 0`;
+**Expected:** `> diski9_research|f|f|f|f|f|f|t`, `ROLE-CHANGE-EXACT` (if `diff` reports no change,
+or fails, the block prints a distinct `STOP` line), `diski9 0`, `diski9_phase9 0`;
 in the roles report, both roles with `canlogin`, `super`, `createrole`, `createdb`, `bypassrls` and
 `replication` all `f` and `rolinherit` `t`, no memberships, no `match_research` privileges or
 policies yet, `diski9_app` with grants on 41 `app` tables and `diski9_research` with none.
@@ -873,10 +912,11 @@ policies yet, `diski9_app` with grants on 41 `app` tables and `diski9_research` 
 ### 10. Migration stage 1: `diski9_phase9` from app_0006 to app_0012
 
 ```bash
-L="$APPDB/post/upgrade-stage1-$G3TS.log"; if [ -z "$G3TS" ] || [ -e "$L" ] || [ -L "$L" ]; then echo "REFUSED: no G3 timestamp, or the log exists"; else appdb_identity && appdb_guard && [ "$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_stat_activity WHERE datname IN ('diski9','diski9_phase9') AND pid <> pg_backend_pid()")" = "0" ] && uv run diski9 app-db upgrade --revision app_0012 2>&1 | tee "$L" | tail -1 && echo STEP-OK || echo STEP-FAILED; fi
+L="$APPDB/post/upgrade-stage1-$G3TS.log"; if [ -z "$G3TS" ] || [ -e "$L" ] || [ -L "$L" ]; then echo "REFUSED: no G3 timestamp, or the log exists"; else [ "$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_stat_activity WHERE datname IN ('diski9','diski9_phase9') AND pid <> pg_backend_pid()")" = "0" ] && appdb_identity && appdb_guard && roles_ok && [ "$(uv run diski9 app-db current)" = "current app_0006; head app_0014" ] && uv run diski9 app-db upgrade --revision app_0012 2>&1 | tee "$L" | tail -1 && echo STEP-OK || echo STEP-FAILED; fi
 ```
 
-**Expected:** `APPDB IDENTITY OK …`, `APPDB TARGET OK …`, then
+**Expected:** `APPDB IDENTITY OK …`, `APPDB TARGET OK …`,
+`ROLES OK: diski9_app:0000001,diski9_research:0000001|0`, then
 `competition schema at app_0012 (postgresql+psycopg://diski9:***@127.0.0.1:5432/diski9_phase9)`,
 then `STEP-OK`. **On `STEP-FAILED`, stop (R2):** no retry, no downgrade.
 
@@ -940,13 +980,20 @@ Then repeat the **original-unchanged** check from 8c: `ORIGINAL-UNCHANGED`. Anyt
 
 ### 11. Migration stage 2: `diski9_phase9` from app_0012 to app_0014
 
-Stage 2 refuses unless `diski9_research` exists (its grants and policies depend on it):
+In both stage blocks the session check runs **first**, before the block's own identity, guard and
+revision probes connect to `diski9_phase9`: a connection that has just closed can still appear in
+`pg_stat_activity` for a moment, so checking afterwards could refuse spuriously.
+
+Stage 2 refuses unless both runtime roles still have exactly the expected attributes and no
+memberships (`roles_ok`; the research role's grants and policies depend on it existing), and the
+database is at `app_0012`:
 
 ```bash
-L="$APPDB/post/upgrade-stage2-$G3TS.log"; if [ -z "$G3TS" ] || [ -e "$L" ] || [ -L "$L" ]; then echo "REFUSED: no G3 timestamp, or the log exists"; else appdb_identity && appdb_guard && [ "$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_roles WHERE rolname IN ('diski9_app','diski9_research')")" = "2" ] && [ "$(uv run diski9 app-db current)" = "current app_0012; head app_0014" ] && [ "$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_stat_activity WHERE datname IN ('diski9','diski9_phase9') AND pid <> pg_backend_pid()")" = "0" ] && uv run diski9 app-db upgrade --revision app_0014 2>&1 | tee "$L" | tail -1 && echo STEP-OK || echo STEP-FAILED; fi
+L="$APPDB/post/upgrade-stage2-$G3TS.log"; if [ -z "$G3TS" ] || [ -e "$L" ] || [ -L "$L" ]; then echo "REFUSED: no G3 timestamp, or the log exists"; else [ "$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_stat_activity WHERE datname IN ('diski9','diski9_phase9') AND pid <> pg_backend_pid()")" = "0" ] && appdb_identity && appdb_guard && roles_ok && [ "$(uv run diski9 app-db current)" = "current app_0012; head app_0014" ] && uv run diski9 app-db upgrade --revision app_0014 2>&1 | tee "$L" | tail -1 && echo STEP-OK || echo STEP-FAILED; fi
 ```
 
-**Expected:** `APPDB IDENTITY OK …`, `APPDB TARGET OK …`, then
+**Expected:** `APPDB IDENTITY OK …`, `APPDB TARGET OK …`,
+`ROLES OK: diski9_app:0000001,diski9_research:0000001|0`, then
 `competition schema at app_0014 (postgresql+psycopg://diski9:***@127.0.0.1:5432/diski9_phase9)`,
 then `STEP-OK`. **On `STEP-FAILED`, stop (R2).**
 
@@ -1118,7 +1165,26 @@ owner in the copy.)
 
 - **R2. A migration revision failed.** That revision was rolled back.
   - Do not retry, and do not downgrade. Report the logs.
-  - Either stay at the last completed revision, or use R1 and repeat from step 6.
+  - Before G3 started: either stay at the last completed revision, or use R1 and repeat from step 6
+    (with approval). **Once G3 has started, R4 applies instead.**
+- **R4. G3 stopped or failed part-way (stop and review; outside G3's authorisation).** After
+  `diski9_research` exists, a plain repeat of G3 is refused by design: the role already exists, the
+  G3 timestamp and evidence files exist, a recreated evaluation database would have a different
+  oid, and the Phase 9 connection file already exists. These refusals are intended. The procedure is:
+  - **Stop.** No automatic retry, downgrade, database drop, role drop or role modification.
+  - **Preserve everything:** logs, the G3 timestamp, role snapshots and diffs, reports, and the G2
+    creation and restore records. Nothing is deleted, renamed or overwritten.
+  - **Report** the failing step, its output and the current state (read-only: migration revision,
+    `roles_ok`, `appdb_identity`, original unchanged).
+  - **Recovery needs a separate, owner-approved, revised execution plan,** reviewed before any
+    action. It must:
+    - never weaken the identity or ledger safeguards to accommodate recovery;
+    - present any new database identity (for example a recreated `diski9_phase9` with a new oid) for
+      explicit review and approval before it is used;
+    - never reuse an existing role merely because its name matches: its attributes, memberships
+      and privileges are reviewed first;
+    - write any new evidence under new, timestamped names, never over existing files;
+    - never change the original `diski9`.
 - **R3. Anything after research activity has started.** No automatic action. The ledger cannot be
   reset or replaced without owner approval and reconciliation (P9-CP95C2A-LEDGER).
 - **The original:** never part of recovery. It is verified unchanged at every gate. Its backup also
