@@ -3366,3 +3366,112 @@ decision.
 
 **C2a runbook:** the repository position and acceptance status after the push, and the exact
 baseline semantics.
+
+## 41. G1-R acceptance and G2 runbook corrections (P9-CP95C2A-G1R-ACCEPT, P9-CP95C2A-G2-REFINE)
+
+### 41.1 G1-R formally accepted and closed (owner, 6 Dec 2026)
+
+**Executed by the owner on the Mac** (worktree `831afc7`, clean), with ChatGPT's guidance. The
+owner's report:
+
+- **Environment:** Python 3.12.16, SQLAlchemy 2.1.8, Psycopg 3.3.9, OpenAI SDK 3.62.2; no `.env` in
+  the Phase 9 worktree.
+- **Cluster:** container `diski9-postgres-1` healthy on `127.0.0.1:5432`. Six databases; no
+  `diski9_phase9`.
+- **Original database:**
+  - `diski9` at `app_0006`, with no sessions and no application processes;
+  - every migration precondition zero or satisfied;
+  - weekend schedule v1 closed and v2 the only open schedule, contiguous;
+  - only `plpgsql` installed.
+- **Roles:** `diski9_app` present with the expected attributes and grants on 41 tables;
+  `diski9_research` absent; no `match_research` privileges or policies.
+- **Accounts:** three active accounts. The owner holds the three Lucy entitlements exclusively, and
+  there are three identity links.
+- **Snapshot:** 41 application tables, with counts and checksums retained on the Mac.
+
+**Confirmed implications:**
+
+- the original `diski9` stays at `app_0006`;
+- all prerequisites passed;
+- all 41 application tables were captured;
+- nine `celebration_acks` rows are expected;
+- `diski9_app` and its historical grants are present;
+- only `diski9_research` should need creation at G3;
+- the conditional historical grant replay for CP9.6 is not expected to be necessary;
+- G5 is expected to be unnecessary, subject to the identity and entitlement checks at G2 and G4.
+
+**G1-R acceptance does not authorise G2.**
+
+### 41.2 G2 runbook corrections (owner-requested A to F, local commit, not pushed)
+
+**A. Worktree synchronisation.** The owner types the full approved commit identifier. The sync
+refuses unless all of these hold:
+
+- the branch is `feature/phase-9-lucy`;
+- the tree is clean, including untracked files;
+- the identifier is well formed;
+- the fetched remote head is exactly that commit;
+- it fast-forwards the current head.
+
+An unexpected remote commit is refused even when it would fast-forward.
+
+**B. Dependencies.**
+
+- `uv sync --extra server --extra lucy --frozen`, the configuration verified earlier. A plain
+  `uv sync --frozen` would have removed the extras, including the OpenAI SDK in `lucy`.
+- A `LOCK-UNCHANGED` check against `831afc7`.
+- A version check covering all four packages.
+
+**C. Backup protection.**
+
+- All four output paths (dump, globals, checksum list, table of contents) must be absent, including
+  as symlinks.
+- Existing or partial files are never overwritten or deleted.
+- The checksum and table-of-contents steps refuse explicitly.
+
+**D. Post-backup verification.** `SOURCE-UNCHANGED-AFTER-BACKUP` prints only when the session count
+is exactly zero and the comparison matches. The pre-execution idle check tests its values too
+(`SOURCE-IDLE`).
+
+**E. Wording.** The verified scope is now stated precisely:
+
+- **Compared:** application table row counts and content checksums over the snapshot's columns.
+- **Not compared:** sequences, indexes, functions, triggers, policies, grants and database
+  settings. Grants and roles are verified in G4.
+
+**F. macOS zsh compatibility. Material defect found and corrected:**
+
+- **The defect:**
+  - Interactive zsh treats `!` followed by a character as history expansion.
+  - The patterns `*[!0-9]*` (G1-R cluster identifier capture and reload, and G2 creation) made zsh
+    reject the whole line with `event not found` without running it. This fails safe: nothing runs.
+  - It was reproduced here in an interactive zsh 5.9.
+  - The owner's G1-R report shows the identifier was captured, so how that line was entered on the
+    Mac is for the owner to confirm. No value is affected.
+- **The fix:**
+  - All three patterns now use `*[^0-9]*`, which behaves identically in zsh and bash.
+  - A scan of every command line in the three runbooks, heredocs included, found no other affected
+    `!`.
+
+**Evidence (Linux, not the Mac):** the whole G1-R-to-step-7 path was run in an **interactive zsh 5.9
+on Linux** against a disposable PostgreSQL 16 cluster, with Docker simulated by a shell function and
+a local Git origin.
+
+- **Sync:**
+  - the approved head passes;
+  - five refusal cases are refused: malformed id, wrong branch, untracked file, unexpected remote
+    commit, diverged history.
+- **Backup protection:** three refusal cases are refused, with the partial file preserved: a
+  symlink at the globals path, an existing partial dump only, a live session.
+- **Post-backup:** a live session prints `sessions=1` and no success marker.
+- **Full path:** backup, creation, restore, `COPY-IDENTICAL`, `ORIGINAL-UNCHANGED`.
+- **Zero** `event not found`, `command not found` or parse errors.
+- **Not covered:** this is not a macOS run. BSD userland differences (for example `wc` padding,
+  handled with `tr -d ' '`) are addressed by construction, not by execution on the Mac.
+
+**Unchanged:**
+
+- the six SQL helper files, which are reused with their hashes verified in step 4a;
+- every source and target safeguard;
+- the creation and restore records;
+- the recovery restrictions and stop conditions.

@@ -38,7 +38,7 @@
 
 | Gate | Steps | Writes |
 |---|---|---|
-| G1-R (read-only; executed by the owner on 6 Dec 2026, results reported, acceptance pending) | 0 to 4: terminal, target identification, original-database snapshot, roles and prerequisites | Local report files only |
+| G1-R (read-only; executed by the owner and **formally accepted and closed**, 6 Dec 2026, P9-CP95C2A-G1R-ACCEPT) | 0 to 4: terminal, target identification, original-database snapshot, roles and prerequisites | Local report files only |
 | **G2 (next; separate approval)** | 4a to 8: pre-execution recheck, backup, create and restore `diski9_phase9`, verify the copy equals the original, Phase 9 connection file | Backup files, a new database, the connection file |
 | G3 | 9 to 11: roles if absent, then a two-stage migration of `diski9_phase9` only | `diski9_phase9`, plus cluster roles |
 | G4 | 12 to 13: verification, original-unchanged proof, ledger identity | None |
@@ -48,6 +48,21 @@
 
 **Already completed in G1:** the worktree at `831afc7` and clean; the Python environment verified;
 the main-checkout compatibility check (which failed D1 and led to this revision).
+
+**G1-R result (accepted 6 Dec 2026, P9-CP95C2A-G1R-ACCEPT):**
+
+- `diski9` is at `app_0006`, and every migration prerequisite passed;
+- all 41 application tables were captured in the snapshot;
+- three non-deleted users, so nine `celebration_acks` rows are expected after `app_0011`;
+- `diski9_app` exists (non-login, not superuser, no RLS bypass, `rolinherit = t`) with its grants on
+  41 tables; `diski9_research` is absent and no `match_research` privileges or policies exist;
+- **expected in G3:** only `diski9_research` is created; the conditional historical `diski9_app`
+  grant replay for CP9.6 should not be needed;
+- **G5 is expected to be unnecessary**, subject to the identity and entitlement checks in step 7
+  (G2) and G4;
+- **cluster identifier recorded:** `pre/cluster-sid.txt`.
+
+Acceptance of G1-R does not authorise G2.
 
 ## Conventions
 
@@ -109,14 +124,14 @@ The identifier is assigned first and validated (non-empty, digits only). Only th
 exported and recorded, so a failed query cannot be masked by `export`.
 
 ```bash
-SID_READ="$(pg_ro_on postgres -Atc "SELECT system_identifier FROM pg_control_system()")"; case "$SID_READ" in ''|*[!0-9]*) echo "REFUSED: cluster identifier missing or malformed";; *) export CLUSTER_SID="$SID_READ" && echo "$CLUSTER_SID" | tee "$APPDB/pre/cluster-sid.txt";; esac
+SID_READ="$(pg_ro_on postgres -Atc "SELECT system_identifier FROM pg_control_system()")"; case "$SID_READ" in ''|*[^0-9]*) echo "REFUSED: cluster identifier missing or malformed";; *) export CLUSTER_SID="$SID_READ" && echo "$CLUSTER_SID" | tee "$APPDB/pre/cluster-sid.txt";; esac
 ```
 
 **Expected:** a long number, not `REFUSED`. In a new terminal, reload it from the record and
 validate it again:
 
 ```bash
-SID_READ="$(cat "$APPDB/pre/cluster-sid.txt")"; case "$SID_READ" in ''|*[!0-9]*) echo "REFUSED: cluster identifier record missing or malformed";; *) [ "$(pg_ro_on postgres -Atc "SELECT system_identifier FROM pg_control_system()")" = "$SID_READ" ] && export CLUSTER_SID="$SID_READ" && echo "CLUSTER OK: $CLUSTER_SID" || echo "REFUSED: this is not the recorded cluster";; esac
+SID_READ="$(cat "$APPDB/pre/cluster-sid.txt")"; case "$SID_READ" in ''|*[^0-9]*) echo "REFUSED: cluster identifier record missing or malformed";; *) [ "$(pg_ro_on postgres -Atc "SELECT system_identifier FROM pg_control_system()")" = "$SID_READ" ] && export CLUSTER_SID="$SID_READ" && echo "CLUSTER OK: $CLUSTER_SID" || echo "REFUSED: this is not the recorded cluster";; esac
 ```
 
 ```bash
@@ -388,26 +403,47 @@ changed.
 
 ### 4a. Pre-execution recheck (read-only; immediately before G2, in the same terminal)
 
-Sync the worktree to the pushed head. A fast-forward only: anything else stops.
+**zsh note.** Interactive zsh treats `!` followed by a character as history expansion, so a
+pattern like `[!0-9]` makes zsh reject the whole line (`event not found`) without running it.
+Every pattern in this runbook uses `[^0-9]` instead. `[ ! -e … ]` (with a space after `!`) is safe.
+
+**A. Worktree: expected branch, clean tree, explicitly approved commit.** Type the full 40-character
+commit identifier you approved for G2 (from the review, never from the remote):
 
 ```bash
-set -o pipefail && cd ~/Desktop/diski9-p9 && git status --short && git fetch origin feature/phase-9-lucy && git merge --ff-only FETCH_HEAD && git log --oneline -1
+APPROVED_HEAD="<the approved 40-character commit id>"
 ```
 
-**Expected:** an empty status, a fast-forward, then `77f6707 …` (or a later, approved commit). The
-dependency lock did not change since `831afc7`, so no new dependency sync is needed; the frozen sync
-is still harmless:
+The sync refuses unless the branch is `feature/phase-9-lucy`, the tree is clean (including untracked
+files), the approved identifier is well formed, the fetched remote head is **exactly** the approved
+commit and a fast-forward of the current head. An unexpected remote commit is refused even when
+it would fast-forward.
 
 ```bash
-uv sync --frozen && uv run python -c "import sqlalchemy, psycopg; print(sqlalchemy.__version__, psycopg.__version__)"
+set -o pipefail && cd ~/Desktop/diski9-p9 && [ "$(git rev-parse --abbrev-ref HEAD)" = "feature/phase-9-lucy" ] && [ -z "$(git status --porcelain)" ] && case "$APPROVED_HEAD" in *[^0-9a-f]*|'') false;; *) [ ${#APPROVED_HEAD} -eq 40 ];; esac && git fetch origin feature/phase-9-lucy && [ "$(git rev-parse FETCH_HEAD)" = "$APPROVED_HEAD" ] && git merge-base --is-ancestor HEAD FETCH_HEAD && git merge --ff-only FETCH_HEAD && [ "$(git rev-parse HEAD)" = "$APPROVED_HEAD" ] && [ -z "$(git status --porcelain)" ] && echo "SYNC-OK $(git log --oneline -1)" || echo "SYNC-REFUSED: wrong branch, unclean tree, malformed approved id, or the remote head is not exactly the approved commit"
 ```
 
-**Expected:** `2.1.8 3.3.9`.
+**Expected:** `SYNC-OK <approved commit> …`. **On `SYNC-REFUSED`, stop and report;** do not
+merge, reset or check out anything else.
+
+**B. Dependencies.** The lock and project file must be unchanged since the verified `831afc7`, and the
+sync keeps the `server` and `lucy` extras already installed (a sync without them would remove them):
+
+```bash
+git diff --quiet 831afc7 HEAD -- uv.lock pyproject.toml && echo LOCK-UNCHANGED || echo "STOP: the dependency lock or project file changed"
+```
+
+```bash
+uv sync --extra server --extra lucy --frozen && uv run python -c "import sys, sqlalchemy, psycopg, openai; print(sys.version.split()[0], sqlalchemy.__version__, psycopg.__version__, openai.__version__)"
+```
+
+**Expected:** `LOCK-UNCHANGED`, then `3.12.16 2.1.8 3.3.9 3.62.2`. Anything else: stop and report.
 
 Repeat step 0 in full (the `.env` check, `unset`, `APPDB`, `pg_ro_on`), then reload and validate the
 cluster identifier from its record (step 1, second block). **Expected:** `CLUSTER OK: <id>`.
 
-The SQL helper files written in G1-R must be exactly the runbook's:
+The six SQL helper files written in G1-R are reused unchanged. Their hashes must be exactly the
+runbook's:
 
 ```bash
 (cd "$APPDB/sql" && shasum -a 256 counts_checksums.sql identity.sql new_values.sql post.sql preconditions.sql roles.sql)
@@ -424,25 +460,26 @@ d4e4e9d2224baadf1226de4a9313bc9a8560b2d670ad797489d5052c5dd3f83c  preconditions.
 06b92f5a5d67e322a6d3f0f50200e78a7519f8cc2fad5df58a1caa1805489db8  roles.sql
 ```
 
-On any difference or missing file, stop and report. Do not rewrite the files.
+On any difference or missing file, stop and report. Do not rewrite or replace the files.
 
-No creation or restore record exists, and no `diski9_phase9`:
-
-```bash
-ls "$APPDB"/phase9-created.txt "$APPDB"/phase9-restored.txt 2>/dev/null; pg_ro_on postgres -Atc "SELECT count(*) FROM pg_database WHERE datname = 'diski9_phase9'"
-```
-
-**Expected:** no file listed, then `0`.
-
-The source is still `app_0006`, with no writer and no application process:
+No creation or restore record exists (nor a symlink in its place), and no `diski9_phase9`:
 
 ```bash
-pg_ro_on diski9 -Atc "SELECT version_num FROM public.app_alembic_version" && pg_ro_on postgres -Atc "SELECT count(*) FROM pg_stat_activity WHERE datname IN ('diski9','diski9_phase9') AND pid <> pg_backend_pid()" && ps aux | grep -E 'diski9 (serve|scheduler|jobs|ops)|gunicorn|waitress|flask' | grep -v grep | wc -l
+if [ -e "$APPDB/phase9-created.txt" ] || [ -L "$APPDB/phase9-created.txt" ] || [ -e "$APPDB/phase9-restored.txt" ] || [ -L "$APPDB/phase9-restored.txt" ]; then echo "STOP: a creation or restore record exists"; elif [ "$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_database WHERE datname = 'diski9_phase9'")" = "0" ]; then echo NO-RECORDS-NO-PHASE9-DATABASE; else echo "STOP: diski9_phase9 exists or the check failed"; fi
 ```
 
-**Expected:** `app_0006`, `0`, `0`.
+**Expected:** `NO-RECORDS-NO-PHASE9-DATABASE`.
 
-The source is unchanged since the G1-R snapshot:
+The source is still `app_0006`, with no other session and no application process. The values are
+tested, not just shown:
+
+```bash
+REV="$(pg_ro_on diski9 -Atc "SELECT version_num FROM public.app_alembic_version")"; SESS="$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_stat_activity WHERE datname IN ('diski9','diski9_phase9') AND pid <> pg_backend_pid()")"; PROCS="$(ps aux | grep -E 'diski9 (serve|scheduler|jobs|ops)|gunicorn|waitress|flask' | grep -v grep | wc -l | tr -d ' ')"; echo "revision=$REV sessions=$SESS processes=$PROCS"; [ "$REV" = "app_0006" ] && [ "$SESS" = "0" ] && [ "$PROCS" = "0" ] && echo SOURCE-IDLE || echo "STOP: the source is not idle at app_0006"
+```
+
+**Expected:** `revision=app_0006 sessions=0 processes=0`, then `SOURCE-IDLE`.
+
+The source's application tables are unchanged since the G1-R snapshot:
 
 ```bash
 pg_ro_on diski9 -A -F $'\t' < "$APPDB/sql/counts_checksums.sql" > "$APPDB/post/original_pre_g2.tsv" && diff "$APPDB/pre/original_counts_checksums.tsv" "$APPDB/post/original_pre_g2.tsv" && echo SOURCE-UNCHANGED-SINCE-G1R
@@ -475,7 +512,7 @@ df -h "$APPDB" | tail -1
 The timestamp is recorded so a new terminal can reload it. It is created once.
 
 ```bash
-[ ! -e "$APPDB/g2-ts.txt" ] && export TS="$(date -u +%Y%m%dT%H%M%SZ)" && (umask 077 && echo "$TS" > "$APPDB/g2-ts.txt") && echo "$TS" || echo "REFUSED: a G2 timestamp already exists; report it"
+if [ -e "$APPDB/g2-ts.txt" ] || [ -L "$APPDB/g2-ts.txt" ]; then echo "REFUSED: a G2 timestamp already exists; report it"; else export TS="$(date -u +%Y%m%dT%H%M%SZ)" && (umask 077 && echo "$TS" > "$APPDB/g2-ts.txt") && echo "$TS"; fi
 ```
 
 In a new terminal only, reload it:
@@ -484,33 +521,44 @@ In a new terminal only, reload it:
 TS_READ="$(cat "$APPDB/g2-ts.txt")"; case "$TS_READ" in [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) export TS="$TS_READ" && echo "TS OK: $TS";; *) echo "REFUSED: timestamp record missing or malformed";; esac
 ```
 
-The backup runs only if, at that moment, the source has no other session and the files do not
-exist. `pg_dump` takes one consistent snapshot.
+**C. Backup protection.** The backup runs only if all four output paths (dump, globals, checksum
+list, table of contents) are absent, including as symlinks, and the source has no other session at
+that moment. Existing or partial files are never overwritten or deleted. `pg_dump` takes one
+consistent snapshot.
 
 ```bash
-[ -n "$TS" ] && [ ! -e "$APPDB/backups/diski9-app_0006-$TS.dump" ] && [ "$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_stat_activity WHERE datname = 'diski9' AND pid <> pg_backend_pid()")" = "0" ] && docker exec diski9-postgres-1 pg_dump -U diski9 -d diski9 -Fc > "$APPDB/backups/diski9-app_0006-$TS.dump" && chmod 400 "$APPDB/backups/diski9-app_0006-$TS.dump" && docker exec diski9-postgres-1 pg_dumpall -U diski9 --globals-only --no-role-passwords > "$APPDB/backups/globals-$TS.sql" && chmod 400 "$APPDB/backups/globals-$TS.sql" && echo STEP-OK || echo STEP-FAILED
+B="$APPDB/backups"; D="$B/diski9-app_0006-$TS.dump"; G="$B/globals-$TS.sql"; FREE=1; for f in "$D" "$G" "$B/SHA256SUMS-$TS" "$B/toc-$TS.txt"; do if [ -e "$f" ] || [ -L "$f" ]; then FREE=0; fi; done; [ -n "$TS" ] && [ "$FREE" = "1" ] && [ "$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_stat_activity WHERE datname = 'diski9' AND pid <> pg_backend_pid()")" = "0" ] && docker exec diski9-postgres-1 pg_dump -U diski9 -d diski9 -Fc > "$D" && chmod 400 "$D" && docker exec diski9-postgres-1 pg_dumpall -U diski9 --globals-only --no-role-passwords > "$G" && chmod 400 "$G" && echo STEP-OK || echo "STEP-FAILED: an output path exists, the source has a session, or the backup failed"
 ```
 
-**On `STEP-FAILED`:** stop and report. Do not delete partial files.
+**On `STEP-FAILED`:** stop and report. Do not delete, move or overwrite any file.
 
 ```bash
-(cd "$APPDB/backups" && shasum -a 256 "diski9-app_0006-$TS.dump" "globals-$TS.sql" | tee "SHA256SUMS-$TS") && head -c 5 "$APPDB/backups/diski9-app_0006-$TS.dump" && echo
+[ ! -e "$B/SHA256SUMS-$TS" ] && [ ! -L "$B/SHA256SUMS-$TS" ] && (cd "$B" && shasum -a 256 "diski9-app_0006-$TS.dump" "globals-$TS.sql" | tee "SHA256SUMS-$TS") && head -c 5 "$D" && echo || echo "STOP: the checksum list already exists or hashing failed"
 ```
 
 ```bash
-docker exec -i diski9-postgres-1 pg_restore --list < "$APPDB/backups/diski9-app_0006-$TS.dump" > "$APPDB/backups/toc-$TS.txt" && grep -c 'TABLE DATA app ' "$APPDB/backups/toc-$TS.txt"
+[ ! -e "$B/toc-$TS.txt" ] && [ ! -L "$B/toc-$TS.txt" ] && docker exec -i diski9-postgres-1 pg_restore --list < "$D" > "$B/toc-$TS.txt" && grep -c 'TABLE DATA app ' "$B/toc-$TS.txt" || echo "STOP: the table of contents already exists or could not be read"
 ```
 
 **Expected:** two checksums, `PGDMP`, then `41`.
 
-The source is unchanged and still has no writer after the backup. Together with the check before
-it, this shows the backup holds exactly the G1-R state:
+**D. After the backup.** The source must still have no other session **and** unchanged application
+tables. The success marker prints only when the session count is exactly zero and the comparison
+matches:
 
 ```bash
-pg_ro_on diski9 -A -F $'\t' < "$APPDB/sql/counts_checksums.sql" > "$APPDB/post/original_after_dump.tsv" && diff "$APPDB/pre/original_counts_checksums.tsv" "$APPDB/post/original_after_dump.tsv" && pg_ro_on postgres -Atc "SELECT count(*) FROM pg_stat_activity WHERE datname = 'diski9' AND pid <> pg_backend_pid()" && echo SOURCE-UNCHANGED-AFTER-BACKUP
+SESS="$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_stat_activity WHERE datname = 'diski9' AND pid <> pg_backend_pid()")"; echo "sessions=$SESS"; [ "$SESS" = "0" ] && pg_ro_on diski9 -A -F $'\t' < "$APPDB/sql/counts_checksums.sql" > "$APPDB/post/original_after_dump.tsv" && diff "$APPDB/pre/original_counts_checksums.tsv" "$APPDB/post/original_after_dump.tsv" && echo SOURCE-UNCHANGED-AFTER-BACKUP || echo "STOP: a session appeared or the source changed"
 ```
 
-**Expected:** `0`, then `SOURCE-UNCHANGED-AFTER-BACKUP`.
+**Expected:** `sessions=0`, then `SOURCE-UNCHANGED-AFTER-BACKUP`.
+
+**E. What this shows, and what it does not.** With the check before the backup, it shows the
+backup was taken with no other session, from a source whose **application tables** have the same row
+counts and content checksums as the G1-R snapshot (the snapshot's columns; the few columns listed in
+`counts_checksums.sql`'s exclusion list are not compared). It is **not** a comparison of every
+PostgreSQL object: sequences, indexes, functions, triggers, row-level-security policies, grants,
+database-level settings and the `public` schema's other objects are not compared here. Roles and
+grants are checked separately in G4 (`roles.sql`), and identity and entitlements in step 7.
 
 ### 6. Create `diski9_phase9` (only if absent) and restore into it
 
@@ -533,7 +581,7 @@ Creation and restore are bound to **this** preparation.
 ```
 
 ```bash
-[ -n "$CLUSTER_SID" ] && [ "$(pg_ro_on postgres -Atc "SELECT system_identifier FROM pg_control_system()")" = "$CLUSTER_SID" ] && [ ! -e "$APPDB/phase9-created.txt" ] && [ "$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_database WHERE datname = 'diski9_phase9'")" = "0" ] && docker exec diski9-postgres-1 createdb -U diski9 diski9_phase9 && P9OID="$(pg_ro_on postgres -Atc "SELECT oid FROM pg_database WHERE datname = 'diski9_phase9'")" && case "$P9OID" in ''|*[!0-9]*) false;; *) true;; esac && (umask 077 && echo "$CLUSTER_SID $P9OID $TS" > "$APPDB/phase9-created.txt") && echo "CREATED diski9_phase9 (cluster $CLUSTER_SID, oid $P9OID)" || echo "REFUSED: other cluster, an earlier creation record, an existing diski9_phase9, or creation failed"
+[ -n "$CLUSTER_SID" ] && [ "$(pg_ro_on postgres -Atc "SELECT system_identifier FROM pg_control_system()")" = "$CLUSTER_SID" ] && [ ! -e "$APPDB/phase9-created.txt" ] && [ "$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_database WHERE datname = 'diski9_phase9'")" = "0" ] && docker exec diski9-postgres-1 createdb -U diski9 diski9_phase9 && P9OID="$(pg_ro_on postgres -Atc "SELECT oid FROM pg_database WHERE datname = 'diski9_phase9'")" && case "$P9OID" in ''|*[^0-9]*) false;; *) true;; esac && (umask 077 && echo "$CLUSTER_SID $P9OID $TS" > "$APPDB/phase9-created.txt") && echo "CREATED diski9_phase9 (cluster $CLUSTER_SID, oid $P9OID)" || echo "REFUSED: other cluster, an earlier creation record, an existing diski9_phase9, or creation failed"
 ```
 
 **Expected:** `CREATED diski9_phase9 (cluster …, oid …)`.
@@ -560,6 +608,10 @@ pg_ro_on diski9_phase9 -Atc "SELECT version_num FROM public.app_alembic_version"
 ```
 
 **Expected:** `COPY-IDENTICAL`, then `app_0006`, then `IDENTITY-IDENTICAL`.
+
+`COPY-IDENTICAL` means the copy's application tables have the same row counts and content checksums
+as the G1-R snapshot (over the snapshot's columns). It does not compare sequences, indexes,
+functions, triggers, policies, grants or database settings; grants and roles are verified in G4.
 
 Original unchanged (repeat at the end of every write gate):
 
@@ -875,7 +927,10 @@ owner in the copy.)
   other. Supabase Auth is shared.
 - **Identity limits.** The cluster identifier and database name cannot detect every same-name
   replacement; the owner rule above covers this.
-- **What the checksums compare:** pre-existing columns. New columns and generated rows are checked
-  explicitly. Indexes and sequences are not compared.
+- **What the checksums compare:** the application tables' row counts and the content of their
+  pre-existing columns (minus the exclusion list), not every PostgreSQL object: sequences, indexes,
+  functions, triggers, policies, grants and database settings are not compared by them. Grants and
+  roles are verified in G4. New columns and generated rows are checked
+  explicitly.
 - **Phase 8 tolerance does not apply.** The finding that the Phase 8 code tolerates `app_0014` does
   not apply to your older main checkout, which is why this isolated approach is used.
