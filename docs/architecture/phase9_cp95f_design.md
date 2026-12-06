@@ -4787,3 +4787,51 @@ copy only. The original was unchanged.
 - **Deferred until after C2a (owner decision, 6 Dec 2026):** the approved runbook and the extracted
   helper stay unchanged for Cycle B. The narrow, disposable-tested correction (explanation chosen by
   the classification) will be applied after C2a under its own review (P9-CP95C2A-TECHCHECK-TEXT).
+
+## 58. CI run 214 accepted as the integrated offline CI gate (P9-CP95C2A-CI214-ACCEPT)
+
+**Owner, 6 Dec 2026; independently verified by ChatGPT and by Claude on GitHub.** Run 214 is the
+successful integrated offline CI gate for CP9.5-F5 and the C2a preparation.
+
+**The run:**
+
+- GitHub Actions run 214, ID 47659190404, attempt 1, manual dispatch on `feature/phase-9-lucy`;
+  conclusion `success`;
+- **tested commit:** `a7f90996c44a35ddd75c7dd9425bef9df223c9e4`;
+- 4,597 collected and 4,597 passed, with no failures, skips or errors;
+- test step 58:58 (14:11:04 to 15:10:06 UTC), inside the 90-minute timeout.
+
+**What it covered:**
+
+- lint, formatting and the empty-database migration check;
+- PostgreSQL 17, real Supabase Auth and the browser tests;
+- every code change since run 212, including the C2a runner, its refinements, the R4/R5/R6
+  bindings and the forecast-record binding (with their credential, ledger, role, fixture and
+  baseline-fingerprint tests);
+- no live API-Football or AI provider calls.
+
+**Tested code versus the branch head:**
+
+- the branch head at acceptance is `a9cb54ed08352ec0d67c51acab54dfaa022cf849`;
+- the only commit between the tested commit and the head is `a9cb54e`, which adds 67 documentation
+  lines to two files (design §57 and three register entries);
+- no code, test, dependency, workflow or runbook helper differs from the tested commit;
+- `main` remains `801c1253153d5bb109e52d2db17450899b7cc50e`.
+
+**History:**
+
+- run 214 supersedes run 212 (4,465 passed on `323704b`) as the latest full CI baseline;
+- run 213 (`5f6b9f2`) failed at the formatting step before the tests ran, and was corrected by
+  `a7f9099` (formatter-control comments only).
+
+**Unchanged by this acceptance:**
+
+- **Cycle A** stays sealed and technically accepted (§57).
+- **Cycle B** stays conditional on official matchday completion, available quota with the
+  dashboard reconciliation, and separate owner authorisation for at most two requests. The CI
+  condition is now met.
+- **The `technical_check.py` text correction** stays deferred until after C2a
+  (P9-CP95C2A-TECHCHECK-TEXT).
+- **For the controlled pre-preflight checkpoint:** the C2a Mac runbook's ASCII placeholder cleanup
+  (`…` to `...`). Also its statement that the integrated suite has "not yet run", which this
+  acceptance makes obsolete.
