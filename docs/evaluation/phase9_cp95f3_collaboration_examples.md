@@ -1,6 +1,6 @@
 # CP9.5-F3 collaborative judgement: complete synthetic exchanges
 
-Generated offline from the production contracts (`match_research/judgement.py`, `match_research/scenario.py`) and the synthetic exchanges in `research_eval/judgement_examples.py`, on the fictional CP9.5-F1 structured State A research (Harbour City v Ridgeway Rovers, baseline 1.48 v 1.12; research: striker injury -0.15 (e1), opposing centre-back suspension +0.10 (e3), net squad home -0.05). Run identifiers are deterministic placeholders; hashes depend on them. The owner arguments and Lucy assessments are hand-written structured contracts of the kind CP9.6 will produce from conversation: they show what the contracts, safeguards and replay support, not how well Lucy would judge (C2b).
+Generated offline from the production contracts (`match_research/judgement.py`, `match_research/scenario.py`) and the synthetic exchanges in `research_eval/judgement_examples.py`, on the fictional CP9.5-F1 structured State A research (Harbour City v Ridgeway Rovers, baseline 1.48 v 1.12; research: striker injury -0.15 (e1), opposing centre-back suspension +0.10 (e3), net squad home -0.05). Run identifiers are deterministic placeholders; hashes depend on them. The owner arguments and Lucy assessments are hand-written structured contracts of the kind CP9.6 will produce from conversation: they show what the contracts, safeguards and replay support, not how well Lucy would judge (C2b). Regenerated for CP9.5-F4: each snapshot's probabilities and fair odds are sealed when calculated (`analytics`, bound into the round hash) and each thread header carries its own thread id, so hashes differ from the F3 edition.
 
 ## 1. Full agreement
 
@@ -104,7 +104,7 @@ The research already priced the striker's absence (-0.15, e1). The owner's point
 }
 ```
 
-**Resulting snapshot** (unchanged values omitted; `derived` is recomputed, outside the hash)
+**Resulting snapshot** (unchanged values omitted; `analytics` are the sealed historical probabilities and fair odds, CP9.5-F4)
 
 ```json
 {
@@ -163,8 +163,12 @@ The research already priced the striker's absence (-0.15, e1). The owner's point
  "condition_scenarios": [],
  "flags": [],
  "snapshot_hash": "368b64a935f86a10aefd73adb72ae435fdc3d0ffc501157fe13936ba7ea10cd7",
- "derived": {
+ "analytics_hash": "d67cad009edfa634c9886930fda68c0879c72e1502719540fdc936fb7c7120b3",
+ "analytics": {
+  "schema": "judgement.analytics/1",
+  "snapshot_hash": "368b64a935f86a10aefd73adb72ae435fdc3d0ffc501157fe13936ba7ea10cd7",
   "function": "diski9.screener.goal_model.markets",
+  "calculation_version": "a4fb8ccb2fa8f326",
   "goal_model_version": "1.1",
   "scenario": {
    "probabilities": {
@@ -317,7 +321,7 @@ The research already credited the centre-back suspension (+0.10, e3). The owner 
 }
 ```
 
-**Resulting snapshot** (unchanged values omitted; `derived` is recomputed, outside the hash)
+**Resulting snapshot** (unchanged values omitted; `analytics` are the sealed historical probabilities and fair odds, CP9.5-F4)
 
 ```json
 {
@@ -371,8 +375,12 @@ The research already credited the centre-back suspension (+0.10, e3). The owner 
  "condition_scenarios": [],
  "flags": [],
  "snapshot_hash": "1456ebf921336eeef0282869649c04628022483bf226e5bf52432347d56c215f",
- "derived": {
+ "analytics_hash": "a864d08d9842a83604b77e55f75f34ad96a2c8d3a69cf52ccd97bef5c5bd239d",
+ "analytics": {
+  "schema": "judgement.analytics/1",
+  "snapshot_hash": "1456ebf921336eeef0282869649c04628022483bf226e5bf52432347d56c215f",
   "function": "diski9.screener.goal_model.markets",
+  "calculation_version": "a4fb8ccb2fa8f326",
   "goal_model_version": "1.1",
   "scenario": {
    "probabilities": {
@@ -511,7 +519,7 @@ An unconfirmed absence the research did not cover (away line-up: insufficient ev
 }
 ```
 
-**Resulting snapshot** (unchanged values omitted; `derived` is recomputed, outside the hash)
+**Resulting snapshot** (unchanged values omitted; `analytics` are the sealed historical probabilities and fair odds, CP9.5-F4)
 
 ```json
 {
@@ -599,8 +607,12 @@ An unconfirmed absence the research did not cover (away line-up: insufficient ev
  "condition_scenarios": [],
  "flags": [],
  "snapshot_hash": "bbc4c2d836648e171b16b1b1df8541df7d4b106129e4be6c50f4df83cf3cddc2",
- "derived": {
+ "analytics_hash": "6dbbb530efd9c43a54ee940681fda59afc915c8dcbf7af3ccdca1adfa6a4c5bf",
+ "analytics": {
+  "schema": "judgement.analytics/1",
+  "snapshot_hash": "bbc4c2d836648e171b16b1b1df8541df7d4b106129e4be6c50f4df83cf3cddc2",
   "function": "diski9.screener.goal_model.markets",
+  "calculation_version": "a4fb8ccb2fa8f326",
   "goal_model_version": "1.1",
   "scenario": {
    "probabilities": {
@@ -700,7 +712,7 @@ A subjective view about a new coach. Lucy engages with it but states only what t
 }
 ```
 
-**Resulting snapshot** (unchanged values omitted; `derived` is recomputed, outside the hash)
+**Resulting snapshot** (unchanged values omitted; `analytics` are the sealed historical probabilities and fair odds, CP9.5-F4)
 
 ```json
 {
@@ -730,8 +742,12 @@ A subjective view about a new coach. Lucy engages with it but states only what t
  "condition_scenarios": [],
  "flags": [],
  "snapshot_hash": "2954b472d88d9cc55452968551e5d600426269074213906e2a3c292f872f93a1",
- "derived": {
+ "analytics_hash": "13bcf1e0e6728c8437d9c4ee5f289030cf50e838613f2b18f8ec4906480b23f6",
+ "analytics": {
+  "schema": "judgement.analytics/1",
+  "snapshot_hash": "2954b472d88d9cc55452968551e5d600426269074213906e2a3c292f872f93a1",
   "function": "diski9.screener.goal_model.markets",
+  "calculation_version": "a4fb8ccb2fa8f326",
   "goal_model_version": "1.1",
   "scenario": {
    "probabilities": {
@@ -922,7 +938,7 @@ Lucy first declines a late-fade pattern: it changes when goals are conceded, not
 }
 ```
 
-**Resulting snapshot** (unchanged values omitted; `derived` is recomputed, outside the hash)
+**Resulting snapshot** (unchanged values omitted; `analytics` are the sealed historical probabilities and fair odds, CP9.5-F4)
 
 ```json
 {
@@ -986,8 +1002,12 @@ Lucy first declines a late-fade pattern: it changes when goals are conceded, not
  "condition_scenarios": [],
  "flags": [],
  "snapshot_hash": "4bc3bbfcf28c80051c8f3b7c7355303e80306249f78d67e9cfab5e0c4cc14d7b",
- "derived": {
+ "analytics_hash": "7d5d93f501fb92f0f7c33e685bed20c9d71653d237e1031323f47d00549d5f1f",
+ "analytics": {
+  "schema": "judgement.analytics/1",
+  "snapshot_hash": "4bc3bbfcf28c80051c8f3b7c7355303e80306249f78d67e9cfab5e0c4cc14d7b",
   "function": "diski9.screener.goal_model.markets",
+  "calculation_version": "a4fb8ccb2fa8f326",
   "goal_model_version": "1.1",
   "scenario": {
    "probabilities": {
@@ -1106,7 +1126,7 @@ Owner and Lucy agree the research overstated the suspension effect (+0.10) becau
 }
 ```
 
-**Resulting snapshot** (unchanged values omitted; `derived` is recomputed, outside the hash)
+**Resulting snapshot** (unchanged values omitted; `analytics` are the sealed historical probabilities and fair odds, CP9.5-F4)
 
 ```json
 {
@@ -1170,8 +1190,12 @@ Owner and Lucy agree the research overstated the suspension effect (+0.10) becau
   }
  ],
  "snapshot_hash": "dae5eb0e9bb7d2da048596c2642b4477ec1a4210288fd68f4905a9a10754e37e",
- "derived": {
+ "analytics_hash": "a686978854ba0e02ab1730db144d7ace569d9c0c235deb217b483ab439757649",
+ "analytics": {
+  "schema": "judgement.analytics/1",
+  "snapshot_hash": "dae5eb0e9bb7d2da048596c2642b4477ec1a4210288fd68f4905a9a10754e37e",
   "function": "diski9.screener.goal_model.markets",
+  "calculation_version": "a4fb8ccb2fa8f326",
   "goal_model_version": "1.1",
   "scenario": {
    "probabilities": {
@@ -1206,7 +1230,7 @@ Replay verification: `verified`
 Example 1 added -0.10 for the weaker replacement on top of the research's -0.15. A formal revision then assigns -0.25 to the striker absence, explicitly incorporating the replacement concern. The original thread is frozen (`anchor_superseded`): readable, verifiable, never re-based. The owner explicitly carries the work forward onto the revision. The carried -0.10 is **pending reassessment**, not active: the scenario shows the revision alone (-0.15 net squad, not -0.35 double counted), with the reason `anchor_research_effect_changed`. It becomes active only if Lucy reassesses it (a replacement against the new anchor) or is withdrawn.
 
 - Original thread status: `anchor_superseded`; replay `verified`
-- New thread header `carried_from`: `{'thread': '932d6ff64b9d18e46fd8a8bd7530ccf2bb37c18ee68b0ab435c112295b3c82ba', 'snapshot_hash': 'e0f1a85bf4b9a280665507168c6fded1b4fe504370e093b2ea980ba0df6b24e7'}`
+- New thread header `carried_from`: `{'thread': '1705538e2767827b455a42abf3170812cc4f0368a3944da4834d3b84eb3e2c40', 'snapshot_hash': 'e0f1a85bf4b9a280665507168c6fded1b4fe504370e093b2ea980ba0df6b24e7'}`
 
 ```json
 {
@@ -1272,8 +1296,12 @@ Example 1 added -0.10 for the weaker replacement on top of the research's -0.15.
  "condition_scenarios": [],
  "flags": [],
  "snapshot_hash": "d6f50163c21fb4a42ef39301ad18236f3270acee1b86289fd664f1c8085504a2",
- "derived": {
+ "analytics_hash": "085fc8448711a328ea706c7adc72b642e261a85bbc6dac8622c97e879644e051",
+ "analytics": {
+  "schema": "judgement.analytics/1",
+  "snapshot_hash": "d6f50163c21fb4a42ef39301ad18236f3270acee1b86289fd664f1c8085504a2",
   "function": "diski9.screener.goal_model.markets",
+  "calculation_version": "a4fb8ccb2fa8f326",
   "goal_model_version": "1.1",
   "scenario": {
    "probabilities": {

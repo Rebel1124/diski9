@@ -258,7 +258,8 @@ def test_schema_objects_exist(engine):
                 text("SELECT policyname FROM pg_policies WHERE schemaname='match_research'")
             ).scalars()
         )
-    assert tables == {"runs", "revisions", "usage_ledger"}
+    # app_0014 (CP9.5-F4) adds the collaborative judgement tables
+    assert tables == {"runs", "revisions", "usage_ledger", "judgement_threads", "judgement_rounds"}
     assert {
         "uq_runs_one_running",
         "ix_runs_user",
@@ -276,7 +277,8 @@ def test_schema_objects_exist(engine):
         "revisions_no_truncate",
         "ledger_no_truncate",
     } <= trig
-    assert rls == {"runs": True, "revisions": True, "usage_ledger": True}
+    assert rls == {"runs": True, "revisions": True, "usage_ledger": True,
+                   "judgement_threads": True, "judgement_rounds": True}  # fmt: skip
     assert {
         "diski9_app_own_runs",
         "diski9_research_own_runs",
@@ -870,7 +872,7 @@ def test_upgrade_from_app_0012_and_downgrade_rules(fresh_url):
     with eng.begin() as conn:
         uid = make_user(conn)
         assert conn.execute(text("SELECT to_regnamespace('match_research')")).scalar() is None
-    migrate.upgrade(fresh_url)
+    migrate.upgrade(fresh_url, "app_0013")
     assert migrate.current(fresh_url) == "app_0013"
     with eng.connect() as conn:
         assert (
@@ -881,7 +883,7 @@ def test_upgrade_from_app_0012_and_downgrade_rules(fresh_url):
     migrate.downgrade(fresh_url, "app_0012")
     with eng.connect() as conn:
         assert conn.execute(text("SELECT to_regnamespace('match_research')")).scalar() is None
-    migrate.upgrade(fresh_url)
+    migrate.upgrade(fresh_url, "app_0013")
     # with research data: refused, nothing removed
     _ledger(eng, uid, now())
     with pytest.raises(DBAPIError, match="downgrade refused"):

@@ -469,7 +469,8 @@ def test_tampering_is_detected_on_replay(research):
                          (t.rounds[0], scenario.Round(r.seq, r.kind, r.actor, r.content,
                                                       r.content_hash, r.previous_hash, bad_snap,
                                                       r.round_hash)))  # fmt: skip
-    assert "round 2 snapshot does not reproduce" in scenario.verify(t2, run, problems)
+    # F4: a stored snapshot is now checked against its own hash before any replay
+    assert "round 2 snapshot does not match its hash" in scenario.verify(t2, run, problems)
     t3 = scenario.Thread(dict(t.header, state="B"), t.header_hash, t.initial_snapshot, t.rounds)
     assert "thread header does not match its hash" in scenario.verify(t3, run, problems)
 
@@ -481,11 +482,13 @@ def test_snapshot_identifies_provenance_and_derived_outputs_are_deterministic(re
     assert set(s) >= {"anchor", "parent_snapshot_hash", "baseline_fingerprint", "state",
                       "collaborative_policy", "active_layer", "pending_reassessment", "values",
                       "finals", "conditional", "unconditional", "condition_scenarios", "flags",
-                      "snapshot_hash", "derived"}  # fmt: skip
+                      "snapshot_hash", "analytics", "analytics_hash"}  # fmt: skip
     assert s["collaborative_policy"] == scenario.COLLAB_POLICY_VERSION
-    body = {k: v for k, v in s.items() if k not in ("snapshot_hash", "derived")}
+    body = {k: v for k, v in s.items()
+            if k not in ("snapshot_hash", "analytics", "analytics_hash")}  # fmt: skip
     assert sealing.digest(body) == s["snapshot_hash"]
-    d = s["derived"]
+    d = s["analytics"]
+    assert sealing.digest(d) == s["analytics_hash"] and d["snapshot_hash"] == s["snapshot_hash"]
     assert d["function"] == "diski9.screener.goal_model.markets"
     assert d["goal_model_version"] == goal_model.GOAL_MODEL_VERSION
     expect = goal_model.markets(1.33, 1.12)
@@ -589,7 +592,7 @@ def test_state_b_requires_the_market_incorporation_view(research):
 def test_state_c_is_qualitative_only(research):
     svc, run, problems = research("C")
     t = scenario.open_thread(run, problems)
-    assert t.initial_snapshot["values"] is None and t.initial_snapshot["derived"] is None
+    assert t.initial_snapshot["values"] is None and t.initial_snapshot["analytics"] is None
     t = step(t, run, problems, "argument", owner_arg(elements=FACT))
     t2 = step(
         t,

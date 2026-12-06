@@ -2072,3 +2072,271 @@ shared, staging, hosted or production database, conversational orchestration, li
 or presenter changes, voice, Your View application, methodology or band changes, provider calls,
 increased limits or spending, API-Football requests, push, CI, merge and deployment.
 
+
+---
+
+## 30. F4 implementation record (P9-CP95F-F4-IMPL; local, awaiting review)
+
+### 30.1 What was built
+
+| Part | Location |
+|---|---|
+| Migration `app_0014` (two tables, guards, deferred completeness check, RLS, grants, retention and purge) | `migrations_app/versions/app_0014_judgement_threads.py` |
+| Persistence service with trusted identity, ownership, idempotency and verified retrieval; offline store mirroring `app_0014` | `src/diski9/backend/services/collaboration.py` |
+| PostgreSQL repository (SELECT and INSERT on the two tables only) | `src/diski9/backend/repositories/judgement.py` |
+| Sealed historical analytics, thread identity, four-part verification | `src/diski9/match_research/scenario.py` |
+| Operator purge output includes threads and rounds | `src/diski9/cli.py` |
+
+The service sits in `backend/services`, not the pure `match_research` package, because it depends on
+the server-side `Principal` (the package's import guard forbids backend imports). Nothing writes to
+research runs, formal revisions, selections, betslips, portfolios or Your View. No conversational
+orchestration, UI, voice, provider call or Your View application was added.
+
+### 30.2 Historical analytics (owner requirement, section 2 of the F4 instruction)
+
+**Approach: seal the analytics inside the existing snapshot record. No new table.**
+
+- When a snapshot is created, trusted application code calculates its probabilities and fair odds
+  once, from each scenario's own final estimated goals through `goal_model.markets`. That covers the
+  scenario, the unconditional view and every partial-condition combination. The figures are never
+  accepted from the model or a client.
+- The result is stored as `analytics` (`judgement.analytics/1`). It names its snapshot hash, the
+  calculation function, the **calculation version** (`a4fb8ccb2fa8f326`, the digest of the formatting
+  and input rules) and the **Goal Model version** (1.1 in the examples).
+- `analytics_hash` seals it. That hash is bound into the round hash (round schema
+  `judgement.round/2`). For the initial snapshot it is bound into the thread header
+  (`judgement.thread/2`, `initial_snapshot_hash` and `initial_analytics_hash`). So the figures
+  presented at the time cannot be replaced without breaking the chain, even by forged analytics with
+  a recomputed seal that claim an older model (tested).
+- The snapshot's hashed body is unchanged (`judgement.snapshot/1`). Agreements still name the
+  snapshot hash; the read view also shows the agreed snapshot's `analytics_hash`, and the agreement
+  round's hash chain covers every earlier round's analytics.
+- Storage: about 0.6 KB of analytics for a simple snapshot. The worst case, four conditions with 14
+  partial combinations, is about 5.4 KB of analytics in a 13 KB snapshot. That is no concern.
+- No executable copy of an old Goal Model is needed to display historical results.
+
+**Four separately reported kinds of verification** (`scenario.verify_report`):
+
+| Kind | What it does | When possible |
+|---|---|---|
+| `integrity` | Header, every snapshot body, every sealed analytics object, round actors and the chain match their hashes | Always, for any recorded version; no replay |
+| `replay` | Every round re-validated from the anchor under the thread's recorded collaborative policy; each snapshot body reproduced exactly | Only for policies in `REPLAY_POLICIES` (currently `4e32024813beac85`). Otherwise `not_reproducible`, never interpreted under current rules, and the thread cannot be continued |
+| `analytics` | Sealed analytics recalculated and compared exactly | Only when recorded under the running Goal Model and calculation versions (`reproduced`; a mismatch refuses the thread). Otherwise `original_preserved`, with a notice naming both versions |
+| Recalculation under a newer model | `recalculate()` and `recalculated(thread_id)` | Optional. Labelled `recalculated_not_original` with its own versions, never stored, never replacing the original |
+
+F3's `derived` outputs (recomputed, outside the hash) are replaced by `analytics`. The F3 behaviour
+of a Goal Model change producing a notice rather than a failure is kept, but the original figures
+are now preserved rather than recomputed.
+
+### 30.3 Schema (`app_0014`, schema `match_research`)
+
+- **`judgement_threads`**:
+  - identity and ownership: `id`, `user_id`, `run_id`, `assistant`;
+  - versions: `schema`, `collaborative_policy`;
+  - the hashed `header` and `header_hash`, plus `record_hash`;
+  - anchor: `anchor_kind`, `anchor_revision_seq`, `anchor_hash`, `approved_revision_at_open`;
+  - the initial snapshot and its two hashes;
+  - carry-forward: `carried_from_thread` and `carried_from_snapshot`;
+  - `created_by` (`owner` only), `idempotency_key` and `created_at`.
+
+  CHECK constraints tie every relational column to the hashed header. That includes `thread_id`
+  equal to `id`. Unique constraints cover `header_hash`, `(user_id, idempotency_key)` and
+  `carried_from_thread` (one carry-forward per source).
+- **`judgement_rounds`**:
+  - `thread_id`, `seq`, `kind` and `actor`;
+  - `content` and `content_hash`;
+  - `previous_hash` and `round_hash`;
+  - the snapshot with `snapshot_hash` and `analytics_hash`, in the same row;
+  - `idempotency_key` and `created_at`.
+
+  CHECK constraints: the actor follows the kind (assessment: assistant; everything else: owner);
+  `content.kind` equals `kind`; the snapshot columns are consistent. Unique per thread: `seq`,
+  `previous_hash` and `idempotency_key`; `round_hash` is globally unique.
+- Thread status (`active`, `anchor_superseded`, `out_of_date`) stays derived at read time. There is
+  no mutable status column.
+
+### 30.4 Trusted identity and authorisation
+
+- **The actor comes from which handle the server constructs, never from content.**
+  - `OwnerCollaboration` covers opening a thread, arguing, agreeing, withdrawing an agreement and
+    carrying forward.
+  - `AssistantCollaboration`, Lucy's handle, covers assessing and reading only.
+  - Neither handle has a generic append with a caller-chosen kind or actor, so a Lucy handle has no
+    way to record an owner agreement or approval.
+  - Round contents carry no author field; a declared `actor` field is rejected by the contract.
+- **Every call re-checks:** the authenticated `Principal`, the `lucy.research` feature and the
+  `PERSIST_OWN_ANALYSIS` capability.
+- **The repository is bound to the principal's user and the handle's actor** and refuses anything
+  else.
+- **In PostgreSQL**, each transaction sets `match_research.user_id` (row-level security) and
+  `match_research.actor`. The guard triggers require every row's actor to equal the transaction's
+  actor, and a thread needs `owner`.
+  - As with the existing research store, PostgreSQL trusts the process holding the role credentials.
+    These settings protect against application mistakes and mix-ups, not a compromised server
+    process.
+- **Defence in depth:** the service checks the stored owner of the thread and the run itself, as
+  well as relying on row-level security.
+  - Tested with a repository double that returns any owner's rows.
+  - Ownership and provenance are also checked across carry-forward: same run and owner, source
+    header hash, and a snapshot that exists in the source.
+- **Least privilege:**
+  - The web role `diski9_app` gets SELECT and INSERT on the two tables only.
+  - The research worker role gets no access.
+  - Browser roles get nothing.
+  - No new role and no bypass were introduced.
+  - The repository's SQL is limited to SELECT and INSERT on the two tables (checked by a test).
+
+### 30.5 Integrity, concurrency and idempotency (database-enforced as well as checked by the application)
+
+| Risk | Prevention |
+|---|---|
+| Duplicate or forked rounds | Contiguous `seq` and `previous_hash` checked by the trigger; unique `(thread_id, seq)` and `(thread_id, previous_hash)`. A losing concurrent writer gets `stale_parent`. The service also refuses a stale client (`expected_parent`) |
+| Duplicate submissions on retry | Unique `(thread_id, idempotency_key)`. The same key and content returns the stored round; different content is `idempotency_conflict`. Concurrent identical retries store one round (tested on both stores) |
+| Agreement against a superseded snapshot | Replay refuses it, and the trigger requires `content.snapshot_hash` to equal the thread's latest snapshot |
+| New round on a frozen thread | The trigger locks the run row (`FOR NO KEY UPDATE`) and refuses when a revision approved after the thread opened exists. The revision decision path locks the same row, so the check is transactional, not a prior read. Both orders are tested: a round waiting on an open approval is refused once it commits; a round committed first stands and the thread then freezes |
+| Thread opened on stale anchor information | Under the same lock, `approved_revision_at_open` must equal the latest approved revision (`stale_anchor`) |
+| Duplicate carry-forward | Unique `carried_from_thread`. The source must have been superseded and the target must be the latest approved revision |
+| Partially persisted thread or round | A round and its snapshot are one row. A thread and its carried rounds are inserted in one transaction, and a deferred constraint trigger refuses, at commit, a carried thread without its carry-forward round. A failing round rolls the thread back (tested) |
+| Modification | No UPDATE (trigger, also for the schema owner); DELETE only past retention; no TRUNCATE; `created_at` is the database clock (a client timestamp, which would move retention, is replaced) |
+| Tampering | Retrieval verifies research, then integrity, replay and analytics, then the carry provenance; any problem refuses the whole thread (`not_verified`). Tested: edited content, snapshot or analytics, swapped actor, dropped round, header edit, initial snapshot edit, re-sealed forged analytics on a round or the initial snapshot, consistently rehashed forged snapshot (caught by replay), tampered research, broken carry provenance; in PostgreSQL, rows edited with the guard disabled |
+| Identical headers | A thread id inside every header gives each thread its own chain, even when several share an anchor. This was found in testing and fixed |
+
+The `out_of_date` status depends on the current baseline fingerprint and matchup supplied by the
+caller. The database cannot know the current fixture state, so that check is application-level, as
+in F3.
+
+### 30.6 Conditional scenarios and pending reassessment
+
+All the approved F3 safeguards carry through persistence and replay unchanged:
+
+- Pending-reassessment adjustments never enter the numbers.
+- Each agreement records its exact snapshot hash, its analytics hash, `conditional`, its
+  `condition_ids` and `pending_not_covered`, the pending adjustments it does not cover. An agreement
+  never implies reassessment.
+- A conditional position cannot be agreed as unconditional.
+- `applies_to_your_view` is always false. Your View application stays with CP9.7, separately
+  authorised.
+
+### 30.7 Retention, deletion and privacy
+
+- **Retention unit.**
+  - The unit is the run, its revisions, ledger rows, threads and rounds. It expires 13 months after
+    the latest activity of any of them.
+  - The starting point is the most recent of: run creation, completion or reveal; revision creation
+    or decision; usage; thread creation; round creation.
+  - Judgement activity therefore keeps its research alive, and no judgement can outlive the research
+    it is anchored to.
+- **Deletion.**
+  - Only through the existing manual, dry-run-first `purge_expired`, with maintenance credentials.
+  - The order is rounds, threads, ledger, revisions, runs.
+  - Production deletion stays disabled in the operator command, unchanged.
+  - Runtime roles cannot delete or purge.
+- **Purge racing new activity.** The purge locks the candidate runs, then recomputes the expired set.
+  - A concurrent new round, which holds its run lock, makes the purge wait. Once the round commits,
+    its unit is no longer expired and is kept (tested).
+  - The run lock is defence in depth. Without it, the foreign key and the delete guard already make
+    such a purge fail rather than delete.
+- **Referential integrity.** No foreign key cascades.
+  - A run cannot be deleted while threads reference it.
+  - A source thread cannot be deleted while a carried thread references it.
+  - Both are the same unit, so they expire and are purged together. Deleting a source thread on its
+    own is impossible.
+  - When research is purged, its threads go in the same purge, in order. There are never orphans.
+- **Account erasure.** No account-deletion or privacy-erasure path in the codebase currently covers
+  `match_research`; I confirmed this in F4.
+  - Proposed for approval when one is built (Phase 10): delete whole units per user, in the purge
+    order above, through a separate, authorised maintenance function distinct from expiry. It is not
+    implemented here.
+- **Privacy.**
+  - Rounds store authored analytical text and structured data only: no transcripts, no provider
+    reasoning content, no fetched external content.
+  - Collaborative records are private owner data under row-level security.
+  - No provider retention assumption was added. The unresolved provider privacy questions remain
+    open.
+
+### 30.8 Deviations from the F0 design (section 10), for review
+
+1. The tables carry extra columns: header, versions, initial snapshot and analytics hashes,
+   carried-from snapshot, `created_by`, and the round snapshot and analytics hashes. The rounds
+   column is named `actor`; F0 called it `created_by_kind`.
+2. Foreign keys use the default `NO ACTION`, not `RESTRICT`.
+   - Both refuse cascading deletion.
+   - `NO ACTION` lets the purge delete a source thread and its carried thread in one statement.
+3. The round hash also covers the actor, snapshot hash and analytics hash (round/2), and the header
+   covers the initial snapshot, its analytics and a thread id (thread/2).
+4. Threads are opened by the owner only. Carry-forward is owner only and limited to one per source,
+   from a superseded thread onto the latest approved revision.
+5. F0 said the runtime role has SELECT and INSERT. Only the web role does; the research worker role
+   has no access. CP9.6 can propose a grant if Lucy's runtime needs it.
+6. The actor is bound in the database by the `match_research.actor` setting. F0 relied on the
+   trigger's owner rule only.
+7. Identity uses Principal-bound handles. F0 described a `TrustedOwner` (the research worker's
+   identity type) for writes.
+8. `out_of_date` is checked by the application only (see 30.5).
+
+No numerical rule, band, research methodology or research policy changed. The collaborative
+policy is unchanged (`4e32024813beac85`), as is `judgement/1`.
+
+### 30.9 Versions
+
+| Item | Value |
+|---|---|
+| Thread schema | `judgement.thread/1` to `judgement.thread/2`. Nothing was ever stored under /1, and /1 is not replayable |
+| Round schema | `judgement.round/1` to `judgement.round/2` |
+| Snapshot body | `judgement.snapshot/1` (unchanged) |
+| Analytics | `judgement.analytics/1` (new), calculation version `a4fb8ccb2fa8f326` |
+| Collaborative policy | `4e32024813beac85` (unchanged) |
+| Research methodology and research policy | Unchanged |
+| Migration head | `app_0013` to `app_0014` |
+
+### 30.10 Verification (local; disposable PostgreSQL 16 cluster only)
+
+| Check | Result |
+|---|---|
+| `tests/test_phase9_cp95f4.py` (new, offline service) | 36 passed |
+| `tests/backend/test_backend_judgement.py` (new, disposable PostgreSQL) | 35 passed |
+| F3 suites (updated for sealed analytics: `derived` to `analytics`; one tamper now detected earlier, by integrity rather than replay) | 84 passed |
+| Related research, owner-tool, football-tool, F1 to F4 and research PostgreSQL suites (migration, upgrade paths, owner tools, budget, analytics) | 1,248 passed, then 466 passed on the final code |
+| F4 mutation checks (database, repository, service, scenario) | 41 of 42 caught. Seven survived the first run; six were closed with new or tightened tests |
+| Lint and formatting | Clean |
+| Collection | **4,457** = 4,386 + 36 + 35 |
+
+**The surviving mutation is layered.** Skipping the service's own research verification is still
+refused, because `scenario.anchor_of` refuses any research verification problems before replay.
+The service check is kept as the earlier, clearer refusal.
+
+**Migration tests:**
+
+- fresh install to `app_0014`;
+- upgrade from `app_0013` with sealed research present, which stays verified;
+- downgrade to `app_0013` when there are no judgement rows, which restores the `app_0013` purge
+  function signature;
+- downgrade refused with judgement data present;
+- the existing migration tests updated for the new head and the two new tables.
+
+No shared, staging, hosted or production database was touched.
+
+### 30.11 Limitations and concerns
+
+- **Trust boundary.** PostgreSQL trusts the server process that sets `match_research.user_id` and
+  `match_research.actor`, exactly as for the research store.
+  - The structural guarantee that Lucy cannot record owner actions depends on CP9.6 giving Lucy's
+    runtime only an `AssistantCollaboration` handle. That is recorded as a CP9.6 requirement.
+- **Hash chains are not externally anchored.** Someone with maintenance credentials who disables the
+  guards could rewrite a whole chain consistently.
+  - Replay and same-version analytics recalculation detect most such rewrites; the guards prevent
+    them in normal operation.
+  - Analytics recorded under an older Goal Model can only be protected by their seal and the chain.
+- **Out of scope:** account erasure (proposal in 30.7); conversational orchestration (CP9.6); live
+  evaluation (C2b); UI and presenter changes; Your View application (CP9.7).
+- **Tests outside CI so far.** The disposable-database tests ran locally only. Integrated CI is
+  scheduled for F5.
+
+### 30.12 Remaining effort (provisional; hours)
+
+| Checkpoint | Range | Midpoint |
+|---|---|---|
+| F5 integrated acceptance, timeout change, one CI | 5–8 | 6.5 |
+| C2a, C2b | 12–20 | 16 |
+| CP9.6 to CP9.10 | 74–126 | 100 |
+| **Remaining Phase 9 total** | **91–154** | **122.5** |

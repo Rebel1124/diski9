@@ -303,7 +303,7 @@ def test_conditional_override_restores_the_research_effect_without_its_condition
     s = snap(t)
     assert s["values"]["squad"]["home"] == "0.10"  # striker effect superseded
     assert s["unconditional"]["values"]["squad"]["home"] == "-0.05"  # research -0.15 restored
-    d = s["derived"]
+    d = s["analytics"]
     for view, fin in (("scenario", s["finals"]), ("unconditional", s["unconditional"]["finals"])):
         expect = goal_model.markets(float(fin["home"]), float(fin["away"]))
         assert d[view]["probabilities"] == {k: f"{v:.4f}" for k, v in sorted(expect.items())}
@@ -322,7 +322,7 @@ def test_independent_and_shared_conditions_expose_every_combination():
     assert set(combos) == {("C1",), ("C2",)}
     assert combos[("C1",)]["finals"]["home"] == "1.33"  # J1 and J3 (shared C1) together
     assert combos[("C2",)]["finals"] == {"home": "1.43", "away": "1.22"}
-    assert len(s["derived"]["condition_scenarios"]) == 2
+    assert len(s["analytics"]["condition_scenarios"]) == 2
 
 
 def test_mutually_exclusive_conditions_are_never_combined():
@@ -418,25 +418,29 @@ def test_pending_items_occupy_their_slot_and_cannot_be_agreed_away():
 
 # ================================================= 7. derived analytics provenance
 def test_derived_outputs_record_their_goal_model_and_never_affect_integrity(monkeypatch):
+    """F4: the analytics are sealed when calculated. A later Goal Model leaves the original
+    figures standing (reported, not recomputed); altering them breaks their seal."""
     svc, run = J.sealed("A")
     p = svc.verify(run.id)
     t = J.play(J.conditional_agreement(), svc, run)
     s = snap(t)
-    assert s["derived"]["goal_model_version"] == goal_model.GOAL_MODEL_VERSION
-    assert s["derived"]["unconditional"] is not None
+    assert s["analytics"]["goal_model_version"] == goal_model.GOAL_MODEL_VERSION
+    assert s["analytics"]["unconditional"] is not None
     monkeypatch.setattr(goal_model, "GOAL_MODEL_VERSION", "9.9")
     report = scenario.verify_report(t, run, p)
     assert report["problems"] == [] and report["notices"]  # visible, not an integrity failure
+    assert report["analytics"] == "original_preserved"
     monkeypatch.undo()
     r = t.rounds[-1]
     bad = copy.deepcopy(r.snapshot)
-    bad["derived"]["scenario"]["probabilities"]["HOME"] = "0.9999"
+    bad["analytics"]["scenario"]["probabilities"]["home"] = "0.9999"
     t2 = scenario.Thread(t.header, t.header_hash, t.initial_snapshot,
                          (*t.rounds[:-1], scenario.Round(r.seq, r.kind, r.actor, r.content,
                                                          r.content_hash, r.previous_hash, bad,
                                                          r.round_hash)))  # fmt: skip
-    assert any("derived outputs do not reproduce" in x for x in scenario.verify(t2, run, p))
-    body = {k: v for k, v in s.items() if k not in ("snapshot_hash", "derived")}
+    assert any("analytics do not match their seal" in x for x in scenario.verify(t2, run, p))
+    body = {k: v for k, v in s.items()
+            if k not in ("snapshot_hash", "analytics", "analytics_hash")}  # fmt: skip
     assert sealing.digest(body) == s["snapshot_hash"]
 
 

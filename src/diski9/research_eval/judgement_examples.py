@@ -22,10 +22,11 @@ REVISED_AT = datetime(2026, 12, 11, 13, 0, tzinfo=UTC)
 
 
 # --------------------------------------------------------------------------- research
-def sealed(name: str = "A"):
-    """(service, run) for a sealed synthetic structured research example."""
+def sealed(name: str = "A", *, svc=None, user_id: str = "owner"):
+    """(service, run) for a sealed synthetic structured research example (offline by
+    default; F4 tests pass a service on the PostgreSQL research repository)."""
     raw, ctx, _ = X.case(name)
-    svc = lifecycle.ResearchService(lifecycle.InMemoryRepository())
+    svc = svc or lifecycle.ResearchService(lifecycle.InMemoryRepository())
     fix = FixtureRef(
         b.FIXTURE[0],
         39,
@@ -38,7 +39,7 @@ def sealed(name: str = "A"):
     cutoff = ctx.baseline.information_cutoff or b.CUTOFF_A
     inp = build_research_input(fix, ctx.baseline, b.AS_OF, freshness=Freshness(cutoff, None))
     run = svc.start(
-        user_id="owner",
+        user_id=user_id,
         assistant="lucy",
         origin="voice",
         context=ctx,
@@ -50,10 +51,8 @@ def sealed(name: str = "A"):
     return svc, run
 
 
-def approved_revision(svc, run, striker="-0.25", reason=None):
-    """Approve a formal revision of the striker effect (State A/B example). By default
-    the revision assigns -0.25 to the striker absence, explicitly incorporating the
-    weaker-replacement concern."""
+def proposed_revision(svc, run, striker="-0.25", reason=None, *, at=None):
+    """Propose (not decide) a formal revision of the striker effect; returns it."""
     raw, _, _ = X.case("A" if run.context.baseline.state == "A" else "B_fresh")
     rev = {k: v for k, v in raw.items() if k != "structured_findings"}
     rev["categories"] = [dict(c) for c in rev["categories"]]
@@ -61,16 +60,27 @@ def approved_revision(svc, run, striker="-0.25", reason=None):
     squad["effects"] = [dict(squad["effects"][0], value=float(striker)), squad["effects"][1]]
     squad["home"] = round(float(striker) + 0.10, 2)
     rev["categories"][1] = squad
-    r = svc.propose_revision(
+    return svc.propose_revision(
         run.id,
         rev,
         reason=reason or "striker absence reassessed, including the weaker replacement",
         proposed_by_kind="assistant",
         proposed_by="lucy",
-        at=REVISED_AT,
+        at=at or REVISED_AT,
     )
+
+
+def approved_revision(svc, run, striker="-0.25", reason=None, *, at=None):
+    """Approve a formal revision of the striker effect (State A/B example). By default
+    the revision assigns -0.25 to the striker absence, explicitly incorporating the
+    weaker-replacement concern."""
+    r = proposed_revision(svc, run, striker, reason, at=at)
     svc.decide_revision(
-        run.id, r.seq, user_id="owner", decision="approved", at=REVISED_AT + timedelta(minutes=5)
+        run.id,
+        r.seq,
+        user_id=run.user_id,
+        decision="approved",
+        at=(at or REVISED_AT) + timedelta(minutes=5),
     )
     return svc.repo.get(run.id)
 

@@ -43,6 +43,7 @@ underlying event and team), with the ceiling set by the accepted basis:
 from __future__ import annotations
 
 import itertools
+import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
@@ -54,9 +55,13 @@ from .contracts import Reason, parse_proposal
 from .framework import CONTEXT_KEY, RESEARCH_KEYS, SIDES, limit, on_step
 from .judgement import ACCEPTED, REF_RX, JudgementInvalid
 
-THREAD_SCHEMA = "judgement.thread/1"
+# F4 (historical analytics): the thread header binds the initial snapshot and its sealed
+# analytics, and every round hash binds its snapshot's analytics hash (thread/2, round/2).
+# The snapshot's hashed body is unchanged (snapshot/1). Nothing was stored under thread/1.
+THREAD_SCHEMA = "judgement.thread/2"
 SNAPSHOT_SCHEMA = "judgement.snapshot/1"
-ROUND_SCHEMA = "judgement.round/1"
+ROUND_SCHEMA = "judgement.round/2"
+ANALYTICS_SCHEMA = "judgement.analytics/1"
 ZERO = Decimal("0.00")
 TWO = Decimal("0.01")
 
@@ -88,6 +93,23 @@ COLLAB_RULES = {
 }
 MAX_ACTIVE_CONDITIONS = COLLAB_RULES["max_active_conditions"]
 COLLAB_POLICY_VERSION = sealing.digest(COLLAB_RULES)[:16]
+
+# Collaborative policies this code can replay. A thread recorded under any other policy
+# or thread schema is integrity-checked but never replayed under the current rules: it is
+# reported as ``not_reproducible`` and cannot be continued.
+REPLAY_POLICIES = {COLLAB_POLICY_VERSION: "judgement-replay/1"}
+SUPPORTED_THREAD_SCHEMAS = (THREAD_SCHEMA,)
+
+# How the sealed historical analytics are calculated (F4): the Goal Model function and the
+# output formatting. Its digest is the calculation version recorded beside the Goal Model
+# version; recomputation is only compared when both match the running code.
+CALCULATION = {
+    "function": "diski9.screener.goal_model.markets",
+    "inputs": "each scenario's own final estimated goals (home, away)",
+    "probabilities": "4 decimal places",
+    "fair_odds": "1 / probability, 2 decimal places; null when the probability is 0",
+}
+CALCULATION_VERSION = sealing.digest(CALCULATION)[:16]
 
 
 class JudgementRejected(ValueError):
@@ -600,7 +622,6 @@ def _evaluate(
             )
     vals = fin = unconditional = None
     condition_scenarios: list = []
-    derived = None
     if anchor.state != "C":
         for a in layer:
             a.departure = _departure(anchor, a.adj)
@@ -751,9 +772,9 @@ def _evaluate(
     }
     body = sealing.plain(body)
     snap = {**body, "snapshot_hash": sealing.digest(body)}
-    if vals is not None:
-        derived = derived_outputs(anchor, body)
-    snap["derived"] = derived
+    analytics = analytics_for(snap) if vals is not None else None
+    snap["analytics"] = analytics
+    snap["analytics_hash"] = sealing.digest(analytics) if analytics is not None else None
     return snap
 
 
@@ -773,15 +794,22 @@ def _markets(finals: dict) -> dict:
     }
 
 
-def derived_outputs(anchor: Anchor, body: dict) -> dict:
-    """Deterministic probabilities and fair odds for the scenario, the unconditional
-    view and every partial-condition view, from each scenario's own final estimated
-    goals through ``goal_model.markets`` (never a stored baseline probability, never a
-    market price, no provider call). Kept outside the snapshot hash: the hashed finals
-    are the integrity anchor, and the Goal Model version that produced these outputs
-    is recorded so a later model change is visible rather than silent."""
+def analytics_for(snap: dict) -> dict:
+    """The historical analytics of one snapshot: deterministic probabilities and fair
+    odds for the scenario, the unconditional view and every partial-condition view, from
+    each scenario's own final estimated goals through ``goal_model.markets`` (never a
+    stored baseline probability, never a market price, never model or client output, no
+    provider call). Calculated once by this code when the snapshot is created and then
+    **sealed**: ``analytics_hash`` is bound into the round hash (or the thread header for
+    the initial snapshot), so the figures Lucy calculated at the time are preserved
+    exactly and a later Goal Model can never overwrite or reinterpret them. They name
+    their snapshot, the Goal Model version and the calculation version."""
+    body = snap
     return {
-        "function": "diski9.screener.goal_model.markets",
+        "schema": ANALYTICS_SCHEMA,
+        "snapshot_hash": snap["snapshot_hash"],
+        "function": CALCULATION["function"],
+        "calculation_version": CALCULATION_VERSION,
         "goal_model_version": goal_model.GOAL_MODEL_VERSION,
         "scenario": _markets(body["finals"]),
         "unconditional": _markets(body["unconditional"]["finals"])
@@ -791,6 +819,33 @@ def derived_outputs(anchor: Anchor, body: dict) -> dict:
             {"conditions_holding": c["conditions_holding"], **_markets(c["finals"])}
             for c in body["condition_scenarios"]
         ],
+    }
+
+
+def recalculate(snapshot: dict) -> dict | None:
+    """An optional recalculation of a stored snapshot's analytics under the Goal Model
+    in this code. Always labelled as a recalculation with its own versions and never a
+    replacement: the sealed original analytics stay as recorded. None in State C."""
+    if snapshot.get("finals") is None:
+        return None
+    a = analytics_for(snapshot)
+    original = snapshot.get("analytics") or {}
+    return {
+        "label": "recalculated_not_original",
+        "recalculated_under": {
+            "goal_model_version": a["goal_model_version"],
+            "calculation_version": a["calculation_version"],
+        },
+        "original_under": {
+            "goal_model_version": original.get("goal_model_version"),
+            "calculation_version": original.get("calculation_version"),
+        },
+        "same_versions_as_original": (
+            original.get("goal_model_version"),
+            original.get("calculation_version"),
+        )
+        == (a["goal_model_version"], a["calculation_version"]),
+        "analytics": a,
     }
 
 
@@ -1117,13 +1172,24 @@ def _initial(anchor: Anchor) -> dict:
     return _evaluate(State(anchor), [], None)
 
 
-def open_thread(run, problems, *, anchor="original", carried_from: dict | None = None) -> Thread:
+def open_thread(
+    run,
+    problems,
+    *,
+    anchor="original",
+    carried_from: dict | None = None,
+    thread_id: str | None = None,
+) -> Thread:
     """A new collaborative thread on the original sealed research or one approved formal
-    revision. Reads the run only."""
+    revision. Reads the run only. ``thread_id`` (a new UUID when omitted) makes every
+    thread's header, and so its hash chain, unique even when several threads share an
+    anchor (F4)."""
     an = anchor_of(run, problems, anchor)
+    initial = _initial(an)
     header = sealing.plain(
         {
             "schema": THREAD_SCHEMA,
+            "thread_id": str(uuid.UUID(str(thread_id))) if thread_id else str(uuid.uuid4()),
             "contract": judgement.CONTRACT,
             "collaborative_policy": COLLAB_POLICY_VERSION,
             "run_id": run.id,
@@ -1134,9 +1200,12 @@ def open_thread(run, problems, *, anchor="original", carried_from: dict | None =
             "baseline_fingerprint": an.baseline_fingerprint,
             "matchup_identity": list(an.matchup_identity) if an.matchup_identity else None,
             "carried_from": carried_from,
+            # the initial snapshot and its sealed analytics, bound into the header hash
+            "initial_snapshot_hash": initial["snapshot_hash"],
+            "initial_analytics_hash": initial["analytics_hash"],
         }
     )
-    return Thread(header, sealing.digest(header), _initial(an))
+    return Thread(header, sealing.digest(header), initial)
 
 
 def _anchor_for(thread: Thread, run, problems) -> Anchor:
@@ -1367,6 +1436,7 @@ def _round(
             "actor": actor,
             "content_hash": ch,
             "snapshot_hash": snap["snapshot_hash"] if snap else None,
+            "analytics_hash": snap["analytics_hash"] if snap else None,
         }
     )
     return Round(seq, kind, actor, content, ch, previous, snap, rh)
@@ -1415,6 +1485,8 @@ def append(
                 )
             ]
         )
+    if not replayable(thread.header):
+        raise ThreadRefused("the thread was recorded under rules this code cannot replay")
     an = _anchor_for(thread, run, problems)
     if status(thread, run, current) != "active":
         raise ThreadRefused(f"the thread is {status(thread, run, current)}: no new rounds")
@@ -1428,65 +1500,164 @@ def append(
     return replace(thread, rounds=(*thread.rounds, r))
 
 
+def replayable(header: dict) -> bool:
+    """Whether this code may replay a thread recorded under ``header``'s rules."""
+    return (
+        header.get("schema") in SUPPORTED_THREAD_SCHEMAS
+        and header.get("collaborative_policy") in REPLAY_POLICIES
+    )
+
+
+def _snapshot_integrity(label: str, snap: dict | None, out: list) -> None:
+    """A stored snapshot matches its own hashes: the hashed body, and the sealed
+    analytics (which must name that snapshot)."""
+    if snap is None:
+        return
+    body = {k: v for k, v in snap.items() if k not in _SEALED_OUTSIDE_BODY}
+    if sealing.digest(body) != snap.get("snapshot_hash"):
+        out.append(f"{label} does not match its hash")
+    a, ah = snap.get("analytics"), snap.get("analytics_hash")
+    if (a is None) != (ah is None) or (a is None) != (snap.get("finals") is None):
+        out.append(f"{label} analytics are incomplete")
+    elif a is not None and (
+        sealing.digest(a) != ah or a.get("snapshot_hash") != snap.get("snapshot_hash")
+    ):
+        out.append(f"{label} analytics do not match their seal")
+
+
+_SEALED_OUTSIDE_BODY = ("snapshot_hash", "analytics", "analytics_hash")
+
+
+def _integrity(thread: Thread) -> list[str]:
+    """Hashes only (no replay): header, initial snapshot, every round's content,
+    snapshot and analytics, and the chain. Possible for any recorded version."""
+    out: list[str] = []
+    h = thread.header
+    if sealing.digest(h) != thread.header_hash:
+        out.append("thread header does not match its hash")
+    init = thread.initial_snapshot
+    _snapshot_integrity("initial snapshot", init, out)
+    if init is None or (h.get("initial_snapshot_hash"), h.get("initial_analytics_hash")) != (
+        init.get("snapshot_hash"),
+        init.get("analytics_hash"),
+    ):
+        out.append("initial snapshot is not the one bound into the thread header")
+    previous = thread.header_hash
+    for i, r in enumerate(thread.rounds, start=1):
+        if r.seq != i:
+            out.append(f"round {r.seq} is out of sequence")
+        if r.previous_hash != previous:
+            out.append(f"round {r.seq} is not linked to its predecessor")
+        if judgement.ROUND_ACTORS.get(r.kind) != r.actor:
+            out.append(f"round {r.seq} has an actor not permitted for {r.kind} rounds")
+        _snapshot_integrity(f"round {r.seq} snapshot", r.snapshot, out)
+        expect = _round(
+            thread.header_hash, r.seq, r.kind, r.actor, r.content, r.previous_hash, r.snapshot
+        )
+        if expect.content_hash != r.content_hash or expect.round_hash != r.round_hash:
+            out.append(f"round {r.seq} does not match its hash")
+        previous = r.round_hash
+    return out
+
+
+def _analytics_check(label: str, stored: dict | None, out: list, notices: list) -> str:
+    """Compare sealed analytics with a recalculation only where the recorded Goal Model
+    and calculation versions are the running ones; otherwise the sealed original stands
+    (integrity already verified) and is reported as preserved, never re-derived."""
+    if stored is None or stored.get("analytics") is None:
+        return "none"
+    a = stored["analytics"]
+    current = (goal_model.GOAL_MODEL_VERSION, CALCULATION_VERSION)
+    if (a.get("goal_model_version"), a.get("calculation_version")) != current:
+        notices.append(
+            f"{label}: original analytics preserved as calculated under Goal Model "
+            f"{a.get('goal_model_version')} (calculation {a.get('calculation_version')}); "
+            f"not recomputed under Goal Model {current[0]} (calculation {current[1]})"
+        )
+        return "original_preserved"
+    if analytics_for(stored) != a:
+        out.append(f"{label} analytics do not reproduce under their own Goal Model")
+        return "failed"
+    return "reproduced"
+
+
 def verify_report(thread: Thread, run, problems) -> dict:
-    """Re-hash the header and chain and replay every round from the anchor. Each stored
-    snapshot's hashed body must be reproduced exactly. Derived outputs (probabilities and
-    fair odds, outside the hash) must also match when they were produced by the current
-    Goal Model version; under a different version they are reported as a notice, never
-    as an integrity failure, because the hashed finals are unchanged."""
+    """Verification in four separately reported parts (F4):
+
+    * ``integrity``: header, snapshots, sealed analytics and round chain match their
+      hashes; possible for any recorded version, no replay needed.
+    * ``replay``: every round re-validated from the anchor under the thread's recorded
+      collaborative policy, each snapshot body reproduced exactly. A policy or thread
+      schema this code does not support is ``not_reproducible`` (never interpreted
+      under the current rules).
+    * ``analytics``: sealed historical analytics recalculated and compared exactly when
+      they were recorded under the running Goal Model and calculation versions
+      (``reproduced``); otherwise ``original_preserved`` with a notice.
+    * Recalculation under a newer Goal Model is never part of verification
+      (:func:`recalculate`, separately labelled).
+
+    ``problems`` empty means the thread may be trusted; any problem means it must be
+    refused as a whole."""
     problems_out: list[str] = []
     notices: list[str] = []
-    if sealing.digest(thread.header) != thread.header_hash:
-        problems_out.append("thread header does not match its hash")
+    report = {
+        "problems": problems_out,
+        "notices": notices,
+        "integrity": "verified",
+        "replay": "not_attempted",
+        "analytics": "none",
+    }
+    problems_out += _integrity(thread)
+    if problems_out:
+        report["integrity"] = "failed"
+        return report
+    if not replayable(thread.header):
+        report["replay"] = "not_reproducible"
+        notices.append(
+            "recorded under thread schema "
+            f"{thread.header.get('schema')} and collaborative policy "
+            f"{thread.header.get('collaborative_policy')}, which this code does not replay"
+        )
+        return report
     try:
         an = _anchor_for(thread, run, problems)
     except ThreadRefused as exc:
-        return {"problems": problems_out + [str(exc)], "notices": notices}
-
-    def compare(label, got, stored):
-        if got is None or stored is None:
-            if got != stored:
-                problems_out.append(f"{label} does not reproduce")
-            return
-        body = lambda s: {k: v for k, v in s.items() if k != "derived"}  # noqa: E731
-        if body(got) != body(stored):
-            problems_out.append(f"{label} does not reproduce")
-            return
-        gd, sd = got.get("derived"), stored.get("derived")
-        if gd == sd:
-            return
-        if sd and gd and sd.get("goal_model_version") != gd.get("goal_model_version"):
-            notices.append(
-                f"{label}: derived outputs recorded under Goal Model "
-                f"{sd.get('goal_model_version')}, recomputed under "
-                f"{gd.get('goal_model_version')}"
-            )
-        else:
-            problems_out.append(f"{label} derived outputs do not reproduce")
-
-    compare("initial snapshot", _initial(an), thread.initial_snapshot)
-    st = State(an, snapshot=_initial(an))
-    previous = thread.header_hash
+        problems_out.append(str(exc))
+        report["replay"] = "failed"
+        return report
+    body = lambda s: {k: v for k, v in s.items() if k not in _SEALED_OUTSIDE_BODY}  # noqa: E731
+    statuses: list[str] = []
+    initial = _initial(an)
+    if body(initial) != body(thread.initial_snapshot):
+        problems_out.append("initial snapshot does not reproduce")
+    statuses.append(_analytics_check("initial snapshot", thread.initial_snapshot,
+                                     problems_out, notices))  # fmt: skip
+    st = State(an, snapshot=thread.initial_snapshot)
     for r in thread.rounds:
-        if r.previous_hash != previous:
-            problems_out.append(f"round {r.seq} is not linked to its predecessor")
         try:
             snap = _process(st, r.kind, r.content, r.seq, st.snapshot["snapshot_hash"])
         except (JudgementRejected, JudgementInvalid) as exc:
             problems_out.append(f"round {r.seq} no longer validates: {exc}")
-            return {"problems": problems_out, "notices": notices}
-        compare(f"round {r.seq} snapshot", snap, r.snapshot)
-        if snap is not None:
-            st.snapshot = snap
-        expect = _round(thread.header_hash, r.seq, r.kind, r.actor, r.content, previous, snap)
-        if expect.round_hash != r.round_hash or expect.content_hash != r.content_hash:
-            problems_out.append(f"round {r.seq} does not match its hash")
-        previous = r.round_hash
-    return {"problems": problems_out, "notices": notices}
+            report["replay"] = "failed"
+            return report
+        if (snap is None) != (r.snapshot is None) or (
+            snap is not None and body(snap) != body(r.snapshot)
+        ):
+            problems_out.append(f"round {r.seq} snapshot does not reproduce")
+        if r.snapshot is not None:
+            st.snapshot = r.snapshot
+            statuses.append(_analytics_check(f"round {r.seq} snapshot", r.snapshot,
+                                             problems_out, notices))  # fmt: skip
+    report["replay"] = "failed" if any("reproduce" in x for x in problems_out) else "reproduced"
+    for s_ in ("failed", "original_preserved", "reproduced"):
+        if s_ in statuses:
+            report["analytics"] = s_
+            break
+    return report
 
 
 def verify(thread: Thread, run, problems) -> list[str]:
-    """Integrity problems only (see :func:`verify_report` for derived-output notices)."""
+    """All problems (integrity, replay and analytics); see :func:`verify_report`."""
     return verify_report(thread, run, problems)["problems"]
 
 
@@ -1497,7 +1668,7 @@ def current_snapshot(thread: Thread) -> dict:
     return thread.initial_snapshot
 
 
-def carry_forward(source: Thread, run, problems, *, anchor) -> Thread:
+def carry_forward(source: Thread, run, problems, *, anchor, thread_id: str | None = None) -> Thread:
     """An explicit, owner-initiated new thread on ``anchor`` whose first round copies the
     source thread's active layer and the elements and conditions it relies on, fully
     re-validated against the new anchor. Never automatic; same run only."""
@@ -1549,6 +1720,7 @@ def carry_forward(source: Thread, run, problems, *, anchor) -> Thread:
         problems,
         anchor=anchor,
         carried_from={"thread": source.header_hash, "snapshot_hash": snap["snapshot_hash"]},
+        thread_id=thread_id,
     )
     return append(
         new,
@@ -1600,6 +1772,8 @@ def _adj_input(a: judgement.Adjustment) -> dict:
 __all__ = [
     "COLLAB_POLICY_VERSION",
     "COLLAB_RULES",
+    "CALCULATION_VERSION",
+    "REPLAY_POLICIES",
     "Anchor",
     "JudgementRejected",
     "Thread",
@@ -1608,7 +1782,9 @@ __all__ = [
     "append",
     "carry_forward",
     "current_snapshot",
-    "derived_outputs",
+    "analytics_for",
+    "recalculate",
+    "replayable",
     "open_thread",
     "status",
     "verify",

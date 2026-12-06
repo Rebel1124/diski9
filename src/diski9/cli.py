@@ -777,7 +777,8 @@ def cmd_research_purge(args) -> int:
     verb = "deleted" if counts["executed"] else "eligible (dry run; nothing deleted)"
     print(
         f"research records {verb}: runs {counts['runs']}, revisions {counts['revisions']}, "
-        f"usage rows {counts['ledger']}"
+        f"usage rows {counts['ledger']}, judgement threads {counts.get('threads', 0)}, "
+        f"judgement rounds {counts.get('rounds', 0)}"
     )
     return 0
 
