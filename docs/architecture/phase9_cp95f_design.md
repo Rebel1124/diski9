@@ -2024,3 +2024,51 @@ replacements are now kept as written.
 | C2a, C2b | 12–20 | 16 |
 | CP9.6 to CP9.10 | 74–126 | 100 |
 | **Remaining Phase 9 total** | **106–178** | **142** |
+
+---
+
+## 29. Formal F3 acceptance (P9-CP95F-F3-ACCEPT)
+
+Accepted by the owner on 6 Dec 2026 at local commit `11e39e2` (refinement, on `db6ced0`), based on
+the reported implementation, the targeted local testing and the mutation evidence in sections 27
+and 28. No further full offline suite is required at this stage; the integrated regression suite
+remains scheduled for F5.
+
+**Owner decisions approved:**
+
+- Research override magnitude measured as the absolute departure of the replacement from the
+  research effect in the fixed sealed analytical anchor (replacement value, signed departure and
+  magnitude recorded separately).
+- The same-event and team collaborative allowance safeguards (anchor-relative; no reset between
+  rounds; no new cap across unrelated events).
+- Independent justification of each collaborative effect on its own basis.
+- Incremental rationale requirements.
+- Supporting, countervailing and contextual element classifications (`bearing`).
+- The revised conditional scenario contracts: at most four active conditions per scenario (up to 16
+  combinations), every combination validated against the hard limits; explicit condition
+  exclusions, with incompatible alternative views explored in separate threads.
+- Pending reassessment for every carried-forward collaborative adjustment. Carried adjustments stay
+  excluded from numerical calculations until substantively reassessed by Lucy against the new
+  anchor (replace or withdraw).
+- The explanation for the two surviving overlapping confidence mutations (removing both together is
+  detected).
+
+**Retained as explicit evaluation requirements (C2b and CP9.6):** factual grounding and accurate
+evidence interpretation; fair argument classification; proportionate magnitudes; genuine
+incremental reasoning; avoidance of semantic double counting, including deliberate splitting of one
+point into differently named events; handling of uncertainty and conditions; distinguishing facts
+from inferences; avoidance of sycophancy and artificial contrarianism; natural, engaging and
+intellectually independent conversation. The synthetic exchanges are hand-written structured
+examples, not evidence of live reasoning quality.
+
+**Historical analytics:** the owner requires the probabilities and fair odds actually calculated at
+the time of a discussion to be preserved, immutable and integrity-protected, with any future-model
+recalculation separately labelled (assessed and implemented in F4, section 30).
+
+**CP9.5-F4 authorised:** append-only collaborative persistence, migration `app_0014` tested against
+disposable local PostgreSQL databases only, trusted identity, ownership, integrity, concurrency,
+idempotency, retention and authorised deletion. Not authorised: applying the migration to any
+shared, staging, hosted or production database, conversational orchestration, live evaluation, UI
+or presenter changes, voice, Your View application, methodology or band changes, provider calls,
+increased limits or spending, API-Football requests, push, CI, merge and deployment.
+
