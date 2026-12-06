@@ -4452,3 +4452,43 @@ G5 is not required.
 2. the Goal Model 1.1 baseline and seal;
 3. the C2a preflight;
 4. one live investigation.
+
+## 53. Football preparation brought forward; revised API-Football allowance; full CI before preflight (P9-CP95C2A-FOOTBALL-TIMING)
+
+Owner decision, 6 Dec 2026, after discussion with ChatGPT. The G4 documentation closure
+(`06f6ffd`) was accepted. G1-R, G2, G3 and G4 are accepted, application database preparation is
+complete, and G5 is not required.
+
+- **Timing:** F1 to F5 are brought forward and run now as **Cycle A technical validation**,
+  including the real API-Football ingestion, Goal Model 1.1 forecasts and sealing.
+  - Completion of the current Premier League matchday is no longer a prerequisite for F3 to F5.
+  - It **remains a requirement for final C2a research readiness**, unless the owner later approves
+    a revised fixture-specific freshness criterion.
+- **Two separate acceptances:**
+  - **Technical acceptance:** the pipeline works correctly on the data available at the refresh.
+  - **Final research readiness:** the selected fixture's data is complete and current enough for
+    the first live investigation.
+
+  A technically accepted sealed store is not automatically approved for C2a.
+- **Revised allowance framework** (approved; not authority to send):
+  - **Cycle A:** one `GET /fixtures?league=39&season=2026` and one
+    `GET /standings?league=39&season=2026`. At most 2 requests, no retries, pagination or other
+    endpoints. Request 2 only after request 1 succeeds. Quota is confirmed beforehand without an
+    API-Football request.
+  - **Cycle B (conditional, not mandatory):** one more of each, at most 2, with separate owner
+    authorisation and no automatic execution. Whether it is needed is decided after the Cycle A
+    results and candidates are reviewed.
+  - **Maximum across both cycles:** 4 requests.
+  - Every F3 execution still needs its checkpoint acceptance and explicit execution approval.
+    All requests are controlled administrative requests. User-initiated API-Football requests stay
+    prohibited.
+- **Full CI before the C2a preflight** is approved in principle. The exact push and CI run need
+  separate authorisation.
+- **Unchanged:**
+  - no odds ingestion, no retries, no change to the original football database, no further
+    application database change;
+  - no weakening of production data-quality or eligibility rules, the baseline fingerprint or
+    sealed-store verification;
+  - the authoritative C2 ledger identity and cumulative spending controls, and all four C2a
+    bindings;
+  - P9-FRESHNESS-RUNTIME, P9-CP910-RUNEXPIRED-REVIEW and P9-CP910-RLS-REVIEW.
