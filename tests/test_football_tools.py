@@ -756,3 +756,21 @@ def test_window_never_exposes_market_information(store, monkeypatch):
     text = json.dumps(ri).lower()
     for banned in ("bookmaker", "decimal_odds", "consensus", "provider_updated", "2.10"):
         assert banned not in text
+
+
+def test_schedule_note_describes_stored_research_visible_coverage():
+    """P9-CP95C2A-SCHEDNOTE: since CP4C the accepted European main stages are research
+    visible, so the note describes stored research-visible fixtures and the limits of
+    incomplete coverage instead of claiming European fixtures are never included. Wording
+    only: eligibility and the rest-day calculation are unchanged."""
+    from diski9.football_tools import facts
+
+    note = facts.SCHEDULE_NOTE
+    assert note.startswith("Stored fixtures only")
+    assert "European competition accepted for research" in note
+    assert "Domestic cups, other competitions and any fixture missing from the store" in note
+    assert "rest days are upper bounds" in note
+    assert "European and other competitions are not included" not in note
+    # the calculation keeps its labels: stored fixtures only, never confirmed rest
+    out = facts.rest_days([], None)
+    assert out["basis"] == "stored_fixtures_only" and out["confirmed_actual_rest"] is False

@@ -38,6 +38,13 @@ Safeguards:
   only the read-only football store.
 * Nothing is applied to Your View, selections or portfolios; no market comparison is
   produced (a post-seal comparison stays a separate, later step).
+* ``run`` is bound to the owner-reviewed preflight (P9-CP95C2A-BIND): the expected
+  credential fingerprint, authoritative ledger identity and canonical baseline stamp are
+  required. They are compared with the in-run preflight before any provider client is
+  built, and again immediately before the request, on the client's own key, a fresh
+  ledger-identity read and a fresh baseline. Research transactions must run as
+  ``diski9_research`` (verified on the transaction; no owner or superuser fallback). Any
+  missing, malformed or mismatched value refuses before a request is sent.
 
 Report bases are kept distinct: provider-reported usage, locally measured values,
 derived values and application cost estimates (never invoices). Unavailable telemetry is
@@ -52,6 +59,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import stat
 import subprocess
 import sys
@@ -146,6 +154,148 @@ def key_fingerprint(key: str | None) -> str | None:
 def client_key_fingerprint(provider) -> str | None:
     """The fingerprint of the key actually held by the provider's client."""
     return key_fingerprint(getattr(getattr(provider, "client", None), "api_key", None))
+
+
+# ------------------------------------------- bindings to the owner-reviewed preflight
+# (R4 credential fingerprint, R5 authoritative ledger identity, R6 research role, and the
+# canonical baseline stamp; owner-approved 6 Dec 2026, P9-CP95C2A-BIND)
+RESEARCH_ROLE = "diski9_research"
+LEDGER_SWITCH = (
+    "the ledger database is not the authoritative ledger of the reviewed preflight; "
+    "switching ledgers needs owner approval and reconciliation"
+)
+FINGERPRINT_RE = re.compile(r"^sha256:[0-9a-f]{12}$")
+LEDGER_IDENTITY_RE = re.compile(r"^pg:[0-9]+/[A-Za-z0-9_]+$")
+STAMP_RE = re.compile(
+    r"^[0-9]+(\.[0-9]+)*\|([0-9]+)\|([0-9]+\.[0-9]{2})\|([0-9]+\.[0-9]{2})(\|[^|]+)?$"
+)
+
+
+@dataclass(frozen=True)
+class Expected:
+    """Values copied by the owner from the reviewed preflight. All three are required."""
+
+    credential_fingerprint: str
+    ledger_identity: str
+    baseline_stamp: str
+
+
+def parse_expected(fingerprint, ledger_identity, baseline_stamp, fixture_id) -> Expected:
+    """Fail closed on any missing or malformed expected value (no value is echoed)."""
+    problems = []
+    if not isinstance(fingerprint, str) or not FINGERPRINT_RE.match(fingerprint):
+        problems.append("--expected-credential-fingerprint is missing or malformed "
+                        "(sha256: and 12 lower-case hex characters)")  # fmt: skip
+    if not isinstance(ledger_identity, str) or not LEDGER_IDENTITY_RE.match(ledger_identity):
+        problems.append("--expected-ledger-identity is missing or malformed (pg:<id>/<db>)")
+    m = STAMP_RE.match(baseline_stamp) if isinstance(baseline_stamp, str) else None
+    if m is None:
+        problems.append("--expected-baseline-stamp is missing or malformed "
+                        "(version|fixture|home|away)")  # fmt: skip
+    elif str(fixture_id) != m.group(2):
+        problems.append("--expected-baseline-stamp names a different fixture")
+    if problems:
+        raise C2aRefused("; ".join(problems))
+    return Expected(fingerprint, ledger_identity, baseline_stamp)
+
+
+def stamp_goals(stamp: str) -> tuple[Decimal, Decimal] | None:
+    m = STAMP_RE.match(stamp or "")
+    return (Decimal(m.group(3)), Decimal(m.group(4))) if m else None
+
+
+def compare_with_preflight(expected: Expected, pf: Preflight) -> None:
+    """The in-run preflight must reproduce exactly what the owner reviewed."""
+    if pf.facts.get("credential_fingerprint") != expected.credential_fingerprint:
+        raise C2aRefused("the credential resolved for this run is not the one in the reviewed "
+                         "preflight; a new owner-reviewed preflight is required")  # fmt: skip
+    if pf.facts.get("ledger_identity") != expected.ledger_identity:
+        raise C2aRefused(LEDGER_SWITCH)
+    if (pf.facts.get("fixture") or {}).get("stamp") != expected.baseline_stamp:
+        raise C2aRefused("the fixture baseline differs from the reviewed preflight; a new "
+                         "owner-reviewed preflight is required")  # fmt: skip
+
+
+def ledger_identity_of(repo) -> str | None:
+    """The identity of the database the research transactions actually use: the cluster's
+    system identifier and the database name, read inside a research transaction (the same
+    repository, engine, role and connection path as budget checks, reservation and
+    persistence), never inferred from the URL."""
+    from sqlalchemy import text
+
+    try:
+        with repo._tx() as conn:
+            sid, db = conn.execute(
+                text("SELECT system_identifier, current_database() FROM pg_control_system()")
+            ).one()
+    except Exception:  # noqa: BLE001 - reported as unavailable; fails closed
+        return None
+    return f"pg:{sid}/{db}"
+
+
+def research_role_probe(repo, user_id) -> dict:
+    """Verify on an actual research transaction that it runs as ``diski9_research``
+    (``SET LOCAL ROLE`` taken, not the connecting owner or a superuser), with the owner's
+    row-level-security setting, the ledger privileges it needs, and a usable ledger read."""
+    from sqlalchemy import text
+
+    if getattr(repo, "db_role", None) != RESEARCH_ROLE:
+        return {"ok": False, "effective_role": None,
+                "reason": "the research repository is not bound to diski9_research"}  # fmt: skip
+    try:
+        with repo._tx() as conn:
+            r = conn.execute(text(
+                "SELECT current_user, r.rolsuper, r.rolbypassrls, "
+                "has_table_privilege('match_research.usage_ledger', 'INSERT'), "
+                "has_table_privilege('match_research.usage_ledger', 'SELECT'), "
+                "has_table_privilege('match_research.runs', 'INSERT'), "
+                "current_setting('match_research.user_id', true) "
+                "FROM pg_roles r WHERE r.rolname = current_user")).one()  # fmt: skip
+            conn.execute(text("SELECT count(*) FROM match_research.usage_ledger")).scalar()
+    except Exception as exc:  # noqa: BLE001 - the type only; never a URL or value
+        why = f"the research role could not be assumed or used ({type(exc).__name__})"
+        return {"ok": False, "effective_role": None, "reason": why}
+    role, sup, bypass, ins_l, sel_l, ins_r, uid = r
+    problems = []
+    if role != RESEARCH_ROLE:
+        problems.append("the transaction does not run as diski9_research")
+    if sup or bypass:
+        problems.append("the effective role is a superuser or bypasses row-level security")
+    if not (ins_l and sel_l and ins_r):
+        problems.append("the research role lacks its ledger or run privileges")
+    if uid != str(user_id):
+        problems.append("the row-level-security owner setting is not the owner")
+    return {"ok": not problems, "effective_role": role, "reason": "; ".join(problems) or "ok"}
+
+
+class _PreSendGuard:
+    """Wraps the investigation provider for the single run: immediately before the request
+    it re-checks the client's credential fingerprint and that the request carries exactly
+    the reviewed fixture and baseline. Nothing is sent on a mismatch."""
+
+    def __init__(self, inner, expected: Expected, fixture: dict):
+        self._inner, self._expected, self._fixture = inner, expected, fixture
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def research(self, request, *args, **kwargs):
+        if client_key_fingerprint(self._inner) != self._expected.credential_fingerprint:
+            raise C2aRefused("pre-send: the provider client's credential changed")
+        ri = getattr(request, "research_input", None) or {}
+        fx, base = ri.get("fixture") or {}, ri.get("baseline") or {}
+        goals = stamp_goals(self._expected.baseline_stamp)
+        try:
+            eg = (Decimal(str(base["estimated_goals"]["home"])),
+                  Decimal(str(base["estimated_goals"]["away"])))  # fmt: skip
+        except (KeyError, TypeError, InvalidOperation):
+            eg = None
+        if (fx.get("fixture_id") != self._fixture.get("fixture_id")
+                or fx.get("home_team") != self._fixture.get("home_team")
+                or fx.get("away_team") != self._fixture.get("away_team")
+                or base.get("state") != "A" or eg != goals):  # fmt: skip
+            raise C2aRefused("pre-send: the request does not carry the reviewed fixture baseline")
+        return self._inner.research(request, *args, **kwargs)
 
 
 # ------------------------------------------------------------------------- checks
@@ -315,6 +465,8 @@ def preflight(
     git_state: dict | None = None,
     now: datetime | None = None,
     programme_start: datetime | None = None,
+    research_role: dict | None = None,
+    ledger_identity: str | None = None,
 ) -> Preflight:
     """Readiness without any provider request or write. Dependencies are passed in so
     the same logic runs against the owner's databases or offline test doubles."""
@@ -378,7 +530,17 @@ def preflight(
           mtd is not None and limit is not None and mtd + cfg["reservation_usd"] <= limit,
           f"{mtd} + {cfg['reservation_usd']} <= {limit}")  # fmt: skip
 
-    if research_repo is not None and owner is not None and ceiling is not None:
+    role = research_role or {"ok": False, "effective_role": None,
+                             "reason": "the research role was not verified"}  # fmt: skip
+    p.facts["research_database_role"] = role.get("effective_role")
+    p.add("research role: transactions run as diski9_research (no owner or superuser fallback)",
+          role.get("ok"), role.get("reason", ""))  # fmt: skip
+    p.facts["ledger_identity"] = ledger_identity
+    p.add("ledger: authoritative identity read from the research transaction",
+          isinstance(ledger_identity, str) and bool(LEDGER_IDENTITY_RE.match(ledger_identity)),
+          ledger_identity or "unavailable")  # fmt: skip
+
+    if research_repo is not None and owner is not None and ceiling is not None and role.get("ok"):
         summary = research_repo.usage_summary(
             now, BudgetConfig(monthly_ceiling_usd=ceiling), user_id=owner.user_id
         )
@@ -402,7 +564,8 @@ def preflight(
             nxt <= C2_PROGRAMME_CEILING_USD,
         )
     else:
-        p.add("budget: application ledger read", False, "ledger, owner or ceiling unavailable")
+        p.add("budget: application ledger read", False,
+              "ledger, owner, ceiling or research role unavailable")  # fmt: skip
 
     if fixture_id is not None and store is not None:
         fx = fixture_facts(store, fixture_id, now)
@@ -410,6 +573,11 @@ def preflight(
         p.add("fixture: State A with a valid Goal Model baseline", fx.get("state") == "A",
               fx.get("unavailable_reason") or fx.get("state") or "")  # fmt: skip
         p.add("fixture: kickoff not passed", fx.get("kickoff_in_future"))
+    p.facts["values_for_run"] = {  # copied by the owner into ``run`` after review
+        "--expected-credential-fingerprint": p.facts.get("credential_fingerprint"),
+        "--expected-ledger-identity": ledger_identity,
+        "--expected-baseline-stamp": (p.facts.get("fixture") or {}).get("stamp"),
+    }
     return p
 
 
@@ -474,9 +642,13 @@ def _ledger_rows(repo, run_id: str) -> list[dict]:
 
 
 def run_one(*, runtime, owner, fixture_id: int, confirm: str, preflight_result: Preflight,
-            out_dir: Path, clock=time.monotonic) -> dict:  # fmt: skip
-    """Exactly one investigation. Refuses unless the preflight is ready and ``confirm``
-    names the fixture as ``Home v Away``; never retries; always writes a report."""
+            out_dir: Path, expected: Expected, probe_ledger, probe_role,
+            clock=time.monotonic) -> dict:  # fmt: skip
+    """Exactly one investigation. Refuses unless the preflight is ready, ``confirm`` names
+    the fixture as ``Home v Away`` and every value bound to the owner-reviewed preflight
+    (credential fingerprint, ledger identity, baseline stamp) still holds, with the research
+    role in effect; never retries; always writes a report. Every refusal happens before
+    any provider request."""
     from diski9.match_research.budget import BudgetConfig
     from diski9.research_service.investigate import investigate
 
@@ -484,37 +656,78 @@ def run_one(*, runtime, owner, fixture_id: int, confirm: str, preflight_result: 
         failed = [c.name for c in preflight_result.checks if not c.ok]
         raise C2aRefused("preflight not ready: " + "; ".join(failed))
     fx = preflight_result.facts.get("fixture") or {}
-    expected = f"{fx.get('home_team')} v {fx.get('away_team')}"
-    if fx.get("fixture_id") != fixture_id or confirm.strip() != expected:
-        raise C2aRefused(f"confirmation must be exactly {expected!r} for fixture {fixture_id}")
+    wanted = f"{fx.get('home_team')} v {fx.get('away_team')}"
+    if fx.get("fixture_id") != fixture_id or confirm.strip() != wanted:
+        raise C2aRefused(f"confirmation must be exactly {wanted!r} for fixture {fixture_id}")
     from diski9.research_providers.openai_responses import INVESTIGATION
 
     if (getattr(runtime.provider, "model", None) != preflight_result.facts["configuration"][
         "model"] or getattr(runtime.provider, "cfg", None) != INVESTIGATION):  # fmt: skip
         raise C2aRefused("the provider is not the accepted investigation configuration")
+    if not isinstance(expected, Expected):
+        raise C2aRefused("the values from the owner-reviewed preflight are required")
+    compare_with_preflight(expected, preflight_result)
     used = client_key_fingerprint(runtime.provider)
     if used is None or used != preflight_result.facts.get("credential_fingerprint"):
         raise C2aRefused("the provider client's credential is not the one checked in preflight")
+    if used != expected.credential_fingerprint:
+        raise C2aRefused("the provider client's credential is not the one in the reviewed "
+                         "preflight")  # fmt: skip
     ceiling = Decimal(preflight_result.facts["application_ledger_before"]["ceiling_usd"])
     if runtime.config.monthly_ceiling_usd != ceiling:
         raise C2aRefused("the runtime ceiling differs from the preflight ceiling")
+    role = probe_role()
+    if not role.get("ok"):
+        raise C2aRefused("research role: " + role.get("reason", "not verified"))
+    identity_before = probe_ledger()
+    if identity_before != expected.ledger_identity:
+        raise C2aRefused(LEDGER_SWITCH)
+    now = runtime.clock()
+    fx_now = fixture_facts(runtime.store, fixture_id, now)
+    if (fx_now.get("state") != "A" or fx_now.get("stamp") != expected.baseline_stamp
+            or fx_now.get("model_params_hash") != fx.get("model_params_hash")
+            or fx_now.get("goal_model_version") != fx.get("goal_model_version")
+            or not fx_now.get("kickoff_in_future")):  # fmt: skip
+        raise C2aRefused(
+            "the fixture baseline no longer matches the reviewed preflight (or "
+            "kickoff has passed); a new owner-reviewed preflight is required"
+        )
     _acquire_run_lock(out_dir)
     repo = runtime.repo_for(owner)
     started_at = datetime.now(UTC)
     t0 = clock()
     error = None
+    inner = runtime.provider
+    runtime.provider = _PreSendGuard(inner, expected, fx_now)
     try:
         result = investigate(runtime, owner=owner, fixture_id=fixture_id, origin="text")
     except Exception as exc:  # noqa: BLE001 - reported, never retried
         result, error = None, type(exc).__name__
+    finally:
+        runtime.provider = inner
     elapsed = clock() - t0
     after = repo.usage_summary(runtime.clock(), BudgetConfig(monthly_ceiling_usd=ceiling),
                                user_id=owner.user_id)  # fmt: skip
     rows = _ledger_rows(repo, result.run.id) if result and result.run else []
     start = preflight_result.facts["c2_programme_before"]["programme_start"]
     prog = programme_spend(repo, owner.user_id, start=start)
+    sealed = (result.run.record or {}) if result is not None and result.run else {}
+    sealed_stamp = (sealed.get("baseline") or {}).get("stamp")
+    bindings = {
+        "credential_fingerprint": {"expected": expected.credential_fingerprint,
+                                   "in_run_preflight": preflight_result.facts.get(
+                                       "credential_fingerprint"),
+                                   "provider_client": used},
+        "ledger_identity": {"expected": expected.ledger_identity, "before": identity_before,
+                            "after": probe_ledger()},
+        "baseline_stamp": {"expected": expected.baseline_stamp, "sealed": sealed_stamp,
+                           "sealed_matches": sealed_stamp in (None, expected.baseline_stamp)},
+        "research_role": role.get("effective_role"),
+        "note": "the fingerprint shows credential consistency, not the OpenAI project identity",
+    }  # fmt: skip
     report = build_report(preflight_result, result, error, elapsed, started_at, after, rows,
                           programme_after=prog, credential_fingerprint=used)  # fmt: skip
+    report["bindings"] = _plain(bindings)
     write_report(report, result, out_dir)
     return report
 
@@ -722,24 +935,25 @@ def _context(args):
     store = FootballStore() if os.environ.get("DISKI9_DATABASE_URL") else None
     ok, _ = check_ledger_database(os.environ.get("DISKI9_APP_DATABASE_URL"),
                                   os.environ.get("DISKI9_APP_ENVIRONMENT"))  # fmt: skip
-    engine = rev = owner_exists = repo = None
-    role = None
+    engine = rev = owner_exists = repo = identity = None
+    role = {"ok": False, "effective_role": None, "reason": "no application database or owner"}
     if ok:
         engine = make_app_engine(BackendDatabaseSettings())
         rev = migrate.current(os.environ["DISKI9_APP_DATABASE_URL"])
         with engine.connect() as conn:
-            has_role = conn.execute(text(
-                "SELECT has_table_privilege('diski9_research', 'match_research.runs', 'INSERT') "
-                "FROM pg_roles WHERE rolname = 'diski9_research'")).scalar()  # fmt: skip
             if getattr(args, "owner_user_id", None):
                 owner_exists = conn.execute(text("SELECT count(*) FROM app.users WHERE "
                                                  "id::text = :u"), {"u": args.owner_user_id}
                                             ).scalar() == 1  # fmt: skip
-        role = "diski9_research" if has_role else None
         if getattr(args, "owner_user_id", None) and owner_exists:
-            repo = PostgresResearchRepository(engine, user_id=args.owner_user_id, db_role=role)
+            # always the research role: there is no fallback to the connecting owner (R6)
+            repo = PostgresResearchRepository(engine, user_id=args.owner_user_id,
+                                              db_role=RESEARCH_ROLE)  # fmt: skip
+            role = research_role_probe(repo, args.owner_user_id)
+            identity = ledger_identity_of(repo) if role["ok"] else None
     return {"store": store, "engine": engine, "rev": rev, "owner_exists": owner_exists,
-            "repo": repo, "role": role, "key_source": key_source}  # fmt: skip
+            "repo": repo, "role": role, "ledger_identity": identity,
+            "key_source": key_source}  # fmt: skip
 
 
 def main(argv=None) -> int:
@@ -756,6 +970,21 @@ def main(argv=None) -> int:
         s.add_argument("--out-dir", default="c2a-output")
         if name == "run":
             s.add_argument("--confirm", required=True, help='exactly "Home v Away"')
+            s.add_argument(
+                "--expected-credential-fingerprint",
+                default=None,
+                help="from the owner-reviewed preflight (values_for_run)",
+            )
+            s.add_argument(
+                "--expected-ledger-identity",
+                default=None,
+                help="from the owner-reviewed preflight (values_for_run)",
+            )
+            s.add_argument(
+                "--expected-baseline-stamp",
+                default=None,
+                help="from the owner-reviewed preflight (values_for_run)",
+            )
     c = sub.add_parser("candidates")
     c.add_argument("--competition", default="Premier League")
     sub.add_parser("owners")
@@ -763,6 +992,11 @@ def main(argv=None) -> int:
     if args.cmd in ("candidates", "owners"):
         args.credentials_file, args.owner_user_id = None, None
     try:
+        expected = None
+        if args.cmd == "run":  # fail closed before anything else is loaded
+            expected = parse_expected(args.expected_credential_fingerprint,
+                                      args.expected_ledger_identity,
+                                      args.expected_baseline_stamp, args.fixture_id)  # fmt: skip
         ctx = _context(args)
         if args.cmd == "candidates":
             if ctx["store"] is None:
@@ -787,8 +1021,9 @@ def main(argv=None) -> int:
                        approved_reservation_usd=args.approved_reservation_usd,
                        provider_month_to_date_usd=args.provider_month_to_date_usd,
                        provider_limit_usd=args.provider_limit_usd,
-                       key_source=ctx["key_source"], git_state=_git_state(root))  # fmt: skip
-        pf.facts["research_database_role"] = ctx["role"] or "connecting user (local owner)"
+                       key_source=ctx["key_source"], git_state=_git_state(root),
+                       research_role=ctx["role"],
+                       ledger_identity=ctx["ledger_identity"])  # fmt: skip
         if args.cmd == "preflight":
             print(json.dumps(pf.as_dict(), indent=1))
             return 0 if pf.ready else 2
@@ -798,9 +1033,13 @@ def main(argv=None) -> int:
         if not pf.ready:  # refuse before building any client
             print(json.dumps(pf.as_dict(), indent=1))
             raise C2aRefused("preflight not ready")
-        rt = runtime_from_env(ctx["store"], lambda o: ctx["repo"])
+        compare_with_preflight(expected, pf)  # before any provider client is built
+        repo = ctx["repo"]
+        rt = runtime_from_env(ctx["store"], lambda o: repo)
         rep = run_one(runtime=rt, owner=owner, fixture_id=args.fixture_id, confirm=args.confirm,
-                      preflight_result=pf, out_dir=Path(args.out_dir))  # fmt: skip
+                      preflight_result=pf, out_dir=Path(args.out_dir), expected=expected,
+                      probe_ledger=lambda: ledger_identity_of(repo),
+                      probe_role=lambda: research_role_probe(repo, owner.user_id))  # fmt: skip
         print(json.dumps({k: rep[k] for k in ("outcome", "cost", "budget")}, indent=1))
         print(f"report written to {args.out_dir}/; stop here for owner review")
         return 0

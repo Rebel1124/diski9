@@ -23,6 +23,8 @@ from .test_football_tools_analytics import single
 KEY = "sk-test-NEVER-PRINT-0123456789"
 DB = "postgresql+psycopg://owner:db-password-NEVER-PRINT@localhost:5432/diski9"
 EPL = "English Premier League"  # the synthetic store's name (the real store: Premier League)
+LEDGER = "pg:7716135477018523559/diski9"  # the authoritative ledger identity (R5)
+ROLE_OK = {"ok": True, "effective_role": "diski9_research", "reason": "ok"}  # R6
 
 
 @pytest.fixture(scope="module")
@@ -68,7 +70,8 @@ def pf(st, d, **over):
               approved_reservation_usd="0.60", provider_month_to_date_usd="2.86",
               provider_limit_usd="15", key_source="file",
               git_state={"head": "abc", "clean": True, "runner_committed": True}, now=S.NOW,
-              programme_start=S.NOW - timedelta(days=1))  # fmt: skip
+              programme_start=S.NOW - timedelta(days=1), research_role=ROLE_OK,
+              ledger_identity=LEDGER)  # fmt: skip
     kw.update(over)
     return c2a.preflight(**kw)
 
@@ -141,8 +144,21 @@ def script(d, raw=None, usage=None):
     d.client.responses.script.append(dry_run.scripted_stream(resp))
 
 
+def expected_from(p, **over):
+    """What the owner copies from the reviewed preflight (``values_for_run``)."""
+    v = p.facts["values_for_run"]
+    kw = dict(credential_fingerprint=v["--expected-credential-fingerprint"],
+              ledger_identity=v["--expected-ledger-identity"],
+              baseline_stamp=v["--expected-baseline-stamp"])  # fmt: skip
+    kw.update(over)
+    return c2a.Expected(**kw)
+
+
 def run(store, d, tmp_path, **kw):
     p = kw.pop("preflight_result", None) or pf(store, d)
+    kw.setdefault("expected", expected_from(p))
+    kw.setdefault("probe_ledger", lambda: LEDGER)
+    kw.setdefault("probe_role", lambda: ROLE_OK)
     return c2a.run_one(runtime=d.runtime, owner=d.owner, fixture_id=S.FIX_A,
                        confirm=kw.pop("confirm", "Liverpool v Chelsea"), preflight_result=p,
                        out_dir=tmp_path, **kw)  # fmt: skip
@@ -435,3 +451,275 @@ def test_open_investigations_count_their_reservation(store):
     s = c2a.programme_spend(d.repo, d.owner.user_id)
     assert s["open_reservations"] == {"count": 1, "usd": Decimal("0.600000")}
     assert s["cumulative_usd"] == Decimal("0.600000")
+
+
+# ============= R4/R5/R6 and baseline binding to the owner-reviewed preflight (P9-CP95C2A-BIND)
+def _good(p):
+    return f"{p.facts['fixture']['home_team']} v {p.facts['fixture']['away_team']}"
+
+
+def _untouched(d, tmp_path):
+    """No provider request, no lock, no ledger row: refused before anything was sent."""
+    assert d.client.responses.calls == []
+    assert not (tmp_path / c2a.RUN_LOCK).exists()
+    assert d.repo.ledger == [] and d.repo._rows == {}
+
+
+def test_parse_expected_accepts_exact_values_only():
+    fp, stamp = "sha256:0123456789ab", f"1.1|{S.FIX_A}|1.32|0.94"
+    e = c2a.parse_expected(fp, LEDGER, stamp, S.FIX_A)
+    assert (e.credential_fingerprint, e.ledger_identity, e.baseline_stamp) == (fp, LEDGER, stamp)
+    marker = f"1.1|{S.FIX_A}|1.32|0.94|m2026-11-02"  # research.stamp/2 period marker
+    assert c2a.parse_expected(fp, LEDGER, marker, S.FIX_A).baseline_stamp == marker
+
+
+@pytest.mark.parametrize(("fp", "ledger", "stamp", "msg"), [
+    (None, LEDGER, f"1.1|{S.FIX_A}|1.32|0.94", "fingerprint is missing or malformed"),
+    ("sha256:0123", LEDGER, f"1.1|{S.FIX_A}|1.32|0.94", "fingerprint is missing or malformed"),
+    ("sha256:0123456789AB", LEDGER, f"1.1|{S.FIX_A}|1.32|0.94", "fingerprint"),
+    ("0123456789ab", LEDGER, f"1.1|{S.FIX_A}|1.32|0.94", "fingerprint"),
+    ("sha256:0123456789ab", None, f"1.1|{S.FIX_A}|1.32|0.94", "ledger-identity"),
+    ("sha256:0123456789ab", "diski9", f"1.1|{S.FIX_A}|1.32|0.94", "ledger-identity"),
+    ("sha256:0123456789ab", "pg:x/diski9", f"1.1|{S.FIX_A}|1.32|0.94", "ledger-identity"),
+    ("sha256:0123456789ab", LEDGER, None, "baseline-stamp is missing"),
+    ("sha256:0123456789ab", LEDGER, f"1.1|{S.FIX_A}|1.3|0.94", "baseline-stamp is missing"),
+    ("sha256:0123456789ab", LEDGER, "1.1|999|1.32|0.94", "different fixture"),
+])  # fmt: skip
+def test_parse_expected_fails_closed(fp, ledger, stamp, msg):
+    with pytest.raises(c2a.C2aRefused, match=msg) as exc:
+        c2a.parse_expected(fp, ledger, stamp, S.FIX_A)
+    assert "0123456789ab" not in str(exc.value) and "7716135477018523559" not in str(exc.value)
+
+
+def test_cli_run_refuses_without_expected_values_before_loading_anything(monkeypatch, capsys):
+    monkeypatch.setattr(c2a, "_context", lambda a: pytest.fail("nothing may be loaded"))
+    rc = c2a.main(["run", "--owner-user-id", "00000000-0000-0000-0000-000000000001",
+                   "--fixture-id", str(S.FIX_A), "--confirm", "A v B",
+                   "--approved-reservation-usd", "0.60", "--provider-month-to-date-usd", "0",
+                   "--provider-limit-usd", "15"])  # fmt: skip
+    assert rc == 2 and "expected-credential-fingerprint" in capsys.readouterr().err
+
+
+def test_preflight_publishes_the_values_for_the_run(store):
+    p = pf(store, make(store))
+    assert p.ready, failed(p)
+    v = p.facts["values_for_run"]
+    assert v == {"--expected-credential-fingerprint": c2a.key_fingerprint(KEY),
+                 "--expected-ledger-identity": LEDGER,
+                 "--expected-baseline-stamp": p.facts["fixture"]["stamp"]}  # fmt: skip
+    assert p.facts["research_database_role"] == "diski9_research"
+    assert KEY not in json.dumps(p.as_dict())
+
+
+@pytest.mark.parametrize("role", [
+    None,  # never verified
+    {"ok": False, "effective_role": None, "reason": "the research role could not be assumed"},
+    {"ok": False, "effective_role": "diski9", "reason": "not diski9_research (owner fallback)"},
+])  # fmt: skip
+def test_preflight_fails_without_a_usable_research_role_and_skips_ledger_reads(store, role):
+    d = make(store)
+    d.repo.usage_summary = lambda *a, **k: pytest.fail("no ledger read without the role")
+    p = pf(store, d, research_role=role)
+    assert not p.ready
+    assert ("research role: transactions run as diski9_research (no owner or superuser "
+            "fallback)") in failed(p)  # fmt: skip
+    assert "budget: application ledger read" in failed(p)
+
+
+@pytest.mark.parametrize("identity", [None, "", "diski9", "pg:/diski9"])
+def test_preflight_fails_without_a_ledger_identity(store, identity):
+    p = pf(store, make(store), ledger_identity=identity)
+    assert not p.ready and "ledger: authoritative identity read from the research transaction" in (
+        failed(p))  # fmt: skip
+
+
+def test_run_requires_the_reviewed_values(store, tmp_path):
+    d = make(store)
+    p = pf(store, d)
+    with pytest.raises(c2a.C2aRefused, match="values from the owner-reviewed preflight"):
+        run(store, d, tmp_path, confirm=_good(p), preflight_result=p, expected=None)
+    _untouched(d, tmp_path)
+
+
+def test_credential_changed_between_preflight_and_run_is_refused(store, tmp_path):
+    d = make(store)
+    reviewed = pf(store, d)  # the owner reviews this preflight
+    other = "sk-test-OTHER-PROJECT-NEVER-PRINT"
+    in_run = pf(store, d, env=env(OPENAI_API_KEY=other))  # the file changed before ``run``
+    with pytest.raises(c2a.C2aRefused, match="not the one in the reviewed preflight"):
+        run(store, d, tmp_path, confirm=_good(reviewed), preflight_result=in_run,
+            expected=expected_from(reviewed))  # fmt: skip
+    d.client.api_key = other  # even if the client holds the new key consistently
+    with pytest.raises(c2a.C2aRefused, match="reviewed preflight"):
+        run(store, d, tmp_path, confirm=_good(reviewed), preflight_result=in_run,
+            expected=expected_from(reviewed))  # fmt: skip
+    _untouched(d, tmp_path)
+
+
+def test_mismatched_expected_fingerprint_and_client_key_are_refused(store, tmp_path):
+    d = make(store)
+    p = pf(store, d)
+    with pytest.raises(c2a.C2aRefused, match="reviewed preflight"):
+        run(store, d, tmp_path, confirm=_good(p), preflight_result=p,
+            expected=expected_from(p, credential_fingerprint="sha256:000000000000"))  # fmt: skip
+    d.client.api_key = "sk-another"
+    with pytest.raises(c2a.C2aRefused, match="credential"):
+        run(store, d, tmp_path, confirm=_good(p), preflight_result=p)
+    _untouched(d, tmp_path)
+
+
+def test_database_switching_is_refused(store, tmp_path):
+    d = make(store)
+    reviewed = pf(store, d)
+    switched = "pg:1111111111111111111/diski9"  # same name, another cluster
+    in_run = pf(store, d, ledger_identity=switched)
+    with pytest.raises(c2a.C2aRefused, match="authoritative ledger"):
+        run(store, d, tmp_path, confirm=_good(reviewed), preflight_result=in_run,
+            expected=expected_from(reviewed))  # fmt: skip
+    with pytest.raises(c2a.C2aRefused, match="authoritative ledger"):  # switched mid-run
+        run(store, d, tmp_path, confirm=_good(reviewed), preflight_result=reviewed,
+            probe_ledger=lambda: switched)  # fmt: skip
+    with pytest.raises(c2a.C2aRefused, match="authoritative ledger"):  # unreadable identity
+        run(store, d, tmp_path, confirm=_good(reviewed), preflight_result=reviewed,
+            probe_ledger=lambda: None)  # fmt: skip
+    _untouched(d, tmp_path)
+
+
+def test_a_lost_research_role_at_run_time_is_refused(store, tmp_path):
+    d = make(store)
+    p = pf(store, d)
+    for role in ({"ok": False, "effective_role": "diski9", "reason": "owner fallback"},
+                 {"ok": False, "effective_role": None, "reason": "role missing"}):  # fmt: skip
+        with pytest.raises(c2a.C2aRefused, match="research role"):
+            run(store, d, tmp_path, confirm=_good(p), preflight_result=p,
+                probe_role=lambda r=role: r)  # fmt: skip
+    _untouched(d, tmp_path)
+
+
+def test_baseline_changed_between_preflight_and_run_is_refused(store, tmp_path, monkeypatch):
+    d = make(store)
+    reviewed = pf(store, d)
+    stamp = reviewed.facts["fixture"]["stamp"]
+    recalculated = stamp.rsplit("|", 1)[0] + "|1.99"
+    with pytest.raises(c2a.C2aRefused, match="baseline differs from the reviewed"):
+        run(store, d, tmp_path, confirm=_good(reviewed), preflight_result=reviewed,
+            expected=expected_from(reviewed, baseline_stamp=recalculated))  # fmt: skip
+    real = c2a.fixture_facts
+
+    def changed(st, fid, now):  # a new calculation appears after the in-run preflight
+        return real(st, fid, now) | {"stamp": recalculated}
+
+    monkeypatch.setattr(c2a, "fixture_facts", changed)
+    with pytest.raises(c2a.C2aRefused, match="no longer matches the reviewed preflight"):
+        run(store, d, tmp_path, confirm=_good(reviewed), preflight_result=reviewed)
+    monkeypatch.setattr(c2a, "fixture_facts",
+                        lambda st, fid, now: real(st, fid, now) | {"model_params_hash": "x"})  # fmt: skip
+    with pytest.raises(c2a.C2aRefused, match="no longer matches"):
+        run(store, d, tmp_path, confirm=_good(reviewed), preflight_result=reviewed)
+    _untouched(d, tmp_path)
+
+
+class _Inner:
+    def __init__(self, key):
+        self.client = type("C", (), {"api_key": key})()
+        self.sent = []
+
+    def research(self, request, handle=None):
+        self.sent.append(request)
+        return "sent"
+
+
+class _Req:
+    def __init__(self, fid, home, away, goals, state="A"):
+        self.research_input = {
+            "fixture": {"fixture_id": fid, "home_team": home, "away_team": away},
+            "baseline": {"state": state,
+                         "estimated_goals": {"home": goals[0], "away": goals[1]}},
+        }  # fmt: skip
+
+
+def test_pre_send_guard_checks_request_baseline_and_client_key():
+    fx = {"fixture_id": 7, "home_team": "Home", "away_team": "Away"}
+    exp = c2a.Expected(c2a.key_fingerprint(KEY), LEDGER, "1.1|7|1.40|0.90")
+    inner = _Inner(KEY)
+    g = c2a._PreSendGuard(inner, exp, fx)
+    assert g.research(_Req(7, "Home", "Away", ("1.4", "0.9"))) == "sent"  # 1.4 == 1.40
+    for bad in (_Req(8, "Home", "Away", ("1.4", "0.9")), _Req(7, "Away", "Home", ("1.4", "0.9")),
+                _Req(7, "Home", "Away", ("1.41", "0.9")), _Req(7, "Home", "Away", ("1.4", "0.9"),
+                                                                 state="B")):  # fmt: skip
+        with pytest.raises(c2a.C2aRefused, match="pre-send"):
+            g.research(bad)
+    inner.client.api_key = "sk-changed"
+    with pytest.raises(c2a.C2aRefused, match="credential changed"):
+        g.research(_Req(7, "Home", "Away", ("1.4", "0.9")))
+    assert len(inner.sent) == 1  # nothing else was sent
+
+
+def test_successful_run_reports_every_binding(store, tmp_path):
+    d = make(store)
+    p = pf(store, d)
+    script(d)
+    rep = run(store, d, tmp_path, confirm=_good(p), preflight_result=p)
+    assert len(d.client.responses.calls) == 1
+    b = rep["bindings"]
+    fp = c2a.key_fingerprint(KEY)
+    assert b["credential_fingerprint"] == {"expected": fp, "in_run_preflight": fp,
+                                           "provider_client": fp}  # fmt: skip
+    assert b["ledger_identity"] == {"expected": LEDGER, "before": LEDGER, "after": LEDGER}
+    assert b["baseline_stamp"]["sealed"] == p.facts["fixture"]["stamp"]
+    assert b["baseline_stamp"]["sealed_matches"] and b["research_role"] == "diski9_research"
+    assert "not the OpenAI project identity" in b["note"]
+    assert "NEVER-PRINT" not in json.dumps(rep)
+    assert (tmp_path / c2a.RUN_LOCK).exists()  # the single-investigation lock is unchanged
+
+
+class _Conn:
+    def __init__(self, row):
+        self.row = row
+
+    def execute(self, *a, **k):
+        row = self.row
+        return type("R", (), {"one": lambda s: row, "scalar": lambda s: 0})()
+
+
+class _Repo:
+    def __init__(self, row, db_role="diski9_research", fail=False):
+        self.db_role, self.row, self.fail = db_role, row, fail
+
+    def _tx(self):
+        import contextlib
+
+        @contextlib.contextmanager
+        def cm():
+            if self.fail:
+                raise RuntimeError("permission denied to set role")
+            yield _Conn(self.row)
+
+        return cm()
+
+
+UID = "11111111-1111-1111-1111-111111111111"
+
+
+@pytest.mark.parametrize(("repo", "ok", "why"), [
+    (_Repo(("diski9_research", False, False, True, True, True, UID)), True, "ok"),
+    (_Repo(("diski9_research", False, False, True, True, True, UID), db_role=None), False,
+     "not bound to diski9_research"),  # the connecting owner, no SET ROLE
+    (_Repo(("diski9", True, True, True, True, True, UID)), False,
+     "does not run as diski9_research"),  # owner or superuser fallback
+    (_Repo(("diski9_research", False, True, True, True, True, UID)), False,
+     "superuser or bypasses"),
+    (_Repo(("diski9_research", False, False, True, False, True, UID)), False, "lacks"),
+    (_Repo(("diski9_research", False, False, True, True, True, "someone-else")), False,
+     "owner setting"),
+    (_Repo(None, fail=True), False, "could not be assumed or used (RuntimeError)"),
+])  # fmt: skip
+def test_research_role_probe(repo, ok, why):
+    r = c2a.research_role_probe(repo, UID)
+    assert r["ok"] is ok and why in r["reason"]
+
+
+def test_ledger_identity_comes_from_the_research_transaction():
+    assert c2a.ledger_identity_of(_Repo((7716135477018523559, "diski9_phase9"))) == (
+        "pg:7716135477018523559/diski9_phase9")  # fmt: skip
+    assert c2a.ledger_identity_of(_Repo(None, fail=True)) is None

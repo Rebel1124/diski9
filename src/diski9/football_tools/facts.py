@@ -50,8 +50,11 @@ HISTORICAL_NOTE = (
     "corrected since, so this is not a reconstruction of what was known at that date."
 )
 SCHEDULE_NOTE = (
-    "Stored fixtures only: domestic cups, European and other competitions are not "
-    "included, so the real schedule can be busier and real rest shorter than shown."
+    "Stored fixtures only: the supported domestic leagues and the main stage of any "
+    "European competition accepted for research, where its fixtures are stored. Domestic "
+    "cups, other competitions and any fixture missing from the store are not included, so "
+    "the real schedule can be busier and real rest shorter than shown; rest days are upper "
+    "bounds when fixtures are missing."
 )
 
 
