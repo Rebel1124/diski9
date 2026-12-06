@@ -149,7 +149,8 @@ def expected_from(p, **over):
     v = p.facts["values_for_run"]
     kw = dict(credential_fingerprint=v["--expected-credential-fingerprint"],
               ledger_identity=v["--expected-ledger-identity"],
-              baseline_stamp=v["--expected-baseline-stamp"])  # fmt: skip
+              baseline_stamp=v["--expected-baseline-stamp"],
+              baseline_fingerprint=v["--expected-baseline-fingerprint"])  # fmt: skip
     kw.update(over)
     return c2a.Expected(**kw)
 
@@ -465,12 +466,16 @@ def _untouched(d, tmp_path):
     assert d.repo.ledger == [] and d.repo._rows == {}
 
 
+BFP = "bfp1:" + "0a" * 32  # a well-formed baseline fingerprint
+
+
 def test_parse_expected_accepts_exact_values_only():
     fp, stamp = "sha256:0123456789ab", f"1.1|{S.FIX_A}|1.32|0.94"
-    e = c2a.parse_expected(fp, LEDGER, stamp, S.FIX_A)
-    assert (e.credential_fingerprint, e.ledger_identity, e.baseline_stamp) == (fp, LEDGER, stamp)
+    e = c2a.parse_expected(fp, LEDGER, stamp, BFP, S.FIX_A)
+    assert (e.credential_fingerprint, e.ledger_identity, e.baseline_stamp,
+            e.baseline_fingerprint) == (fp, LEDGER, stamp, BFP)  # fmt: skip
     marker = f"1.1|{S.FIX_A}|1.32|0.94|m2026-11-02"  # research.stamp/2 period marker
-    assert c2a.parse_expected(fp, LEDGER, marker, S.FIX_A).baseline_stamp == marker
+    assert c2a.parse_expected(fp, LEDGER, marker, BFP, S.FIX_A).baseline_stamp == marker
 
 
 @pytest.mark.parametrize(("fp", "ledger", "stamp", "msg"), [
@@ -487,8 +492,18 @@ def test_parse_expected_accepts_exact_values_only():
 ])  # fmt: skip
 def test_parse_expected_fails_closed(fp, ledger, stamp, msg):
     with pytest.raises(c2a.C2aRefused, match=msg) as exc:
-        c2a.parse_expected(fp, ledger, stamp, S.FIX_A)
+        c2a.parse_expected(fp, ledger, stamp, BFP, S.FIX_A)
     assert "0123456789ab" not in str(exc.value) and "7716135477018523559" not in str(exc.value)
+
+
+@pytest.mark.parametrize("bfp", [
+    None, "", "bfp1:", "bfp1:" + "0a" * 31, "bfp1:" + "0A" * 32, "bfp2:" + "0a" * 32,
+    "0a" * 32, "sha256:" + "0a" * 32, "bfp1:" + "0a" * 32 + "\n", " bfp1:" + "0a" * 32,
+])  # fmt: skip
+def test_missing_or_malformed_baseline_fingerprint_fails_closed(bfp):
+    with pytest.raises(c2a.C2aRefused, match="baseline-fingerprint is missing or malformed"):
+        c2a.parse_expected("sha256:0123456789ab", LEDGER, f"1.1|{S.FIX_A}|1.32|0.94", bfp,
+                           S.FIX_A)  # fmt: skip
 
 
 def test_cli_run_refuses_without_expected_values_before_loading_anything(monkeypatch, capsys):
@@ -506,7 +521,9 @@ def test_preflight_publishes_the_values_for_the_run(store):
     v = p.facts["values_for_run"]
     assert v == {"--expected-credential-fingerprint": c2a.key_fingerprint(KEY),
                  "--expected-ledger-identity": LEDGER,
-                 "--expected-baseline-stamp": p.facts["fixture"]["stamp"]}  # fmt: skip
+                 "--expected-baseline-stamp": p.facts["fixture"]["stamp"],
+                 "--expected-baseline-fingerprint": p.facts["fixture"]["baseline_fingerprint"]}  # fmt: skip
+    assert c2a.BASELINE_FP_RE.match(v["--expected-baseline-fingerprint"])
     assert p.facts["research_database_role"] == "diski9_research"
     assert KEY not in json.dumps(p.as_dict())
 
@@ -640,10 +657,13 @@ class _Req:
 
 def test_pre_send_guard_checks_request_baseline_and_client_key():
     fx = {"fixture_id": 7, "home_team": "Home", "away_team": "Away"}
-    exp = c2a.Expected(c2a.key_fingerprint(KEY), LEDGER, "1.1|7|1.40|0.90")
+    exp = c2a.Expected(c2a.key_fingerprint(KEY), LEDGER, "1.1|7|1.40|0.90", BFP)
     inner = _Inner(KEY)
     g = c2a._PreSendGuard(inner, exp, fx)
-    assert g.research(_Req(7, "Home", "Away", ("1.4", "0.9"))) == "sent"  # 1.4 == 1.40
+    # numerically right (1.4 == 1.40), but without the store the forecast record cannot be
+    # re-verified: fail closed
+    with pytest.raises(c2a.C2aRefused, match="cannot be re-verified"):
+        g.research(_Req(7, "Home", "Away", ("1.4", "0.9")))
     for bad in (_Req(8, "Home", "Away", ("1.4", "0.9")), _Req(7, "Away", "Home", ("1.4", "0.9")),
                 _Req(7, "Home", "Away", ("1.41", "0.9")), _Req(7, "Home", "Away", ("1.4", "0.9"),
                                                                  state="B")):  # fmt: skip
@@ -652,7 +672,7 @@ def test_pre_send_guard_checks_request_baseline_and_client_key():
     inner.client.api_key = "sk-changed"
     with pytest.raises(c2a.C2aRefused, match="credential changed"):
         g.research(_Req(7, "Home", "Away", ("1.4", "0.9")))
-    assert len(inner.sent) == 1  # nothing else was sent
+    assert inner.sent == []  # nothing was sent
 
 
 def test_successful_run_reports_every_binding(store, tmp_path):

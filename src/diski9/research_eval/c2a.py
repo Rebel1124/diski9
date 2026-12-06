@@ -39,7 +39,8 @@ Safeguards:
 * Nothing is applied to Your View, selections or portfolios; no market comparison is
   produced (a post-seal comparison stays a separate, later step).
 * ``run`` is bound to the owner-reviewed preflight (P9-CP95C2A-BIND): the expected
-  credential fingerprint, authoritative ledger identity and canonical baseline stamp are
+  credential fingerprint, authoritative ledger identity, canonical baseline stamp and
+  baseline fingerprint (the exact forecast record, P9-CP95C2A-BASELINE-RECORD) are
   required. They are compared with the in-run preflight before any provider client is
   built, and again immediately before the request, on the client's own key, a fresh
   ledger-identity read and a fresh baseline. Research transactions must run as
@@ -169,6 +170,13 @@ LEDGER_IDENTITY_RE = re.compile(r"^pg:[0-9]+/[A-Za-z0-9_]+$")
 STAMP_RE = re.compile(
     r"^[0-9]+(\.[0-9]+)*\|([0-9]+)\|([0-9]+\.[0-9]{2})\|([0-9]+\.[0-9]{2})(\|[^|]+)?$"
 )
+# Binding to the exact reviewed forecast record (owner decision 6 Dec 2026,
+# P9-CP95C2A-BASELINE-RECORD). Versioned: a change to the material is a new contract.
+BASELINE_BINDING = "c2a.baseline-binding/1"
+BASELINE_FP_RE = re.compile(r"\Abfp1:[0-9a-f]{64}\Z")  # \Z: no trailing newline
+CONTENT_HASH_RE = re.compile(r"\A[0-9a-f]{64}\Z")
+BASELINE_CHANGED = ("the fixture baseline differs from the reviewed preflight; a new "
+                    "owner-reviewed preflight is required")  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -178,9 +186,11 @@ class Expected:
     credential_fingerprint: str
     ledger_identity: str
     baseline_stamp: str
+    baseline_fingerprint: str
 
 
-def parse_expected(fingerprint, ledger_identity, baseline_stamp, fixture_id) -> Expected:
+def parse_expected(fingerprint, ledger_identity, baseline_stamp, baseline_fingerprint,
+                   fixture_id) -> Expected:  # fmt: skip
     """Fail closed on any missing or malformed expected value (no value is echoed)."""
     problems = []
     if not isinstance(fingerprint, str) or not FINGERPRINT_RE.match(fingerprint):
@@ -194,9 +204,12 @@ def parse_expected(fingerprint, ledger_identity, baseline_stamp, fixture_id) -> 
                         "(version|fixture|home|away)")  # fmt: skip
     elif str(fixture_id) != m.group(2):
         problems.append("--expected-baseline-stamp names a different fixture")
+    if not isinstance(baseline_fingerprint, str) or not BASELINE_FP_RE.match(baseline_fingerprint):
+        problems.append("--expected-baseline-fingerprint is missing or malformed "
+                        "(bfp1: and 64 lower-case hex characters)")  # fmt: skip
     if problems:
         raise C2aRefused("; ".join(problems))
-    return Expected(fingerprint, ledger_identity, baseline_stamp)
+    return Expected(fingerprint, ledger_identity, baseline_stamp, baseline_fingerprint)
 
 
 def stamp_goals(stamp: str) -> tuple[Decimal, Decimal] | None:
@@ -211,9 +224,154 @@ def compare_with_preflight(expected: Expected, pf: Preflight) -> None:
                          "preflight; a new owner-reviewed preflight is required")  # fmt: skip
     if pf.facts.get("ledger_identity") != expected.ledger_identity:
         raise C2aRefused(LEDGER_SWITCH)
-    if (pf.facts.get("fixture") or {}).get("stamp") != expected.baseline_stamp:
-        raise C2aRefused("the fixture baseline differs from the reviewed preflight; a new "
-                         "owner-reviewed preflight is required")  # fmt: skip
+    fx = pf.facts.get("fixture") or {}
+    if (fx.get("stamp") != expected.baseline_stamp
+            or fx.get("baseline_fingerprint") != expected.baseline_fingerprint):  # fmt: skip
+        raise C2aRefused(BASELINE_CHANGED)
+
+
+# ------------------------------------------ the exact forecast record behind State A
+def rounded_goals(x) -> Decimal:
+    """Two-place goals exactly as ``Baseline.from_starting_point`` rounds them."""
+    return Decimal(str(round(float(x), 2)))
+
+
+def forecast_record(store, fixture_id: int) -> dict:
+    """The one active Goal Model forecast record behind the fixture's State A baseline:
+    the football store's ``screener_results`` row that ``research_input.cached_payload``
+    reads. Rows are append-only (a changed result supersedes the row and inserts a new
+    one; only ``verified_at`` and ``superseded_at`` are ever updated), so the row id
+    identifies one immutable calculation.
+
+    Verified on every read, failing closed: exactly one active row; its stored content
+    hash is well formed, equals the hash recorded inside the content **and** the hash
+    recomputed from the content (``screener.engine.inputs_hash``); the content names this
+    fixture; its request and data-cutoff times agree with the row's; the Goal Model
+    provenance is present and current; and the estimate is complete. ``verified_at`` is
+    deliberately excluded (a re-verification of identical content is not a new forecast).
+    Returns ``{"ok", "reason", "record", "probabilities", "data_cutoff"}``; ``record`` is
+    the human-readable binding material."""
+    import math
+
+    from sqlalchemy import select
+
+    from diski9.db.schema import screener_results as t
+    from diski9.football_tools.research_input import model_provenance
+    from diski9.screener.engine import ENGINE_VERSION, inputs_hash
+
+    def bad(why):
+        return {"ok": False, "reason": why}
+
+    try:
+        with store.read() as conn:
+            rows = conn.execute(select(
+                t.c.id, t.c.basis, t.c.engine_version, t.c.as_of, t.c.cutoff,
+                t.c.calculated_at, t.c.inputs_hash, t.c.payload).where(
+                t.c.fixture_id == fixture_id, t.c.basis == "overall",
+                t.c.engine_version == ENGINE_VERSION,
+                t.c.superseded_at.is_(None))).all()  # fmt: skip
+    except Exception as exc:  # noqa: BLE001 - the type only
+        return bad(f"the forecast record could not be read ({type(exc).__name__})")
+    if len(rows) != 1:
+        return bad("there is no single active forecast record for the fixture")
+    r = rows[0]
+    try:
+        payload = json.loads(r.payload)
+    except (TypeError, ValueError):
+        return bad("the forecast record content is unreadable")
+    if not isinstance(payload, dict):
+        return bad("the forecast record content is malformed")
+    if not (isinstance(r.inputs_hash, str) and CONTENT_HASH_RE.match(r.inputs_hash)):
+        return bad("the forecast record content hash is missing or malformed")
+    try:
+        recomputed = inputs_hash(payload)
+    except (TypeError, ValueError):
+        recomputed = None
+    if payload.get("inputs_hash") != r.inputs_hash or recomputed != r.inputs_hash:
+        return bad("the forecast record content does not match its content hash")
+    fx = payload.get("fixture")
+    if not isinstance(fx, dict) or fx.get("id") != fixture_id:
+        return bad("the forecast record belongs to another fixture")
+    try:
+        p_cutoff = datetime.fromisoformat(payload["cutoff"])
+        p_as_of = datetime.fromisoformat(payload["as_of"])
+    except (KeyError, TypeError, ValueError):
+        return bad("the forecast record times are missing or malformed")
+    times = (r.as_of, r.cutoff, r.calculated_at, p_cutoff, p_as_of)
+    if any(not isinstance(x, datetime) or x.tzinfo is None for x in times):
+        return bad("the forecast record times are missing or not timezone-aware")
+    if p_cutoff != r.cutoff or p_as_of != r.as_of or not (
+            r.cutoff <= r.as_of <= r.calculated_at):  # fmt: skip
+        return bad("the forecast record times are inconsistent")
+    prov = model_provenance(payload)
+    if prov is None:
+        return bad("the forecast record has missing or mismatched Goal Model provenance")
+    g = payload.get("goal_model")
+    eg = g.get("estimated_goals") if isinstance(g, dict) else None
+    probs = g.get("probabilities") if isinstance(g, dict) else None
+    if not (isinstance(g, dict) and g.get("available") is True and isinstance(eg, dict)
+            and isinstance(probs, dict) and probs):  # fmt: skip
+        return bad("the forecast record has no complete Goal Model estimate")
+    goals = {}
+    for side in ("home", "away"):
+        v = eg.get(side)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0:
+            return bad("the forecast record estimated goals are missing or malformed")
+        goals[side] = float(v)
+    try:
+        probabilities = {k: float(v) for k, v in probs.items()}
+    except (TypeError, ValueError):
+        return bad("the forecast record probabilities are malformed")
+    record = {
+        "contract": BASELINE_BINDING,
+        "fixture_id": fixture_id,
+        "record_id": r.id,
+        "basis": r.basis,
+        "engine_version": r.engine_version,
+        "content_hash": r.inputs_hash,
+        "as_of": r.as_of.isoformat(),
+        "data_cutoff": r.cutoff.isoformat(),
+        "calculated_at": r.calculated_at.isoformat(),
+        "goal_model_version": prov[0],
+        "params_hash": prov[1],
+        # stored precision: the shortest exact representation of the stored float
+        "estimated_goals": {s: repr(goals[s]) for s in ("home", "away")},
+    }
+    return {"ok": True, "reason": "ok", "record": record, "probabilities": probabilities,
+            "data_cutoff": r.cutoff}  # fmt: skip
+
+
+def baseline_fingerprint(record: dict, stamp: str) -> str:
+    """``bfp1:`` + SHA-256 of the canonical JSON of the binding material (the verified
+    record and the research stamp)."""
+    material = dict(record, stamp=stamp)
+    body = json.dumps(material, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return "bfp1:" + hashlib.sha256(body.encode()).hexdigest()
+
+
+def bind_baseline(store, fixture_id: int, baseline) -> dict:
+    """Read and verify the forecast record, check that the research baseline actually
+    derives from it (version, parameter hash, two-place goals from the stored values,
+    probabilities at stored precision, information cutoff) and fingerprint it.
+    ``{"fingerprint": str | None, "record": dict | None, "problem": str | None, ...}``."""
+    if getattr(baseline, "state", None) != "A":
+        return {"fingerprint": None, "record": None,
+                "problem": "the baseline is not State A"}  # fmt: skip
+    rec = forecast_record(store, fixture_id)
+    if not rec["ok"]:
+        return {"fingerprint": None, "record": None, "problem": rec["reason"]}
+    m = rec["record"]
+    expected_goals = {s: rounded_goals(m["estimated_goals"][s]) for s in ("home", "away")}
+    if (baseline.model_version != m["goal_model_version"]
+            or baseline.model_params_hash != m["params_hash"]
+            or dict(baseline.estimated_goals or {}) != expected_goals
+            or dict(baseline.probabilities or {}) != rec["probabilities"]
+            or baseline.information_cutoff != rec["data_cutoff"]
+            or not isinstance(baseline.stamp, str) or not baseline.stamp):  # fmt: skip
+        why = "the research baseline does not derive from the forecast record"
+        return {"fingerprint": None, "record": m, "problem": why}
+    return {"fingerprint": baseline_fingerprint(m, baseline.stamp), "record": m, "problem": None,
+            "probabilities": rec["probabilities"], "data_cutoff": rec["data_cutoff"]}  # fmt: skip
 
 
 def ledger_identity_of(repo) -> str | None:
@@ -271,10 +429,16 @@ def research_role_probe(repo, user_id) -> dict:
 class _PreSendGuard:
     """Wraps the investigation provider for the single run: immediately before the request
     it re-checks the client's credential fingerprint and that the request carries exactly
-    the reviewed fixture and baseline. Nothing is sent on a mismatch."""
+    the reviewed fixture and baseline. With the store, it also re-reads and re-verifies
+    the forecast record, requires its fingerprint to be the reviewed one, and checks the
+    baseline actually in the request against that record (two-place goals derived from
+    the stored values, probabilities in the research input's canonical form of the stored
+    values, information cutoff) and the
+    request's own input fingerprint. Nothing is sent on a mismatch."""
 
-    def __init__(self, inner, expected: Expected, fixture: dict):
+    def __init__(self, inner, expected: Expected, fixture: dict, store=None, clock=None):
         self._inner, self._expected, self._fixture = inner, expected, fixture
+        self._store, self._clock = store, clock
 
     def __getattr__(self, name):
         return getattr(self._inner, name)
@@ -295,7 +459,35 @@ class _PreSendGuard:
                 or fx.get("away_team") != self._fixture.get("away_team")
                 or base.get("state") != "A" or eg != goals):  # fmt: skip
             raise C2aRefused("pre-send: the request does not carry the reviewed fixture baseline")
+        self._check_record(request, ri, base)
         return self._inner.research(request, *args, **kwargs)
+
+    def _check_record(self, request, ri: dict, base: dict) -> None:
+        from diski9.match_research import projection, sealing
+
+        if self._store is None or self._clock is None:
+            raise C2aRefused("pre-send: the forecast record cannot be re-verified")
+        now = self._clock()
+        fresh = fixture_facts(self._store, self._fixture.get("fixture_id"), now)
+        got = fresh.get("baseline_fingerprint")
+        if got is None or got != self._expected.baseline_fingerprint:
+            raise C2aRefused("pre-send: the forecast record is not the reviewed one")
+        rec = forecast_record(self._store, self._fixture.get("fixture_id"))
+        m = fresh.get("forecast_record") or {}
+        try:
+            same = (
+                rec["ok"] and rec["record"] == m
+                and base.get("estimated_goals") == {
+                    s: str(rounded_goals(m["estimated_goals"][s])) for s in ("home", "away")}
+                # the research input's canonical form of the stored values (12 places)
+                and base.get("probabilities") == sealing.plain(rec["probabilities"])
+                and datetime.fromisoformat(base["information_cutoff"]) == rec["data_cutoff"]
+                and request.input_fingerprint == projection.fingerprint(ri)
+            )  # fmt: skip
+        except (KeyError, TypeError, ValueError, AttributeError):
+            same = False
+        if not same:
+            raise C2aRefused("pre-send: the request baseline is not the reviewed forecast record")
 
 
 # ------------------------------------------------------------------------- checks
@@ -573,10 +765,16 @@ def preflight(
         p.add("fixture: State A with a valid Goal Model baseline", fx.get("state") == "A",
               fx.get("unavailable_reason") or fx.get("state") or "")  # fmt: skip
         p.add("fixture: kickoff not passed", fx.get("kickoff_in_future"))
+        bfp = fx.get("baseline_fingerprint")
+        p.add("fixture: baseline bound to one verified forecast record (fingerprint)",
+              bool(bfp), fx.get("baseline_binding_problem") or bfp or "")  # fmt: skip
     p.facts["values_for_run"] = {  # copied by the owner into ``run`` after review
         "--expected-credential-fingerprint": p.facts.get("credential_fingerprint"),
         "--expected-ledger-identity": ledger_identity,
         "--expected-baseline-stamp": (p.facts.get("fixture") or {}).get("stamp"),
+        "--expected-baseline-fingerprint": (p.facts.get("fixture") or {}).get(
+            "baseline_fingerprint"
+        ),
     }
     return p
 
@@ -588,6 +786,7 @@ def fixture_facts(store, fixture_id: int, now: datetime) -> dict:
     if ctx is None:
         return {"fixture_id": fixture_id, "state": None, "unavailable_reason": res.reason}
     b = ctx.baseline
+    bound = bind_baseline(store, fixture_id, b)
     return {
         "fixture_id": fixture_id,
         "home_team": ctx.home_team,
@@ -600,6 +799,10 @@ def fixture_facts(store, fixture_id: int, now: datetime) -> dict:
         "goal_model_version": b.model_version,
         "model_params_hash": b.model_params_hash,
         "stamp": b.stamp,
+        # the exact forecast record and its fingerprint (P9-CP95C2A-BASELINE-RECORD)
+        "forecast_record": bound["record"],
+        "baseline_fingerprint": bound["fingerprint"],
+        "baseline_binding_problem": bound["problem"],
     }
 
 
@@ -646,7 +849,8 @@ def run_one(*, runtime, owner, fixture_id: int, confirm: str, preflight_result: 
             clock=time.monotonic) -> dict:  # fmt: skip
     """Exactly one investigation. Refuses unless the preflight is ready, ``confirm`` names
     the fixture as ``Home v Away`` and every value bound to the owner-reviewed preflight
-    (credential fingerprint, ledger identity, baseline stamp) still holds, with the research
+    (credential fingerprint, ledger identity, baseline stamp, baseline fingerprint of the
+    exact forecast record) still holds, with the research
     role in effect; never retries; always writes a report. Every refusal happens before
     any provider request."""
     from diski9.match_research.budget import BudgetConfig
@@ -685,6 +889,8 @@ def run_one(*, runtime, owner, fixture_id: int, confirm: str, preflight_result: 
     now = runtime.clock()
     fx_now = fixture_facts(runtime.store, fixture_id, now)
     if (fx_now.get("state") != "A" or fx_now.get("stamp") != expected.baseline_stamp
+            or fx_now.get("baseline_fingerprint") is None
+            or fx_now.get("baseline_fingerprint") != expected.baseline_fingerprint
             or fx_now.get("model_params_hash") != fx.get("model_params_hash")
             or fx_now.get("goal_model_version") != fx.get("goal_model_version")
             or not fx_now.get("kickoff_in_future")):  # fmt: skip
@@ -698,7 +904,7 @@ def run_one(*, runtime, owner, fixture_id: int, confirm: str, preflight_result: 
     t0 = clock()
     error = None
     inner = runtime.provider
-    runtime.provider = _PreSendGuard(inner, expected, fx_now)
+    runtime.provider = _PreSendGuard(inner, expected, fx_now, runtime.store, runtime.clock)
     try:
         result = investigate(runtime, owner=owner, fixture_id=fixture_id, origin="text")
     except Exception as exc:  # noqa: BLE001 - reported, never retried
@@ -712,7 +918,10 @@ def run_one(*, runtime, owner, fixture_id: int, confirm: str, preflight_result: 
     start = preflight_result.facts["c2_programme_before"]["programme_start"]
     prog = programme_spend(repo, owner.user_id, start=start)
     sealed = (result.run.record or {}) if result is not None and result.run else {}
-    sealed_stamp = (sealed.get("baseline") or {}).get("stamp")
+    sealed_base = sealed.get("baseline") or {}
+    sealed_stamp = sealed_base.get("stamp")
+    sealed_params = sealed_base.get("model_params_hash")
+    fx_after = fixture_facts(runtime.store, fixture_id, runtime.clock())
     bindings = {
         "credential_fingerprint": {"expected": expected.credential_fingerprint,
                                    "in_run_preflight": preflight_result.facts.get(
@@ -722,6 +931,16 @@ def run_one(*, runtime, owner, fixture_id: int, confirm: str, preflight_result: 
                             "after": probe_ledger()},
         "baseline_stamp": {"expected": expected.baseline_stamp, "sealed": sealed_stamp,
                            "sealed_matches": sealed_stamp in (None, expected.baseline_stamp)},
+        "baseline_fingerprint": {
+            "expected": expected.baseline_fingerprint,
+            "in_run_preflight": fx.get("baseline_fingerprint"),
+            "before_investigation": fx_now.get("baseline_fingerprint"),
+            "after_run": fx_after.get("baseline_fingerprint"),
+            "forecast_record": fx_now.get("forecast_record"),
+            "sealed_params_hash": sealed_params,
+            "sealed_params_hash_matches": sealed_params in (
+                None, (fx_now.get("forecast_record") or {}).get("params_hash")),
+        },
         "research_role": role.get("effective_role"),
         "note": "the fingerprint shows credential consistency, not the OpenAI project identity",
     }  # fmt: skip
@@ -985,6 +1204,11 @@ def main(argv=None) -> int:
                 default=None,
                 help="from the owner-reviewed preflight (values_for_run)",
             )
+            s.add_argument(
+                "--expected-baseline-fingerprint",
+                default=None,
+                help="from the owner-reviewed preflight (values_for_run)",
+            )
     c = sub.add_parser("candidates")
     c.add_argument("--competition", default="Premier League")
     sub.add_parser("owners")
@@ -996,7 +1220,9 @@ def main(argv=None) -> int:
         if args.cmd == "run":  # fail closed before anything else is loaded
             expected = parse_expected(args.expected_credential_fingerprint,
                                       args.expected_ledger_identity,
-                                      args.expected_baseline_stamp, args.fixture_id)  # fmt: skip
+                                      args.expected_baseline_stamp,
+                                      args.expected_baseline_fingerprint,
+                                      args.fixture_id)  # fmt: skip
         ctx = _context(args)
         if args.cmd == "candidates":
             if ctx["store"] is None:
