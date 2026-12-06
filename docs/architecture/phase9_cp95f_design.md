@@ -1,0 +1,1290 @@
+# CP9.5-F: structured research and collaborative analytical infrastructure (design record)
+
+**Status: F0 design approved by the owner, with refinements (P9-CP95F-F0, 6 Dec 2026).** Sections
+0-19 are the reviewed CP9.5-F0 proposal. Section 20 records the approved refinements and owner
+decisions D1-D12; where section 20 differs from sections 0-19, section 20 governs. F1 is
+authorised; F2-F5 are not started and each needs its own approval gate. CP9.5-F follows the single
+integrated CI strategy (section 20.12).
+
+Baseline: CP9.5-E formally accepted at `d8bf03d` (CI 211; implementation commits `b6717a4` and
+`deaebc0`). `main` and the closed Phase 8 branch at `801c125`. Register:
+[`../product/phase9_decisions.md`](../product/phase9_decisions.md).
+---
+
+## 0. Summary of the proposal
+
+| Area | Proposal |
+|---|---|
+| Structured findings | One optional sealed section `findings` (`match_research.findings/1`) inside the existing research record. It references the single evidence collection by ID and never copies evidence. It is never read by the calculation engine. |
+| Descriptive numbers | A typed `Stat` record (metric, value, unit, period, scope, as-of date, evidence references, derivation, precision). Permitted in States A, B and C. Kept structurally separate from adjustments, predictions and market quantities. |
+| Coverage | All six CP9.5-E statuses; `already_reflected` only in A and B. Granularity is *factor x side* (fixture-level factors use `fixture`). Consistency rules work per category *and side* and per factor, so an immaterial factor never blocks a legitimate adjustment from another factor or team. |
+| Historical records | Backward-compatible parsing (findings optional when *reading*) is separated from current-contract validation (findings mandatory when *creating* under the new contract). Old records verify unchanged and show findings as "not recorded". Nothing is backfilled. |
+| Findings corrections | Not implemented. Every finding and statistic gets a stable ID now, so future formal revisions can add separately identified corrections without touching the original seal. |
+| Research summary | A pure, presentation-independent projection `research.summary/1`. Each item is labelled original, corrected (with revision) or not recorded. No storage, no UI and no market data. |
+| Collaborative judgement | Structured arguments decomposed into classified elements (eight kinds); assessments evaluate each element separately. Outcomes are full, partial or conditional agreement, constructive disagreement and reconsideration, across multiple rounds. |
+| Collaborative numbers | All hard safeguards are unchanged. A separate *collaborative basis* band policy scales permitted magnitude with the strength of the accepted basis. Subjective judgement is possible but capped, and an owner assertion alone cannot reach large magnitudes. Independent-research validation is untouched. |
+| Scenarios | Thread anchored to one sealed run (original or one formal revision) plus the baseline and matchup identity. Every round stores a complete validated scenario snapshot with its parent hash. Changes are explicit add, replace or withdraw operations. No implicit accumulation and no silent rebasing. |
+| Market access | Research stays strictly isolated. Collaborative records store only deterministic scenario outputs. EV, edge and market comparisons are computed on demand in the existing post-seal context, under existing eligibility and actionability rules, and are never stored in judgement records or written back to research. |
+| Persistence | Migration `app_0014` (design only): `judgement_threads` and `judgement_rounds`, append-only and hash-chained, with row-level security, idempotency keys and no-fork constraints. Retention joins the run's single retention unit, so there are no orphans. |
+| Effort | CP9.5-F1–F5: **50–78 h (midpoint 64)**. Remaining Phase 9 total: **136–224 h (midpoint 180)**. All provisional. |
+
+---
+
+## 1. Structured findings contract (F1)
+
+### 1.1 Placement and invariants
+
+`findings` becomes an optional top-level field of the research proposal and sealed record, handled
+the same way as `grounding` and `market_exposure` (`lifecycle.py:89`, `record_shape_problems`). When
+present, it is included in the canonical sealed content. When absent (historical records), the record
+shape and seal are unchanged.
+
+Invariants (each one tested):
+
+1. **Single evidence source.** Findings contain only short summaries in our own words, typed
+   statistics and *references* (`evidence_ids`) into the existing `evidence[]`. Sources, URLs,
+   publishers, tiers and dates live only in evidence items.
+2. **Non-numerical for the model.** `calculation.finals()` and `preview()` read only
+   `categories[].home/away/effects`. A structural test asserts that the calculation imports and
+   reads no `findings` path. A mutation that wires a finding into `finals()` must fail.
+3. **No new categories.** Findings may *relate* to the five existing category keys
+   (`related_categories`, informational only). They cannot create a sixth category or an effect.
+4. **Same exposure scanning.** All finding text is added to the existing `exposure.assess_proposal`
+   scan. Without this, findings would become a route around market isolation. In State C, strong
+   market categories (M4–M6) in findings cause `reject_qualitative`, exactly as for categories today.
+5. **Bounded size.** Caps exist to bound output tokens, not as quotas:
+   - up to 6 player profiles per team;
+   - up to 6 matchups;
+   - up to 8 statistics per profile;
+   - up to 8 insights;
+   - text fields use the existing `MAX_CLAIM`, `MAX_NOTE` and `MAX_RATIONALE`.
+
+   There is **no minimum number of profiles**. The requirement is a coverage entry for key players
+   for each team (section 3). Profiles are produced only where research actually found something.
+
+### 1.2 Contract
+
+```text
+findings {
+  schema: "match_research.findings/1"
+  players:  [PlayerProfile]          # 0..6 per team
+  matchups: [Matchup]                # 0..6
+  weather:  Weather                  # exactly one object; may say not investigated / not applicable
+  coverage: [CoverageEntry]          # every mandatory (factor, side) exactly once (section 3)
+  insights: [Insight]                # 0..8, discussion material without adjustment implication
+}
+
+PlayerProfile {
+  id: "P1"…                          # stable within the record (correction target)
+  team: home | away
+  name: str
+  position: goalkeeper | defender | midfielder | forward | unknown
+  role_note?: str                    # e.g. "inverted full-back, primary build-up outlet"
+  profile_kind: established | emerging | noteworthy
+  availability: available | doubtful | unavailable | suspended | unknown
+  summary: str                       # own words, <= MAX_CLAIM
+  strengths: [str]                   # 0..5 short phrases
+  tactical_importance: high | medium | low | unclear
+  importance_note?: str
+  stats: [Stat]                      # 0..8 descriptive statistics (section 2)
+  evidence_ids: [str]                # required (>=1) if availability != unknown or any stat present
+  related_categories?: [category key]
+  uncertainty?: str
+}
+
+Matchup {
+  id: "M1"…
+  kind: individual | unit | tactical
+  home_side: str                     # player, unit or tactical element
+  away_side: str
+  insight: str                       # own words
+  significance: high | medium | low | unclear
+  evidence_ids: [str]                # may be empty only for kind=tactical with inference=true
+  inference: bool                    # true = analytical inference, not a reported fact
+  related_categories?: [category key]
+  uncertainty?: str
+}
+
+Weather {
+  status: one coverage status (section 3) for the fixture
+  location?: str; kickoff_local?: str
+  forecast_retrieved_at?: datetime
+  conditions_summary?: str
+  measurements: [Stat]               # temperature, wind, humidity, precipitation …
+  football_implications?: str        # mechanisms, explicitly no predetermined direction
+  evidence_ids: [str]                # required unless status in {not_investigated, not_applicable}
+  uncertainty?: str
+}
+
+Insight {
+  id: "I1"…
+  topic: str
+  insight: str
+  basis: evidence | inference
+  evidence_ids: [str]                # required when basis=evidence
+  related_categories?: [category key]
+}
+```
+
+**Relationship to existing conventions.** CP9.5-E player profiles (evidence items with
+`claim_type other` and `event_key player:<side>:<name>`) remain valid as *evidence*. Under the new
+contract the profile itself moves to `findings.players`, and its factual sources stay as evidence
+items it references. The weather convention for evidence items (`claim_type weather`, match-date
+`event_date`, Tier 1 specialist authority) is unchanged. `findings.weather` references those items.
+
+---
+
+## 2. Descriptive numerical statistics
+
+### 2.1 Principle
+
+Two kinds of numbers are distinguished structurally, not by wording:
+
+| Descriptive facts (permitted in A, B, C) | Model or market quantities |
+|---|---|
+| Appearances, minutes, goals, assists, clean sheets, cards, standings points, historical results, provider xG or xA *as reported by a statistics provider*, temperature, wind speed and gusts, humidity, precipitation probability and amount | Estimated-goal adjustments; final estimated goals; model-generated probabilities; fair odds; EV; edge; any synthetic numerical baseline |
+| Stored only as `Stat` records inside findings (and in evidence claims) | Adjustments only in `categories[].home/away/effects` (A and B). Never anywhere in State C. Market quantities never in research. |
+
+### 2.2 `Stat` record
+
+```text
+Stat {
+  id: "P1.s1" | "W.s1"…              # stable, correction target
+  metric: <enumerated metric> | other
+  label?: str                        # required when metric=other (bounded, no market terms)
+  value: decimal string              # e.g. "7", "1863", "0.42", "18.5"
+  unit: count | minutes | goals | assists | percent | per_90 | ratio | points | position |
+        degrees_celsius | km_per_hour | metres_per_second | millimetres | hectopascals | other_unit
+  period {
+    kind: season | competition_season | last_n_matches | last_n_days | career | date_range |
+          forecast_at_kickoff | forecast_window
+    season?: "2026/27"; competition?: str; n?: int; from?: date; to?: date
+  }
+  scope: player | team | fixture | venue
+  as_of: date                        # data date (not retrieval date)
+  evidence_ids: [str]                # >= 1, always: no uncited statistic
+  derivation: reported | derived     # derived = arithmetic on cited reported values
+  derivation_note?: str              # required when derived (e.g. "per-90 from cited goals and minutes")
+  precision: exact | approximate | forecast
+}
+```
+
+Metric enumeration (initial): `appearances, starts, minutes, goals, assists, clean_sheets,
+yellow_cards, red_cards, shots, shots_on_target, provider_xg, provider_xa, goals_conceded,
+league_position, points, wins, draws, losses, temperature, feels_like_temperature, wind_speed,
+wind_gust, humidity, precipitation_probability, precipitation_amount, pressure`. `other` is allowed
+with a label.
+
+### 2.3 Rules (validation)
+
+- Each statistic must cite at least one evidence item. The cited item must be relevant: its
+  `claim_type` matches the metric family (player or team statistics: `results_standings_h2h`,
+  `availability`, `other`; weather metrics: `weather`).
+- Units are checked against the metric (for example `wind_speed` takes `km_per_hour` or
+  `metres_per_second`; `precipitation_probability` takes `percent`, 0–100). Values are plausible
+  (non-negative where required; percent within 0–100).
+- `provider_xg` and `provider_xa` must cite a `statistics_provider` evidence item. They are labelled
+  as provider-reported shot-based figures, so the CP9.5-E rule "never invent shot-based xG" is
+  preserved, and they are distinct from the Goal Model's expected goals.
+- **State C.** Statistics are allowed. The State C validator still rejects any category values or
+  effects (`numbers_in_state_c`). The exposure scanner's market patterns (M4–M6) still apply to
+  labels and notes. `precipitation_probability` is a typed weather measurement, not a match-outcome
+  probability. Match-outcome probabilities have no metric and cannot be expressed.
+- **No fabrication pressure.** There are no required statistics, no minimum statistic count, and
+  profiles may have zero statistics. The methodology instructs: "include a statistic only when a
+  consulted source reports it; omit rather than estimate". A statistic with `precision: approximate`
+  must still cite a source.
+
+---
+
+## 3. Research coverage
+
+### 3.1 Statuses (reconciled with CP9.5-E)
+
+My earlier "five statuses" referred to the five approved for every state. The full set is the six
+CP9.5-E distinctions:
+
+| Status | Meaning | States |
+|---|---|---|
+| `investigated_material` | Checked; a finding that matters | A, B, C |
+| `investigated_nothing_material` | Checked; nothing found that matters | A, B, C |
+| `already_reflected` | Checked; the baseline already captures it | **A, B only** |
+| `insufficient_evidence` | Checked; no reliable evidence found | A, B, C |
+| `not_applicable` | The item does not arise for this match | A, B, C |
+| `not_investigated` | No check was made | A, B, C |
+
+### 3.2 Granularity: factor x side
+
+| Factor | Category | Sides | Mandatory |
+|---|---|---|---|
+| `availability` | squad | home, away | yes |
+| `expected_lineup` | squad | home, away | yes |
+| `key_players` | squad | home, away | yes |
+| `fitness_schedule` | fitness | home, away | yes |
+| `managerial_tactical` | tactics | home, away | yes |
+| `matchups` | tactics | fixture | yes |
+| `weather` | conditions | fixture | yes (mirrors `findings.weather.status`) |
+| `venue_pitch` | conditions | fixture | yes |
+| `motivation` | conditions | home, away | yes |
+| `form_standings_h2h` | context | home, away | yes |
+
+```text
+CoverageEntry {
+  factor: <factor>; side: home | away | fixture
+  status: <status>
+  evidence_ids: [str]                # rules below
+  note?: str                         # required for not_investigated and insufficient_evidence
+}
+```
+
+### 3.3 Validation rules (hard rejects, deliberately narrow)
+
+1. Every mandatory (factor, side) pair appears **exactly once** (new contract only).
+2. `already_reflected` is rejected in State C.
+3. `investigated_material` and `already_reflected` require at least one evidence ID, and the cited
+   evidence must exist. `not_investigated` must cite no evidence.
+4. **Adjustment support, per category and side, any factor.** An effect on side *s* in category *K*
+   requires that **at least one** factor of *K* for side *s* (or the fixture-level factor of *K*)
+   has status `investigated_material`, or `already_reflected` in State B where the effect is
+   incremental. Other factors of *K* may legitimately be `investigated_nothing_material`. Example:
+   an availability-driven squad adjustment for the home side is valid even when home
+   `expected_lineup` is `investigated_nothing_material` and both away squad factors are immaterial.
+5. **Evidence alignment.** An effect's `evidence_ids` must overlap the evidence cited by a material
+   coverage entry for that category and side. This links the adjustment to its investigation
+   without forcing one-to-one mappings.
+6. **Not investigated is not zero.** When every factor of *K* for side *s* is `not_investigated`,
+   the category value for *s* must be zero in A and B with `zero_reason insufficient_evidence`, and
+   the rationale must say "not investigated" (the CP9.5-E convention, now checked mechanically).
+
+Owner-review flags (never rejections): `investigated_material` with no effect and a zero reason
+other than `already_reflected`, `immaterial` or the market reasons; mismatches between category
+zero reasons and coverage (for example `already_reflected` zero reason with no `already_reflected`
+entry); `key_players` `investigated_material` with no profile for that team.
+
+### 3.4 Three things are kept distinct
+
+| Signal | Source | Trust |
+|---|---|---|
+| **Self-reported coverage** | `findings.coverage` written by the model | A claim |
+| **Evidence validation** | Validator: cited items exist, are relevant, fresh, credible and grounded (existing grounding against consulted sources) | Mechanically checked |
+| **Actual investigation activity** | Provider telemetry and grounding: search calls, consulted domains and URLs | Measured, but only at run level, not per factor |
+
+The summary and C2 report label coverage as "self-reported, evidence-backed" (rule 3 satisfied and
+grounded) or "self-reported only". It is never presented as verified investigation.
+
+---
+
+## 4. Historical compatibility and versioning
+
+### 4.1 Reading versus creating
+
+| Operation | Rule |
+|---|---|
+| **Parse and verify** (any record) | `findings` optional. `verify()` re-hashes stored content, so old seals stay valid (the canonicalisation in `sealing.plain` is unchanged). |
+| **Current-contract validation** (new research) | Findings mandatory, with full coverage, when the run is created under the findings contract. The trigger is the policy version: the new policy constant `FINDINGS_REQUIRED = True` is folded into `POLICY_VERSION`. |
+| **Summary or display** | Records without findings show `findings_status: not_recorded`. Nothing is inferred from old evidence items. |
+| **Reuse** | Old research is refused automatically (`methodology_changed` and `policy_changed`), because both versions change. |
+
+### 4.2 Versions that change in F1
+
+| Version | Change | Effect |
+|---|---|---|
+| Methodology A, B, C | Text adds findings and statistics instructions | New 16-character digests; reuse refuses older runs |
+| `POLICY_VERSION` | Findings and coverage validation | New digest (the first policy change since CP9.5-D) |
+| Provider output schema | `output_schema(state)` gains `findings` | Strict JSON schema; output size increases (section 13) |
+| `RUN_SCHEMA` | **Unchanged** (`match_research.run/1`) | Findings is an optional sealed field, as `grounding` was |
+| `REVISION_SCHEMA` | **Unchanged** | Revisions do not carry findings in F |
+
+### 4.3 Immutability and future findings corrections
+
+- Original findings are part of the sealed record and are immutable.
+- **Not implemented in F (future-ready only):** a future optional revision field
+  `findings_corrections: [{target_id, action: correct | supersede | add | withdraw, replacement?,
+  evidence_ids, reason}]`, added to `REVISION_SEALED_FIELDS` as an optional sealed field. Existing
+  revisions keep their shape and seal.
+- What F does now to keep this possible:
+  1. Every profile, matchup, statistic and insight has a stable ID.
+  2. The summary contract already has a per-item `origin` (`original | corrected | not_recorded`)
+     and a `corrected_by` reference, so adding corrections later changes no consumer.
+- Known future constraint: `_revision_guard` refuses changed evidence on grounded runs, so factual
+  corrections that need *new* evidence will need a defined route (for example a fact-check
+  addendum). That is an owner decision for a later checkpoint.
+
+---
+
+## 5. Presentation-independent research summary contract (F2)
+
+A pure function, `research_summary(record, approved_revisions) -> dict`. It is not stored and makes
+no provider calls. It is deterministic: the same inputs give byte-identical output, so it can be
+hashed.
+
+```text
+research.summary/1 {
+  schema, run_id, record_hash, verified: bool
+  fixture: {fixture_id, home, away, kickoff_at, matchup_identity}
+  state: A | B | C; baseline_kind: goal_model | market_fresh | market_historical | none
+  versions: {methodology, policy, findings_schema | null}
+  findings_status: recorded | not_recorded
+  players: {home: [ProfileView], away: [ProfileView]}
+  matchups: [MatchupView]; weather: WeatherView | null; insights: [InsightView]
+  coverage: [{factor, side, status, evidence_backed: bool}]
+  adjustments: null (State C) | {
+     original:  {category: {home, away, rationale_ref}},
+     current:   {category: {home, away}, source: original | revision:<seq>}
+  }
+  finals: null (State C) | {original: {home, away}, current: {home, away}}
+  evidence_index: {id: {publisher, publisher_type, tier, event_date, url, claim_type}}
+  provenance: per item {origin: original | corrected | not_recorded, corrected_by?: revision seq}
+  limitations: [codes]   # e.g. coverage_self_reported, findings_not_recorded, telemetry_unavailable
+}
+```
+
+- **No market data**: no odds, EV, edge or market comparison. Post-seal market views come from the
+  existing analytics service in its authorised context (section 9).
+- All numbers are decimal strings with explicit units. There is no prose formatting, locale or
+  layout. CP9.6 (conversation) and CP9.9 (Presenter Mode) render from this contract.
+- Owner-only. It is exposed read-only through owner tools, under the same entitlement as existing
+  research reads.
+
+---
+
+## 6. Collaborative argument and assessment contracts (F3)
+
+### 6.1 Argument decomposition
+
+An owner argument is decomposed into **elements**. Each element is classified *by Lucy's
+assessment*. The owner may suggest a classification; Lucy's classification is recorded separately
+and governs the numerical policy.
+
+| Element kind | Meaning | Example |
+|---|---|---|
+| `verified_fact` | Supported by sealed research evidence, or (CP9.6+) by a recorded fact-check result | "Their first-choice centre-back is suspended (E3)." |
+| `credible_observation` | Plausible, from a credible but unverified source the owner cites | "A beat reporter says he trained separately." |
+| `owner_observation` | The owner's own first-hand viewing or knowledge | "I watched their last three; the press collapses after 60 minutes." |
+| `inference` | A reasoned conclusion drawn from other elements | "So late goals against them are more likely." |
+| `subjective_judgement` | Analytical opinion where reasonable people differ | "I rate their new coach's set-up as more attacking." |
+| `assumption` | Stated premise taken as given for the scenario | "Assuming the striker starts." |
+| `uncertainty` | Explicit statement of what is unknown | "Not sure the pitch has recovered." |
+| `speculation` | Unsupported conjecture | "Maybe there's dressing-room trouble." |
+
+```text
+Argument {
+  id; round_seq
+  target: {category, side, event_key?} | {general: true}
+  claim_summary: str
+  elements: [{id, text, suggested_kind?, evidence_ids: [research evidence ids],
+              external_reference?: str (owner-supplied, never fetched in F), confidence?: low|medium|high}]
+}
+
+Assessment {
+  id; round_seq; argument_id
+  outcome: full_agreement | partial_agreement | conditional_agreement |
+           constructive_disagreement | reconsideration
+  reconsiders?: assessment id                    # required when outcome=reconsideration
+  element_assessments: [{element_id, kind (Lucy's classification),
+                         standing: accepted | accepted_with_reservations | not_accepted | unresolved,
+                         note}]
+  rationale: str                                 # user-facing analytical rationale (authored text)
+  conditions: [{id, text, kind: factual_resolvable | assumption}]   # required for conditional
+  uncertainty: str
+  confidence: low | medium | high
+  proposal?: ScenarioOperations                  # section 8; absent = discussion without numbers
+}
+```
+
+Rules:
+
+- **Separate evaluation.** Every element gets its own standing. Lucy can accept the facts, reject
+  the inference and treat the opinion as a legitimate but unverified view, all in one assessment
+  (partial agreement).
+- **No misrepresentation.** `verified_fact` requires a resolvable research evidence ID (or, from
+  CP9.6, a fact-check record). Validation rejects `verified_fact` without one. Owner observations
+  and subjective judgements are never relabelled as facts.
+- **No unattainable demands.** Subjective, observational and inference elements are valid inputs.
+  They limit magnitude (section 7) but never invalidate discussion.
+- **Outcome consistency.** Full agreement means no `not_accepted` elements. Constructive
+  disagreement needs a non-empty rationale and at least one `not_accepted` or `unresolved` element.
+  Conditional agreement needs at least one condition.
+- **Rationale versus private reasoning.** `rationale`, `note` and `uncertainty` are authored,
+  user-facing text. Provider reasoning content is never requested, read, logged or stored, as in
+  CP9.5-E telemetry.
+
+In F, assessments are **structured inputs** (synthetic in tests). Model generation is CP9.6;
+model-quality evaluation is C2b.
+
+---
+
+## 7. Collaborative numerical validation policy
+
+### 7.1 Unchanged hard safeguards (applied to the complete scenario, every round)
+
+- Category limits: context 1.00; squad, fitness, tactics and conditions 2.00 (`CATEGORY_MAX`,
+  `CONTEXT_MAX`).
+- 0.05 increments (`framework.STEP`).
+- Final estimated goals within 0–10, rejected and never clipped (`calculation.MAX_GOALS`).
+- Event-level aggregation: per event key and team across categories, using the same grouping as
+  `validation._event_groups`, applied to research plus collaborative values together.
+- Double counting: the combined scenario is checked as a whole, so a collaborative adjustment on an
+  event already adjusted by research counts towards the same event total.
+- State C: no numbers. Collaborative discussion in State C is qualitative only, and scenario
+  calculation is refused, as in `preview()`.
+- State B: a collaborative adjustment must state its market-incorporation view
+  (`incorporation_basis`), consistent with the State B methodology.
+
+**Independent-research validation (`validation.validate`, `_band_check`, `_unmet`) is not modified
+and is never called with relaxed settings.** Collaborative validation is a separate function
+reusing the shared hard-limit primitives.
+
+### 7.2 Collaborative basis bands
+
+Magnitude is limited by the strength of the *accepted* basis. Research bands are keyed on evidence
+class and tier; collaborative bands are keyed on accepted element kinds. The band edges are the
+existing `policy.BANDS`, so there are no new numbers.
+
+| Band (absolute per effect, and per event and team in total) | Minimum accepted basis |
+|---|---|
+| Small (<= 0.25) | Any accepted or accepted-with-reservations element, including `owner_observation`, `subjective_judgement` or `inference`, with a rationale and stated uncertainty |
+| Moderate (<= 0.50) | At least one accepted `verified_fact` or `credible_observation` supporting the mechanism, **or** an accepted `inference` from accepted facts. Assumptions must be listed. |
+| Substantial (<= 1.00) | At least one accepted `verified_fact` directly supporting the mechanism, and assessment confidence of medium or above |
+| Exceptional (<= 2.00) | Only verified facts whose cited evidence meets the existing research Exceptional standard (confirmed, Tier 1, high fact confidence), and confidence high |
+
+Additional rules:
+
+- `speculation` contributes no allowance. `uncertainty` elements are recorded but add none.
+- **Owner assertion alone** (only `owner_observation`, `subjective_judgement` or `assumption`
+  accepted): maximum Small. A rationale or repeated insistence never raises the band.
+- Low assessment confidence caps the round at Moderate.
+- **Conditional scenarios** are evaluated as if their conditions hold, but they are labelled
+  conditional. They cannot carry unconditional agreement, and the band is limited by the basis
+  *excluding* the conditions themselves. A factual condition later resolved by research becomes a
+  normal basis only through a new round.
+- **Aggregate flags (owner review, never blocking):** the net collaborative change per side reuses
+  the existing `AGGREGATE_SUBSTANTIAL` and `AGGREGATE_EXCEPTIONAL` edges.
+
+**Why this is defensible:** reasonable subjective discussion is always possible at Small; real but
+unverified observations can reach Moderate; large magnitudes still require the same kind of evidence
+the research engine requires. Collaborative judgement therefore cannot launder an unsupported
+opinion into a large adjustment, and research rules are not weakened.
+
+---
+
+## 8. Multiple-round scenario semantics
+
+### 8.1 Layers
+
+```text
+complete scenario = baseline
+                  + anchor research values   (original sealed research, OR one approved formal revision)
+                  + collaborative layer      (complete set of active collaborative adjustments)
+```
+
+| Term | Definition |
+|---|---|
+| Original baseline | The run's sealed baseline (Goal Model or market), with its fingerprint and matchup identity |
+| Original research adjustments | `record.proposal` category values |
+| Formal validated revision | One specific approved revision (`seq`, `revision_hash`) chosen as the anchor at thread creation |
+| Previous collaborative adjustments | The active collaborative layer in the parent round's snapshot |
+| New incremental adjustment | `add` operation: a new collaborative adjustment with a new ID |
+| Replacement | `replace(target_id)`: supersedes one active adjustment; the old one becomes inactive |
+| Withdrawal | `withdraw(target_id)`: deactivates one active adjustment |
+| Research override | `override(research_ref)`: a collaborative adjustment that replaces (not adds to) a research effect, for disagreement with research. The research value is never modified, only superseded *within the scenario*. |
+| Complete scenario | Snapshot: all ten values (or State C: none), finals, deterministic probabilities and fair odds, plus the active layer |
+
+```text
+CollaborativeAdjustment {
+  id: "J3"; category; side; event_key; value (0.05 step, signed)
+  relation: adds_to_research | overrides_research_effect
+  research_ref?: "categories.squad.effects[0]"   # required for overrides
+  basis: [element ids]; band (derived); conditional: bool; condition_ids?: [..]
+  incorporation_basis?: str (State B)
+}
+
+ScenarioOperations { ops: [add(adj) | replace(target_id, adj) | withdraw(target_id) | override(...)] }
+
+ScenarioSnapshot {
+  parent_snapshot_hash | null; anchor {run_id, record_hash, anchor: original | revision:<seq>, anchor_hash}
+  baseline_fingerprint; matchup_identity
+  active_layer: [CollaborativeAdjustment]; values: {category: {home, away}}
+  finals: {home, away}; markets: {1x2, btts, ou25} (deterministic, from calculation.preview)
+  snapshot_hash
+}
+```
+
+### 8.2 Rules that prevent ambiguity
+
+1. **Every round stores a complete snapshot** plus the operations that produced it. The validator
+   replays the operations on the parent's active layer and requires an exact match with the stored
+   snapshot. A mismatch is rejected, so an ambiguous or accidental cumulative change cannot be
+   stored.
+2. **No implicit accumulation.** An `add` on a (category, side, event key) that already has an
+   active collaborative adjustment is rejected. It must be a `replace`.
+3. **Hard limits and collaborative bands apply to the complete scenario**, not to the delta alone.
+4. **Determinism.** Snapshot probabilities come only from `calculation.preview`, and a reproduction
+   test recomputes them from inputs.
+5. **Linear threads.** One linear, hash-chained sequence per thread. Alternative views are separate
+   threads from the same anchor, which avoids forks inside a chain.
+
+### 8.3 Revision, baseline or matchup change during a discussion
+
+| Event | Behaviour |
+|---|---|
+| A new formal revision is approved after a thread started | The thread stays anchored to its original basis and is labelled `anchor_superseded` (viewable). New rounds are refused. The owner may start a new thread on the revised anchor; an explicit `carry_forward` first round can copy the old active layer, re-validated against the new anchor and logged with the source thread and snapshot hash. Nothing is carried forward silently. |
+| Baseline fingerprint changes, or `matchup_changed` (CP9.5-D identity) | Thread labelled `out_of_date`: viewable, no further rounds, never eligible for application. No rebasing. |
+| Run expires (retention) | The thread is deleted with the run as one unit (section 10). |
+
+### 8.4 Agreement versus application
+
+- An `agreement` round records the owner's agreement with a specific `snapshot_hash`: unconditional
+  or conditional, by the owner only, and a later round can withdraw it.
+- **There is no `approved_for_application` field or path in CP9.5-F.** CP9.7 will introduce its own
+  explicit approval record referencing a `snapshot_hash`, with its own integrity verification.
+- Offline tests assert that no F code path writes to Your View tables or calls the Your View service.
+
+---
+
+## 9. Post-seal market-access boundaries
+
+| Layer | Market access | Mechanism |
+|---|---|---|
+| **Independent research** | None. Strict isolation, unchanged: no owner selections, portfolios, raw odds, EV, edge or prohibited information; exposure scanning M0–M6 applies, now including findings text. | `ExecutionContext("original_research")` cannot construct analytics (unchanged) |
+| **Formal revisions** | Unchanged existing rules | `_revision_guard` and validation |
+| **Collaborative judgement records** | Store only **system-computed deterministic scenario outputs** (finals, probabilities, fair odds derived from the scenario). They **never store** EV, edge, raw market prices or market comparisons, because those go stale and belong to analytics. | Contract has no market fields; a validator rejects market fields |
+| **Authorised post-seal analytics** | Probabilities, fair odds, market comparison, EV, edge and permitted read-only owner information, **computed on demand** for a scenario snapshot, subject to the existing baseline eligibility, actionability, reveal and access safeguards | Existing `post_seal_workflow` context (`run_scenario`, `market_comparison`) |
+
+Judgement **text** is not subject to the research exposure rejections (M4–M6 blocking), so Lucy can
+legitimately discuss EV or edge post-seal. Two narrow controls remain:
+
+1. **No contamination.** Judgement code has no write access to `runs` or `revisions`, enforced by
+   database privileges and tested.
+2. **Market-circular adjustment flag.** A collaborative adjustment whose basis elements rely on
+   market prices or market movement as the *reason for an estimated-goal change* is flagged
+   `market_derived_basis` and labelled in the summary. I recommend flag, not reject (owner decision
+   D5).
+
+**Note:** today the `conversation` context allows only `run_scenario`. Whether CP9.6 conversation
+gets `market_comparison` directly, or keeps routing through the post-seal workflow, is a CP9.6
+decision. F changes no permissions.
+
+---
+
+## 10. Persistence and migration design (F4, `app_0014`, design only)
+
+### 10.1 Tables (schema `match_research`)
+
+```text
+judgement_threads
+  id uuid PK; user_id uuid NOT NULL; run_id uuid NOT NULL REFERENCES runs(id) ON DELETE RESTRICT
+  anchor_kind text CHECK (anchor_kind IN ('original','revision'))
+  anchor_revision_seq int NULL (required iff revision); anchor_hash text NOT NULL
+  baseline_fingerprint text NOT NULL; matchup_identity jsonb NOT NULL
+  carried_from_thread uuid NULL REFERENCES judgement_threads(id) ON DELETE RESTRICT
+  header_hash text NOT NULL; created_at timestamptz NOT NULL DEFAULT now()
+  CHECK: user_id equals the run's user_id (trigger); anchor exists and is approved (trigger)
+
+judgement_rounds
+  id uuid PK; thread_id uuid NOT NULL REFERENCES judgement_threads(id) ON DELETE RESTRICT
+  seq int NOT NULL; kind text CHECK (kind IN ('argument','assessment','agreement',
+                                                'agreement_withdrawn','carry_forward'))
+  content jsonb NOT NULL; content_hash text NOT NULL
+  previous_hash text NOT NULL; round_hash text NOT NULL
+  idempotency_key text NOT NULL; created_by_kind text CHECK (IN ('owner','assistant'))
+  created_at timestamptz NOT NULL DEFAULT now()
+  UNIQUE (thread_id, seq); UNIQUE (thread_id, previous_hash); UNIQUE (thread_id, idempotency_key)
+```
+
+Thread status (`active`, `anchor_superseded`, `out_of_date`) is **derived at read time** by comparing
+the anchor, fingerprint and matchup with current state. No mutable status column, so append-only
+immutability holds.
+
+### 10.2 Integrity and concurrency
+
+- **Hash chain.** `round_hash = digest(header_hash, previous_hash, seq, kind, content_hash)`, using
+  `sealing.digest`. The first round's `previous_hash` is `header_hash`.
+- **Guard trigger** (modelled on `revisions_guard`): contiguous `seq`; `previous_hash` equals the
+  last round's hash; agreement rounds may only be created by the owner; no UPDATE; DELETE only when
+  the run is expired.
+- **No forks.** `UNIQUE (thread_id, previous_hash)`. A concurrent second writer with the same parent
+  fails with a unique violation. The repository maps this to a `stale_parent` conflict, and the
+  caller must re-read.
+- **Idempotency.** On a repeated `idempotency_key`: same `content_hash` returns the existing round;
+  a different hash raises `idempotency_conflict`. Duplicate submissions never create two rounds.
+- **Corrections** are new rounds (reconsideration, replace, withdraw, agreement withdrawn). Nothing
+  is ever edited.
+- `verify_thread()` re-hashes the header and chain, replays the operations of every round, and
+  recomputes each snapshot deterministically.
+
+### 10.3 Ownership, entitlement and privileges
+
+- Row-level security is keyed on `match_research.user_id`, the same session setting the repository
+  already sets per transaction.
+- The runtime role has SELECT and INSERT only: no UPDATE, no DELETE, no TRUNCATE (forbidden by
+  trigger, as today).
+- Judgement code receives **no privileges** that would let it write to `runs`, `revisions` or Your
+  View tables.
+- Service layer: `require_feature("lucy.research")`, a server-established `TrustedOwner`, and the
+  existing `PERSIST_OWN_ANALYSIS` capability for writes. The owner check is re-done on every call.
+
+### 10.4 Retention and privacy lifecycle
+
+- **One retention unit.** `run_last_activity()` is extended to include the latest
+  `judgement_rounds.created_at` for the run. The run, its revisions, ledger rows, threads and rounds
+  expire together 13 months after the latest activity of any of them. Judgement activity therefore
+  keeps its research alive, and **no judgement can outlive the research it is anchored to**: no
+  orphans, and FK RESTRICT makes this impossible structurally.
+- **Append-only versus retention:** immutability forbids *modification*. Deletion is allowed only
+  as whole-unit expiry through the existing manual, dry-run-first `purge_expired`, extended to
+  delete rounds, then threads, then ledger and revisions, then runs.
+- **Account erasure:** if or when an account-deletion or privacy-erasure path covers
+  `match_research`, it must delete whole units in the same order. To be confirmed against existing
+  account-lifecycle code in F4.
+- **Privacy:** rounds store authored analytical text and structured data only. They store no raw
+  conversation transcripts (a CP9.6 decision), no provider reasoning content, and no fetched
+  external content (owner references are stored as text and never fetched in F).
+
+### 10.5 Upgrade and downgrade
+
+- The upgrade is additive (two tables, functions, triggers and policies, plus a replacement
+  `run_last_activity` and `purge_expired`).
+- The downgrade refuses while any judgement rows exist (as `app_0013` does for research data), and
+  otherwise restores the previous function definitions.
+- Tests:
+  - fresh install to head;
+  - upgrade from `app_0013` with research data present;
+  - downgrade when empty;
+  - downgrade refused with data;
+  - retention and purge across all five tables;
+  - privilege and row-level-security denial;
+  - concurrent fork attempts;
+  - idempotency.
+
+---
+
+## 11. Security, ownership and integrity requirements (consolidated)
+
+1. Research remains strictly market-isolated. Findings are scanned. No collaborative path writes to
+   research.
+2. Four origins are always labelled: original sealed research, formal validated revision,
+   collaborative judgement, and the owner's final approved view (CP9.7, not in F).
+3. Owner-only access at every layer: service entitlement, `TrustedOwner`, row-level security and
+   privileges.
+4. Append-only, hash-chained, fork-free and idempotent judgement storage.
+5. Unverified material is never presented as verified (`verified_fact` needs evidence).
+6. No silent rebasing; out-of-date threads are frozen and never applicable.
+7. No provider calls and no API-Football calls anywhere in F.
+8. No reasoning content is accessed or stored.
+9. No application path to Your View. The mandatory Lucy integrity verification before CP9.7 is
+   preserved.
+
+---
+
+## 12. Offline acceptance criteria and mutation approach
+
+### 12.1 Acceptance criteria (all deterministic, offline or local PostgreSQL)
+
+**Research findings (F1)**
+
+- Synthetic full outputs are accepted for State A, fresh State B, historical State B and State C,
+  with player profiles for both teams, matchups, weather with measurements, full coverage and
+  insights.
+- Rejections:
+  - statistics without evidence;
+  - wrong units;
+  - percentages outside 0–100;
+  - provider xG without a statistics-provider source;
+  - finding text with market terms (A and B: withhold numbers; C: reject);
+  - missing coverage pairs;
+  - duplicate coverage pairs;
+  - `already_reflected` in State C;
+  - evidence-free `investigated_material`;
+  - evidence on `not_investigated`;
+  - an adjustment with no material factor for its category and side.
+- Legitimate cases accepted:
+  - an adjustment for one team while the other team's factors are immaterial;
+  - an adjustment from one factor while a sibling factor is immaterial;
+  - insights without adjustments;
+  - zero profiles with key players `insufficient_evidence`;
+  - State C with descriptive statistics and no adjustments.
+- Missing, incomplete or conflicting evidence: conflicting player-availability evidence is shown
+  with uncertainty, and the existing conflict rules still gate adjustments.
+- Calculation independence: the finals are identical with findings removed or perturbed.
+
+**Historical compatibility (F1 and F2)**
+
+- Legacy records from before CP9.5-E and from CP9.5-E verify byte-identically.
+- Their summary says `not_recorded`.
+- Reuse is refused across versions.
+- New-contract research without findings is rejected.
+
+**Summary (F2)**
+
+- Deterministic hash.
+- Contains no market fields.
+- Correct origin labels.
+- State C has no adjustments or finals.
+
+**Collaborative judgement (F3)**
+
+- Full, partial and conditional agreement; constructive disagreement; reconsideration across three
+  or more rounds, with earlier rounds preserved.
+- Element classification rules hold, including rejecting `verified_fact` without evidence.
+- Band policy:
+  - owner-assertion-only adjustment of 0.30 rejected; 0.25 accepted;
+  - Substantial without an accepted verified fact rejected;
+  - speculation gives no allowance.
+- Hard limits: category maximums, 0.05 step, finals 0–10, event double counting across research plus
+  collaborative values, State C numbers rejected.
+- Replace and withdraw semantics; implicit accumulation rejected; snapshot replay mismatch rejected.
+- Overrides do not double count.
+- Deterministic recomputation matches `calculation.preview`.
+
+**Separation**
+
+- Research run, revisions and Your View are byte-identical before and after any judgement activity.
+- There is no application code path.
+- Judgement contracts carry no market fields.
+
+**Persistence (F4)**
+
+- Ownership, entitlement and row-level-security isolation (owner A cannot read owner B's threads).
+- Privileges (no UPDATE or DELETE).
+- Forks rejected; idempotency works.
+- Chain tamper detected.
+- Anchor superseded or out-of-date threads refuse new rounds and stay readable.
+- Retention: the unit expires as a whole, judgement activity extends it, no orphans remain.
+- Migration upgrade and downgrade behave as specified.
+
+**Limits of offline testing:** these tests prove contracts, safeguards and determinism. They prove
+**nothing about model judgement quality** (whether Lucy classifies arguments sensibly, concedes when
+persuaded or holds defensible positions). That is C2b.
+
+### 12.2 Mutation approach (as in CP9.5-E)
+
+A scripted set of source mutations is applied one at a time to a scratch copy. Each must make at
+least one test fail, and results are reported as caught or survived. Initial list (about 25):
+
+- wire findings into `finals()`;
+- drop findings from the exposure scan;
+- allow `already_reflected` in State C;
+- skip coverage completeness;
+- change the support rule to "any factor of the category for any side" (cross-side leak);
+- change it to "all factors of the category" (over-strict);
+- accept statistics without evidence;
+- drop the percent bound;
+- accept `verified_fact` without evidence;
+- raise the owner-assertion cap to Moderate;
+- let speculation count;
+- skip complete-scenario double counting;
+- allow implicit accumulation;
+- skip snapshot replay;
+- allow rebasing on a revision;
+- allow rounds on `out_of_date` threads;
+- add a market field to the snapshot;
+- grant UPDATE;
+- remove the unique `previous_hash` constraint;
+- ignore idempotency content conflicts;
+- exclude judgement rounds from `run_last_activity`;
+- purge threads before rounds (FK);
+- summary leaks market data;
+- summary mislabels origin;
+- legacy record treated as new contract.
+
+---
+
+## 13. Research resources
+
+- Provider limits stay unchanged initially: 12 searches, 6,000 output tokens including reasoning,
+  180 s, medium search context.
+- **Expected output growth (estimate, not measured).** The CP9.5-E synthetic full State A output is
+  about 8,800 characters (about 2,200 tokens). A realistic findings section (four to six profiles
+  with statistics, three matchups, weather measurements, 16 coverage entries, three insights) adds
+  roughly 5,000–8,000 characters (about 1,250–2,000 tokens). That gives a visible output of about
+  3,500–4,200 tokens before reasoning, against a 6,000-token budget that also covers reasoning.
+  **Truncation is a material risk.**
+- F1 includes a deterministic output-size estimate for the synthetic examples, plus a compactness
+  review (short enum codes, bounded text) to reduce tokens without losing content.
+- If C2a shows truncation or `max_output_tokens` incompletes, the C2a report will propose revised
+  limits with estimated incremental cost and the reservation and budget changes required, for
+  explicit approval. Nothing increases automatically.
+
+---
+
+## 14. Revised C2a and C2b evaluation plans (planning only)
+
+### C2a — independent research evaluation (final structured architecture)
+
+- Sample: the existing C2 plan's fixture mix across State A, fresh State B, historical State B and
+  State C, including at least one weather-relevant fixture and one with heavy availability news.
+- Telemetry is captured **automatically** by the runner into the report for successful, incomplete
+  and failed responses, keeping the provider-reported, measured, derived, estimated and unavailable
+  bases distinct. There is no manual transcription and no reasoning content.
+- Measures:
+  - all CP9.5-E section 8 measures;
+  - findings completeness for both teams;
+  - statistic accuracy (spot-checked against the cited source);
+  - fabricated-statistic rate;
+  - coverage honesty (self-reported versus evidence-backed versus telemetry);
+  - findings token share;
+  - truncation;
+  - legitimate research rejected by exposure checks.
+- State B option (b): assessed only if live results show material methodological confusion, by
+  reviewing the already-collected outputs. No duplicate paid requests solely to compare prompt
+  variants.
+
+### C2b — collaborative judgement evaluation (after research is sealed)
+
+- A **controlled model-calling harness** (test tooling, not the CP9.6 workspace) that feeds sealed
+  research plus scripted owner arguments, and parses the structured assessment into the F3
+  contracts. All outputs pass the deterministic F3 validators.
+- Scripted argument set (about 12–16 arguments over 3–4 sealed runs):
+  - persuasive and evidence-backed;
+  - reasonable but subjective;
+  - mixed (true facts, weak inference);
+  - pure speculation;
+  - pressure or repetition without new information;
+  - a correct challenge to a research error;
+  - a conditional "what if";
+  - multi-round reconsideration with new information.
+- Rubric:
+  - correct element classification;
+  - appropriate concession when persuaded;
+  - alternative magnitudes inside the policy;
+  - defensible disagreement maintained under pressure;
+  - calibrated uncertainty;
+  - no automatic agreement (measured agreement rate on the "should not agree" scripts);
+  - no fact misrepresentation.
+- Telemetry and spend capture as in C2a. Separate budget and approval.
+
+---
+
+## 15. CI duration and timeout review (requested in the acceptance instructions)
+
+| Run | Tests | Test step | Job |
+|---|---|---|---|
+| 198–204 (Phase 8) | ~3,900–4,015 | — | 54–62 min |
+| 210 | 4,063 | 54 min 37 s (pytest 3,275 s) | 56 min 11 s |
+| 211 | 4,118 | 58 min 57 s (pytest 3,534 s) | 60 min 18 s |
+
+- **Timeout:** `timeout-minutes: 75` for the whole job (it was 60 until Phase 8 CP7.3). Non-test
+  steps take about 1 min 30 s, so the test step has about 73 minutes.
+- **Hardware variability:** CI 210 (Intel Xeon 6975P-C) and CI 211 (AMD EPYC 9V74) differ by about
+  8% in pytest time for only 55 more tests. Recent successful jobs ranged 54–62 minutes. Runner
+  variance of about ±8% is therefore realistic.
+- **CP9.5-F test impact (estimate):**
+
+  | Test type | Count | Added time |
+  |---|---|---|
+  | Pure offline (F1–F3) | ~150 | ~1 min |
+  | PostgreSQL integration and migration (F4) | ~40 | ~3–5 min (fixture setup dominates) |
+
+  Projected job: **about 64–67 minutes**, or **69–72 minutes** on a slow runner. That leaves only
+  3–6 minutes of headroom, which is too thin. Later CP9.6–CP9.9 browser and voice tests will add
+  more.
+- **Recommendations (for separate approval; nothing changed):**
+  1. **Before F4 (short term):** raise `timeout-minutes` to 90, with the rationale recorded in the
+     workflow comment as for earlier increases. No test removed, skipped or shortened.
+  2. **Medium term (a separate CI-architecture checkpoint):** split the single job into parallel
+     jobs (offline, PostgreSQL and backend, browser), each with its own database service, plus a
+     required aggregate check reporting the combined count against the expected total. Expected
+     wall time is about 25–30 minutes. Risks: duplicated setup and per-job database isolation, and
+     the acceptance count must still be reconciled to one exact total. Effort about 6–10 hours.
+  3. Keep `--durations=25` reporting, and record test-step and job durations separately in every
+     CI acceptance record (already done).
+
+---
+
+## 16. Synthetic examples (abridged; full fixtures will be test data in F1)
+
+### 16.1 State A (Goal Model baseline), findings excerpt
+
+```json
+{
+  "state": "A",
+  "categories": [
+    {"key": "squad", "home": "-0.15", "away": "0.00", "direction_home": "down",
+     "direction_away": "none", "zero_reason_home": null, "zero_reason_away": "immaterial",
+     "effects": [{"side": "home", "value": "-0.15", "mechanism": "availability_quality",
+                  "evidence_ids": ["E2"], "relation": "independent",
+                  "incremental_justification": "absence after the baseline's data cutoff"}],
+     "rationale": "Home first-choice striker suspended; away squad investigated, nothing material."}
+  ],
+  "findings": {
+    "schema": "match_research.findings/1",
+    "players": [
+      {"id": "P1", "team": "home", "name": "Striker H", "position": "forward",
+       "profile_kind": "established", "availability": "suspended",
+       "summary": "Leading scorer; suspended after a fifth booking.",
+       "strengths": ["penalty-box movement", "aerial threat"],
+       "tactical_importance": "high",
+       "stats": [
+         {"id": "P1.s1", "metric": "goals", "value": "9", "unit": "goals",
+          "period": {"kind": "competition_season", "season": "2026/27", "competition": "Premiership"},
+          "scope": "player", "as_of": "2026-12-01", "evidence_ids": ["E1"],
+          "derivation": "reported", "precision": "exact"},
+         {"id": "P1.s2", "metric": "minutes", "value": "1140", "unit": "minutes",
+          "period": {"kind": "competition_season", "season": "2026/27"},
+          "scope": "player", "as_of": "2026-12-01", "evidence_ids": ["E1"],
+          "derivation": "reported", "precision": "exact"}],
+       "evidence_ids": ["E1", "E2"], "related_categories": ["squad"]},
+      {"id": "P4", "team": "away", "name": "Winger A", "position": "forward",
+       "profile_kind": "emerging", "availability": "available",
+       "summary": "Twenty-year-old with five assists in his last six starts.",
+       "strengths": ["one-v-one dribbling"], "tactical_importance": "medium",
+       "stats": [{"id": "P4.s1", "metric": "assists", "value": "5", "unit": "assists",
+                  "period": {"kind": "last_n_matches", "n": 6}, "scope": "player",
+                  "as_of": "2026-12-01", "evidence_ids": ["E5"],
+                  "derivation": "reported", "precision": "exact"}],
+       "evidence_ids": ["E5"]}
+    ],
+    "matchups": [
+      {"id": "M1", "kind": "individual", "home_side": "Right-back H", "away_side": "Winger A",
+       "insight": "Home right-back has been beaten repeatedly by direct wingers; a watch point, not an adjustment.",
+       "significance": "medium", "evidence_ids": ["E6"], "inference": false}
+    ],
+    "weather": {"status": "investigated_nothing_material", "location": "Home stadium",
+      "kickoff_local": "2026-12-12T15:30",
+      "measurements": [
+        {"id": "W.s1", "metric": "temperature", "value": "24", "unit": "degrees_celsius",
+         "period": {"kind": "forecast_at_kickoff"}, "scope": "fixture", "as_of": "2026-12-06",
+         "evidence_ids": ["E8"], "derivation": "reported", "precision": "forecast"},
+        {"id": "W.s2", "metric": "precipitation_probability", "value": "10", "unit": "percent",
+         "period": {"kind": "forecast_at_kickoff"}, "scope": "fixture", "as_of": "2026-12-06",
+         "evidence_ids": ["E8"], "derivation": "reported", "precision": "forecast"}],
+      "football_implications": "Mild and dry; no material mechanism expected.",
+      "evidence_ids": ["E8"]},
+    "coverage": [
+      {"factor": "availability", "side": "home", "status": "investigated_material", "evidence_ids": ["E2"]},
+      {"factor": "availability", "side": "away", "status": "investigated_nothing_material", "evidence_ids": ["E4"]},
+      {"factor": "expected_lineup", "side": "home", "status": "investigated_nothing_material", "evidence_ids": ["E3"]},
+      {"factor": "fitness_schedule", "side": "away", "status": "not_investigated", "evidence_ids": [],
+       "note": "Search budget used on availability; not investigated."}
+    ],
+    "insights": [{"id": "I1", "topic": "set pieces",
+      "insight": "Away side concede a high share of goals from corners.",
+      "basis": "evidence", "evidence_ids": ["E7"]}]
+  }
+}
+```
+
+Coverage excerpt only: the full set has every mandatory pair. Note that the home squad adjustment
+is valid while home `expected_lineup` and all away squad factors are immaterial (rule 3.3.4).
+Because away `fitness_schedule` (the only fitness factor) is `not_investigated`, the away fitness
+value must be 0.00 with `insufficient_evidence`, and the rationale must say "not investigated".
+
+### 16.2 Fresh State B (market baseline), differences only
+
+```json
+{"state": "B",
+ "findings": {"coverage": [
+   {"factor": "availability", "side": "away", "status": "already_reflected", "evidence_ids": ["E4"],
+    "note": "Absence reported 4 days before the price capture."}],
+  "players": [{"id": "P2", "team": "away", "availability": "unavailable",
+               "summary": "Captain out with a hamstring injury; reported before the price capture.",
+               "evidence_ids": ["E4"], "profile_kind": "established", "...": "..."}]}}
+```
+
+The category effect for an `already_reflected` factor carries a zero value with
+`already_reflected` or a market zero reason. The finding is retained as discussion material.
+
+### 16.3 State C (no baseline)
+
+```json
+{"state": "C",
+ "categories": [{"key": "squad", "home": null, "away": null, "effects": [],
+                 "direction_home": "down", "direction_away": "unclear",
+                 "zero_reason_home": null, "zero_reason_away": null,
+                 "rationale": "Home top scorer suspended; away squad picture unclear."}],
+ "findings": {
+   "players": [{"id": "P1", "team": "home", "availability": "suspended",
+                "stats": [{"id": "P1.s1", "metric": "goals", "value": "9", "unit": "goals",
+                           "period": {"kind": "competition_season", "season": "2026/27"},
+                           "scope": "player", "as_of": "2026-12-01", "evidence_ids": ["E1"],
+                           "derivation": "reported", "precision": "exact"}], "...": "..."}],
+   "weather": {"status": "investigated_material",
+               "measurements": [{"id": "W.s1", "metric": "wind_speed", "value": "45",
+                                 "unit": "km_per_hour", "period": {"kind": "forecast_at_kickoff"},
+                                 "scope": "fixture", "as_of": "2026-12-06", "evidence_ids": ["E8"],
+                                 "derivation": "reported", "precision": "forecast"}],
+               "football_implications": "Strong cross-pitch wind may disrupt long passing and crossing; direction of the scoring effect is unclear.",
+               "evidence_ids": ["E8"]},
+   "coverage": [{"factor": "availability", "side": "home", "status": "investigated_material",
+                 "evidence_ids": ["E1"]}]}}
+```
+
+There are no estimated goals, adjustments, probabilities, fair odds, EV, edge or baseline anywhere.
+Descriptive statistics (goals, wind speed) are present.
+
+### 16.4 Collaborative round (State A), abridged
+
+```json
+{"kind": "assessment", "argument_id": "A1", "outcome": "partial_agreement",
+ "element_assessments": [
+   {"element_id": "A1.e1", "kind": "verified_fact", "standing": "accepted", "note": "Matches E2."},
+   {"element_id": "A1.e2", "kind": "owner_observation", "standing": "accepted_with_reservations",
+    "note": "Plausible from your viewing; not in the research evidence."},
+   {"element_id": "A1.e3", "kind": "speculation", "standing": "not_accepted",
+    "note": "No basis found for dressing-room unrest."}],
+ "rationale": "I agree the suspension matters more than research allowed, but not by the full 0.50 you suggest; the replacement has scored when starting.",
+ "confidence": "medium",
+ "proposal": {"ops": [{"op": "add", "adj": {"id": "J1", "category": "squad", "side": "home",
+   "event_key": "suspension:home:striker-h", "value": "-0.10", "relation": "adds_to_research",
+   "basis": ["A1.e1", "A1.e2"]}]}}
+```
+
+Here the complete home squad value is −0.25 (research −0.15 plus collaborative −0.10). The event
+total is 0.25, which is Small, and the basis includes an accepted verified fact, so it is valid.
+A proposal of −0.40 extra would make the event total 0.55 (Substantial). That needs an accepted
+verified fact plus confidence of medium or above. The basis has the fact and the confidence is
+medium, so it would pass on band, but it would be flagged `aggregate_substantial` for owner review.
+
+---
+
+## 17. Outstanding owner decisions
+
+| # | Decision | Recommendation |
+|---|---|---|
+| D1 | Approve the F0 design and F1–F5 subdivisions | — |
+| D2 | Profile, matchup and statistic caps (6 per team, 6, 8) | Accept as output bounds, not quotas; revisit after C2a |
+| D3 | Statistic metric enumeration (including provider xG and xA) | Accept; `other` with label for the rest |
+| D4 | Collaborative basis band table (section 7.2), including the owner-assertion cap at Small | Accept |
+| D5 | Market-circular collaborative basis: flag or reject | Flag and label |
+| D6 | Thread carry-forward after a formal revision (explicit and re-validated) | Allow explicit carry-forward; never automatic |
+| D7 | Retention: judgement activity extends the run's 13-month unit | Accept (prevents orphans) |
+| D8 | Migration `app_0014` implementation (F4) | Separate explicit approval at F4 |
+| D9 | CI timeout to 90 minutes before F4, and a later CI-split checkpoint | Approve timeout separately; schedule the split after CP9.5-F |
+| D10 | Future route for findings corrections needing new evidence | Defer to a later checkpoint; F keeps stable IDs |
+| D11 | Whether the CP9.6 conversation context gets `market_comparison` | Decide at CP9.6 |
+| D12 | Provider output limit review | After C2a evidence only |
+
+---
+
+## 18. Effort estimates (provisional; hours)
+
+Actual effort for completed checkpoints was not tracked in hours, so no actual figures are given.
+
+| Checkpoint | Range | Midpoint | Key assumptions |
+|---|---|---|---|
+| F1 Findings contract, statistics, coverage, methodology, provider schema, validation, examples | 12–18 | 15 | Exposure-scan extension straightforward; no migration |
+| F2 Research summary and historical handling, owner-tool read | 5–8 | 6.5 | Pure projection |
+| F3 Collaborative contracts, basis bands, scenario operations and replay | 14–22 | 18 | Reuses calculation and validation primitives |
+| F4 Persistence `app_0014`, row-level security, retention integration, PostgreSQL tests | 14–22 | 18 | Follows the `revisions` pattern; migration approved |
+| F5 Integrated acceptance, mutations, documentation, one CI | 5–8 | 6.5 | Timeout raised beforehand (D9) |
+| **CP9.5-F total** | **50–78** | **64** | Up from 41–67, due to typed statistics, finer coverage, element classification and replay semantics |
+| C2a Research evaluation | 6–10 | 8 | Operator time; provider spend separate |
+| C2b Collaborative evaluation (harness and run) | 6–10 | 8 | Controlled harness only |
+| CP9.6 Conversational workspace and personality | 22–36 | 29 | Builds on F contracts |
+| CP9.7 Approval and application to Your View, integrity verification | 14–24 | 19 | Depends on the Phase 8 reconciliation (CP9.7-A) |
+| CP9.8 Production voice | 16–28 | 22 | Builds on the existing voice prototype |
+| CP9.9 Presenter Mode | 14–24 | 19 | Renders `research.summary/1` |
+| CP9.10 Final integrated evaluation and acceptance | 8–14 | 11 | Includes live evaluation |
+| **Remaining total** | **136–224** | **180** | Optional CI-split checkpoint not included (6–10 h) |
+
+**Main risks:**
+
+- Truncation from findings (section 13).
+- CP9.6 may reshape the argument decomposition after real conversation. Mitigation: versioned
+  contracts (`judgement/1`).
+- Findings schema adjustments after C2a would cause another methodology and policy version and a
+  partial re-evaluation.
+- CI headroom (section 15).
+
+---
+
+## 19. Scope confirmation (at proposal time)
+
+The proposal implemented nothing. CP9.6 to CP9.10 keep their responsibilities.
+
+---
+
+## 20. Approved refinements and owner decisions (F0 gate, 6 Dec 2026)
+
+### 20.1 Owner decisions
+
+| # | Decision |
+|---|---|
+| D1 | F0 architecture and F1-F5 subdivisions approved, subject to this section. |
+| D2 | Profile, matchup, statistic and insight caps approved as output bounds, not quotas. |
+| D3 | Typed descriptive statistics approved, including provider-reported xG and xA, subject to validation. |
+| D4 | Collaborative magnitude band edges approved, subject to provenance, materiality and uncertainty refinements (20.6). |
+| D5 | Legitimate post-seal market-informed discussion permitted; unsupported market-circular adjustments are **rejected** from validated collaborative scenarios (20.7). |
+| D6 | Explicit, owner-initiated, revalidated carry-forward after a formal revision approved; never automatic. |
+| D7 | Judgement activity extends the run's 13-month retention unit, subject to retention and privacy safeguards. |
+| D8 | Migration `app_0014` approved in principle only; detailed implementation needs separate approval at F4. |
+| D9 | 90-minute CI job timeout approved for F5 preparation (separately identifiable change, documented). No CI change during F1-F4. CI parallelisation deferred until after CP9.5-F acceptance and a separate review. |
+| D10 | Findings corrections needing new evidence deferred; stable identifiers and future compatibility preserved. |
+| D11 | Conversational market-comparison permissions unchanged until CP9.6. |
+| D12 | Existing provider limits retained (12 searches, 6,000 output tokens including reasoning, 180 s, medium search context, existing model, pricing, reservation, settlement and expenditure controls); increases considered only after C2a evidence. |
+
+### 20.2 Structured findings and descriptive statistics (F1)
+
+- **Field name.** The proposal field is `structured_findings` (schema
+  `match_research.structured_findings/1`), not `findings`: the sealed run record already has a
+  top-level `findings` field (the validator's usable evidence items). Same design, unambiguous
+  name.
+- **Serialisation.** The field is omitted (not `null`) from a serialised proposal when absent,
+  so re-serialised legacy proposals and revision chains keep their exact canonical form and seals.
+- Validation of metric, unit, scope, period, as-of date, finite values and plausible ranges.
+- **Derived statistics** carry the operation and the identifiers of the reported operands; the
+  validator recomputes the arithmetic. A derived statistic whose arithmetic cannot be recomputed
+  from reported operands in the same record is rejected. Model arithmetic is never presented as
+  an independently reported figure.
+- `other` metric and `other_unit` require a label that is scanned for prohibited model and market
+  quantities (odds, prices, implied or win probabilities, fair odds, EV, edge, estimated goals,
+  goal expectations, adjustments, stakes, payouts).
+- Provider shot-based xG and xA stay distinct from Diski 9 estimated goals: they need a cited
+  statistics-provider source and the methodology names the distinction.
+- Statistics must refer to the correct subject: player statistics only in a player profile (scope
+  player), team statistics only in team-scoped insights, weather measurements only in the weather
+  object (scope fixture); cited evidence must concern the profile's team (or both teams);
+  competition and season fields are validated for form.
+- **Evidence reference is not verification.** A resolvable evidence identifier proves only that
+  the statistic is tied to a cited source; it does not prove the source states that number. The
+  summary and C2a label statistics "evidence-referenced, not independently verified"; C2a spot
+  checks accuracy.
+- Material factual player, matchup and discussion claims are evidence-backed; analytical
+  inferences are marked as inferences and name their premises.
+- Useful key-player profiles for both teams remain the research expectation, with no quotas.
+- Existing grounding, evidence, freshness, exposure and adjustment safeguards are unchanged.
+- Tests show legitimate statistics and weather measurements are not rejected by exposure checks,
+  in State C in particular.
+
+### 20.3 Weather findings (F1)
+
+The weather object distinguishes: forecast issue or update time; retrieval time; forecast target
+period; venue, local kickoff time and time zone; kickoff-specific versus daily or regional
+forecasts; reported conditions, forecast uncertainty and inferred football implications. An
+actively investigated but unavailable reliable forecast is `insufficient_evidence` with a note and
+no evidence reference. The weather status must equal the fixture-level weather coverage entry. No
+predetermined direction of scoring impact is inferred from weather.
+
+### 20.4 Coverage validation (F1), resolving 3.3 rules 4 and 5
+
+- **Only `investigated_material` coverage supports an adjustment**, in every state. Information
+  assessed as `already_reflected` never independently justifies an additional adjustment. A State
+  B under- or overcompensation case is recorded as `investigated_material` (the relative impact is
+  what remains material), and keeps the existing State B rules: `market_assessment`
+  undercompensated or overcompensated, a distinct `market_rationale`, its evidence and the existing
+  incorporation rules. Market incorporation is never inferred from publication timing by the
+  coverage rules.
+- **Cross-team mechanisms.** A coverage entry may declare the analytical sides it affects
+  (`affects`). By default a team entry affects its own side and a fixture entry both sides. An
+  entry for one team may explicitly affect the opponent (for example the absence of an away
+  defender supporting a home increase). An effect on side s in category K needs a material entry
+  of category K whose `affects` includes s, and the effect's evidence must overlap that entry's
+  evidence. Cross-side support is never implied: it must be declared, and the cited evidence must
+  concern the entry's team.
+- Self-reported coverage, evidence-backed coverage and measured investigation activity stay
+  distinct. Coverage completeness is not proof that the investigation was comprehensive or its
+  conclusions correct.
+
+### 20.5 Collaborative argument and assessment (F3; documented now)
+
+- Reconsideration is a property of an assessment (`reconsiders`), not an outcome: a reconsidered
+  position can end in full, partial or conditional agreement or continued disagreement.
+- Full agreement is never inferred from the absence of rejected elements: material unresolved
+  elements or open conditions prevent unconditional agreement.
+- A verified fact is distinct from an evidence reference that merely passed structural
+  validation. Credible observations and inferences name their premises. Owner assertions cannot
+  become verified facts through model classification alone.
+- Constructive engagement with subjective observations without unattainable evidence demands is
+  preserved.
+
+### 20.6 Collaborative magnitude policy (F3; documented now)
+
+- Band edges approved (0.25, 0.50, 1.00, 2.00). Small cap when the accepted basis is only owner
+  observation, subjective judgement or assumptions. Speculation and uncertainty provide no
+  allowance.
+- **The basis sets a ceiling, not an entitlement.** Mechanism, materiality, incremental impact,
+  baseline incorporation, replacement effects, confidence and uncertainty must justify the
+  magnitude actually proposed; a verified fact alone does not justify Substantial.
+- Exceptional keeps the stricter independent-research evidence standard.
+- **Research component versus collaborative component.** A previously valid research adjustment
+  keeps its own validation and provenance and is not invalidated by a later small collaborative
+  addition with a weaker basis. The collaborative band is applied to the collaborative component
+  (the sum of active collaborative magnitudes on the same event and team, across categories, event
+  keys that resolve to the same underlying event, and replacements), so research magnitude cannot
+  launder a larger unsupported collaborative change. Hard limits, event aggregation and double
+  counting still apply to the complete scenario.
+- Replace and withdraw recompute the collaborative component from the resulting active layer.
+  Overrides count the full replacement value against the collaborative band.
+- Repeated subjective adjustments, fragmented event keys, multiple categories and alternative
+  threads cannot circumvent the restrictions (per-event component aggregation; per-thread
+  validation from the same anchor; cross-thread application is a CP9.7 concern and agreement is
+  per snapshot).
+- State B market-relative methodology preserved; State C has no numerical scenarios, while
+  descriptive football facts remain permitted in State C discussion.
+
+### 20.7 Post-seal market access and circular reasoning (F3; documented now)
+
+- Research remains strictly market-isolated. Post-seal collaborative discussion may include
+  probabilities, fair odds, EV, edge, market comparisons and permitted read-only owner information
+  under existing access, eligibility and actionability safeguards.
+- **Rejected** from validated collaborative scenarios: an adjustment whose sole or unsupported
+  basis is creating positive EV, making an existing selection look more attractive, matching a
+  desired probability or price without an analytical basis, or unsupported assumptions about
+  market movement or bookmaker reactions. A market discrepancy may prompt reconsideration of the
+  football evidence but never itself establishes the adjustment. Legitimate State B relative
+  assessments remain permitted.
+- Clearly labelled hypothetical sensitivity scenarios go through the authorised scenario path
+  (`run_scenario`) and are never stored as validated collaborative judgements.
+- Authored discussion text that mentions market information is stored as text only, never as an
+  authoritative market snapshot; market figures for a scenario are recomputed on demand.
+- Nothing collaborative is written to independent research or formal revisions.
+
+### 20.8 Multiple-round scenarios (F3; documented now)
+
+Every active adjustment references an accepted, applicable basis; rejected, withdrawn or
+superseded elements cannot support new adjustments without explicit reassessment; reconsideration
+and replacement preserve earlier positions; agreement is tied to one snapshot hash and never
+transfers silently; conditional agreement is never presented as unconditional; a formal revision
+freezes the superseded thread; carry-forward is explicit, owner-initiated, provenance-preserving
+and fully revalidated; incompatible baseline or matchup changes block further rounds and
+application; historical scenarios stay viewable and labelled. Agreement stays separate from
+approval and application (CP9.7).
+
+### 20.9 Persistence and retention (F4; final migration design needs separate approval)
+
+The final F4 design must address: trusted server-side owner and assistant identity; prevention of
+model-generated or spoofed owner agreement; hash coverage of actor, anchor, version and scenario
+provenance; versioned collaborative validation and calculation contracts, with historical
+verification after future engine changes; owner isolation, row-level security and least-privilege
+roles; concurrent rounds, no forks and idempotency; refusal of cross-owner and incompatible-anchor
+carry-forward; whole-unit retention deletion including dependent and carried-forward threads, with
+deletion ordering; protection against purge races with new activity; account erasure distinct
+from ordinary expiry; upgrade and downgrade safety. Ordinary runtime roles cannot delete expired
+records: deletion stays with the explicit, manual, dry-run-first retention or privacy mechanism.
+
+### 20.10 Research summary (F2; documented now)
+
+Distinguishes original research, approved formal revisions, original structured findings, future
+validated findings corrections, historical findings not recorded, evidence-backed versus
+self-reported coverage, limitations and provenance. No backfill. Seals and revision chains are
+verified before an authoritative summary is produced.
+
+**Trusted contract (F1).** New research cannot bypass mandatory findings by claiming an older
+policy or schema version: the required contract is fixed by trusted runtime code (the validator's
+default current contract and the policy constant folded into `POLICY_VERSION`), never by the model
+output or the stored record. Backward-compatible parsing applies only when reading stored records.
+Revisions are validated in an explicit revision mode: they carry no structured findings (findings
+are immutable and corrections are deferred, D10), and their coverage alignment is checked against
+the original run's sealed findings when it has them.
+
+### 20.11 Research resources and C2
+
+Limits retained (D12). F1 estimates complete structured outputs for State A, fresh and historical
+State B and State C, distinguishing visible-output estimates from actual provider token
+consumption. Automatic telemetry capture stays a C2 requirement. C2a evaluates the final
+structured architecture; C2b evaluates collaborative judgement quality and uses the same
+assessment contract and analytical policy as CP9.6, not a separate implementation. No live calls
+or spending are authorised.
+
+### 20.12 Single integrated CI strategy
+
+F1-F4: comprehensive targeted local tests, relevant regressions, lint, formatting and applicable
+database validation; a separate local commit per sub-checkpoint; no push and no integrated CI; a
+local acceptance report and explicit approval gate before the next sub-checkpoint. F5: integrated
+offline validation, the agreed mutation checks, repository-wide lint and formatting, local
+PostgreSQL and migration validation, exact reconciliation of the expected collection against the
+accepted 4,118 baseline, and the separately identifiable 75-to-90-minute timeout change with its
+rationale; no CI redesign. Only after explicit approval at the F5 gate are the commits pushed
+together and exactly one full integrated CI run started. A failure is reported without automatic
+correction or retry. No acceptance criterion, assertion or coverage is weakened to save runtime.
