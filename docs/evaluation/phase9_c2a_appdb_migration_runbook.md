@@ -72,6 +72,16 @@ set -o pipefail && cd ~/Desktop/diski9-p9 && git log --oneline -1 && git status 
 
 **Expected:** `831afc7 …` (or a later, approved commit), and an empty status.
 
+The Phase 9 worktree must contain no `.env`: the application settings would silently read it. The
+check prints nothing from the file and changes nothing.
+
+```bash
+if [ -e .env ] || [ -L .env ]; then echo "STOP: a .env exists in the Phase 9 worktree (not printed, not changed)"; else echo "NO .env IN THE PHASE 9 WORKTREE"; fi
+```
+
+**Expected:** `NO .env IN THE PHASE 9 WORKTREE`. On `STOP`, report it. Do not open, move or delete the
+file.
+
 ```bash
 unset DISKI9_APP_DATABASE_URL DISKI9_DATABASE_URL OPENAI_API_KEY DISKI9_API_FOOTBALL_KEY OPENAI_BASE_URL OPENAI_ORG_ID OPENAI_PROJECT_ID && export DISKI9_APP_ENVIRONMENT=development
 ```
@@ -95,8 +105,18 @@ docker ps --filter name=diski9-postgres-1 --format '{{.Names}} | {{.Status}} | {
 **Expected:** `diski9-postgres-1 | Up … (healthy) | 127.0.0.1:5432->5432/tcp`, then `diski9` and
 `diski9`.
 
+The identifier is assigned first and validated (non-empty, digits only). Only then is it
+exported and recorded, so a failed query cannot be masked by `export`.
+
 ```bash
-export CLUSTER_SID="$(pg_ro_on postgres -Atc "SELECT system_identifier FROM pg_control_system()")" && echo "$CLUSTER_SID" | tee "$APPDB/pre/cluster-sid.txt"
+SID_READ="$(pg_ro_on postgres -Atc "SELECT system_identifier FROM pg_control_system()")"; case "$SID_READ" in ''|*[!0-9]*) echo "REFUSED: cluster identifier missing or malformed";; *) export CLUSTER_SID="$SID_READ" && echo "$CLUSTER_SID" | tee "$APPDB/pre/cluster-sid.txt";; esac
+```
+
+**Expected:** a long number, not `REFUSED`. In a new terminal, reload it from the record and
+validate it again:
+
+```bash
+SID_READ="$(cat "$APPDB/pre/cluster-sid.txt")"; case "$SID_READ" in ''|*[!0-9]*) echo "REFUSED: cluster identifier record missing or malformed";; *) [ "$(pg_ro_on postgres -Atc "SELECT system_identifier FROM pg_control_system()")" = "$SID_READ" ] && export CLUSTER_SID="$SID_READ" && echo "CLUSTER OK: $CLUSTER_SID" || echo "REFUSED: this is not the recorded cluster";; esac
 ```
 
 ```bash
@@ -386,20 +406,40 @@ docker exec -i diski9-postgres-1 pg_restore --list < "$APPDB/backups/diski9-app_
 
 ### 6. Create `diski9_phase9` (only if absent) and restore into it
 
+Creation and restore are bound to **this** preparation.
+
+- **Creation** proceeds only if all of these hold:
+  - the cluster is the recorded cluster;
+  - no `diski9_phase9` exists;
+  - no earlier creation record exists.
+- **The creation record:** `$APPDB/phase9-created.txt` holds the cluster identifier, the new
+  database's PostgreSQL oid and `$TS`. An oid identifies that database for its whole life; a later
+  database of the same name gets a different one.
+- **The restore** runs only into the database that record identifies, on the same cluster, for
+  the same `$TS`. It also requires that database to be empty (no `app` or `match_research`
+  schema) and not already restored, and the backup checksum to be verified.
+- **Never** into a pre-existing database merely because of its name.
+
 ```bash
 (cd "$APPDB/backups" && shasum -a 256 -c "SHA256SUMS-$TS") && echo CHECKSUM-OK || echo CHECKSUM-FAILED
 ```
 
 ```bash
-[ "$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_database WHERE datname = 'diski9_phase9'")" = "0" ] && docker exec diski9-postgres-1 createdb -U diski9 diski9_phase9 && echo "CREATED diski9_phase9" || echo "REFUSED: diski9_phase9 exists or could not be created"
+[ -n "$CLUSTER_SID" ] && [ "$(pg_ro_on postgres -Atc "SELECT system_identifier FROM pg_control_system()")" = "$CLUSTER_SID" ] && [ ! -e "$APPDB/phase9-created.txt" ] && [ "$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_database WHERE datname = 'diski9_phase9'")" = "0" ] && docker exec diski9-postgres-1 createdb -U diski9 diski9_phase9 && P9OID="$(pg_ro_on postgres -Atc "SELECT oid FROM pg_database WHERE datname = 'diski9_phase9'")" && case "$P9OID" in ''|*[!0-9]*) false;; *) true;; esac && (umask 077 && echo "$CLUSTER_SID $P9OID $TS" > "$APPDB/phase9-created.txt") && echo "CREATED diski9_phase9 (cluster $CLUSTER_SID, oid $P9OID)" || echo "REFUSED: other cluster, an earlier creation record, an existing diski9_phase9, or creation failed"
 ```
+
+**Expected:** `CREATED diski9_phase9 (cluster …, oid …)`.
+
+**If it reports `REFUSED` after `createdb` succeeded** (for example, the record could not be
+written), stop and report. The guarded drop (R1) deliberately refuses a database that has no
+creation record.
 
 ```bash
-docker exec -i diski9-postgres-1 pg_restore -U diski9 -d diski9_phase9 --exit-on-error < "$APPDB/backups/diski9-app_0006-$TS.dump" && echo RESTORE-OK || echo RESTORE-FAILED
+read -r M_SID M_OID M_TS < "$APPDB/phase9-created.txt" && [ "$M_SID" = "$CLUSTER_SID" ] && [ "$M_TS" = "$TS" ] && [ "$(pg_ro_on postgres -Atc "SELECT system_identifier FROM pg_control_system()")" = "$M_SID" ] && [ "$(pg_ro_on postgres -Atc "SELECT oid FROM pg_database WHERE datname = 'diski9_phase9'")" = "$M_OID" ] && [ "$(pg_ro_on diski9_phase9 -Atc "SELECT count(*) FROM pg_namespace WHERE nspname IN ('app','match_research')")" = "0" ] && [ ! -e "$APPDB/phase9-restored.txt" ] && (cd "$APPDB/backups" && shasum -a 256 -c "SHA256SUMS-$TS") && docker exec -i diski9-postgres-1 pg_restore -U diski9 -d diski9_phase9 --exit-on-error < "$APPDB/backups/diski9-app_0006-$TS.dump" && (umask 077 && echo "$M_SID $M_OID $TS restored" > "$APPDB/phase9-restored.txt") && echo RESTORE-OK || echo "RESTORE-FAILED or REFUSED (not the database created for this preparation, not empty, already restored, or checksum mismatch)"
 ```
 
-**On `RESTORE-FAILED`:** use R1. It removes only `diski9_phase9`, and only while its ledger is
-empty. Then retry once with approval.
+**On `RESTORE-FAILED`:** use R1 to remove only the database this preparation created, then repeat
+step 6 (with approval).
 
 ### 7. Verify the copy equals the original (before any migration)
 
@@ -690,14 +730,28 @@ owner in the copy.)
 ## R. Recovery
 
 - **R1. Restore into `diski9_phase9` failed, or a G3 step failed before any research activity.**
-  - Remove the copy with the guarded command below. It refuses unless the database is exactly
-    `diski9_phase9` **and** its ledger is absent or empty.
-  - Repeat steps 6–7 (with approval).
-  - The original is untouched.
+  The guarded drop removes **only the database this preparation created**. It refuses unless all
+  of these hold:
+  - the cluster is the recorded cluster;
+  - `diski9_phase9`'s oid equals the oid in `phase9-created.txt`;
+  - its research ledger is absent or empty;
+  - you have typed the explicit approval for that creation record.
+
+  First, type the approval yourself, replacing `<TS>` with the timestamp shown in
+  `phase9-created.txt`:
 
   ```bash
-  [ "$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_database WHERE datname = 'diski9_phase9'")" = "1" ] && [ "$(pg_ro_on diski9_phase9 -Atc "SELECT CASE WHEN to_regclass('match_research.usage_ledger') IS NULL THEN '0' ELSE (xpath('/row/n/text()', query_to_xml('SELECT count(*) AS n FROM match_research.usage_ledger', false, true, '')))[1]::text END")" = "0" ] && docker exec diski9-postgres-1 dropdb -U diski9 diski9_phase9 && echo "DROPPED diski9_phase9 (no research ledger rows)" || echo "REFUSED: not diski9_phase9, or its ledger holds rows (ledger changes need owner approval and reconciliation)"
+  RECOVERY_APPROVAL="drop diski9_phase9 <TS>"
   ```
+
+  ```bash
+  read -r M_SID M_OID M_TS < "$APPDB/phase9-created.txt" && [ "$RECOVERY_APPROVAL" = "drop diski9_phase9 $M_TS" ] && [ "$M_SID" = "$CLUSTER_SID" ] && [ "$(pg_ro_on postgres -Atc "SELECT system_identifier FROM pg_control_system()")" = "$M_SID" ] && [ "$(pg_ro_on postgres -Atc "SELECT oid FROM pg_database WHERE datname = 'diski9_phase9'")" = "$M_OID" ] && [ "$(pg_ro_on diski9_phase9 -Atc "SELECT CASE WHEN to_regclass('match_research.usage_ledger') IS NULL THEN '0' ELSE (xpath('/row/n/text()', query_to_xml('SELECT count(*) AS n FROM match_research.usage_ledger', false, true, '')))[1]::text END")" = "0" ] && docker exec diski9-postgres-1 dropdb -U diski9 diski9_phase9 && R="$(date -u +%Y%m%dT%H%M%SZ)" && mv "$APPDB/phase9-created.txt" "$APPDB/phase9-created.txt.retired-$R" && { [ ! -e "$APPDB/phase9-restored.txt" ] || mv "$APPDB/phase9-restored.txt" "$APPDB/phase9-restored.txt.retired-$R"; } && unset RECOVERY_APPROVAL && echo "DROPPED the diski9_phase9 created at $M_TS (oid $M_OID; empty ledger)" || echo "REFUSED: approval, cluster, database identity or empty-ledger check failed; nothing was dropped"
+  ```
+
+  - **After the drop:** the creation record is renamed aside, never deleted, and step 6 can be
+    repeated (with approval). The original is untouched.
+  - **When the drop refuses:** a database that is not the one recorded, including any same-named
+    database created some other way, is never dropped by this procedure. Report it instead.
 
 - **R2. A migration revision failed.** That revision was rolled back.
   - Do not retry, and do not downgrade. Report the logs.

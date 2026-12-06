@@ -64,9 +64,12 @@ The previous version of this runbook said European competitions were switched of
   therefore miss European matches entirely.
   - Rest days are labelled "upper bounds" and "stored fixtures only", so the facts remain honest.
   - Lucy's web research finds and cites midweek European and cup fixtures.
-- **Minor text issue (reported, not changed):** the schedule tools' note says European competitions
-  are not included. Since CP4C that is accurate only when no European fixtures are stored, as here.
-  It is a wording follow-up, not a data or methodology defect.
+- **Scheduling-tool note: corrected** (P9-CP95C2A-SCHEDNOTE, implemented at `89cb7dc` and accepted).
+  - **Before:** the note said European competitions are not included.
+  - **Now:** it describes stored research-visible fixtures (domestic leagues and accepted European
+    main stages, where stored) and the limits of incomplete coverage, with rest days as upper
+    bounds.
+  - **Unchanged:** eligibility and the calculations.
 - **Sufficiency:** the Premier League-only refresh **remains sufficient** for the first State A
   calibration investigation.
   - The Goal Model uses only Premier League results.
@@ -421,8 +424,8 @@ ev, fid = sys.argv[1], int(sys.argv[2])
 c = sqlite3.connect(f"file:{ev}?mode=ro", uri=True)
 now = datetime.now(UTC)
 SEL = ("SELECT f.id, f.kickoff_utc, f.status_short, f.competition_id, f.home_team_id, "
-       "f.away_team_id, h.name, a.name FROM fixtures f JOIN teams h ON h.id = f.home_team_id "
-       "JOIN teams a ON a.id = f.away_team_id ")
+       "f.away_team_id, h.name, a.name, f.ft_home, f.ft_away FROM fixtures f "
+       "JOIN teams h ON h.id = f.home_team_id JOIN teams a ON a.id = f.away_team_id ")
 fx = c.execute(SEL + "WHERE f.id = ?", (fid,)).fetchone()
 if fx is None:
     print("NOT ELIGIBLE: the fixture is not in the store")
@@ -437,7 +440,8 @@ for team_id, name in ((fx[4], fx[6]), (fx[5], fx[7])):
     played = [r for r in rows if team_id in (r[4], r[5]) and r[2] in DONE]
     last = played[-1] if played else None
     print(f"latest completed for {name}:",
-          f"{ts(last[1]).isoformat()} {last[6]} v {last[7]} (competition {last[3]})" if last else "none")
+          f"{ts(last[1]).isoformat()} {last[6]} {last[8]}-{last[9]} {last[7]} (competition {last[3]})"
+          if last else "none")
 gaps = [r for r in rows if ts(r[1]) < now and r[2] not in DONE]
 print("unresolved matches involving either selected team (complete list):", len(gaps))
 for r in gaps:
@@ -861,10 +865,24 @@ Proceed only if all of these hold:
 1. **The store is unchanged since sealing:** `STORE-UNCHANGED-SINCE-SEALING` is printed.
 2. **`pre_run_check.py` exited `0`**, or `3` with every listed match confirmed as genuinely
    postponed, cancelled or abandoned.
+3. **Manual comparison with the official Premier League results and fixture list** (owner;
+   mandatory).
+   - **Why:** the script can only list fixtures that are in the store. A match missing from the
+     store entirely cannot appear among its unresolved fixtures.
+   - **For each selected team,** the official site's latest completed match (date, opponent,
+     score) must equal the script's `latest completed for …` line.
+   - **No completed match is missing from the store.** No completed Premier League match of either
+     team since the refresh may be absent.
+   - **The selected fixture** must appear on the official fixture list with the same teams, date
+     and kickoff time.
+   - **If anything differs or is missing:** stop. No API-Football request is made to resolve it,
+     and a new refresh needs separate approval.
+   - **Scope:** this is a manual evaluation safeguard for C2a, not a production feature
+     (P9-FRESHNESS-RUNTIME remains open).
    - The script evaluates the complete set of the two teams' stored fixtures.
    - The general `verify_eval.py` report is context only. It is not the basis for this decision.
-3. **The chosen fixture is still listed** as State A, with the same stamp.
-4. **Kickoff is still in the future**, with enough time for the run. The C2a preflight and run
+4. **The chosen fixture is still listed** as State A, with the same stamp.
+5. **Kickoff is still in the future**, with enough time for the run. The C2a preflight and run
    re-check State A and kickoff.
 
 **What never happens to stale data:** no silent refresh, and no API-Football request.

@@ -3257,3 +3257,112 @@ rule and production architecture. No table or migration was added.
 European main stages, and the limits of incomplete coverage (wording only, with a targeted test).
 
 **C2a runbook:** the final run arguments and expected outputs.
+
+## 40. Formal acceptance of the bindings and the isolated database approach (P9-CP95C2A-BIND-ACCEPT, P9-CP95C2A-ISOLATED-APPDB-APPROVED)
+
+### 40.1 Acceptance (owner, 6 Dec 2026)
+
+**Accepted:** the R4, R5, R6 and expected-baseline bindings at `89cb7dc`, together with:
+
+- the scheduling-tool wording correction;
+- the football recovery safeguards;
+- the complete selected-team freshness check;
+- the administrative API-Football allowance guard.
+
+**Evidence:**
+
+- 75 C2a runner tests passed;
+- 5 real PostgreSQL binding tests passed;
+- 1,167 related offline tests passed;
+- a real CLI preflight on a disposable PostgreSQL cluster succeeded (`diski9_research`, with the
+  ledger identity read from the database);
+- expected integrated collection 4,546. **The integrated suite has not been run.**
+
+**Accepted limitations (retained):**
+
+- The credential fingerprint shows consistency, not the OpenAI project identity.
+- A cluster identifier and database name cannot detect every same-name restore or replacement.
+- The administrative controls are local execution controls (shell and filesystem), not a
+  service-side enforcement.
+- Baseline validity (provenance and calculation freshness) is not underlying data freshness.
+  P9-FRESHNESS-RUNTIME remains a mandatory requirement before Phase 9 closure.
+
+### 40.2 Isolated application database: approved in principle
+
+- **The database:** `diski9_phase9`, in the existing local instance, is the authoritative C2a and
+  C2b research ledger and the intended local Phase 9 development database.
+- **Preserved:** the original checkout and `diski9` stay unchanged.
+- **Acknowledged:** shared Supabase Auth, cluster-wide roles and divergence of the two databases.
+- **Execution:** stays separately gated (G2 onward). G1-R (read-only) is authorised.
+
+### 40.3 Baseline binding semantics (clarification; no code change)
+
+**The stamp:** `version|fixture|home|away`, with goals to two decimals (plus the `research.stamp/2`
+marker where applicable).
+
+**What the binding guarantees:** exact **numerical baseline consistency** with the reviewed
+preflight:
+
+- fixture identity;
+- Goal Model version;
+- rounded estimated goals;
+- State A.
+
+These are checked at the in-run preflight, on a fresh read immediately before the investigation,
+and on the outgoing request. Within the run, the parameter hash is also compared, between the
+in-run preflight and the fresh read.
+
+**What it does not guarantee: forecast-record identity.**
+
+- A recalculation with identical rounded goals and the same model version produces the same
+  stamp, and passes.
+- The parameter hash is not compared with the **reviewed** preflight.
+- **Earlier wording corrected:** the previous claim in the C2a runbook ("if the baseline was
+  recalculated… the run refuses") overstated the guarantee.
+
+**C2a coverage, procedural:**
+
+- the sealed store's whole-file checksum is required unchanged in the same session as the preflight
+  and run (runbook 2, step 13);
+- the run report records the in-run fixture facts, including the parameter hash, for comparison
+  with the saved reviewed preflight.
+
+**Implementation gap, reported separately (not expanded automatically):** binding the parameter
+hash, or the cached baseline row's identity (for example its calculation time and inputs hash), to
+the reviewed preflight would make forecast-record identity a runner guarantee. It is for owner
+decision.
+
+### 40.4 Final runbook corrections
+
+**Application database runbook:**
+
+- The cluster identifier is assigned, validated (non-empty, digits) and only then exported and
+  recorded; it is re-validated against the live cluster when reloaded.
+- Creating `diski9_phase9` writes a record of the cluster identifier, the new database's oid and
+  `$TS`.
+- The restore runs only into that exact database, on that cluster, for that `$TS`, while it is
+  empty and not yet restored, after checksum verification.
+- The guarded drop requires:
+  - the recorded cluster and oid;
+  - an empty ledger;
+  - a typed approval naming that creation's timestamp.
+
+  It retires (never deletes) the records.
+- The worktree is checked for an unexpected `.env` (not printed, not changed; stop if present).
+- **Tested on a disposable cluster: 12 cases.**
+  - Creation, refusal of a second creation, restore, refusal of a second restore.
+  - The drop refused without approval, with another preparation's approval and on a wrong cluster,
+    and succeeded with the correct approval.
+  - A same-named database without a record, or with a stale record (different oid), is neither
+    restored into nor dropped.
+  - An empty identifier capture is refused.
+
+**Football runbook:**
+
+- A manual comparison with the official Premier League results and fixture list is mandatory
+  immediately before the run. Absent fixtures cannot appear in a list of unresolved stored ones.
+- `pre_run_check.py` prints each team's latest stored result with its score.
+- The European wording entry now reflects the implemented correction.
+
+**C2a runbook:** the repository position and acceptance status after the push, and the exact
+baseline semantics.
