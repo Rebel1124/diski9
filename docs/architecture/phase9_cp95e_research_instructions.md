@@ -1,6 +1,8 @@
 # Phase 9 CP9.5-E: research instruction refinement and offline validation
 
-Status: implemented, awaiting owner and ChatGPT review. Not formally accepted. Live
+Status: implemented in two local commits (`b6717a4`, and an owner-approved follow-up for the
+pre-push review findings, section 11), awaiting owner and ChatGPT review. Not formally
+accepted; not pushed. Live
 CP9.5-C2, CP9.6 and all later checkpoints have not started.
 
 Baseline: `main` and the closed Phase 8 branch at `801c125`; Phase 9 at `1f3e024`
@@ -139,6 +141,15 @@ shared by name. The expanded checklist is research-only (`methodology.CHECKLIST`
   | B | `4638f38735f0dcfd` | `788c8840938fc429` |
   | C | `249a3d949f458635` | `b1ce46abe390d00b` |
 
+  The follow-up commit (section 11) changes all three again; these are the versions new
+  research will seal:
+
+  | State | `b6717a4` | Follow-up (current) |
+  |---|---|---|
+  | A | `0d8466a1b946d626` | `bcf46e0285ed6500` |
+  | B | `788c8840938fc429` | `35bc53520265ba06` |
+  | C | `b1ce46abe390d00b` | `39c6105e71c811cd` |
+
 - **Policy version unchanged** (`fb4f1e694e935760`). Validation behaviour is identical,
   so the policy identity is not bumped.
 - **Sealed records** keep their methodology versions. Seals, fingerprints, revision
@@ -191,6 +202,12 @@ Tests are in `tests/test_phase9_cp95e.py` unless named.
 | Version bump; old seals verify; no old reuse (D4) | digest versioning; `reuse.assess` | `test_methodology_versions_bumped_...`; `test_old_seal_...`; `test_old_research_never_qualifies_...`; `test_new_research_seals_...` |
 | Fact-check scope unchanged (D4) | `fact_check.INSTRUCTIONS` | SHA-256 pin in `test_provider_request_shape_...` |
 | Existing validator unchanged | no diff to `validation.py` | all validation suites; `test_weather_effect_rules_unchanged` |
+| Matchup insights retained without adjustment, all states; no manufactured adjustment (follow-up) | `MATCHUP_RETENTION`, `matchup_guidance` | `test_matchup_insights_retained_without_adjustment_in_every_state` |
+| State B precedence over the statistical framing of the shared guidance (follow-up) | `B_PRECEDENCE_NOTE` | `test_state_b_precedence_over_statistical_framing` |
+| Explicit weather precedence over shared examples (follow-up) | `WEATHER_GUIDANCE` (all states), `TENDENCY_NOTE` (A/B) | `test_weather_precedence_is_explicit` |
+| Coverage terms distinct and defined; zero reason is not coverage (follow-up) | `coverage_guidance` | `test_coverage_terms_are_distinct_and_defined` |
+| State C field convention is not a licence (follow-up) | `C_GUIDANCE` | `test_state_c_field_convention_is_not_a_licence` |
+| Usage telemetry: reasoning, derived, estimated, unavailable, incomplete, no reasoning content, not sealed (follow-up) | `openai_responses.usage_telemetry`, `ProviderResult.telemetry`, `ProviderFailure.telemetry`, `InvestigationResult.telemetry` | the ten `test_telemetry_*`, `test_missing_*`, `test_malformed_*`, `test_incomplete_*` tests |
 
 Not traced to runtime, because they are deferred: the Document 1 personality, and the
 Document 3 collaborative discussion (section 7).
@@ -349,3 +366,125 @@ Consequences:
 - **The shared Match Lab guidance** still contains direction-suggesting remarks. They are
   mitigated for research by the tendency note, not edited (Doc 4 keeps the framework
   unchanged).
+
+## 11. Follow-up: owner-approved refinements after the pre-push review (P9-CP95E-REFINE)
+
+The pre-push check of the seven requested confirmations found two discrepancies:
+
+- tactical matchups in States A and B were not marked as worth keeping without an
+  adjustment;
+- State B still received two sentences of the shared guidance framed on what "this
+  season's results" reflect.
+
+The owner approved fixes in a separate commit, keeping `b6717a4` unchanged. All wording
+quoted as the owner's is verbatim.
+
+- **Matchups (all states).** The matchup instruction now ends with the owner's principle:
+  "Retain useful tactical and individual player matchup insights as valuable football
+  discussion material, even when they do not justify an estimated-goal adjustment. Do not
+  manufacture an adjustment merely to justify including an interesting observation."
+  State C gets the same principle without adjustment wording ("Do not manufacture a
+  direction or conclusion ...") so it stays strictly qualitative. Key-player profiles
+  were already kept independently of adjustments in every state.
+- **State B precedence (option (a)).** `B_PRECEDENCE_NOTE` carries the owner's text,
+  placed after the shared category guidance. The shared Match Lab text is unchanged.
+  - CP9.5-C2 consideration: if live research shows persistent confusion between State A
+    and State B, separate research wording for the category guidance (option (b)) may be
+    reconsidered.
+- **Weather precedence.**
+  - The shared weather instruction (every state) now says the research-specific weather
+    instructions take precedence over any general example about weather and scoring.
+  - `TENDENCY_NOTE` (A and B) calls the shared examples "illustrative tendencies, not
+    predetermined scoring directions or adjustment magnitudes" and says the
+    research-specific instructions take precedence.
+- **Coverage.** Each term is defined:
+  - investigated, material;
+  - investigated, nothing material;
+  - already reflected (A and B only);
+  - insufficient evidence after a search;
+  - not applicable;
+  - not investigated.
+
+  "Not investigated" is stated never to equal the others. In A and B, a zero reason does
+  not record coverage. No new schema field or zero reason.
+- **State C convention.** The `baseline_incorporation` value is "a required field value
+  only: it does not permit baseline-incorporation analysis, incremental or relative
+  assessment against any baseline, or any numerical adjustment in State C".
+- **Policy version unchanged** (`fb4f1e694e935760`). No policy discrepancy was found.
+
+## 12. Usage telemetry (P9-CP95E-TELEMETRY)
+
+**Feasibility.** The installed SDK (`openai==3.62.2`) defines
+`ResponseUsage.output_tokens_details.reasoning_tokens`, plus `input_tokens_details` and
+`total_tokens`, on the response the adapter already receives. Every authorised condition
+is met:
+
+- no extra request;
+- no migration or schema change;
+- no change to limits, reasoning configuration, model, pricing, reservations, settlement
+  or expenditure controls.
+
+**Implementation.**
+
+- `openai_responses.usage_telemetry(resp, searches, visible_text=...)` returns
+  `research.usage_telemetry/1`:
+
+  | Group | Contents |
+  |---|---|
+  | `provider_reported` | input, cached input, output, reasoning and total tokens (`None` when absent or malformed: never zero) |
+  | `completion` | provider status and incomplete reason |
+  | `measured` | search calls counted by the application; characters of the visible structured output |
+  | `derived` | `non_reasoning_output_tokens` = output - reasoning, only when both are valid and consistent. It covers all non-reasoning output, not an exact visible-output count |
+  | `estimated` | visible output tokens at four characters per token |
+  | `unavailable` | the list of missing fields |
+  | `inconsistent` | present when reasoning tokens exceed output tokens |
+
+- It is attached to `ProviderResult.telemetry` (successful calls), `ProviderFailure.telemetry`
+  (failures carrying a response, including incomplete responses) and
+  `InvestigationResult.telemetry` (in memory, for evaluation reports).
+
+**Backward compatibility.**
+
+- `usage_from` and the billable `usage` dictionary are unchanged, so pricing, reservation,
+  settlement and the usage ledger are untouched.
+- Telemetry is not sealed or persisted: sealed records and failure diagnostics are
+  byte-for-byte unchanged in shape.
+- Only token counts are read; reasoning content is never read, exposed or stored.
+
+**Limitations.**
+
+- Telemetry exists only in memory for the call. Persisting it for later review would need
+  a separate approval.
+- Reasoning tokens depend on the provider reporting them; when it does not, they are
+  marked unavailable.
+- Telemetry is untested against the live service (no live request authorised).
+
+## 13. Future requirements recorded (no implementation authorised)
+
+**Dedicated structured fields.** Key-player profiles, tactical matchups and coverage are
+carried in existing fields for now. Dedicated fields remain an explicit evaluation and
+design consideration, particularly for CP9.9 Presenter Mode, and are assessed from CP9.5-C2
+evidence. No schema change is authorised.
+
+**Collaborative-judgement architecture review (mandatory before CP9.6 and CP9.7).** An
+explicit design review must distinguish four things:
+
+1. original independent sealed research;
+2. formal validated research revisions;
+3. collaborative analytical judgement;
+4. the owner's final approved analytical view.
+
+The review must cover:
+
+- preservation of reasoning, provenance and uncertainty;
+- original and revised adjustments;
+- baseline (matchup and stamp) compatibility;
+- approval status.
+
+Constraints on the design:
+
+- Collaborative judgement must never bypass the formal revision safeguards or be presented
+  as independently validated research.
+- Transient conversational context and `analytics.scenario` calculations are not assumed
+  to meet the eventual persistence requirements.
+- No implementation, persistence change or migration is authorised at CP9.5-E.

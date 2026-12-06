@@ -563,3 +563,221 @@ def test_new_research_seals_the_new_methodology_and_is_reusable(env):
     assert run.methodology_version != PRE_CP95E_METHODOLOGY["A"]
     assert lifecycle.ResearchService(env.repo).verify(run.id) == []
     assert ru.reuse_candidate(env.rt, owner=env.owner, fixture_id=S.FIX_A).candidate
+
+
+# ================================================ CP9.5-E refinements (owner-approved)
+def test_matchup_insights_retained_without_adjustment_in_every_state():
+    owner = (
+        "Retain useful tactical and individual player matchup insights as valuable football "
+        "discussion material, even when they do not justify an estimated-goal adjustment. Do "
+        "not manufacture an adjustment merely to justify including an interesting observation."
+    )
+    for state in "AB":
+        assert owner in text(state)
+    c = text("C")
+    assert owner not in c and "estimated-goal adjustment" not in c
+    assert methodology.MATCHUP_RETENTION["C"] in c
+    assert "Do not manufacture a direction or conclusion" in c
+    for state in STATES:  # key-player profiles kept independently of adjustments too
+        assert "worth keeping even when they change nothing" in text(state)
+        assert methodology.matchup_guidance(state).startswith(methodology.MATCHUP_GUIDANCE)
+
+
+def test_state_b_precedence_over_statistical_framing():
+    owner = (
+        "Where the shared category guidance refers to effects not yet reflected in this "
+        "season's results, that framing applies to the statistical Goal Model and must not be "
+        "used as the adjustment criterion in State B. In State B, assess whether the effect is "
+        "adequately incorporated into the market-implied baseline. These state-specific "
+        "instructions take precedence over the statistical framing in the shared category "
+        "guidance. Do not assume that the market has failed to incorporate information merely "
+        "because it is absent from historical results."
+    )
+    bb = text("B")
+    assert owner in bb and owner not in text("A") and owner not in text("C")
+    # placed after every shared sentence it qualifies
+    last_framing = bb.rindex("this season's results")
+    assert bb.index(owner) > last_framing - len(owner)  # the note itself quotes the phrase
+    assert bb.index(owner) > bb.index("may not yet reflect")
+    # fresh and historical safeguards untouched
+    for block in (methodology.OBSERVATION_WINDOW_GUIDANCE,
+                  methodology.HISTORICAL_BASELINE_GUIDANCE,
+                  methodology.FRESH_BASELINE_GUIDANCE):  # fmt: skip
+        assert block in bb
+
+
+def test_weather_precedence_is_explicit():
+    for state in STATES:
+        t = text(state)
+        assert "These research-specific weather instructions take precedence" in t
+    for state in "AB":
+        t = text(state)
+        note = methodology.TENDENCY_NOTE
+        assert note in t
+        assert "illustrative tendencies, not predetermined scoring directions or adjustment " \
+               "magnitudes" in note  # fmt: skip
+        assert "take precedence" in note
+        assert t.index(note) > t.index("Heavy rain or strong wind often lowers scoring")
+    from diski9.match_research.framework import CATEGORY_GUIDANCE
+
+    assert "Heavy rain or strong wind often lowers scoring" in CATEGORY_GUIDANCE["conditions"]
+
+
+@pytest.mark.parametrize("state", STATES)
+def test_coverage_terms_are_distinct_and_defined(state):
+    g = methodology.coverage_guidance(state)
+    for term in ('"investigated, material" (checked, and a finding that matters)',
+                 '"investigated, nothing material" (checked, nothing found that matters)',
+                 '"insufficient evidence after a search" (checked, but no reliable evidence',
+                 '"not applicable" (the item does not arise for this match)',
+                 '"not investigated" (no check was made)',
+                 "Not investigated is never the same as investigated with nothing material"):  # fmt: skip
+        assert term in g, term
+    assert ('"already reflected"' in g) == (state != "C")
+    assert ("A zero reason does not record coverage" in g) == (state != "C")
+    assert "zero reason" not in g if state == "C" else True
+
+
+def test_state_c_field_convention_is_not_a_licence():
+    c = text("C")
+    assert "That is a required field value only: it does not permit baseline-incorporation " \
+           "analysis, incremental or relative assessment against any baseline, or any " \
+           "numerical adjustment in State C." in c  # fmt: skip
+
+
+# ======================================================== usage telemetry (diagnostic)
+def _provider_with(final, *, stream=True):
+    from diski9.research_providers.openai_responses import INVESTIGATION, OpenAIResponsesProvider
+
+    from .research_fakes import FakeClient, FakeStream, stream_events
+
+    item = FakeStream(stream_events(final)) if stream else final
+    cfg = (
+        INVESTIGATION if stream else __import__("dataclasses").replace(INVESTIGATION, stream=False)
+    )
+    return OpenAIResponsesProvider(FakeClient(item), cfg)
+
+
+def _req():
+    from diski9.match_research.provider import ProviderRequest
+
+    return ProviderRequest("m", {"fixture": {"fixture_id": 1}}, {"type": "object"}, "f" * 64)
+
+
+FULL_USAGE = {"input_tokens": 20_000, "input_tokens_details": {"cached_tokens": 1000},
+              "output_tokens": 3000, "output_tokens_details": {"reasoning_tokens": 1800},
+              "total_tokens": 23_000}  # fmt: skip
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_telemetry_reports_reasoning_and_derived_tokens(stream):
+    from .research_fakes import final_response
+
+    res = _provider_with(final_response({"ok": 1}, usage=FULL_USAGE), stream=stream).research(
+        _req()
+    )
+    t = res.telemetry
+    assert t["schema"] == "research.usage_telemetry/1"
+    assert t["provider_reported"] == {"input_tokens": 20_000, "cached_input_tokens": 1000,
+                                      "output_tokens": 3000, "reasoning_tokens": 1800,
+                                      "total_tokens": 23_000}  # fmt: skip
+    assert t["completion"] == {"status": "completed", "incomplete_reason": None}
+    assert t["derived"] == {"non_reasoning_output_tokens": 1200}
+    assert t["measured"] == {"search_calls": 1, "visible_output_characters": len('{"ok": 1}')}
+    assert t["estimated"]["visible_output_tokens"] == 3
+    assert t["unavailable"] == []
+    # billable usage (pricing, reservation, settlement) is exactly as before
+    assert res.usage == {"openai_input": 19_000, "openai_cached_input": 1000,
+                         "openai_output": 3000, "openai_web_search_call": 1}  # fmt: skip
+
+
+def test_missing_reasoning_metadata_is_unavailable_not_zero():
+    from .research_fakes import final_response
+
+    res = _provider_with(final_response({"ok": 1})).research(_req())  # legacy usage shape
+    t = res.telemetry
+    assert t["provider_reported"]["reasoning_tokens"] is None
+    assert t["provider_reported"]["total_tokens"] is None
+    assert t["derived"]["non_reasoning_output_tokens"] is None
+    assert t["unavailable"] == ["reasoning_tokens", "total_tokens"]
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        {"input_tokens": "20000", "output_tokens": -5, "output_tokens_details": "x"},
+        {
+            "input_tokens": True,
+            "output_tokens": 3000,
+            "output_tokens_details": {"reasoning_tokens": 4000},
+        },  # fmt: skip
+        {"input_tokens": 1.5, "output_tokens_details": {"reasoning_tokens": None}},
+    ],
+)
+def test_malformed_usage_metadata_is_unavailable(usage):
+    from diski9.research_providers.openai_responses import usage_telemetry
+
+    t = usage_telemetry({"status": "completed", "usage": usage}, 0, visible_text="{}")
+    rep = t["provider_reported"]
+    assert rep["input_tokens"] is None and t["derived"]["non_reasoning_output_tokens"] is None
+    assert all(v is None or (isinstance(v, int) and v >= 0) for v in rep.values())
+    if rep["output_tokens"] == 3000:
+        assert t["inconsistent"] == ["reasoning_tokens exceeds output_tokens"]
+    for bad in ({"status": "completed", "usage": "garbage"}, None, {"usage": [1, 2]}):
+        t2 = usage_telemetry(bad, 0)
+        assert all(v is None for v in t2["provider_reported"].values())
+
+
+@pytest.mark.parametrize("stream", [True, False])
+def test_incomplete_response_failure_carries_telemetry(stream):
+    from diski9.match_research.provider import ProviderFailure
+
+    from .research_fakes import final_response
+
+    final = final_response({"ok": 1}, usage=FULL_USAGE, status="incomplete")
+    final["incomplete_details"] = {"reason": "max_output_tokens"}
+    if stream:
+        from diski9.research_providers.openai_responses import (
+            INVESTIGATION,
+            OpenAIResponsesProvider,
+        )
+
+        from .research_fakes import FakeClient, FakeStream
+
+        evs = [{"type": "response.created"}, {"type": "response.incomplete", "response": final}]
+        p = OpenAIResponsesProvider(FakeClient(FakeStream(evs)), INVESTIGATION)
+    else:
+        p = _provider_with(final, stream=False)
+    with pytest.raises(ProviderFailure) as exc:
+        p.research(_req())
+    f = exc.value
+    assert f.reason == "incomplete:max_output_tokens"
+    assert f.telemetry["completion"] == {"status": "incomplete",
+                                         "incomplete_reason": "max_output_tokens"}  # fmt: skip
+    assert f.telemetry["provider_reported"]["reasoning_tokens"] == 1800
+    assert "telemetry" not in f.diagnostics()  # sealed failure diagnostics unchanged
+
+
+def test_telemetry_never_contains_reasoning_content():
+    from .research_fakes import final_response
+
+    final = final_response({"ok": 1}, usage=FULL_USAGE)
+    secret = "PRIVATE-CHAIN-OF-THOUGHT-TEXT"
+    final["output"].insert(0, {"type": "reasoning", "summary": [{"type": "summary_text",
+                                                                 "text": secret}]})  # fmt: skip
+    res = _provider_with(final).research(_req())
+    assert secret not in json.dumps(res.telemetry) and secret not in json.dumps(res.usage)
+
+
+def test_telemetry_is_not_sealed_but_reaches_the_investigation_result(env):
+    from . import football_tools_store as S
+    from .research_fakes import FakeStream, final_response, stream_events
+    from .test_research_reuse_freshness import squad_raw
+
+    env.script(FakeStream(stream_events(final_response(squad_raw(1), usage=FULL_USAGE))))
+    r = env.investigate(S.FIX_A)
+    assert r.telemetry["provider_reported"]["reasoning_tokens"] == 1800
+    assert "telemetry" not in json.dumps(r.run.record)
+    assert set(r.run.record["usage"]) == {"openai_input", "openai_cached_input",
+                                          "openai_output", "openai_web_search_call"}  # fmt: skip
+    assert lifecycle.ResearchService(env.repo).verify(r.run.id) == []

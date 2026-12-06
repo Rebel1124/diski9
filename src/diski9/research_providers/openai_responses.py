@@ -137,6 +137,73 @@ def usage_from(resp, searches: int) -> dict | None:
     }
 
 
+# CP9.5-E usage telemetry (P9-CP95E-TELEMETRY): diagnostic only. Built from the usage
+# metadata already present on the response (no extra request); never used for pricing,
+# reservations or settlement (``usage_from`` is unchanged) and not sealed or persisted.
+# Missing or malformed values are ``None`` (unavailable), never zero. Reasoning content
+# is never read: only the provider's token counts.
+TELEMETRY_SCHEMA = "research.usage_telemetry/1"
+CHARS_PER_TOKEN_ESTIMATE = 4
+
+
+def _count(value) -> int | None:
+    """A provider-reported token count, or None when absent or malformed."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def usage_telemetry(resp, searches: int, *, visible_text: str | None = None) -> dict:
+    """Provider-reported, application-measured, derived and estimated usage of one call.
+
+    * ``provider_reported``: token counts and completion status exactly as reported
+      (``None`` when unavailable or malformed).
+    * ``measured``: what the application observed itself (search calls counted from the
+      response or stream; characters of the visible structured output it received).
+    * ``derived``: ``non_reasoning_output_tokens`` = output - reasoning tokens. All
+      non-reasoning output (the structured answer and any other generated tokens); it is
+      not an exact count of the visible structured output.
+    * ``estimated``: visible structured-output tokens at about four characters per token.
+    """
+    u = _get(resp, "usage", None) if resp is not None else None
+    u = u if u is not None and not isinstance(u, (str, bytes, int, float, list)) else None
+    itd = _get(u, "input_tokens_details", None) if u is not None else None
+    otd = _get(u, "output_tokens_details", None) if u is not None else None
+    reported = {
+        "input_tokens": _count(_get(u, "input_tokens")) if u is not None else None,
+        "cached_input_tokens": _count(_get(itd, "cached_tokens")) if itd is not None else None,
+        "output_tokens": _count(_get(u, "output_tokens")) if u is not None else None,
+        "reasoning_tokens": _count(_get(otd, "reasoning_tokens")) if otd is not None else None,
+        "total_tokens": _count(_get(u, "total_tokens")) if u is not None else None,
+    }
+    status = _get(resp, "status", None) if resp is not None else None
+    details = _get(resp, "incomplete_details", None) if resp is not None else None
+    reason = _get(details, "reason", None) if details is not None else None
+    completion = {
+        "status": _code(status) if isinstance(status, str) else None,
+        "incomplete_reason": _code(reason) if isinstance(reason, str) else None,
+    }
+    out_t, rea_t = reported["output_tokens"], reported["reasoning_tokens"]
+    consistent = out_t is not None and rea_t is not None and rea_t <= out_t
+    chars = len(visible_text) if isinstance(visible_text, str) else None
+    tel = {
+        "schema": TELEMETRY_SCHEMA,
+        "provider_reported": reported,
+        "completion": completion,
+        "measured": {"search_calls": searches, "visible_output_characters": chars},
+        "derived": {"non_reasoning_output_tokens": out_t - rea_t if consistent else None},
+        "estimated": {
+            "visible_output_tokens": -(-chars // CHARS_PER_TOKEN_ESTIMATE) if chars else None,
+            "basis": f"visible characters / {CHARS_PER_TOKEN_ESTIMATE}",
+        },
+        "unavailable": sorted(k for k, v in reported.items() if v is None)
+        + (["completion.status"] if completion["status"] is None else []),
+    }
+    if out_t is not None and rea_t is not None and not consistent:
+        tel["inconsistent"] = ["reasoning_tokens exceeds output_tokens"]
+    return tel
+
+
 def grounding_from(resp) -> tuple[Grounding, int]:
     """Provider grounding metadata of a final response and the number of searches."""
     searches, search_sources, opened, notes = 0, [], [], []
@@ -279,11 +346,15 @@ class OpenAIResponsesProvider:
         def fail(stage_name, reason, resp=None):
             searches = max(st["searches"], grounding_from(resp)[1] if resp else 0)
             sent_at = handle.sent_at if handle is not None else None
-            return ProviderFailure(
+            failure = ProviderFailure(
                 stage_name, reason, elapsed_s=time.monotonic() - t0, searches=searches,
                 usage=usage_from(resp, searches) if resp is not None else None,
                 timing=ObservedTiming(sent_at, None, self.clock()),
             )  # fmt: skip
+            failure.telemetry = usage_telemetry(
+                resp, searches, visible_text=output_text(resp) if resp is not None else None
+            )
+            return failure
 
         try:
             if self.cfg.stream:
@@ -352,7 +423,8 @@ class OpenAIResponsesProvider:
             raise fail("parsing", "invalid_json", final) from exc
         sent_at = handle.sent_at if handle is not None else None
         return ProviderResult(output, usage or {}, round(time.monotonic() - t0, 2), grounding,
-                              ObservedTiming(sent_at, received))  # fmt: skip
+                              ObservedTiming(sent_at, received),
+                              usage_telemetry(final, searches, visible_text=text))  # fmt: skip
 
     # ----------------------------------------------------------- fact-check
     def lookup(self, question: str, *, handle=None, today: date | None = None) -> ProviderResult:
@@ -391,4 +463,5 @@ __all__ = [
     "classify",
     "grounding_from",
     "usage_from",
+    "usage_telemetry",
 ]

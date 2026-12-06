@@ -132,3 +132,41 @@ deadline) will be recommended with the observed costs and benefits; nothing chan
 without explicit owner approval. First-request review, individual approval of the first
 investigation, no replacement and no automatic retry rules are unchanged. The fresh State
 B example builder now carries the CP9.5-D fields (`baseline_b_fresh_current`).
+
+## 8. Measurement requirements (owner, 6 Dec 2026; planning only)
+
+Every C2 investigation records the following. Each value is labelled by basis:
+**provider-reported** (from the response's usage or status), **measured** (observed by
+the application), **derived** (calculated from reported values), **estimated**
+(application estimate, never an invoice) or **unavailable** (stated as such, never zero).
+
+| Measurement | Basis and source |
+|---|---|
+| Input tokens; cached input tokens | provider-reported (`usage_telemetry.provider_reported`; also the sealed billable `usage`) |
+| Total output tokens | provider-reported |
+| Reasoning tokens | provider-reported where the response includes `output_tokens_details.reasoning_tokens`; otherwise unavailable |
+| Non-reasoning output tokens | derived (output - reasoning) when both are reported and consistent; covers all non-reasoning output, not an exact visible-output count |
+| Visible structured-output size | measured characters; token count estimated at four characters per token |
+| Search calls used (against the limit of 12) | measured from the response and stream events |
+| Provider completion status; incomplete-response reason | provider-reported (`completion`); a failed run also carries its sealed failure reason |
+| Output truncation | derived from the incomplete reason (for example `max_output_tokens`) and from cut-off coverage text |
+| Research duration | measured (application-observed request start and response or end times) |
+| Estimated expenditure | estimated (application pricing at the recorded pricing version) |
+| Mandatory investigation coverage (both teams' availability and line-ups, weather, key players) | reviewer judgement against consulted sources (checklist D1-D3, D8) |
+| Both-team key-player profile quality and completeness | reviewer judgement (D4) |
+| Tactical and individual matchup quality | reviewer judgement (D5) |
+| Weather investigation quality | reviewer judgement (D3, D10) |
+| Evidence quality and corroboration | reviewer judgement (A3-A7) and validator outcome |
+| State A versus State B methodological consistency | reviewer judgement (B2, B3, B11); persistent confusion triggers reconsideration of research-specific category wording (option (b)) |
+| Legitimate football research rejected by market-exposure safeguards | measured exposure categories and action, plus reviewer judgement of whether the rejected text was legitimate football analysis |
+
+Usage telemetry (`InvestigationResult.telemetry`) is in memory only. The C2 operator
+records it in the evaluation report at run time, because it is not sealed. If the
+existing limits materially constrain research quality (truncation, search exhaustion
+before mandatory coverage), the report will recommend revised limits with:
+
+- the estimated incremental expenditure;
+- the reservation and budget-control changes required.
+
+Nothing changes without explicit approval: no automatic increase, retry or additional
+expenditure.

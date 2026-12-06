@@ -76,6 +76,8 @@ class ProviderFailure(RuntimeError):
         # usage the provider reported before failing (None when unknown), and the
         # application-observed timing (CP9.5-B); used for conservative settlement
         self.usage, self.timing = usage, timing
+        # CP9.5-E diagnostic usage telemetry (adapter-set; never sealed or priced)
+        self.telemetry: dict | None = None
         super().__init__(f"research failed at stage '{stage}': {reason}")
 
     def diagnostics(self) -> dict:
@@ -124,6 +126,9 @@ class ProviderResult:
     # "grounded" (they substitute ``Grounding.unavailable()``).
     grounding: Any = None
     timing: ObservedTiming | None = None
+    # CP9.5-E: diagnostic usage telemetry (provider-reported, measured, derived and
+    # estimated; ``None`` for legacy and test providers). Never sealed, priced or settled.
+    telemetry: dict | None = None
 
 
 class ResearchProvider(Protocol):

@@ -43,6 +43,9 @@ class InvestigationResult:
     reason: str | None = None
     detail: str = ""
     worker_status: str | None = None  # completed, failed, timeout, cancelled
+    # CP9.5-E: the provider call's diagnostic usage telemetry when available (in memory
+    # only, for evaluation reports; not part of the sealed record)
+    telemetry: dict | None = None
 
 
 def _reservation(rt: ResearchRuntime, kind: str, units: dict, model: str) -> budget.Reservation:
@@ -148,7 +151,14 @@ def _finish(rt, svc: ResearchService, run: Run, reservation, out) -> Investigati
         # finalised elsewhere (e.g. reconciled as abandoned): no overwrite, no duplicate
         return InvestigationResult("completed", svc.repo.get(run.id), "already_finalised",
                                    str(exc), out.status)  # fmt: skip
-    return InvestigationResult("completed", final, worker_status=status)
+    return InvestigationResult("completed", final, worker_status=status,
+                               telemetry=_telemetry(out))  # fmt: skip
+
+
+def _telemetry(out) -> dict | None:
+    if out.status == "completed":
+        return getattr(out.value, "telemetry", None)
+    return getattr(out.error, "telemetry", None)
 
 
 _STAGES = ("request", "thinking", "searching", "writing", "awaiting_final", "parsing",

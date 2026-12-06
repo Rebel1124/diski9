@@ -347,27 +347,64 @@ WEATHER_GUIDANCE = (
     "service is publisher_type specialist_authority. If no reliable forecast exists yet "
     "(the match is too far ahead) or none could be found, say what you tried in the "
     "conditions rationale and in uncertainty; never invent measurements or dates, do not "
-    "repeat the search, and never describe unavailable evidence as ordinary conditions."
+    "repeat the search, and never describe unavailable evidence as ordinary conditions. "
+    "These research-specific weather instructions take precedence over any general "
+    "example about weather and scoring: assess the match-specific conditions, football "
+    "mechanisms and uncertainty."
 )
 
-_COVERAGE_TERMS = (
-    "investigated, material; investigated, nothing material; insufficient evidence after "
-    "a search; not applicable; not investigated"
-)
+# CP9.5-E refinement (owner-approved wording, P9-CP95E-REFINE): matchup insights are
+# retained independently of any adjustment. State C makes no adjustments, so its
+# variant keeps the principle without adjustment wording.
+MATCHUP_RETENTION = {
+    "A": (
+        "Retain useful tactical and individual player matchup insights as valuable "
+        "football discussion material, even when they do not justify an estimated-goal "
+        "adjustment. Do not manufacture an adjustment merely to justify including an "
+        "interesting observation."
+    ),
+    "C": (
+        "Retain useful tactical and individual player matchup insights as valuable "
+        "football discussion material. Do not manufacture a direction or conclusion "
+        "merely to justify including an interesting observation."
+    ),
+}
+MATCHUP_RETENTION["B"] = MATCHUP_RETENTION["A"]
+
+
+def matchup_guidance(state: str) -> str:
+    return f"{MATCHUP_GUIDANCE} {MATCHUP_RETENTION[state]}"
 
 
 def coverage_guidance(state: str) -> str:
-    terms = _COVERAGE_TERMS
+    terms = (
+        '"investigated, material" (checked, and a finding that matters); "investigated, '
+        'nothing material" (checked, nothing found that matters); '
+    )
     if state in ("A", "B"):
-        terms = terms.replace("nothing material; ", "nothing material; already reflected; ")
-    return (
+        terms += '"already reflected" (checked; the baseline already captures it); '
+    terms += (
+        '"insufficient evidence after a search" (checked, but no reliable evidence was '
+        'found); "not applicable" (the item does not arise for this match); "not '
+        'investigated" (no check was made)'
+    )
+    text = (
         "Coverage disclosure (existing fields): in each category rationale, say for each "
         f"team what was investigated and with what result, using these terms: {terms}. "
-        "In uncertainty, say whether availability, line-ups, weather and key players were "
-        "covered for both teams, and list any checklist item not investigated and why (for "
-        "example, the search budget ran out). Never claim coverage you did not undertake: "
-        "coverage statements are checked against the sources actually consulted."
+        "Not investigated is never the same as investigated with nothing material or as "
+        "insufficient evidence. In uncertainty, say whether availability, line-ups, "
+        "weather and key players were covered for both teams, and list any checklist item "
+        "not investigated and why (for example, the search budget ran out). Never claim "
+        "coverage you did not undertake: coverage statements are checked against the "
+        "sources actually consulted."
     )
+    if state in ("A", "B"):
+        text += (
+            " A zero reason does not record coverage: a category that was not investigated "
+            "still uses an existing zero reason (normally insufficient_evidence), and its "
+            "rationale must say not investigated."
+        )
+    return text
 
 
 def final_check(state: str) -> str:
@@ -447,9 +484,22 @@ B_GUIDANCE_NOTE = (
 # The shared Match Lab guidance (unchanged) mentions general tendencies; Document 2
 # requires no predetermined direction or size for weather and similar factors.
 TENDENCY_NOTE = (
-    "The category guidance's general remarks (for example that heavy rain or strong wind "
+    "The shared category guidance's examples (for example that heavy rain or strong wind "
     "often lowers scoring, or that motivation adjustments should stay modest) are "
-    "tendencies, not predetermined directions or sizes: judge each match on its evidence."
+    "illustrative tendencies, not predetermined scoring directions or adjustment "
+    "magnitudes. The research-specific instructions, which require a match-specific "
+    "assessment of weather conditions, football mechanisms and uncertainty, take "
+    "precedence: judge each match on its evidence."
+)
+
+B_PRECEDENCE_NOTE = (
+    "Where the shared category guidance refers to effects not yet reflected in this "
+    "season's results, that framing applies to the statistical Goal Model and must not be "
+    "used as the adjustment criterion in State B. In State B, assess whether the effect is "
+    "adequately incorporated into the market-implied baseline. These state-specific "
+    "instructions take precedence over the statistical framing in the shared category "
+    "guidance. Do not assume that the market has failed to incorporate information merely "
+    "because it is absent from historical results."
 )
 
 NUMERIC_KEY_PLAYERS_NOTE = (
@@ -499,8 +549,10 @@ C_GUIDANCE = (
     "adjustments of any size (including zero), probabilities, fair odds, expected value or "
     "edge, and never build a substitute baseline. There is no baseline to compare with: "
     'set baseline_incorporation to uncertain with incorporation_basis "no numerical '
-    'baseline (State C)". Explain facts, mechanisms, conflicts and uncertainty in the '
-    "rationale, and keep the player and matchup insights."
+    'baseline (State C)". That is a required field value only: it does not permit '
+    "baseline-incorporation analysis, incremental or relative assessment against any "
+    "baseline, or any numerical adjustment in State C. Explain facts, mechanisms, "
+    "conflicts and uncertainty in the rationale, and keep the player and matchup insights."
 )
 
 FITNESS_SCHEDULE_QUALITATIVE = (
@@ -547,6 +599,7 @@ def _categories(state: str) -> list[str]:
         )
     if state == "B":
         lines.append(B_GUIDANCE_NOTE)
+        lines.append(B_PRECEDENCE_NOTE)
     return lines
 
 
@@ -572,7 +625,7 @@ def methodology_text(state: str) -> str:
     lines += [SCOPE_GUIDANCE, INVESTIGATION_GUIDANCE, SEARCH_PLAN_GUIDANCE]
     lines += _categories(state)
     lines.append(FITNESS_SCHEDULE_GUIDANCE if numeric else FITNESS_SCHEDULE_QUALITATIVE)
-    lines += [KEY_PLAYERS_GUIDANCE, MATCHUP_GUIDANCE, WEATHER_GUIDANCE]
+    lines += [KEY_PLAYERS_GUIDANCE, matchup_guidance(state), WEATHER_GUIDANCE]
     if state == "A":
         lines.append(FACTORS_NOTE)
     if numeric:
