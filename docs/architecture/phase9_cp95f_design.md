@@ -2,7 +2,7 @@
 
 **Status: F0 design approved by the owner, with refinements (P9-CP95F-F0, 6 Dec 2026). F1
 formally accepted at local `d3907ec` (P9-CP95F-F1-ACCEPT, section 23; not pushed, no CI). F2
-implemented locally (section 24), awaiting owner and ChatGPT review; not pushed.** Sections 0-19
+formally accepted at local `aa32a04` (P9-CP95F-F2-ACCEPT, section 25). F3 authorised.** Sections 0-19
 are the reviewed CP9.5-F0 proposal. Section 20 records the approved refinements and owner
 decisions D1-D12; where section 20 differs from sections 0-19, section 20 governs. F3-F5 are not
 started and each needs its own approval gate. CP9.5-F follows the single
@@ -1609,3 +1609,29 @@ extraction covered by the F1 and F2 suites and mutations.
 | C2a, C2b | 12–20 | 16 |
 | CP9.6 to CP9.10 | 74–126 | 100 |
 | **Remaining Phase 9 total** | **119–198** | **158.5** |
+
+---
+
+## 25. Formal F2 acceptance (P9-CP95F-F2-ACCEPT)
+
+Accepted by the owner on 6 Dec 2026 at local commit `aa32a04` (on `2608ab5`), based on the
+targeted local testing reported in section 24 and the preservation of the architectural and
+analytical safeguards. Also accepted: the policy-version mapping
+(`REVISION_ALIGNMENT_RULESETS`) for deterministic recomputation of revision coverage departures;
+no persistence or schema change is required for these flags.
+
+**Interrupted full offline suite: incomplete.** During F2 a full offline suite run was started
+inadvertently (pytest without file arguments) under a 10-minute command limit and was terminated
+before completion. It is recorded as **incomplete: neither passed nor failed**, and is not part of
+the acceptance evidence. By owner instruction it is not rerun at this stage; the integrated
+regression suite remains scheduled for F5.
+
+**Requested refinement (separately identifiable from F3):** investigate an isolated test, using a
+controlled repository double, that demonstrates the owner tool's application-level ownership
+check independently of PostgreSQL row-level security (section 26.1).
+
+**F3 authorised** (offline collaborative judgement contracts, validation, analytical logic and
+deterministic scenario replay). Not authorised: judgement persistence, migration `app_0014`,
+conversational orchestration or live evaluation, UI or presenter changes, voice, Your View
+application, provider calls, push, CI, deployment and expenditure. C2a and C2b gates and provider
+limits retained.
