@@ -2682,3 +2682,224 @@ the full C2a programme.
 - There are no retries, fallbacks, limit or methodology changes, and no API-Football requests.
 - Execution stops for review after that one investigation.
 
+
+---
+
+## 35. C2a preflight findings and offline preparation (P9-CP95C2A-PREP; local, awaiting review)
+
+### 35.1 The cloud preflight (owner-accepted)
+
+The first authorised C2a investigation was **not run**:
+
+- no provider credential was configured in this environment;
+- the authoritative research ledger was not reachable;
+- the only football store present (`/home/user/diski9/data/diski9.sqlite`) is stale.
+  - The CP9.5-C2 preparation record (P9-CP95C2-PREP, 4 Dec) had already found no eligible fixture
+    there: Goal Model 1.0 estimates, last results 8 Nov.
+  - **Correction:** the first C2a report said no stored data existed. The stale store existed but
+    is unsuitable.
+
+No model call was made and nothing was spent. A single unauthenticated reachability request, sent
+with no key, was rejected (HTTP 401) at no cost. The owner prefers to execute on the Mac with the
+local data and credentials.
+
+### 35.2 Budget reconciliation
+
+**Where the US$50 came from.**
+
+- It was first recorded on 2 Dec in P9-D7 (*"approved in principle"*, configurable), as the Lucy
+  operating budget, with alerts at US$25 and US$40. P9-D7 also requires separate owner approval for
+  any budget increase.
+- It was implemented as `BudgetConfig.monthly_ceiling_usd` in CP9.5-B (`def6bff`, 4 Dec), under
+  D-5B-7 ("configurable MVP defaults"), approved with the CP9.5-B architecture.
+- It is a **runtime refusal ceiling, not a spending authorisation**, as the module itself states.
+- It was never approved as a C2a evaluation budget. The CP9.5-C2 plan proposed a separate
+  evaluation ceiling of US$10 with an operator stop at US$8, which remains provisional and
+  unauthorised (P9-CP95C2-SPLIT).
+
+**The provider-side limit.**
+
+- The owner configured the OpenAI project `Diski9-Lucy` with a **US$15 monthly hard limit** and
+  alerts at US$5, US$10 and US$15 (P9-CP91B, 3 Dec). The records state it is *not raised
+  automatically*.
+- P9-CP91B-BUDGET-25 raised the **spike's local accounting cap** to US$25, with a US$20 stop and a
+  US$5 buffer. That entry does not record any change to the OpenAI project limit. The current
+  dashboard setting is therefore not known from the records, and the owner must confirm it.
+- Per design §14.5, an OpenAI project limit is a hard cutoff only when "Enforce a hard limit" is
+  switched on (HTTP 429 `project_spend_limit_exceeded`). Enforcement lags slightly, and alerts and
+  prepaid credit are not cutoffs.
+
+**The two ledgers.**
+
+| | Feasibility-spike ledger | Application research ledger |
+|---|---|---|
+| Where | A local JSON file on the Mac (`spikes/lucy/local/`, git-ignored) | `match_research.usage_ledger` and running `runs` rows in the application PostgreSQL database |
+| Scope | All spike providers (OpenAI, Deepgram, Cartesia, LiveKit), estimated, ×1.25 | Production research investigations and fact-checks for one owner, estimated, ×1.25 |
+| Limits | US$25 cap, US$20 stop (`STOP_CEILING_USD`), US$5 buffer | Monthly ceiling `LUCY_MONTHLY_BUDGET_USD` (default US$50); daily limits 15 investigations and 40 fact-checks; one running investigation |
+| Position at the spike's close | Cap-relevant US$11.814134 (cash US$5), recorded at P9-CP91B-CLOSE | Never used live, so no live rows exist anywhere yet |
+
+- **Authoritative for C2a:** the **application research ledger** in the owner's local application
+  database. That is the ledger the production research path reserves and settles against.
+- **No overlap:** it **excludes** all feasibility-spike spending, and the spike ledger excludes
+  research spending.
+- **Shared provider budget:** both draw on the same OpenAI project. Only the provider limit (if
+  enforced) and the owner's dashboard reading cover both together.
+
+**Which controls are hard.**
+
+- Hard in the application:
+  - the atomic reservation check refuses a request whose reservation would take month-to-date
+    cap-relevant usage, plus open reservations, past the ceiling;
+  - the daily limits;
+  - one running investigation per owner.
+- Hard at the provider: only if the project's enforced hard limit is on.
+- The spike stop is hard only within the spike tooling.
+
+**Failures.**
+
+- A request never sent costs nothing.
+- Reported usage is charged in full.
+- A sent request with unreported usage (failed, timed out or cancelled without usage) is charged the
+  **full reservation**.
+- A run left `running` beyond 300 s is finalised as abandoned and charged the full reservation, with
+  no provider call.
+
+**Other consumers.**
+
+- Fact-checks (`fact_check`) use the same per-owner application ceiling.
+- The spike tooling (voice agent, scripts), if run again, spends on the same OpenAI project outside
+  the application ledger.
+- No other process is configured to make research calls. Paid research is disabled unless
+  `LUCY_RESEARCH_ENABLED` is set.
+
+**Recommendation, for approval.**
+
+- Leave the US$50 code default unchanged.
+- For C2a, set **`LUCY_MONTHLY_BUDGET_USD=10`** explicitly. This matches the provisional C2 evaluation
+  ceiling. The runner refuses if the variable is not set, so US$50 is never used implicitly.
+- Keep **US$0.60** as the owner-approved reservation for the single investigation.
+- The owner confirms on the dashboard that "Enforce a hard limit" is on, notes the current project
+  limit and month-to-date spend, and enters both into the runner's preflight.
+
+### 35.3 Cost estimates and their limits
+
+- **The US$0.60 is a conservative budget reservation, not a guaranteed maximum cost.**
+  - The list estimate is US$0.48, based on 150,000 input, 6,000 output and 12 searches, multiplied by
+    the 1.25 safety factor.
+  - The provider caps the output tokens and search calls, but hosted search can add input tokens
+    beyond 150,000.
+- **If actual usage exceeds the reservation:** the settlement charges the reported usage in full
+  (estimate × 1.25, `exceeded_reservation: true`), so the ledger records the true estimated amount.
+- **What happens next:** every later request checks the month-to-date total including that overrun,
+  so further investigations are refused once the ceiling would be passed.
+- **Limitations:**
+  - the in-flight request itself cannot be stopped mid-way by the ledger;
+  - amounts are list-price estimates, not invoices;
+  - limits are per owner;
+  - the application cannot see spike or other spending on the same provider project.
+
+### 35.4 C2a runner (offline tooling; no live call)
+
+`src/diski9/research_eval/c2a.py`, invoked as `python -m diski9.research_eval.c2a`, provides four
+commands:
+
+- **`preflight`:** read-only readiness. No request, no write.
+- **`candidates`:** upcoming State A fixtures of one competition (exact name; `Premier League` in the
+  real store), with Goal Model baselines and no prices.
+- **`owners`:** application users.
+- **`run`:** one investigation of one explicitly confirmed fixture.
+
+It reuses:
+
+- the production `investigate`, `OpenAIResponsesProvider` and `INVESTIGATION` settings;
+- `PostgresResearchRepository` with its reservation, settlement and ledger;
+- the CP9.5-E telemetry: provider-reported, measured, derived and estimated values, with unavailable
+  fields listed;
+- the existing `research_eval.report.render`.
+
+No table, setting, provider integration or pricing change was added.
+
+**Preflight checks** (every one must pass):
+
+- **Code:** a clean working tree, with the runner committed.
+- **Ledger:** an authoritative application database, refusing a test environment or a `*_test`
+  database; migrated to at least `app_0013`.
+- **Data:** the football store set and opened read-only; the owner's user id valid and present.
+- **Credential:** `OPENAI_API_KEY` present (value never shown), read from the environment or one
+  `0600` file outside any Git worktree, reading only that key.
+- **Switches:** `LUCY_RESEARCH_ENABLED` set; API-Football unreachable (key removed from the process,
+  base URL pointed at a closed port).
+- **Budget:**
+  - `LUCY_MONTHLY_BUDGET_USD` set explicitly;
+  - the owner-approved amount covers the US$0.60 reservation;
+  - the owner-stated provider month-to-date spend plus the reservation fits the stated project limit;
+  - the application month-to-date total plus the reservation fits the ceiling;
+  - no open investigation.
+- **Fixture:** State A with a valid Goal Model baseline; kickoff not passed.
+
+**The run:**
+
+- refuses unless the preflight is ready, the exact `Home v Away` confirmation matches, and the
+  runtime ceiling and model equal those the preflight checked;
+- creates an exclusive lock file before the call, so a second run from that directory is refused
+  even after a failure;
+- makes one service call: no retry and no fallback;
+- writes a JSON report with the complete sealed record, plus a Markdown report.
+
+**The report covers:**
+
+- fixture, baseline and provenance;
+- configuration and versions;
+- outcome, sealing and validation codes;
+- telemetry, keeping provider-reported, measured, derived and estimated values separate, plus local
+  elapsed time and observed timing;
+- cost (reservation, charge basis, estimated provider amount, cap-relevant amount and overrun flag);
+- budget (ledger movement and remaining application headroom) and the owner-stated provider
+  position.
+
+It contains no reasoning content, credentials or database URLs. Nothing is applied to Your View,
+selections or portfolios, and no market comparison is produced.
+
+**Tests** (`tests/test_c2a_runner.py`, 29, offline, scripted client):
+
+- the ready preflight and its configuration;
+- each missing prerequisite (18 cases);
+- no request or write during preflight;
+- a successful report with exact telemetry and ledger figures;
+- refusals before any request;
+- a failed investigation reported once, never retried and locked against a second run;
+- missing telemetry reported as unavailable and charged at the full reservation;
+- credential file rules and redaction;
+- API-Football isolation;
+- ledger database redaction;
+- candidates;
+- no retry or fallback code paths.
+
+**Results:** 29 passed, together with the C1 evaluation and framework tests (99 total). Lint and
+formatting are clean.
+
+### 35.5 Mac execution
+
+The owner-run steps are in `docs/evaluation/phase9_c2a_mac_runbook.md`:
+
+- making the code available (an authorised fast-forward push whose newest commit carries
+  `[skip ci]`, or a Git bundle);
+- repository and environment checks;
+- the migration state check (stop if below `app_0013`; a local-only upgrade only after a backup and
+  a separate decision);
+- choosing the owner and the fixture;
+- reading the dashboard position;
+- preflight (send the output for review);
+- the separately approved single run.
+
+### 35.6 Remaining prerequisites and limitations
+
+- **Owner to confirm or provide:**
+  - the current OpenAI project limit and enforcement, and month-to-date spend;
+  - whether the Mac's local application database is at `app_0013` or later;
+  - whether the Mac's football store has current Goal Model 1.1 baselines for upcoming Premier
+    League fixtures (a stale store means no candidates; refreshing is a separate decision);
+  - approval of the C2a ceiling.
+- **The runner relies on the owner's statement** of the provider dashboard figures. It cannot verify
+  them.
+- **The new runner is untested in CI;** the next integrated CI run will cover it.
