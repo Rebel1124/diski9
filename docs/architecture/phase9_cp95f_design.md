@@ -2518,3 +2518,111 @@ Neither requirement is implemented in F5.
 Your View application, account erasure, new database roles, spending or limit increases,
 API-Football requests, merging, deployment and shared or hosted migrations.
 
+
+---
+
+## 33. F5 integration review and CI preparation (P9-CP95F-F5; candidate for the single integrated CI run)
+
+### 33.1 Architecture consistency review
+
+The complete CP9.5 implementation was checked against the approved design and decision records
+(sections 0 to 32). No inconsistency or defect was found.
+
+| Area | Status | Evidence |
+|---|---|---|
+| Canonical baseline resolution and provenance | Unchanged since CP9.5-D (accepted, CI209/CI211) | `test_phase9_cp95d*`, `tests/backend/test_backend_cp95d.py` |
+| Independent sealed research and market isolation | Unchanged; no collaborative path writes research; post-seal boundaries kept | F1 tests; `test_research_is_never_written`; repository SQL test |
+| Structured findings, research summaries, formal revisions and coverage departure flags | F1 and F2 as accepted | `test_phase9_cp95f1*`, `test_phase9_cp95f2.py` |
+| Collaborative contracts, scenarios, replay, conditional scenarios, pending-reassessment carry-forward | F3 as accepted, with analytics sealed in F4 | `test_phase9_cp95f3*.py`, `test_phase9_cp95f4.py` |
+| Historical analytics integrity | F4 as accepted | 30.2, 31.1 |
+| Append-only persistence, trusted actor, ownership, RLS, concurrency, idempotency | F4 as accepted | `tests/backend/test_backend_judgement.py` |
+| Retention and authorised purge | F4 as accepted; production deletion disabled | 30.7, 31.2 |
+| Legacy compatibility; State A, B and C restrictions | Kept | F2 legacy tests; F4 legacy, State B and State C tests |
+
+**The four layers remain separate.** Original sealed research, formal revisions (lifecycle with the
+owner's decision), collaborative judgement (`judgement_threads` and `judgement_rounds`), and the
+final explicitly approved Your View (CP9.7, no path from collaboration). Every collaborative
+agreement is marked `applies_to_your_view: false`.
+
+### 33.2 Change set and compatibility
+
+- The 13 commits since the remote `d8bf03d` (F0 to F4, with refinements and acceptances) touch only
+  CP9.5 scope:
+  - `match_research`, `research_eval`, the owner research-summary tool, the judgement service and
+    repository, the purge report in the command-line interface, migration `app_0014`, tests and
+    documentation;
+  - plus the CI timeout below.
+- No Phase 7 or Phase 8 application, challenge, screener or competition code or configuration
+  changed. European competitions remain enabled for research only, with the Weekly Challenge
+  exclusions intact.
+- A scan of the change set found no credentials or sensitive data.
+- **Migration chain:** `app_0001` through `app_0014`, with a single head. The CI migration sequence
+  (upgrade, repeat upgrade, check, downgrade to base, upgrade) passed against a disposable local
+  PostgreSQL 16 database. Earlier F4 tests cover upgrade from `app_0013` with research present,
+  downgrade, and refused downgrade.
+- **PostgreSQL-backed tests run in CI and cannot be silently skipped:**
+  - CI sets `DISKI9_REQUIRE_POSTGRES=1`, `DISKI9_REQUIRE_SUPABASE_AUTH=1` and
+    `DISKI9_REQUIRE_BROWSER=1`, so a missing service fails the run.
+  - The scope check returns `full` for this change set, because it includes non-documentation paths.
+
+### 33.3 CI job timeout: 75 to 90 minutes (owner-approved maximum; decision P9-CP95F-D9)
+
+- **CI211** (run 47596309924, job 145913997306, 4,118 tests): 58 min 57 s in the test step, 60 min
+  18 s for the job.
+- **The F5 candidate collects 4,465 tests (+8.4%).** The new tests are mainly fast offline tests,
+  plus about 38 PostgreSQL tests (about 10 s locally).
+- **Why the change:** 75 minutes leaves roughly 12 to 15 minutes of margin. That is too little for
+  runner variance, given that run #195 was cancelled at an earlier limit.
+- **What did not change:** no test, category or acceptance criterion; no research timeout, search or
+  token allowance, provider limit or spending safeguard.
+
+### 33.4 Preflight (local)
+
+| Check | Result |
+|---|---|
+| Lint (`ruff check .`) | All checks passed |
+| Formatting (`ruff format --check .`) | 775 files already formatted |
+| CI migration sequence (disposable PostgreSQL) | Passed |
+| Collection (`pytest --collect-only`, repository root) | **4,465** |
+| CI scope decision | `full` |
+
+### 33.5 Readiness for C2a and C2b (planning only; nothing authorised)
+
+There are four distinct kinds of evidence. Only the first exists now.
+
+1. **Deterministic offline validation (complete):** contracts, validators, replay, persistence and
+   security, all tested without a provider.
+2. **Live structured research evaluation (C2a, not started):** the real model producing sealed
+   structured research under the final F1 methodology.
+3. **Live collaborative reasoning evaluation (C2b, separately authorised):** the real model
+   producing assessments against sealed research, judged on the requirements retained in 29 and 28.
+4. **Conversational orchestration (CP9.6):** turning conversation into these contracts, including
+   the `P9-CP95F-CP96-HANDLE` adversarial tests.
+
+**C2a is technically ready to be authorised.**
+
+- The structured findings contract, validators, methodology prompts, the provider adapter and the
+  budget, reservation and settlement controls are in place.
+- The C2a calibration gate (`P9-CP95F-C2A-CALIBRATION`) is unchanged. The first authorised live
+  investigation must report:
+  - actual input, output, reasoning and cached tokens, and visible output;
+  - search calls and execution time;
+  - completion status and analytical quality;
+  - cost and remaining budget.
+
+  No further investigations may run until that report has been reviewed.
+- The limits stay at 12 searches, 6,000 output tokens (reasoning included) and 180 s. There are no
+  automatic retries, no limit increases and no reduction of the research requirements.
+- **Risk to note:** the 6,000-token limit may be tight for the full structured findings. The first
+  investigation is designed to measure exactly that.
+
+**C2b** needs C2a evidence first, separate authorisation, and the live judging harness built against
+the deterministic contracts (estimated within C2a and C2b).
+
+### 33.6 Remaining effort after F5 (provisional; hours)
+
+| Checkpoint | Range | Midpoint |
+|---|---|---|
+| C2a, C2b | 12–20 | 16 |
+| CP9.6 to CP9.10 | 74–126 | 100 |
+| **Remaining Phase 9 total** | **86–146** | **116** |
