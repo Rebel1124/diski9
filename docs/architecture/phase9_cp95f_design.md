@@ -4199,3 +4199,35 @@ disposable PostgreSQL 16 cluster migrated by the application from `app_0006` thr
 **G5 is unnecessary if G4 passes.** `IDENTITY-PRESERVED` and the owner listing show `Rebel_1124` as
 owner with the three Lucy entitlements. G5 remains conditional on a failure of 12.6 or 13.1, with
 separate approval.
+
+## 50. `run_expired` cross-owner retention-status disclosure deferred to CP9.10 (P9-CP910-RUNEXPIRED-REVIEW)
+
+Owner decision, 6 Dec 2026, after ChatGPT's independent G4 review. This records a known behaviour;
+it changes nothing.
+
+- **The function:** `match_research.run_expired(p_run uuid)` (`app_0013`) is `SECURITY DEFINER`,
+  `STABLE`, with `search_path = pg_catalog`. It returns true when the run's last activity
+  (`run_last_activity`, also `SECURITY DEFINER`) is older than the retention period, and false
+  otherwise, including for an unknown id.
+- **Who can run it:** both runtime roles, `diski9_app` and `diski9_research`, have `EXECUTE`. G4
+  12.5 pins this exactly (`run_expired:diski9_app:1,run_expired:diski9_research:1`), so any change is
+  detected.
+- **Legitimate use:** the guard triggers on `runs`, `revisions` and `judgement_threads` call it to
+  decide whether a deletion is allowed. Those triggers run as the runtime roles, so they need
+  `EXECUTE`. Because it is `SECURITY DEFINER`, it sees every run regardless of row-level security.
+- **The potential disclosure:** a caller holding a runtime role can call it directly with any run id
+  and learn, across owners, whether that run exists and is past retention. It returns one boolean.
+  It cannot read or change any run's content, owner or timestamps, and run ids are random UUIDs.
+- **Why accepted for now:**
+  - C2 evaluation is private and isolated: one owner, on the owner's own computer, in
+    `diski9_phase9`;
+  - the runtime credentials are held only by the owner's trusted processes;
+  - no other user's runs exist in the copy;
+  - changing the function, the migrations or the privileges now would reopen accepted G3 work.
+- **Required before external beta access:** resolve this, or record an explicit owner risk
+  acceptance, in CP9.10 security and production hardening. Options for that review include an
+  owner-scoped wrapper for the triggers, revoking direct `EXECUTE`, or folding the test into the
+  trigger functions.
+- **Not authorised now:** any change to the function, the migrations or runtime privileges.
+
+This joins P9-CP910-RLS-REVIEW as outstanding CP9.10 security work.
