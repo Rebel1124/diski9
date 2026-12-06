@@ -14,6 +14,7 @@ from __future__ import annotations
 import copy
 import threading
 import uuid
+from datetime import timedelta
 
 import pytest
 
@@ -600,3 +601,93 @@ def test_a_carry_forward_naming_a_snapshot_the_source_never_had_is_refused(w, mo
     )
     with pytest.raises(C.ThreadUnverified, match="provenance"):
         w.owner.read(tid)
+
+
+# ======================================================== F4 close-out clarifications
+# Reference outputs of the sealed calculation, pinned per (Goal Model, calculation)
+# version. If rounding, precision, the fair-odds formula or any other calculation
+# behaviour changes, this fails until ``scenario.CALCULATION`` is updated (giving a new
+# calculation version), so historical analytics recorded under the old version are
+# preserved rather than wrongly re-derived and refused.
+REFERENCE_FINALS = [("1.40", "1.10"), ("0.00", "0.00"), ("3.25", "0.45"), ("10.00", "10.00")]
+CALCULATION_PINS = {
+    ("1.1", "a4fb8ccb2fa8f326"): "e642916306ff04e5e8f9bb49ebe33c69b20fdc012560ca4ca0a9f98fcbf93ea9",
+}
+
+
+def test_calculation_behaviour_is_pinned_to_its_version():
+    key = (goal_model.GOAL_MODEL_VERSION, scenario.CALCULATION_VERSION)
+    outputs = [scenario._markets({"home": h, "away": a}) for h, a in REFERENCE_FINALS]
+    assert key in CALCULATION_PINS, f"new versions {key}: pin their reference outputs"
+    assert sealing.digest(outputs) == CALCULATION_PINS[key], (
+        "calculation behaviour changed without a new calculation version: update "
+        "scenario.CALCULATION so historical analytics are preserved, not refused"
+    )
+
+
+def test_a_new_calculation_version_preserves_history_under_the_same_goal_model(w, monkeypatch):
+    """Exact recalculation needs both recorded versions; a changed calculation (here,
+    different rounding) under an unchanged Goal Model leaves the originals standing."""
+    v = w.play(J.full_agreement())
+    original = v["current_snapshot"]["analytics"]
+    real = scenario._markets
+    monkeypatch.setattr(scenario, "CALCULATION_VERSION", "f" * 16)  # unsupported/new
+    monkeypatch.setattr(scenario, "_markets", lambda f: {
+        k: {m: (x[:4] if x else x) for m, x in d.items()} for k, d in real(f).items()})  # fmt: skip
+    r = w.owner.read(v["thread_id"])
+    assert r["verification"]["analytics"] == "original_preserved"
+    assert r["current_snapshot"]["analytics"] == original
+    assert any("calculation a4fb8ccb2fa8f326" in n for n in r["verification"]["notices"])
+
+
+def test_a_carried_thread_can_be_continued_and_carried_again(w):
+    """Once per source, not once per chain: T1 -> T2 (revision 1) -> T3 (revision 2)."""
+    v1 = superseded(w)
+    t2 = w.owner.carry_forward(v1["thread_id"], idempotency_key="cf1")
+    t2 = w.do(t2, "argument", argument("A2"), "t2-a")
+    t2 = w.do(t2, "assessment", lucy("S2", "A2", owner_only("A2.e1"),
+                                     [{"op": "withdraw", "target_id": "J1"}]), "t2-s")  # fmt: skip
+    assert t2["status"] == "active" and t2["current_snapshot"]["pending_reassessment"] == []
+    w.run = J.approved_revision(w.svc, w.svc.repo.get(w.run.id),
+                                at=J.REVISED_AT + timedelta(hours=2))  # fmt: skip
+    assert w.owner.read(t2["thread_id"])["status"] == "anchor_superseded"
+    t3 = w.owner.carry_forward(t2["thread_id"], idempotency_key="cf2")
+    assert t3["anchor"]["seq"] == 2 and t3["carried_from"]["thread_id"] == t2["thread_id"]
+    second = w.open("open-again")  # independent threads on a current anchor remain possible
+    assert second["thread_id"] not in (v1["thread_id"], t2["thread_id"], t3["thread_id"])
+
+
+def test_an_idempotent_retry_never_becomes_a_new_action(w):
+    v = w.play(J.full_agreement())
+    snap = v["current_snapshot"]["snapshot_hash"]
+    agreed = w.do(v, "agreement", J.agreement(snap), "agree-1")
+    w.run = J.approved_revision(w.svc, w.svc.repo.get(w.run.id))  # anchor superseded
+    retry = w.owner.agree(v["thread_id"], J.agreement(snap), idempotency_key="agree-1",
+                          expected_parent=v["last_hash"])  # fmt: skip
+    assert len(retry["rounds"]) == len(agreed["rounds"])  # the stored round, nothing new
+    assert retry["agreements"] == agreed["agreements"] and retry["status"] == "anchor_superseded"
+    with pytest.raises(C.ThreadFrozen):  # a new key is a new action: refused on a frozen thread
+        w.owner.agree(v["thread_id"], J.agreement(snap), idempotency_key="agree-2",
+                      expected_parent=agreed["last_hash"])  # fmt: skip
+    w.owner.principal = principal(w.p.user_id, features=())  # entitlement still checked
+    with pytest.raises(Forbidden):
+        w.owner.agree(v["thread_id"], J.agreement(snap), idempotency_key="agree-1",
+                      expected_parent=v["last_hash"])  # fmt: skip
+    other = principal()  # ownership still checked: another owner's retry finds nothing
+    o = C.OwnerCollaboration(other, w.svc, w.store.bind(str(other.user_id), "owner"))
+    with pytest.raises(C.NotFound):
+        o.agree(v["thread_id"], J.agreement(snap), idempotency_key="agree-1",
+                expected_parent=v["last_hash"])  # fmt: skip
+    with pytest.raises(C.NotFound):
+        o.open_thread(w.run.id, idempotency_key="open-1")
+
+
+def test_research_is_verified_even_when_the_thread_cannot_be_replayed(w, monkeypatch):
+    """On the not-reproducible path replay never reaches ``anchor_of``, so the service's
+    own research verification is the safeguard there (not merely a clearer error)."""
+    v = w.play(J.full_agreement())
+    monkeypatch.setattr(scenario, "REPLAY_POLICIES", {})
+    assert w.owner.read(v["thread_id"])["verification"]["replay"] == "not_reproducible"
+    w.svc.repo._rows[w.run.id].record["proposal"]["summary"] = "tampered"
+    with pytest.raises(C.ThreadUnverified, match="research"):
+        w.owner.read(v["thread_id"])

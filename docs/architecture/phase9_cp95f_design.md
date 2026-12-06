@@ -2340,3 +2340,127 @@ No shared, staging, hosted or production database was touched.
 | C2a, C2b | 12–20 | 16 |
 | CP9.6 to CP9.10 | 74–126 | 100 |
 | **Remaining Phase 9 total** | **91–154** | **122.5** |
+
+---
+
+## 31. F4 close-out clarifications (P9-CP95F-F4-REFINE; local, awaiting formal F4 acceptance)
+
+These are the owner decisions taken at the F4 review. **Approved:** the historical analytics
+approach (section 30.2, thread and round format version 2); one retention unit, the 13-month
+period from the latest qualifying activity, a manual dry-run-first purge with protection against
+concurrent activity, no cascading deletion, dependent threads purged with their research, and
+production deletion kept disabled; and the F0 departures in section 30.8, including once-per-source
+carry-forward. No production code changed in this refinement. Seven targeted tests were added.
+
+### 31.1 Exact recalculation needs both recorded versions
+
+- Exact recalculation happens only when both the recorded Goal Model version **and** the recorded
+  calculation version equal the running ones (`scenario._analytics_check`).
+- Any other combination, an unknown or unsupported calculation version included, is reported as
+  `original_preserved`, with a notice naming the recorded and running versions. The sealed original
+  stands, since its integrity is verified by its hash and the chain. It is never recalculated, never
+  refused and never overwritten.
+  - Test: `test_a_new_calculation_version_preserves_history_under_the_same_goal_model`, which
+    changes the rounding under an unchanged Goal Model.
+- **A gap was found and closed by a test.** The calculation version is the digest of the
+  description of the calculation (`scenario.CALCULATION`), not of the code.
+  - Before this test, a future change to rounding, precision or the fair-odds formula made without
+    updating that description would have kept the old version. Historical analytics would then have
+    been wrongly refused as not reproducing.
+  - `test_calculation_behaviour_is_pinned_to_its_version` pins reference outputs to each Goal Model
+    and calculation version pair. Any change in calculation behaviour now fails until a new
+    calculation version is declared, and history recorded under the old version is then preserved.
+
+### 31.2 Activities that extend retention
+
+- **Extend retention (`run_last_activity`):**
+  - creation, completion and market reveal of the research run;
+  - creation of a formal revision, and its decision;
+  - a usage-ledger row for the run (spending activity; unchanged since `app_0013`);
+  - creation of a collaborative thread, and of each round.
+- **Do not extend retention:** passive viewing. Reading research summaries, threads or thread lists,
+  and the read-only owner tools, writes no rows.
+  - Test: `test_reading_does_not_extend_retention_but_new_rounds_do`.
+- This matches the owner's preference that substantive activity extends retention and viewing does
+  not.
+
+### 31.3 Account erasure: deferred to CP9.10 (requirement P9-CP95F-ERASURE)
+
+Account erasure is not implemented. It is a **mandatory CP9.10 privacy and security closure
+requirement, to be completed before private beta access is extended to other participants**, and is
+coordinated with the wider Diski 9 account-erasure process. The approved direction is a separately
+authorised maintenance operation that deletes complete retention units for one specified owner.
+
+The future design must:
+
+- distinguish routine retention expiry from authorised account erasure;
+- address backups, the authentication account, data held by providers, and dependencies such as
+  carry-forward chains, usage rows and shared records.
+
+Provider retention and legal compliance questions remain **unresolved**. Nothing here claims
+otherwise.
+
+### 31.4 Carry-forward restricted to once per source (confirmed; no new branching)
+
+| Required behaviour | Existing behaviour | Evidence |
+|---|---|---|
+| Several independent threads on the same anchor | Allowed: unique thread ids, no uniqueness on the anchor | `test_several_threads_may_share_an_anchor` (PostgreSQL); `test_a_carried_thread_can_be_continued_and_carried_again` |
+| A carried thread can be continued after reassessment | Its anchor is the latest approved revision, so it is active | `test_carry_forward_is_explicit_once_and_keeps_adjustments_pending`; `test_a_carried_thread_can_be_continued_and_carried_again` |
+| Carrying again after a later revision | The restriction is once per *source* thread. A carried thread is a new source: T1 to T2 (revision 1) to T3 (revision 2) | `test_a_carried_thread_can_be_continued_and_carried_again` (offline); `test_carry_forward_chains_across_successive_revisions_in_the_database` |
+
+### 31.5 Trusted identity and CP9.6 (requirement P9-CP95F-CP96-HANDLE)
+
+**Mandatory CP9.6 acceptance requirement:**
+
+- Lucy's runtime receives only `AssistantCollaboration`. It cannot reach owner-only operations
+  through conversational instructions, prompt injection, tool arguments or any other untrusted input.
+- The authenticated server context establishes owner identity and actor authority.
+- No new database roles or broader runtime permissions without separate approval.
+
+**Transaction-local settings never leak across pooled connections.**
+
+- `match_research.user_id`, `match_research.actor` (`set_config(..., true)`) and `SET LOCAL ROLE`
+  all end with their transaction, whether it commits, fails or rolls back.
+- Test: `test_transaction_settings_never_leak_across_pooled_connections`. On a single reused pooled
+  connection, after a success, a refusal by the database and a rollback, the owner and actor settings
+  are null and the role is the session role.
+
+The limitation on privileged maintenance credentials and consistently rewritten hash chains is
+retained (30.11). No external signing service or immutable storage is required at this stage.
+
+### 31.6 Idempotency
+
+| Principle | Thread creation | Round creation | Carry-forward |
+|---|---|---|---|
+| An identical retry returns the stored result and creates nothing | Same key, run and anchor return the existing thread | Same key, kind, actor and content hash return the stored round | Same key and source return the existing carried thread |
+| The same key with different content is a conflict | Different run or anchor: `idempotency_conflict` | Different content: `idempotency_conflict` | Different source: `idempotency_conflict` |
+| Ownership and entitlement are still checked | Entitlement first; keys are scoped per owner; the result is read through verified, owner-checked retrieval | Entitlement, then verified owner-checked loading, **before** the key lookup | Entitlement first; the result is read through verified, owner-checked retrieval |
+| A historical retry is never a new action | Returns the thread as stored | Returns the round stored when it was valid; the view shows the current status (for example `anchor_superseded`). A new key is a new action and is validated afresh (frozen threads and stale snapshots are refused) | Returns the stored thread; a new carry-forward from the same source is refused |
+
+Tests: `test_retries_are_idempotent_and_a_reused_key_never_changes_content`,
+`test_concurrent_identical_retries_create_one_round` (offline and PostgreSQL),
+`test_carry_forward_is_explicit_once_and_keeps_adjustments_pending` and
+`test_an_idempotent_retry_never_becomes_a_new_action`. The last covers a retry after the anchor was
+superseded, a new key on the frozen thread, a removed entitlement and another owner's retry.
+
+### 31.7 Mutation evidence and research verification
+
+- The higher-layer research check is retained.
+- Every service path that replays reaches `scenario.anchor_of`, which refuses research with
+  verification problems. Those paths are reading, appending, carry-forward, recalculation and
+  opening a thread.
+- **Correction:** on one path the higher-layer check is the *only* safeguard.
+  - A thread recorded under rules this code cannot replay (`not_reproducible`) is integrity-checked
+    but never replayed, so `anchor_of` is not reached.
+  - Test: `test_research_is_verified_even_when_the_thread_cannot_be_replayed`.
+- With that test, the earlier surviving mutation is caught. **F4 mutations: 42 of 42.**
+
+### 31.8 Verification (local; disposable PostgreSQL)
+
+| Check | Result |
+|---|---|
+| `tests/test_phase9_cp95f4.py` | 41 passed (5 new) |
+| `tests/backend/test_backend_judgement.py` | 38 passed (3 new) |
+| F1 to F4 suites with the research PostgreSQL store | 385 passed |
+| Lint and formatting | Clean |
+| Collection | **4,465** = 4,386 + 41 + 38 |

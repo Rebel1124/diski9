@@ -658,3 +658,61 @@ def test_timestamps_are_the_database_clock(w):
     _as(w.engine, WEB, w.uid, sql, as_actor="owner", **params)
     assert _count(w.engine, "SELECT max(created_at) < now() + interval '1 minute' FROM "
                   "match_research.judgement_rounds WHERE thread_id = :t", t=v["thread_id"])  # fmt: skip
+
+
+# ======================================================== F4 close-out clarifications
+def test_transaction_settings_never_leak_across_pooled_connections(w, pg_url):
+    """Owner, actor and role settings are transaction-local: after a success, a refused
+    change (exception) and a rollback, the same pooled connection carries none of them."""
+    eng = create_engine(pg_url, pool_size=1, max_overflow=0)  # one connection, always reused
+    try:
+        repo = PostgresJudgementRepository(eng, user_id=w.uid, actor="assistant", db_role=WEB)
+        v = w.play(J.full_agreement()[:1])
+
+        def residue():
+            with eng.connect() as conn:
+                return tuple(conn.execute(text(
+                    "SELECT match_research.current_user_id(), match_research.current_actor(), "
+                    "current_user = session_user")).one())  # fmt: skip
+
+        repo.load(v["thread_id"])  # success
+        assert residue() == (None, None, True)
+        stale = _next_round(w, v, "argument", argument("A5"))
+        bad = scenario.Round(stale.seq, stale.kind, "assistant", *[
+            getattr(stale, f) for f in ("content", "content_hash", "previous_hash", "snapshot",
+                                        "round_hash")])  # fmt: skip
+        with pytest.raises(C.StoreRefused):  # refused by the database (exception)
+            repo.append_round(v["thread_id"], bad, "leak")
+        assert residue() == (None, None, True)
+        with pytest.raises(RuntimeError), repo._tx():  # rolled back by the caller
+            raise RuntimeError("abort")
+        assert residue() == (None, None, True)
+    finally:
+        eng.dispose()
+
+
+def test_reading_does_not_extend_retention_but_new_rounds_do(w):
+    v = w.play(J.full_agreement())
+    _age(w.engine, w.run.id, 400)
+
+    def last():
+        return _count(w.engine, "SELECT match_research.run_last_activity(:r)", r=w.run.id)
+
+    before = last()
+    w.owner.read(v["thread_id"])
+    w.lucy.read(v["thread_id"])
+    w.owner.threads_for_run(w.run.id)
+    w.research.research_summary(w.run.id)
+    assert last() == before  # passive viewing writes nothing
+    w.agree(w.owner.read(v["thread_id"]))
+    assert last() > before  # a substantive new round extends the unit
+
+
+def test_carry_forward_chains_across_successive_revisions_in_the_database(w):
+    v1 = w.agree(w.play(J.full_agreement()))
+    w.approve_revision()
+    t2 = w.owner.carry_forward(v1["thread_id"], idempotency_key="cf1-" + v1["thread_id"])
+    w.approve_revision(at=J.REVISED_AT + timedelta(hours=2))
+    t3 = w.owner.carry_forward(t2["thread_id"], idempotency_key="cf2-" + v1["thread_id"])
+    assert t3["anchor"]["seq"] == 2 and t3["carried_from"]["thread_id"] == t2["thread_id"]
+    assert w.owner.read(t3["thread_id"])["verification"]["replay"] == "reproduced"
