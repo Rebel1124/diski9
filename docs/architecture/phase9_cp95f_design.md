@@ -3064,3 +3064,96 @@ cannot provide that.
 - **D2:** create `diski9_research` (and `diski9_app` if absent) before migrating, or research runs
   connect as the superuser.
 - **Timing:** run the refresh after the current matchday's last match.
+
+## 38. Owner decisions on database preparation, freshness requirement and runbook safeguards (P9-CP95C2A-DBPREP-DECISIONS)
+
+**Decisions (owner, 6 Dec 2026).** These establish the approach; none authorises execution.
+
+- **D1:** a direct two-stage migration (`app_0006` → `app_0012` → `app_0014`), conditional on three
+  things:
+  - the main checkout's newest migration being `app_0012`;
+  - all preconditions passing;
+  - a verified backup and restore drill.
+
+  Otherwise, stop and use an isolated PostgreSQL evaluation database. Either way, there is **one
+  authoritative C2 ledger**:
+  - its identity (cluster system identifier and database name) is recorded at the first C2a
+    preflight;
+  - every later C2a and C2b preflight must show the same identity, so changing databases cannot
+    reset or circumvent the cumulative US$8 / US$10 position.
+- **D2:** create `diski9_research` and `diski9_app` if absent, at the migration gate and before
+  migrating.
+  - The live evaluation must use `diski9_research`; a superuser fallback is a stop condition.
+  - The roles' attributes, memberships, privileges and policies are verified against exact expected
+    sets, which were reproduced in a disposable-cluster dry run. No broad grants.
+  - If `diski9_app` had to be created now, it would lack the `app_0001`–`0006` `app`-schema grants.
+    That does not affect C2a or the C2b judgement path. It is a conditional CP9.6 prerequisite: a
+    reviewed, exact grant replay is needed only if the workspace is tested under `diski9_app`.
+- **D3:** restore drill approved in principle, before migration.
+- **D4:** the scope is one fixtures-and-results request and one standings request, Premier League
+  2026. Expected and maximum total: 2. No odds, retries or other competitions.
+- **D5:** refresh after the current matchday has demonstrably completed (provisionally 7–8 Dec),
+  targeting a 12–13 Dec fixture. Completion and eligibility are confirmed, not assumed.
+
+**Freshness distinction (made explicit).** Three properties:
+
+- underlying football data freshness;
+- calculation freshness (no same-competition change after the estimate);
+- baseline provenance and validity.
+
+State A establishes only the last two.
+
+- **For C2a:** the manual checks in runbook 2 (steps 10 and 13, immediately before the live run)
+  are the control.
+- **Mandatory requirement P9-FRESHNESS-RUNTIME** (outstanding; to be resolved before Phase 9
+  closure; not implemented now): the production research runtime must not treat valid State A
+  provenance as evidence of current underlying data. The future design must account for:
+  - completed results, genuine postponements, ongoing matches and missing results;
+  - relevant competition coverage and appropriate freshness criteria;
+  - an explicitly designed and reviewed user-facing response to stale or incomplete data.
+
+  It must never silently refresh data or initiate API-Football requests.
+
+**European research visibility: correction.** The previous runbook wrongly said European
+competitions are switched off for research.
+
+- **The accepted position:** under P8-EURO and CP4C, the Champions League (2) and Europa League (3)
+  main stages are research-enabled (`research_enabled=True`), with Weekly Challenge exclusions
+  retained.
+- **Schedule tools:** they include stored, research-visible European fixtures. The current stores
+  hold none, so stored schedule facts omit European matches. This is disclosed: rest days are
+  labelled upper bounds from stored fixtures only.
+- **Wording follow-up (reported, not changed):** the tools' static note says European competitions
+  are not included. That wording predates CP4C and is accurate only while none are stored.
+- **Scope:** the Premier League-only refresh remains sufficient for the first State A calibration
+  investigation. Any European data refresh would need separate approval.
+
+**Runbook safeguards (documentation only):**
+
+- `pipefail`, with explicit `STEP-OK` / `STEP-FAILED` markers;
+- a success marker, from request 1, that request 2 requires;
+- an exact-path, resolved-path, symbolic-link, hard-link and inode target guard, which never
+  overwrites and covers recovery (13-case offline test);
+- a uniquely named restore-drill scratch database, with existence checks, a create-marker guard on
+  the drop, and backup checksum verification before any restore;
+- explicit verification of new-column values and migration-generated rows, with the table counts
+  (`app` 41 → 46, `match_research` 0 → 5) stated identically in the summary and the steps;
+- neutral provider-dashboard wording, keeping refusal thresholds, authorisation, reservations and
+  billing distinct;
+- the C2a runbook updated for the pushed `831afc7`, with the superseded push and bundle options
+  removed.
+
+**Fingerprint across executions (gap confirmed; refinement proposed, not implemented).**
+
+- **Today:** `run` compares the provider client's key with a preflight it builds itself during the
+  run.
+- **The gap:** nothing ties that to the owner-reviewed preflight.
+- **Proposed refinements:**
+  - **R4:** a required `--expected-credential-fingerprint`, checked before the client is built and
+    again before the request (optionally `--expected-baseline-stamp`);
+  - **R5:** `--expected-ledger-identity`;
+  - **R6:** the preflight fails, rather than reports, when the research role is not
+    `diski9_research`.
+
+  Each would come with offline tests. Awaiting owner approval. The runbook recommends no live run
+  until R4 is in place.
