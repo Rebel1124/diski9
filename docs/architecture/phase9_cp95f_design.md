@@ -4032,3 +4032,84 @@ the fixture cannot hold the Mac files.
 - the selected-attribute and explicit-table-privilege checks are not an exhaustive security audit;
 - the session check is a point-in-time check;
 - G3 execution, the push and G4 remain separately gated.
+
+## 48. G3 executed and formally accepted (P9-CP95C2A-G3-EXEC-ACCEPT)
+
+**Owner, 6 Dec 2026.** G3 was executed on the Mac with ChatGPT's guidance. All 12 checkpoints
+passed, with no failed or refused command and no unapproved deviation. **The evidence below is
+owner-supplied terminal output; the Mac-local files were not inspected by Claude.**
+
+**Environment:**
+
+- `feature/phase-9-lucy` at `b9a8bd5ee7a1bf7bbbaa4327f2a2b5cb27ceda97` (fast-forward, clean);
+- lock and project file unchanged since `831afc7`;
+- frozen sync with 65 packages checked;
+- Python 3.12.16, SQLAlchemy 2.1.8, Psycopg 3.3.9, OpenAI 3.62.2;
+- no `.env`; evaluation directories `0700`; connection file `0600`, a regular file;
+- all six manifest hashes passed.
+
+**Identity and pre-checks:**
+
+- cluster `7709758415108948006`, `diski9_phase9`, oid `24192`;
+- G2 timestamp `20261206T121300Z`, G3 timestamp `20261206T124111Z`;
+- identity and connection guards passed;
+- `current app_0006; head app_0014`;
+- `ORIGINAL-UNCHANGED`, `COPY-UNCHANGED-SINCE-G2`, sessions 0, processes 0, `TARGETS-IDLE`.
+
+**Role creation:**
+
+- `diski9_research` created;
+- snapshot diff `> diski9_research|f|f|f|f|f|f|t`, `ROLE-CHANGE-EXACT`;
+- both runtime roles have the expected selected attributes;
+- before the migration:
+  - explicit table grants plus memberships of the research role: 0 in `diski9` and 0 in
+    `diski9_phase9`;
+  - no runtime-role memberships;
+  - no research table or column privileges and no research policies;
+  - `diski9_app` grants on 41 `app` tables;
+- `roles_ok` passed before both stages.
+
+**Stage 1 (`app_0006` → `app_0012`):**
+
+- every guard passed; `STEP-OK`; `current app_0012; head app_0014`;
+- `unchanged tables: 39`, `STAGE1-CHANGES-AS-EXPECTED`, 46 `app` tables;
+- new values:
+  - profiles 3, `sharing_on` 0, `changed_at_set` 0;
+  - snapshots 7, `not_edition_1` 0;
+  - offers 2,100, `oldest_observation_at` set 0;
+  - score sets 0 and round scores 0;
+  - `celebration_acks` 9/9/9, `non_default` 0;
+  - v3 schedule `t`/`t`/`a3-432-v1`/`t`;
+- `ORIGINAL-UNCHANGED`.
+
+**Stage 2 (`app_0012` → `app_0014`):**
+
+- every guard passed; `STEP-OK`;
+- `current app_0014; head app_0014`;
+- `6|3|5`: the research role's table grants, its policies, and the application role's policies;
+- `ORIGINAL-UNCHANGED`, with `diski9` still at `app_0006`.
+
+**Evidence retained on the Mac** (`~/Diski9-Phase9-eval/appdb/`):
+
+- the G3 timestamp;
+- the role snapshots and diff;
+- the roles report after creation;
+- both stage logs;
+- the stage 1 checksums and new values;
+- the copy's pre-G3 checksums;
+- three separately named original verifications (`original_pre_g3.tsv`,
+  `original_after_stage1.tsv`, `original_after_stage2.tsv`).
+
+**Scope.** The only PostgreSQL changes were the `diski9_research` role and the two migration stages
+of `diski9_phase9`. There were no provider or API-Football calls, no football database change, no
+application or scheduler start and no live research.
+
+The checks covered:
+
+- the approved table checksums;
+- the migration invariants;
+- the selected role attributes;
+- the grants, memberships and policy counts.
+
+They are not an exhaustive security or schema audit; G4 performs the detailed verification. G3
+acceptance does not authorise G4.

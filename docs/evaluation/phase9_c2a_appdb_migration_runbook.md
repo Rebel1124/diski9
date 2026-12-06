@@ -40,7 +40,7 @@
 |---|---|---|
 | G1-R (read-only; executed by the owner and **formally accepted and closed**, 6 Dec 2026, P9-CP95C2A-G1R-ACCEPT) | 0 to 4: terminal, target identification, original-database snapshot, roles and prerequisites | Local report files only |
 | G2 **executed and formally accepted** (P9-CP95C2A-G2-EXEC-ACCEPT, 6 Dec 2026): `diski9_phase9` (cluster `7709758415108948006`, oid `24192`) restored from backup `20261206T121300Z` | 4a to 8: pre-execution recheck, backup, create and restore `diski9_phase9`, verify the copy equals the original, Phase 9 connection file | Backup files, a new database, the connection file |
-| **G3 (next; plan prepared, execution not authorised)** | 8b to 11: identity guard (name, cluster, oid), pre-checks, `diski9_research` only, two-stage migration of `diski9_phase9` only | `diski9_phase9`, plus one cluster role |
+| G3 **executed and formally accepted** (P9-CP95C2A-G3-EXEC-ACCEPT, 6 Dec 2026): `diski9_research` created (`ROLE-CHANGE-EXACT`); `diski9_phase9` at `app_0014`; original unchanged | 8b to 11: identity guard (name, cluster, oid), pre-checks, `diski9_research` only, two-stage migration of `diski9_phase9` only | `diski9_phase9`, plus one cluster role |
 | G4 | 12 to 13: verification, original-unchanged proof, ledger identity | None |
 | G5 | 14: owner and entitlements in the copy, only if needed | `diski9_phase9` (audited); separate approval |
 
