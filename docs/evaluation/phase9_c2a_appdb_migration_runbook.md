@@ -38,8 +38,8 @@
 
 | Gate | Steps | Writes |
 |---|---|---|
-| **G1-R (next; read-only)** | 0 to 4: terminal, target identification, original-database snapshot, roles and prerequisites | Local report files only |
-| G2 | 5 to 8: backup, create and restore `diski9_phase9`, verify the copy equals the original, Phase 9 connection file | Backup files, a new database, the connection file |
+| G1-R (read-only; executed by the owner on 6 Dec 2026, results reported, acceptance pending) | 0 to 4: terminal, target identification, original-database snapshot, roles and prerequisites | Local report files only |
+| **G2 (next; separate approval)** | 4a to 8: pre-execution recheck, backup, create and restore `diski9_phase9`, verify the copy equals the original, Phase 9 connection file | Backup files, a new database, the connection file |
 | G3 | 9 to 11: roles if absent, then a two-stage migration of `diski9_phase9` only | `diski9_phase9`, plus cluster roles |
 | G4 | 12 to 13: verification, original-unchanged proof, ledger identity | None |
 | G5 | 14: owner and entitlements in the copy, only if needed | `diski9_phase9` (audited); separate approval |
@@ -70,7 +70,7 @@ the main-checkout compatibility check (which failed D1 and led to this revision)
 set -o pipefail && cd ~/Desktop/diski9-p9 && git log --oneline -1 && git status --short
 ```
 
-**Expected:** `831afc7 …` (or a later, approved commit), and an empty status.
+**Expected:** `831afc7 …` in G1-R; `77f6707 …` (or a later, approved commit) from G2 on (step 4a). An empty status.
 
 The Phase 9 worktree must contain no `.env`: the application settings would silently read it. The
 check prints nothing from the file and changes nothing.
@@ -382,20 +382,119 @@ None contains a password, email address or key. **Stop. G2 needs separate approv
 
 ## G2 — backup, isolated copy, verification, Phase 9 connection (separate approval)
 
-Step 2 must show no activity on `diski9` first.
+**Source and target.** The original `diski9` is the backup source only: G2 reads it and never
+writes it. `diski9_phase9` is the only restore target. No other database is created, restored or
+changed.
+
+### 4a. Pre-execution recheck (read-only; immediately before G2, in the same terminal)
+
+Sync the worktree to the pushed head. A fast-forward only: anything else stops.
+
+```bash
+set -o pipefail && cd ~/Desktop/diski9-p9 && git status --short && git fetch origin feature/phase-9-lucy && git merge --ff-only FETCH_HEAD && git log --oneline -1
+```
+
+**Expected:** an empty status, a fast-forward, then `77f6707 …` (or a later, approved commit). The
+dependency lock did not change since `831afc7`, so no new dependency sync is needed; the frozen sync
+is still harmless:
+
+```bash
+uv sync --frozen && uv run python -c "import sqlalchemy, psycopg; print(sqlalchemy.__version__, psycopg.__version__)"
+```
+
+**Expected:** `2.1.8 3.3.9`.
+
+Repeat step 0 in full (the `.env` check, `unset`, `APPDB`, `pg_ro_on`), then reload and validate the
+cluster identifier from its record (step 1, second block). **Expected:** `CLUSTER OK: <id>`.
+
+The SQL helper files written in G1-R must be exactly the runbook's:
+
+```bash
+(cd "$APPDB/sql" && shasum -a 256 counts_checksums.sql identity.sql new_values.sql post.sql preconditions.sql roles.sql)
+```
+
+**Expected:**
+
+```text
+1248c460ee5af3b939d36317a8bc1b7c86a9b74b4cb3f1f78550c289ba80bcf2  counts_checksums.sql
+edade9090a97cbac8ccebf193832f2f3ed672ceb726b228f9a03d5aa832a8701  identity.sql
+efa52286d15da9f6674bec2b3606503f6cf3b3e71d5d3c8a454502ec94ede72a  new_values.sql
+a2ab8f12abdc88445660817294879951697607e37922f7b6ea0b0a6821fc8453  post.sql
+d4e4e9d2224baadf1226de4a9313bc9a8560b2d670ad797489d5052c5dd3f83c  preconditions.sql
+06b92f5a5d67e322a6d3f0f50200e78a7519f8cc2fad5df58a1caa1805489db8  roles.sql
+```
+
+On any difference or missing file, stop and report. Do not rewrite the files.
+
+No creation or restore record exists, and no `diski9_phase9`:
+
+```bash
+ls "$APPDB"/phase9-created.txt "$APPDB"/phase9-restored.txt 2>/dev/null; pg_ro_on postgres -Atc "SELECT count(*) FROM pg_database WHERE datname = 'diski9_phase9'"
+```
+
+**Expected:** no file listed, then `0`.
+
+The source is still `app_0006`, with no writer and no application process:
+
+```bash
+pg_ro_on diski9 -Atc "SELECT version_num FROM public.app_alembic_version" && pg_ro_on postgres -Atc "SELECT count(*) FROM pg_stat_activity WHERE datname IN ('diski9','diski9_phase9') AND pid <> pg_backend_pid()" && ps aux | grep -E 'diski9 (serve|scheduler|jobs|ops)|gunicorn|waitress|flask' | grep -v grep | wc -l
+```
+
+**Expected:** `app_0006`, `0`, `0`.
+
+The source is unchanged since the G1-R snapshot:
+
+```bash
+pg_ro_on diski9 -A -F $'\t' < "$APPDB/sql/counts_checksums.sql" > "$APPDB/post/original_pre_g2.tsv" && diff "$APPDB/pre/original_counts_checksums.tsv" "$APPDB/post/original_pre_g2.tsv" && echo SOURCE-UNCHANGED-SINCE-G1R
+```
+
+**Expected:** `SOURCE-UNCHANGED-SINCE-G1R`. **On any difference, stop and report.** The copy is
+verified against the G1-R snapshot in step 7, so a changed source would fail there; a new snapshot
+needs owner approval.
+
+Database-level settings and access on the source. `pg_restore` into a new database does not copy
+these, so they are recorded:
+
+```bash
+pg_ro_on postgres -c "SELECT datname, datacl FROM pg_database WHERE datname = 'diski9'" -c "SELECT coalesce(r.rolname, '(all roles)') AS role, s.setconfig FROM pg_db_role_setting s LEFT JOIN pg_roles r ON r.oid = s.setrole WHERE s.setdatabase = (SELECT oid FROM pg_database WHERE datname = 'diski9')"
+```
+
+**Expected:** `datacl` empty (default access) and no settings rows. **If either is non-empty, report
+it before G2**; it is not a blocker by itself, but the copy will not carry it.
+
+Free space for the backup:
+
+```bash
+df -h "$APPDB" | tail -1
+```
+
+**Expected:** several GB available (the backup is small).
 
 ### 5. Verified backup of the original
 
-```bash
-export TS="$(date -u +%Y%m%dT%H%M%SZ)" && echo "$TS"
-```
+The timestamp is recorded so a new terminal can reload it. It is created once.
 
 ```bash
-docker exec diski9-postgres-1 pg_dump -U diski9 -d diski9 -Fc > "$APPDB/backups/diski9-app_0006-$TS.dump" && chmod 400 "$APPDB/backups/diski9-app_0006-$TS.dump" && docker exec diski9-postgres-1 pg_dumpall -U diski9 --globals-only --no-role-passwords > "$APPDB/backups/globals-$TS.sql" && chmod 400 "$APPDB/backups/globals-$TS.sql" && echo STEP-OK || echo STEP-FAILED
+[ ! -e "$APPDB/g2-ts.txt" ] && export TS="$(date -u +%Y%m%dT%H%M%SZ)" && (umask 077 && echo "$TS" > "$APPDB/g2-ts.txt") && echo "$TS" || echo "REFUSED: a G2 timestamp already exists; report it"
 ```
 
+In a new terminal only, reload it:
+
 ```bash
-cd "$APPDB/backups" && shasum -a 256 "diski9-app_0006-$TS.dump" "globals-$TS.sql" | tee "SHA256SUMS-$TS" && head -c 5 "diski9-app_0006-$TS.dump" && echo && cd ~/Desktop/diski9-p9
+TS_READ="$(cat "$APPDB/g2-ts.txt")"; case "$TS_READ" in [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]T[0-9][0-9][0-9][0-9][0-9][0-9]Z) export TS="$TS_READ" && echo "TS OK: $TS";; *) echo "REFUSED: timestamp record missing or malformed";; esac
+```
+
+The backup runs only if, at that moment, the source has no other session and the files do not
+exist. `pg_dump` takes one consistent snapshot.
+
+```bash
+[ -n "$TS" ] && [ ! -e "$APPDB/backups/diski9-app_0006-$TS.dump" ] && [ "$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_stat_activity WHERE datname = 'diski9' AND pid <> pg_backend_pid()")" = "0" ] && docker exec diski9-postgres-1 pg_dump -U diski9 -d diski9 -Fc > "$APPDB/backups/diski9-app_0006-$TS.dump" && chmod 400 "$APPDB/backups/diski9-app_0006-$TS.dump" && docker exec diski9-postgres-1 pg_dumpall -U diski9 --globals-only --no-role-passwords > "$APPDB/backups/globals-$TS.sql" && chmod 400 "$APPDB/backups/globals-$TS.sql" && echo STEP-OK || echo STEP-FAILED
+```
+
+**On `STEP-FAILED`:** stop and report. Do not delete partial files.
+
+```bash
+(cd "$APPDB/backups" && shasum -a 256 "diski9-app_0006-$TS.dump" "globals-$TS.sql" | tee "SHA256SUMS-$TS") && head -c 5 "$APPDB/backups/diski9-app_0006-$TS.dump" && echo
 ```
 
 ```bash
@@ -403,6 +502,15 @@ docker exec -i diski9-postgres-1 pg_restore --list < "$APPDB/backups/diski9-app_
 ```
 
 **Expected:** two checksums, `PGDMP`, then `41`.
+
+The source is unchanged and still has no writer after the backup. Together with the check before
+it, this shows the backup holds exactly the G1-R state:
+
+```bash
+pg_ro_on diski9 -A -F $'\t' < "$APPDB/sql/counts_checksums.sql" > "$APPDB/post/original_after_dump.tsv" && diff "$APPDB/pre/original_counts_checksums.tsv" "$APPDB/post/original_after_dump.tsv" && pg_ro_on postgres -Atc "SELECT count(*) FROM pg_stat_activity WHERE datname = 'diski9' AND pid <> pg_backend_pid()" && echo SOURCE-UNCHANGED-AFTER-BACKUP
+```
+
+**Expected:** `0`, then `SOURCE-UNCHANGED-AFTER-BACKUP`.
 
 ### 6. Create `diski9_phase9` (only if absent) and restore into it
 
