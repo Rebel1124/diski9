@@ -3784,3 +3784,68 @@ into the reports, and the effects follow from that:
 - the documentation is committed locally;
 - push approval is separate;
 - G2 resumes only after this revision is pushed and the Mac fast-forwards from `7a08801…` to it.
+
+## 45. G2 executed and formally accepted (P9-CP95C2A-G2-EXEC-ACCEPT)
+
+**Owner, 6 Dec 2026.** G2 was executed on the Mac with ChatGPT's guidance. All 13 checkpoints
+passed. Accepted, subject to the verification scope and limitations below.
+
+**Repository and environment:**
+
+- `feature/phase-9-lucy` at `cd107bbe40c802441c6bd6c4a00ab098683806b6`, clean;
+- lock and project file unchanged since `831afc7`;
+- frozen sync with 65 packages checked;
+- Python 3.12.16, SQLAlchemy 2.1.8, Psycopg 3.3.9, OpenAI SDK 3.62.2;
+- no `.env` in the worktree.
+
+**SQL helper exception closed:**
+
+- the four G1-R helpers and reports were preserved;
+- `new_values.sql` and `post.sql` were created with the runbook extractor;
+- all six manifest checks `OK`, `MANIFEST-OK`.
+
+**Source and backup:**
+
+- **Source:** cluster `7709758415108948006`, `diski9` at `app_0006`, zero sessions and processes,
+  default database access with no database settings, 298 GiB free, `SOURCE-UNCHANGED-SINCE-G1R`.
+- **Backup timestamp:** `20261206T121300Z`, in `~/Diski9-Phase9-eval/appdb/backups`:
+  - `diski9-app_0006-20261206T121300Z.dump`,
+    `efa77335a6c4a5de73dfd594673426a31f255b2f11ae77c766444fc1d0950741`;
+  - `globals-20261206T121300Z.sql`,
+    `e416f52de886861349ec4db7d71e270b85abae60b885b7b4d1c8fc6fcd871805` (no role passwords).
+- **Archive checks:** both files `0400`, archive signature `PGDMP`, 41 application table data
+  entries. Checksums revalidated before creation and before restore.
+- **After the backup:** `SOURCE-UNCHANGED-AFTER-BACKUP`.
+
+**Isolated database:**
+
+- `diski9_phase9` on cluster `7709758415108948006`, **oid `24192`**;
+- creation and restore records written; `RESTORE-OK`; the globals backup was not restored;
+- `COPY-IDENTICAL`, `app_0006`, `IDENTITY-IDENTICAL`, the original still at `app_0006`,
+  `ORIGINAL-UNCHANGED`.
+
+**Connection:**
+
+- `~/.config/diski9/phase9-appdb.env`, outside the repository, `0600`, loaded, nothing printed;
+- `APPDB TARGET OK: diski9_phase9 7709758415108948006`;
+- `current app_0006; head app_0014`.
+
+**Additional safeguards added during execution** (ChatGPT, all passed; additive, no deviation from
+the runbook's requirements):
+
+- cluster identity revalidated immediately before the backup;
+- extra creation and restore record and symlink checks;
+- an explicit comparison with oid `24192` before the restore;
+- configuration creation, permission check and loading separated.
+
+No recovery operation was needed.
+
+**Verification scope and limitations (retained):**
+
+- **What was compared:** the 41 application tables' row counts and content checksums (nine
+  exclusions). This is not exhaustive PostgreSQL object equivalence.
+- **The connection guard** checks the database name and cluster identifier, not the oid. The G3
+  runbook adds an identity guard that also checks the oid, through the application connection and
+  the catalogue (§46).
+
+G2 acceptance does not authorise G3.

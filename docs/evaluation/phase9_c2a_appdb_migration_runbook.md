@@ -39,7 +39,7 @@
 | Gate | Steps | Writes |
 |---|---|---|
 | G1-R (read-only; executed by the owner and **formally accepted and closed**, 6 Dec 2026, P9-CP95C2A-G1R-ACCEPT) | 0 to 4: terminal, target identification, original-database snapshot, roles and prerequisites | Local report files only |
-| **G2 (in progress, paused at step 4a).** Runbook formally accepted (P9-CP95C2A-G2-ACCEPT); SQL helper exception P9-CP95C2A-G2-SQL-EXCEPTION approved, 6 Dec 2026; **resumes only after this revision is pushed and synced** | 4a to 8: pre-execution recheck, backup, create and restore `diski9_phase9`, verify the copy equals the original, Phase 9 connection file | Backup files, a new database, the connection file |
+| G2 **executed and formally accepted** (P9-CP95C2A-G2-EXEC-ACCEPT, 6 Dec 2026): `diski9_phase9` (cluster `7709758415108948006`, oid `24192`) restored from backup `20261206T121300Z` | 4a to 8: pre-execution recheck, backup, create and restore `diski9_phase9`, verify the copy equals the original, Phase 9 connection file | Backup files, a new database, the connection file |
 | G3 | 9 to 11: roles if absent, then a two-stage migration of `diski9_phase9` only | `diski9_phase9`, plus cluster roles |
 | G4 | 12 to 13: verification, original-unchanged proof, ledger identity | None |
 | G5 | 14: owner and entitlements in the copy, only if needed | `diski9_phase9` (audited); separate approval |
