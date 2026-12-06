@@ -4,8 +4,11 @@ This runbook covers the **preflight**, which makes no provider call and changes 
 
 - **The live investigation (step 9)** runs only after the owner has reviewed the preflight output
   and approved the run separately.
-- **Fingerprint safeguard:** the run should not go ahead until the cross-execution check in step 9
-  is in place (refinement R4, proposed and not yet implemented).
+- **Bindings to the reviewed preflight:** `run` is tied to the preflight you review. It requires
+  three values from that preflight: the credential fingerprint (R4), the authoritative ledger
+  identity (R5) and the canonical baseline stamp. It also refuses unless research transactions
+  actually run as `diski9_research` (R6). These were implemented at `89cb7dc` and await owner
+  acceptance.
 
 The runner is `python -m diski9.research_eval.c2a` (`src/diski9/research_eval/c2a.py`). It drives
 the production research path with the accepted investigation settings, none of which the runner can
@@ -18,9 +21,11 @@ change:
 
 **Prerequisites, each separately approved and completed:**
 
-- `docs/evaluation/phase9_c2a_appdb_migration_runbook.md`: the local application database backed
-  up and migrated to `app_0014`, with the `diski9_research` role in place, and the authoritative
-  ledger identity recorded (its step 13).
+- `docs/evaluation/phase9_c2a_appdb_migration_runbook.md`: the isolated evaluation database
+  `diski9_phase9`, restored from the verified backup of `diski9` and migrated to `app_0014`, with
+  the `diski9_research` role in place, the Phase 9 connection file
+  `~/.config/diski9/phase9-appdb.env`, and the authoritative ledger identity recorded (its
+  step 13). The original `diski9` stays at `app_0006` and is untouched.
 - `docs/evaluation/phase9_c2a_football_eval_runbook.md`: the isolated football evaluation store,
   refreshed, with Goal Model 1.1 baselines, sealed read-only and verified.
 
@@ -68,15 +73,15 @@ export DISKI9_DATABASE_URL="sqlite:///$HOME/Diski9-Phase9-eval/football/diski9-p
 ```
 
 ```bash
-export DISKI9_APP_DATABASE_URL="$(grep -E '^DISKI9_APP_DATABASE_URL=' "$HOME/Desktop/diski9/.env" | tail -n 1 | cut -d= -f2- | sed -E "s/^[\"']//; s/[\"']\$//")" && export DISKI9_APP_ENVIRONMENT=development
+set -a && . "$HOME/.config/diski9/phase9-appdb.env" && set +a
 ```
 
 - **The football store** is the sealed evaluation copy from runbook 2, never the original
   `~/Desktop/diski9/data/diski9.sqlite`. The runner opens it read-only.
-- **Only the application database URL** is loaded from the main checkout's `.env`. No API-Football
-  key is loaded.
-- **The application database** is the one migrated in runbook 1. The runner refuses a `*_test`
-  database or a test environment.
+- **Only the Phase 9 connection file** is loaded. It names `diski9_phase9`, never the original.
+  No API-Football key is loaded.
+- **The runner refuses** a `*_test` database or a test environment. It also refuses any ledger
+  whose identity differs from the reviewed one.
 
 ## 3. Migration state and ledger identity (read-only)
 
@@ -87,12 +92,14 @@ uv run diski9 app-db current
 **Expected:** `current app_0014; head app_0014`.
 
 ```bash
-uv run python -c "import os; from sqlalchemy import create_engine, text; e=create_engine(os.environ['DISKI9_APP_DATABASE_URL']); c=e.connect(); print(c.execute(text(\"SELECT system_identifier || ' / ' || current_database() FROM pg_control_system()\")).scalar()); c.close()"
+cat "$HOME/Diski9-Phase9-eval/appdb/post/ledger-identity.txt"
 ```
 
-**Expected:** exactly the ledger identity recorded in runbook 1, step 13. If it differs, **stop**:
-you are pointing at another database, and the cumulative programme position would not be the
-authoritative one (D1).
+**Expected:** `pg:<cluster id>/diski9_phase9`.
+
+The preflight (step 8) reads the identity independently, inside a research transaction. It must
+print exactly this value under `values_for_run`. If the two differ, **stop**: you are pointing at
+another database, and the cumulative programme position would not be the authoritative one.
 
 ## 4. Owner identity (read-only)
 
@@ -104,9 +111,12 @@ Note **your** `user_id`.
 
 ## 5. Freshness and fixture eligibility (read-only; no API-Football request)
 
-Run **runbook 2, step 13**, in this session. It checks that the sealed store is unchanged, that
-underlying results remain adequate for the chosen fixture's teams, and that the fixture is still
-State A with a future kickoff.
+Run **runbook 2, step 13**, in this session. It checks three things:
+
+- the sealed store is unchanged;
+- `pre_run_check.py` exits `0` (or `3`, with every listed match confirmed) for the chosen fixture's
+  two teams;
+- the fixture is still State A, with a future kickoff.
 
 ```bash
 uv run python -m diski9.research_eval.c2a candidates
@@ -173,8 +183,10 @@ uv run python -m diski9.research_eval.c2a preflight \
 | Field | Required value |
 |---|---|
 | every check | `OK` |
-| `research_database_role` | **`diski9_research`**. If it says `connecting user (local owner)`, **stop**: the least-privilege role is missing (D2). |
-| `credential_fingerprint` | `sha256:` plus 12 characters. **Write it down.** It is the fingerprint the run must match (step 9). |
+| `research role: transactions run as diski9_research (no owner or superuser fallback)` | `OK`. Otherwise the preflight is not ready (R6), and the ledger is not read. |
+| `ledger: authoritative identity read from the research transaction` | `OK`, with `pg:<cluster id>/diski9_phase9` |
+| `research_database_role` | `diski9_research` |
+| `values_for_run` | three values to copy **exactly** into `run`: `--expected-credential-fingerprint` (`sha256:` plus 12 hex characters), `--expected-ledger-identity` (equal to runbook 1, step 13) and `--expected-baseline-stamp` (`1.1\|<fixture>\|<home>\|<away>`) |
 | `fixture` | your chosen fixture: State A, Goal Model 1.1, the expected stamp, kickoff in the future |
 | `c2_programme_before` | cumulative US$0.00, with the fixed programme start |
 
@@ -182,35 +194,28 @@ uv run python -m diski9.research_eval.c2a preflight \
 
 ## 9. The single live investigation (only after separate owner approval)
 
-### Cross-execution fingerprint: current status
+### Bindings to the reviewed preflight (R4, R5, R6 and the baseline stamp)
 
-**Requirement (P9-CP95C2A-REFINE-ACCEPT):** the credential fingerprint from the **preflight you
-reviewed** must match the credential used for the investigation **before** the request is sent.
+`run` refuses unless every one of these holds. Missing or malformed values refuse **before
+anything is loaded**. Every other failure refuses **before any provider request**, and nothing is
+sent.
 
-**What the runner enforces today:** `run` builds a **new** preflight within the same process. It
-requires the provider client's own key to match **that** preflight's fingerprint, and the provider
-configuration to equal the accepted setting.
+| Binding | Checked against | When |
+|---|---|---|
+| `--expected-credential-fingerprint` | the credential the in-run preflight resolved; then the provider client's own key | before the client is built; again immediately before the request (pre-send guard) |
+| `--expected-ledger-identity` | the identity read inside a research transaction (cluster identifier and database name, not the URL) | in the in-run preflight; again immediately before the investigation |
+| `--expected-baseline-stamp` | the in-run preflight's fixture stamp; a freshly read baseline (state A, the same Goal Model version and parameter hash, kickoff still in the future); the fixture and estimated goals in the outgoing request | before the client is built; immediately before the investigation; pre-send |
+| Research role | every research transaction runs as `diski9_research`, not a superuser, with its ledger privileges and the owner's row-level-security setting | in the in-run preflight; again immediately before the investigation |
 
-**The gap:** nothing ties that new in-run preflight to the reviewed preflight from step 8. If the
-credentials file changed between the two invocations, the run would use the new key consistently,
-and nothing would compare it with what you reviewed. Comparing the two report files after the run
-is too late, because the request would already have been sent.
+**If the baseline was recalculated, or the fixture or its provenance changed:** the run refuses.
+A **new owner-reviewed preflight** is then required; a new baseline is never substituted silently.
 
-**Proposed refinement R4** (small and contained; not implemented, awaiting approval):
+**What the fingerprint proves:** it shows the credential is consistent between the reviewed
+preflight and the run. It does not independently prove which OpenAI project owns the key.
 
-- `run` gains a required `--expected-credential-fingerprint sha256:<12 hex>`, copied from the
-  reviewed preflight.
-- The run refuses **before** building the provider client if the in-run preflight's fingerprint
-  differs.
-- It refuses again **before** the request if the client's key fingerprint differs. Both values are
-  recorded in the report.
-- Optionally, `--expected-baseline-stamp` binds the reviewed fixture baseline in the same way.
-- **Proposed R5:** `--expected-ledger-identity` binds the authoritative ledger (D1).
-- Each comes with offline tests (matching, mismatched and missing values).
+### Command
 
-**Recommendation:** do not run step 9 until R4 is approved, implemented and reviewed.
-
-### Command (shown for review; the R4 option applies once implemented)
+Copy the three values from the reviewed preflight's `values_for_run`:
 
 ```bash
 LUCY_RESEARCH_ENABLED=1 LUCY_MONTHLY_BUDGET_USD=10 \
@@ -219,7 +224,11 @@ uv run python -m diski9.research_eval.c2a run \
   --confirm "<Home team> v <Away team>" \
   --approved-reservation-usd 0.60 \
   --provider-month-to-date-usd <same> --provider-limit-usd <same> \
-  --credentials-file ~/.config/diski9/lucy-spike.env --out-dir c2a-output
+  --credentials-file ~/.config/diski9/lucy-spike.env \
+  --expected-credential-fingerprint <sha256:…> \
+  --expected-ledger-identity <pg:…/diski9_phase9> \
+  --expected-baseline-stamp "<1.1|fixture|home|away>" \
+  --out-dir c2a-output
 ```
 
 **What the run does:**
@@ -227,14 +236,14 @@ uv run python -m diski9.research_eval.c2a run \
 - repeats every preflight check, and refuses unless all pass;
 - requires the exact `Home v Away` confirmation;
 - makes **one** request, with no retry;
-- refuses if the provider configuration or the client's credential fingerprint differs from its
-  in-run preflight (and, with R4, from the reviewed preflight);
+- refuses on any binding mismatch above, before a request;
 - writes `c2a-output/c2a-fixture<id>.json`, including the complete sealed record, and `.md`. Both
   carry:
   - the deterministic analytics: original and adjusted estimated goals, and probabilities and fair
     odds for home, draw, away, BTTS Yes/No and Over/Under 2.5;
   - the C2 programme position before and after;
-  - the fingerprints;
+  - a `bindings` section: the expected, in-run and client fingerprints; the ledger identity
+    before and after; the expected and sealed baseline stamp; the effective research role;
 - leaves `c2a-output/c2a-single-run.lock`, which blocks a second run from that directory;
 - applies nothing to Your View, selections or portfolios, and produces no market comparison.
 

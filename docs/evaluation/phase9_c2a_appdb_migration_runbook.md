@@ -1,233 +1,121 @@
-# Phase 9 C2a preparation, runbook 1: local application database backup and migration (app_0006 to app_0014)
+# Phase 9 C2a preparation, runbook 1: isolated application evaluation database `diski9_phase9`
 
-**Status:** revised after owner review.
+**Status:** revised after G1 found that the main checkout is incompatible with direct migration.
 
-- **Approved in principle:** the approach, and decisions D1–D3 (conditionally, see below).
-- **Not yet authorised:** execution. Each gate needs the owner's explicit approval before its
-  commands are run.
-- **Never in one sitting:** gates are run one at a time, with a review between them.
+- **The owner's decision:** use an isolated PostgreSQL evaluation database, `diski9_phase9`, in the
+  existing local instance (P9-CP95C2A-ISOLATED-APPDB).
+- **Not authorised yet:** execution. Each gate needs explicit owner approval, and gates are never
+  run together.
 
-**Scope:** the owner's normal local development database `diski9` (PostgreSQL in the Docker
-container `diski9-postgres-1`, `127.0.0.1:5432`). Never `diski9_test`, `diski9_6c5_acceptance`, the
-Supabase instance on port 54322, or any shared, staging, hosted or production database.
+## Why the approach changed (G1 finding)
 
-**Why:**
+- **Main checkout:** `~/Desktop/diski9` is on `feature/phase-6c6-operations` at `83ed03d`. Its newest
+  migration file is `app_0009_a3_active.py`.
+- **Original database:** `diski9` is at `app_0006`.
+- **The conflict:** migrating `diski9` to `app_0014` would put it ahead of that checkout's code, and
+  that code cannot be assumed to work with the `app_0010`–`app_0014` changes. This fails D1.
+- **Offline check of the Phase 8 code:** the Phase 8 code (`801c125`) does tolerate `app_0014`.
+  - `build_app`, `/healthz` and `/readyz` returned 200, and the home page and application-database
+    reads worked.
+  - Only the operator command `diski9 ops check` reported
+    `CRITICAL migration_head: schema at app_0014, code expects app_0012`.
+  - Your checkout predates that code, so the result does not carry over to it.
+- **Decision:** preserve the original checkout and `diski9` unchanged. The Phase 9 evaluation uses
+  a restored, migrated copy.
 
-- The C2a runner needs the research usage ledger (`match_research.usage_ledger`, `app_0013`).
-- C2b needs the judgement tables (`app_0014`).
-- CI212 tested the chain on fresh databases, not on this database with its records. The backup,
-  restore drill and before-and-after verification are therefore required.
+## What stays unchanged, and what is created
 
-## Owner decisions (recorded; P9-CP95C2A-DBPREP-DECISIONS)
+| Item | Status |
+|---|---|
+| `~/Desktop/diski9` (checkout and `.env`) | **Unchanged.** `.env` is only read, for the connection details. |
+| Database `diski9` (`app_0006`) | **Unchanged.** It is read for the backup, and verified unchanged after every write gate. |
+| Databases `diski9_test`, `diski9_6c5_acceptance`; the Supabase instance (54322) | Untouched |
+| Database `diski9_phase9` | **New.** Restored from the verified `diski9` backup, then migrated to `app_0014`. It holds **the one authoritative C2 research ledger.** |
+| Roles `diski9_research` (and `diski9_app`, if absent) | **New**, cluster-wide, `NOLOGIN`. They grant nothing in other databases. |
+| `~/.config/diski9/phase9-appdb.env` (`0600`) | **New.** The Phase 9 connection to `diski9_phase9` only. Outside every Git worktree. |
 
-### D1 — direct two-stage migration, conditionally approved
+## Gates
 
-The migration goes ahead only if all three are true:
-
-- the main checkout is compatible (step 3);
-- every migration precondition passes (step 5);
-- the verified backup and restore drill succeed (G2).
-
-**If the main checkout is incompatible:** stop. The recommendation is then an isolated PostgreSQL
-evaluation database (a restored copy, for example `diski9_phase9`), migrated instead of `diski9`.
-
-**Whichever database is used, there is exactly one authoritative C2 research ledger:**
-
-- Its identity is recorded at the first C2a preflight, by cluster system identifier and database
-  name (step 13).
-- Every later C2a and C2b preflight must report the same identity.
-- Pointing the runner at another database would start from an empty ledger and so could reset the
-  cumulative US$8 / US$10 programme position. This is why the identity is pinned.
-- A small runner safeguard that refuses on a different ledger identity is proposed separately
-  (refinement R5, not implemented). Until then the check is procedural.
-
-### D2 — create `diski9_research` and `diski9_app` if absent, at gate G3, before the migration
-
-**Why it must happen before the migration:** the migrations grant privileges and create
-row-level-security policies only for roles that exist when they run.
-
-**Required outcome:** the live evaluation must exercise the least-privilege research role. The
-preflight must report `research_database_role: diski9_research`; a fallback to the connecting
-superuser is treated as a failure (step 13).
-
-Step 12 verifies each role's attributes, memberships, privileges and policies against the exact
-expected sets. No other grants are introduced.
-
-**Missing earlier `app`-schema grants:** applies only if `diski9_app` is absent today and created at
-G3.
-
-- **What is missing:** that role would hold no grants on the 41 `app` tables. The grants from
-  `app_0001`–`0006` ran when the role did not exist.
-- **C2a:** unaffected. It uses `diski9_research`, and only the `match_research` schema.
-- **C2b:** unaffected for the judgement tables.
-  - `app_0013` and `app_0014` grant `diski9_app` exactly what the judgement and revision paths
-    need, because the role will exist when they run.
-  - Local development otherwise connects as the database owner.
-  - `diski9_app` is only used where code explicitly switches to it (`SET LOCAL ROLE`).
-- **CP9.6:** affected only if the workspace is tested under `diski9_app` against `app` tables.
-  - That would need a reviewed grant script reproducing the `app_0001`–`0006` grants exactly, with
-    nothing broader.
-  - It is recorded as a conditional CP9.6 prerequisite and is not done now.
-- **Likelihood:** step 5 is expected to show `diski9_app` already present with grants on all 41
-  `app` tables. The Docker init script has created it since Phase 6. In that case nothing is
-  missing.
-
-### D3 — restore drill: approved in principle
-
-It runs before the migration, at gate G2, with the safeguards in step 8.
-
-### Gates
-
-| Gate | Steps | Changes anything? |
+| Gate | Steps | Writes |
 |---|---|---|
-| **G1 (first execution gate)** | 0 to 6: worktree update, repository and Python environment, main-checkout compatibility, database target, read-only pre-migration checks, roles and prerequisites | **No** |
-| G2 | 7 to 8: backup, and the restore drill into a uniquely named scratch database | Backup files; the scratch database is created and then dropped |
-| G3 | 9 to 11: roles if absent (D2), then the two-stage migration | Yes: `diski9`, plus roles |
-| G4 | 12 to 13: post-migration verification and readiness | No |
-| G5 | 14: owner or entitlement changes, only if step 12 shows a need | Yes (audited); separate approval |
+| **G1-R (next; read-only)** | 0 to 4: terminal, target identification, original-database snapshot, roles and prerequisites | Local report files only |
+| G2 | 5 to 8: backup, create and restore `diski9_phase9`, verify the copy equals the original, Phase 9 connection file | Backup files, a new database, the connection file |
+| G3 | 9 to 11: roles if absent, then a two-stage migration of `diski9_phase9` only | `diski9_phase9`, plus cluster roles |
+| G4 | 12 to 13: verification, original-unchanged proof, ledger identity | None |
+| G5 | 14: owner and entitlements in the copy, only if needed | `diski9_phase9` (audited); separate approval |
 
-Recovery (section R) is used only if G3 fails.
+**Recovery** is section R.
+
+**Already completed in G1:** the worktree at `831afc7` and clean; the Python environment verified;
+the main-checkout compatibility check (which failed D1 and led to this revision).
 
 ## Conventions
 
-- Work in **one terminal**, from `~/Desktop/diski9-p9`. Run one block at a time and compare the
-  output with **Expected**. Stop on anything unexpected.
-- **No comments inside command blocks.** macOS zsh treats a pasted `#` as a command unless
-  `interactive_comments` is set.
-- **Failure handling:**
-  - Step 0 turns on `pipefail`, so a pipeline (`command | tee … | tail`) fails when the command
-    fails, not only when the last part fails.
-  - Blocks that change something end with `&& echo STEP-OK || echo STEP-FAILED`. Continue only
-    after `STEP-OK`.
-- **Read-only access:** queries run through `docker exec` as the container's database user, with
-  `default_transaction_read_only=on`, so PostgreSQL itself refuses writes. No password is used or
-  printed.
+- Use **one terminal**, from `~/Desktop/diski9-p9`. **No comments inside command blocks** (zsh).
+- `set -o pipefail` is on.
+- Blocks that change anything end with `STEP-OK` or `STEP-FAILED`. Continue only after `STEP-OK`.
+- Read-only queries run through `docker exec … psql` with `default_transaction_read_only=on`. No
+  password is used or printed.
+- **The original's URL is never exported in the Phase 9 terminal.** Only `diski9_phase9`'s
+  connection file is loaded, from G2 on. Every migration command is preceded by `appdb_guard`,
+  which refuses unless the connection really reaches `diski9_phase9` on the expected cluster.
 
 ---
 
-## G1 — first execution gate (read-only)
+## G1-R — read-only identification and original-database snapshot
 
-### 0. Terminal, worktree and Python environment
+### 0. Terminal setup (repeat in every new terminal session)
 
 ```bash
-set -o pipefail && set -o | grep -i pipefail
+set -o pipefail && cd ~/Desktop/diski9-p9 && git log --oneline -1 && git status --short
 ```
 
-**Expected:** `pipefail on` (in zsh and bash alike).
+**Expected:** `831afc7 …` (or a later, approved commit), and an empty status.
 
 ```bash
-cd ~/Desktop/diski9-p9 && git status --short
-```
-
-**Expected:** empty. If anything is listed, stop and report. Do not discard anything.
-
-```bash
-git fetch origin feature/phase-9-lucy && git merge --ff-only origin/feature/phase-9-lucy && git log --oneline -3 && git status --short
-```
-
-**Expected:** `831afc7 CP9.5-C2a runner refinements: formal owner acceptance record [skip ci]` at
-the top, and an empty status.
-
-- The runbook commits (`cb9e8e4` and later) are not pushed yet. You work from the downloaded copies
-  of the runbooks.
-- The code these steps run is all at `831afc7`.
-
-```bash
-uv sync --extra server --extra lucy --frozen && uv run python -c "import sys, sqlalchemy, psycopg, openai; print(sys.version.split()[0], sqlalchemy.__version__, psycopg.__version__, openai.__version__)"
-```
-
-**Expected:**
-
-- `uv sync` reports nothing to change, or reinstalls from the lock file only. `--frozen` never
-  updates the lock.
-- Then `3.12.16` and three version numbers.
-
-```bash
-unset DISKI9_DATABASE_URL OPENAI_API_KEY DISKI9_API_FOOTBALL_KEY OPENAI_BASE_URL OPENAI_ORG_ID OPENAI_PROJECT_ID
+unset DISKI9_APP_DATABASE_URL DISKI9_DATABASE_URL OPENAI_API_KEY DISKI9_API_FOOTBALL_KEY OPENAI_BASE_URL OPENAI_ORG_ID OPENAI_PROJECT_ID && export DISKI9_APP_ENVIRONMENT=development
 ```
 
 ```bash
 export APPDB="$HOME/Diski9-Phase9-eval/appdb" && mkdir -p "$APPDB/sql" "$APPDB/pre" "$APPDB/post" "$APPDB/backups" && chmod -R go-rwx "$HOME/Diski9-Phase9-eval" && ls -ld "$HOME/Diski9-Phase9-eval" "$APPDB"
 ```
 
-**Expected:** both directories are `drwx------`, outside both Git worktrees.
-
-Load **only** the application database URL from the main checkout's `.env`:
-
-```bash
-export DISKI9_APP_DATABASE_URL="$(grep -E '^DISKI9_APP_DATABASE_URL=' "$HOME/Desktop/diski9/.env" | tail -n 1 | cut -d= -f2- | sed -E "s/^[\"']//; s/[\"']\$//")" && export DISKI9_APP_ENVIRONMENT=development
-```
-
-```bash
-uv run python -c "import os; from sqlalchemy.engine import make_url; u=make_url(os.environ['DISKI9_APP_DATABASE_URL']); print(u.drivername, u.username, u.host, u.port, u.database)"
-```
-
-**Expected:** `postgresql+psycopg diski9 127.0.0.1 5432 diski9`. No password is printed. Anything
-else: **stop**.
-
-Read-only helpers for this terminal:
-
-```bash
-pg_ro() { docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' diski9-postgres-1 psql -U diski9 -d diski9 -X -v ON_ERROR_STOP=1 -P pager=off "$@"; }
-```
+Read-only helper. The first argument is the database name:
 
 ```bash
 pg_ro_on() { local db="$1"; shift; docker exec -i -e PGOPTIONS='-c default_transaction_read_only=on' diski9-postgres-1 psql -U diski9 -d "$db" -X -v ON_ERROR_STOP=1 -P pager=off "$@"; }
 ```
 
-### 1. Database target identification
+### 1. Container, cluster and databases
 
 ```bash
 docker ps --filter name=diski9-postgres-1 --format '{{.Names}} | {{.Status}} | {{.Ports}}' && docker exec diski9-postgres-1 printenv POSTGRES_USER POSTGRES_DB
 ```
 
 **Expected:** `diski9-postgres-1 | Up … (healthy) | 127.0.0.1:5432->5432/tcp`, then `diski9` and
-`diski9`. Only these two variables are printed, never the password.
-
-Confirm that the URL and the container are the **same cluster**:
+`diski9`.
 
 ```bash
-pg_ro -Atc "SELECT system_identifier, current_database(), current_setting('server_version') FROM pg_control_system()"
+export CLUSTER_SID="$(pg_ro_on postgres -Atc "SELECT system_identifier FROM pg_control_system()")" && echo "$CLUSTER_SID" | tee "$APPDB/pre/cluster-sid.txt"
 ```
 
 ```bash
-uv run python -c "import os; from sqlalchemy import create_engine, text; e=create_engine(os.environ['DISKI9_APP_DATABASE_URL']); c=e.connect(); print(c.execute(text('SELECT system_identifier, current_database(), inet_server_port() FROM pg_control_system()')).one()); c.close()"
-```
-
-**Expected:** the same `system_identifier` in both, database `diski9`, and port 5432. If they
-differ: **stop**.
-
-```bash
-uv run diski9 app-db current
-```
-
-**Expected:** `current app_0006; head app_0014`.
-
-### 2. Databases on this server
-
-```bash
-pg_ro -c "SELECT datname FROM pg_database ORDER BY 1"
+pg_ro_on postgres -c "SELECT datname FROM pg_database ORDER BY 1"
 ```
 
 **Expected:** `diski9`, `diski9_6c5_acceptance`, `diski9_test`, `postgres`, `template0`,
-`template1`. No `diski9_restorecheck_*`, `diski9_phase9` or `diski9_failed_*`.
+`template1`. **`diski9_phase9` must not exist.** If it does, stop and report.
 
-### 3. Main checkout compatibility (decides D1)
+### 2. Original database state and activity
 
 ```bash
-git -C "$HOME/Desktop/diski9" log --oneline -1 && git -C "$HOME/Desktop/diski9" status --short | head -5 && ls "$HOME/Desktop/diski9/migrations_app/versions" | grep -E '^app_00[0-9]{2}_' | sort | tail -1
+pg_ro_on diski9 -Atc "SELECT version_num FROM public.app_alembic_version"
 ```
 
-| Newest migration file in the main checkout | Meaning |
-|---|---|
-| `app_0012_portfolio_sharing.py` | Phase 8 code. **Compatible** with direct migration: `app_0013` and `app_0014` add only the `match_research` schema, which that code never reads. |
-| Anything below `app_0012` | **Incompatible.** Stop. Recommend the isolated PostgreSQL evaluation database (D1). |
-| Anything above `app_0012` | Unexpected. Report before going further. |
-
-### 4. Processes that must be stopped before G2 and G3
+**Expected:** `app_0006`.
 
 ```bash
-pg_ro -c "SELECT pid, usename, application_name, client_addr, state, backend_start FROM pg_stat_activity WHERE datname = 'diski9' AND pid <> pg_backend_pid()"
+pg_ro_on postgres -c "SELECT datname, usename, application_name, state, backend_start FROM pg_stat_activity WHERE datname IN ('diski9','diski9_phase9') AND pid <> pg_backend_pid()"
 ```
 
 ```bash
@@ -236,13 +124,12 @@ ps aux | grep -E 'diski9 (serve|scheduler|jobs|ops)|gunicorn|waitress|flask' | g
 
 **Expected:** no rows, and no processes.
 
-- **If anything is listed:** stop it normally (Ctrl-C in its terminal) before G2.
-- **Why:** `app_0008` locks the schedule tables, with a 10-second lock timeout. A running app could
-  also write after the backup.
+- **If anything is listed:** stop the main app normally before G2, so the backup is taken with no
+  writer. The checkout and its configuration are not changed.
 
-### 5. Read-only pre-migration snapshot, roles and prerequisites
+### 3. Snapshot of the original (read-only)
 
-Write the SQL files. This writes files only; nothing is run against the database.
+Write the SQL files (files only):
 
 ```bash
 cat > "$APPDB/sql/counts_checksums.sql" <<'SQL'
@@ -310,7 +197,7 @@ SQL
 
 ```bash
 cat > "$APPDB/sql/roles.sql" <<'SQL'
-\echo '== runtime roles: attributes (expected: canlogin, super, createrole, createdb, bypassrls, replication all f)'
+\echo '== runtime roles: attributes (expected: canlogin, super, createrole, createdb, bypassrls, replication all f; rolinherit t is the PostgreSQL default and expected)'
 SELECT rolname, rolcanlogin, rolsuper, rolcreaterole, rolcreatedb, rolbypassrls, rolreplication, rolinherit
   FROM pg_roles WHERE rolname IN ('diski9_app','diski9_research') ORDER BY 1;
 \echo '== memberships of the runtime roles (expected: none)'
@@ -355,6 +242,8 @@ SELECT key FROM app.features WHERE key LIKE 'lucy.%' ORDER BY 1;
 SELECT p.username, g.feature_key, g.source, g.valid_from, g.valid_to, g.revoked_at
   FROM app.entitlement_grants g LEFT JOIN app.profiles p ON p.user_id = g.user_id
  WHERE g.feature_key LIKE 'lucy.%' ORDER BY 1, 2;
+\echo '== Supabase identity links (count only; ids are not printed)'
+SELECT count(*) AS identity_links, count(DISTINCT user_id) AS linked_users FROM app.user_identities;
 SQL
 ```
 
@@ -416,169 +305,195 @@ SELECT conrelid::regclass AS table_name, conname FROM pg_constraint
 SQL
 ```
 
-Run the snapshot, saving every output:
+Run the read-only snapshot of the **original**:
 
 ```bash
-pg_ro -A -F $'\t' < "$APPDB/sql/counts_checksums.sql" > "$APPDB/pre/counts_checksums.tsv" && wc -l < "$APPDB/pre/counts_checksums.tsv" && tail -1 "$APPDB/pre/counts_checksums.tsv"
+pg_ro_on diski9 -A -F $'\t' < "$APPDB/sql/counts_checksums.sql" > "$APPDB/pre/original_counts_checksums.tsv" && wc -l < "$APPDB/pre/original_counts_checksums.tsv" && tail -1 "$APPDB/pre/original_counts_checksums.tsv"
 ```
 
-**Expected:** `43`, then `(41 rows)`: a header, 41 tables and the footer.
+**Expected:** `43`, then `(41 rows)`.
 
 ```bash
-pg_ro < "$APPDB/sql/preconditions.sql" | tee "$APPDB/pre/preconditions.txt"
-```
-
-```bash
-pg_ro < "$APPDB/sql/roles.sql" | tee "$APPDB/pre/roles.txt"
+pg_ro_on diski9 < "$APPDB/sql/preconditions.sql" | tee "$APPDB/pre/original_preconditions.txt"
 ```
 
 ```bash
-pg_ro < "$APPDB/sql/identity.sql" | tee "$APPDB/pre/identity.txt"
+pg_ro_on diski9 < "$APPDB/sql/roles.sql" | tee "$APPDB/pre/roles.txt"
 ```
 
-`new_values.sql` and `post.sql` are only for after the migration. Do not run them now.
+```bash
+pg_ro_on diski9 < "$APPDB/sql/identity.sql" | tee "$APPDB/pre/original_identity.txt"
+```
 
-**Expected in `preconditions.txt`:**
+```bash
+cut -f1,2 "$APPDB/pre/original_counts_checksums.tsv"
+```
 
-- version `app_0006`, and schemas `app` and `public` only;
-- `app_0007` counts all 0, and the three `app_0008` audit counts 0;
-- exactly one open `weekend` row, which is v2 with `broad60-432-v1`, `settle/v1` and
-  `points-150-75-v2`;
+**Expected in the preconditions output:** these apply to the copy, which is identical.
+
+- version `app_0006`, and schemas `app` and `public`;
+- `app_0007` counts 0, and the three `app_0008` audit counts 0;
+- exactly one open `weekend` row, v2 `broad60-432-v1` / `settle/v1` / `points-150-75-v2`;
 - no unvalidated constraints;
-- note `non_deleted_users`, which step 10 uses.
+- note `non_deleted_users`.
 
 **Reading `roles.txt`:**
 
 | Observation | Meaning |
 |---|---|
-| `diski9_app` present, all attributes `f`, `app_tables_with_grants` 41 | Expected. No earlier grants are missing. |
-| `diski9_research` absent | Expected. Created at G3 (D2). |
-| A runtime role with any attribute `t`, or any membership | **Stop.** It is not the expected least-privilege role. |
-| `diski9_app` absent | Created at G3. The D2 limitation above applies. |
-| `match_research` privileges or policies listed | Impossible at `app_0006`. **Stop.** |
+| `diski9_app` present; `canlogin`, `super`, `createrole`, `createdb`, `bypassrls`, `replication` all `f`; `rolinherit` `t`; 41 `app` tables with grants | Expected. `rolinherit = t` is PostgreSQL's default for any role and is expected. |
+| `diski9_research` absent | Expected. Created at G3. |
+| Any of `canlogin`, `super`, `createrole`, `createdb`, `bypassrls`, `replication` `t`, or any membership | **Stop.** It is not a least-privilege runtime role. |
+| `diski9_app` absent | Created at G3. Then it has no `app`-schema grants in the copy (see C2b and CP9.6 below). |
 
-**`identity.txt`:** your account is listed. Note your `user_id`, and whether it has the `owner`
-role and `lucy.research`. C2a does not need either; CP9.6 will (step 14).
-
-```bash
-cut -f1,2 "$APPDB/pre/counts_checksums.tsv"
-```
-
-### 6. End of G1: send and stop
+### 4. End of G1-R: send and stop
 
 Send Claude:
 
-- the outputs of steps 0–4;
-- `pre/preconditions.txt`, `pre/roles.txt` and `pre/identity.txt`;
-- the table and row-count listing above.
+- `pre/cluster-sid.txt`;
+- the database list;
+- the `app_0006` line and the activity checks;
+- `pre/original_preconditions.txt`, `pre/roles.txt` and `pre/original_identity.txt`;
+- the table and row-count listing.
 
-They contain no password, email address or key.
-
-**Stop. G2 needs separate approval.**
+None contains a password, email address or key. **Stop. G2 needs separate approval.**
 
 ---
 
-## G2 — backup and restore drill (separate approval)
+## G2 — backup, isolated copy, verification, Phase 9 connection (separate approval)
 
-Step 4 must show no connections and no processes first.
+Step 2 must show no activity on `diski9` first.
 
-### 7. Backup
+### 5. Verified backup of the original
 
 ```bash
 export TS="$(date -u +%Y%m%dT%H%M%SZ)" && echo "$TS"
 ```
 
 ```bash
-docker exec diski9-postgres-1 pg_dump -U diski9 -d diski9 -Fc > "$APPDB/backups/diski9-app_0006-$TS.dump" && chmod 400 "$APPDB/backups/diski9-app_0006-$TS.dump" && echo STEP-OK || echo STEP-FAILED
-```
-
-```bash
-docker exec diski9-postgres-1 pg_dumpall -U diski9 --globals-only --no-role-passwords > "$APPDB/backups/globals-$TS.sql" && chmod 400 "$APPDB/backups/globals-$TS.sql" && echo STEP-OK || echo STEP-FAILED
+docker exec diski9-postgres-1 pg_dump -U diski9 -d diski9 -Fc > "$APPDB/backups/diski9-app_0006-$TS.dump" && chmod 400 "$APPDB/backups/diski9-app_0006-$TS.dump" && docker exec diski9-postgres-1 pg_dumpall -U diski9 --globals-only --no-role-passwords > "$APPDB/backups/globals-$TS.sql" && chmod 400 "$APPDB/backups/globals-$TS.sql" && echo STEP-OK || echo STEP-FAILED
 ```
 
 ```bash
 cd "$APPDB/backups" && shasum -a 256 "diski9-app_0006-$TS.dump" "globals-$TS.sql" | tee "SHA256SUMS-$TS" && head -c 5 "diski9-app_0006-$TS.dump" && echo && cd ~/Desktop/diski9-p9
 ```
 
-**Expected:** two checksums, then `PGDMP`.
-
 ```bash
 docker exec -i diski9-postgres-1 pg_restore --list < "$APPDB/backups/diski9-app_0006-$TS.dump" > "$APPDB/backups/toc-$TS.txt" && grep -c 'TABLE DATA app ' "$APPDB/backups/toc-$TS.txt"
 ```
 
-**Expected:** `41`.
+**Expected:** two checksums, `PGDMP`, then `41`.
 
-**What the backup covers:**
-
-- **Included:** the whole `diski9` database, namely the `app` and `public` schemas, data, the
-  migration version table, functions, triggers, constraints, policies, ownership and grants.
-- **Not included:**
-  - cluster-wide roles, recorded in `globals-*.sql` without passwords;
-  - the other databases;
-  - Supabase Auth's users, sessions and identities, in the separate instance on port 54322 and
-    untouched here;
-  - the Docker volume itself.
-- **Supabase link:** `app.user_identities` links each account to its Supabase identity by id. The
-  link stays valid because neither side is changed independently.
-
-### 8. Restore drill (D3)
-
-The scratch database gets a unique, timestamped name.
-
-- It is created only if no database of that name exists.
-- It is dropped only if this drill created it.
-- The backup's checksum is verified first.
-
-```bash
-export SCRATCH="diski9_restorecheck_$(date -u +%Y%m%d%H%M%S)" && unset SCRATCH_CREATED && echo "$SCRATCH"
-```
+### 6. Create `diski9_phase9` (only if absent) and restore into it
 
 ```bash
 (cd "$APPDB/backups" && shasum -a 256 -c "SHA256SUMS-$TS") && echo CHECKSUM-OK || echo CHECKSUM-FAILED
 ```
 
-**Expected:** both files report `OK`, then `CHECKSUM-OK`. Otherwise **stop**.
-
 ```bash
-[ "$(pg_ro -Atc "SELECT count(*) FROM pg_database WHERE datname = '$SCRATCH'")" = "0" ] && docker exec diski9-postgres-1 createdb -U diski9 "$SCRATCH" && export SCRATCH_CREATED="$SCRATCH" && echo "CREATED $SCRATCH" || echo "REFUSED: $SCRATCH exists or could not be created"
+[ "$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_database WHERE datname = 'diski9_phase9'")" = "0" ] && docker exec diski9-postgres-1 createdb -U diski9 diski9_phase9 && echo "CREATED diski9_phase9" || echo "REFUSED: diski9_phase9 exists or could not be created"
 ```
 
 ```bash
-[ "$SCRATCH_CREATED" = "$SCRATCH" ] && docker exec -i diski9-postgres-1 pg_restore -U diski9 -d "$SCRATCH" --exit-on-error < "$APPDB/backups/diski9-app_0006-$TS.dump" && echo RESTORE-OK || echo RESTORE-FAILED
+docker exec -i diski9-postgres-1 pg_restore -U diski9 -d diski9_phase9 --exit-on-error < "$APPDB/backups/diski9-app_0006-$TS.dump" && echo RESTORE-OK || echo RESTORE-FAILED
+```
+
+**On `RESTORE-FAILED`:** use R1. It removes only `diski9_phase9`, and only while its ledger is
+empty. Then retry once with approval.
+
+### 7. Verify the copy equals the original (before any migration)
+
+```bash
+pg_ro_on diski9_phase9 -A -F $'\t' < "$APPDB/sql/counts_checksums.sql" > "$APPDB/pre/copy_counts_checksums.tsv" && diff "$APPDB/pre/original_counts_checksums.tsv" "$APPDB/pre/copy_counts_checksums.tsv" && echo COPY-IDENTICAL
 ```
 
 ```bash
-pg_ro_on "$SCRATCH" -A -F $'\t' < "$APPDB/sql/counts_checksums.sql" > "$APPDB/pre/restorecheck_counts_checksums.tsv" && diff "$APPDB/pre/counts_checksums.tsv" "$APPDB/pre/restorecheck_counts_checksums.tsv" && echo IDENTICAL
+pg_ro_on diski9_phase9 -Atc "SELECT version_num FROM public.app_alembic_version" && pg_ro_on diski9_phase9 < "$APPDB/sql/identity.sql" > "$APPDB/pre/copy_identity.txt" && diff "$APPDB/pre/original_identity.txt" "$APPDB/pre/copy_identity.txt" && echo IDENTITY-IDENTICAL
 ```
 
-**Expected:** `RESTORE-OK`, then `IDENTICAL`.
+**Expected:** `COPY-IDENTICAL`, then `app_0006`, then `IDENTITY-IDENTICAL`.
 
-Drop only this drill's scratch database:
+Original unchanged (repeat at the end of every write gate):
 
 ```bash
-case "$SCRATCH" in diski9_restorecheck_[0-9]*) [ ${#SCRATCH} -eq 34 ] && [ "$SCRATCH_CREATED" = "$SCRATCH" ] && docker exec diski9-postgres-1 dropdb -U diski9 "$SCRATCH" && unset SCRATCH_CREATED && echo "DROPPED $SCRATCH";; *) echo "REFUSED: $SCRATCH is not this drill's scratch database";; esac
+pg_ro_on diski9 -A -F $'\t' < "$APPDB/sql/counts_checksums.sql" > "$APPDB/post/original_now.tsv" && diff "$APPDB/pre/original_counts_checksums.tsv" "$APPDB/post/original_now.tsv" && pg_ro_on diski9 -Atc "SELECT version_num FROM public.app_alembic_version" && echo ORIGINAL-UNCHANGED
+```
+
+### 8. Phase 9 connection file (diski9_phase9 only; secret handling)
+
+The file is derived from the main checkout's URL without printing it.
+
+- The database name is replaced with `diski9_phase9`.
+- The file is created exclusively, with mode `0600`, outside every worktree.
+- The source URL must name `diski9`, so a wrong source is refused.
+
+```bash
+mkdir -p "$HOME/.config/diski9" && chmod 700 "$HOME/.config/diski9" && uv run python -I - "$HOME/Desktop/diski9/.env" "$HOME/.config/diski9/phase9-appdb.env" <<'PY'
+import os, sys
+from sqlalchemy.engine import make_url
+src, dst = sys.argv[1], sys.argv[2]
+lines = [l for l in open(src) if l.startswith("DISKI9_APP_DATABASE_URL=")]
+if not lines:
+    sys.exit("REFUSED: no DISKI9_APP_DATABASE_URL in the main checkout's .env")
+u = make_url(lines[-1].split("=", 1)[1].strip().strip('"').strip("'"))
+if u.database != "diski9" or u.port not in (None, 5432) or u.host not in ("127.0.0.1", "localhost"):
+    sys.exit("REFUSED: the source URL is not the local diski9 database on port 5432")
+new = u.set(database="diski9_phase9").render_as_string(hide_password=False)
+if "'" in new:
+    sys.exit("REFUSED: unexpected quote character in the URL")
+fd = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+os.write(fd, f"DISKI9_APP_DATABASE_URL='{new}'\nDISKI9_APP_ENVIRONMENT=development\n".encode())
+os.close(fd)
+print("WROTE", dst, "(database diski9_phase9; password not shown)")
+PY
 ```
 
 ```bash
-pg_ro -Atc "SELECT count(*) FROM pg_database WHERE datname LIKE 'diski9_restorecheck_%'"
+ls -l "$HOME/.config/diski9/phase9-appdb.env"
 ```
 
-**Expected:** `DROPPED diski9_restorecheck_<timestamp>`, then `0`.
+**Expected:** `-rw-------`.
+
+**Load it** (in every Phase 9 terminal from now on), and define the target guard:
+
+```bash
+set -a && . "$HOME/.config/diski9/phase9-appdb.env" && set +a
+```
+
+```bash
+appdb_guard() { local got; got="$(uv run python -c 'import os; from sqlalchemy import create_engine, text; from sqlalchemy.engine import make_url; u=make_url(os.environ["DISKI9_APP_DATABASE_URL"]); assert u.database=="diski9_phase9"; c=create_engine(u).connect(); db, sid=c.execute(text("SELECT current_database(), system_identifier FROM pg_control_system()")).one(); print(db, sid); c.close()' 2>/dev/null)" && [ "$got" = "diski9_phase9 $CLUSTER_SID" ] && echo "APPDB TARGET OK: $got" || { echo "REFUSED: the application database target is not diski9_phase9 on this cluster"; return 1; }; }
+```
+
+```bash
+appdb_guard && uv run diski9 app-db current
+```
+
+**Expected:** `APPDB TARGET OK: diski9_phase9 <cluster id>`, then `current app_0006; head app_0014`.
+
+**Why the Phase 9 worktree must not contain a `.env`:** the application settings read `.env` from
+the current directory. A `.env` in the worktree would silently apply to every command run there.
+The connection file is loaded explicitly instead.
 
 **Stop. G3 needs separate approval.**
 
 ---
 
-## G3 — roles and migration (separate approval)
+## G3 — roles and migration of `diski9_phase9` only (separate approval)
 
-### 9. Roles (D2), only if step 5 showed one missing
+### 9. Roles (cluster-wide; only if step 3 showed one missing)
 
-These statements are identical to the repository's `docker/postgres/init/01-roles-and-test-database.sql`.
-They create `NOLOGIN` roles with default (non-privileged) attributes, only if absent. Nothing is
-granted here.
+**Effects of cluster-wide roles:**
+
+- Roles exist across the whole PostgreSQL instance. Creating them grants **nothing** in `diski9`,
+  `diski9_test` or any other database, because privileges are per-database objects.
+- They are `NOLOGIN`, so they cannot connect on their own.
+- The `app_0013` and `app_0014` grants and policies are created **only in `diski9_phase9`**, which
+  is the only database migrated.
+- The statements below are identical to the repository's
+  `docker/postgres/init/01-roles-and-test-database.sql`.
 
 ```bash
-docker exec -i diski9-postgres-1 psql -U diski9 -d diski9 -X -v ON_ERROR_STOP=1 <<'SQL' && echo STEP-OK || echo STEP-FAILED
+docker exec -i diski9-postgres-1 psql -U diski9 -d diski9_phase9 -X -v ON_ERROR_STOP=1 <<'SQL' && echo STEP-OK || echo STEP-FAILED
 DO $$
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'diski9_app') THEN
@@ -592,228 +507,213 @@ SQL
 ```
 
 ```bash
-pg_ro < "$APPDB/sql/roles.sql" | tee "$APPDB/pre/roles-after-creation.txt"
+pg_ro_on diski9_phase9 < "$APPDB/sql/roles.sql" | tee "$APPDB/pre/roles-after-creation.txt"
 ```
 
-**Expected:** both roles are present, with every attribute `f` except `rolinherit`, and no
-memberships. There are still no `match_research` privileges; those come with the migration.
+**Expected:**
 
-### 10. Migration, stage 1: app_0006 to app_0012
+- both roles are present;
+- `canlogin`, `super`, `createrole`, `createdb`, `bypassrls` and `replication` are all `f`, and
+  `rolinherit` is `t` (the PostgreSQL default, expected);
+- no memberships;
+- no `match_research` privileges yet.
+
+### 10. Migration stage 1: `diski9_phase9` from app_0006 to app_0012
 
 ```bash
-uv run diski9 app-db current
+appdb_guard && uv run diski9 app-db upgrade --revision app_0012 2>&1 | tee "$APPDB/post/upgrade-stage1-$TS.log" | tail -1 && echo STEP-OK || echo STEP-FAILED
 ```
 
-**Expected:** `current app_0006; head app_0014`.
+**Expected:** `APPDB TARGET OK …`, then `competition schema at app_0012 (…/diski9_phase9)`, then
+`STEP-OK`.
 
-```bash
-uv run diski9 app-db upgrade --revision app_0012 2>&1 | tee "$APPDB/post/upgrade-stage1-$TS.log" | tail -1 && echo STEP-OK || echo STEP-FAILED
-```
-
-**Expected:** `competition schema at app_0012 (…)`, then `STEP-OK`.
-
-**If `STEP-FAILED`:** stop and go to R. The failed revision has been rolled back.
-
-**Expected changes after stage 1** (the same table appears in the summary record):
+**Expected changes after stage 1:**
 
 | Change | Detail |
 |---|---|
-| Tables in `app` | 41 → **46**. Six added (`championships`, `championship_rounds`, `championship_versions`, `championship_standings`, `submission_views`, `celebration_acks`); one dropped (`championship_freezes`, which was empty). |
-| New rows | `celebration_acks`: non-deleted users × 3 streams, all `baseline_pending`. `round_schedules`: one row (weekend v3, `a3-432-v1`). |
+| Tables in `app` | 41 → **46**. Six added (`championships`, `championship_rounds`, `championship_versions`, `championship_standings`, `submission_views`, `celebration_acks`); one dropped (`championship_freezes`, empty). |
+| New rows | `celebration_acks`: non-deleted users × 3, all `baseline_pending`. `round_schedules`: weekend v3 (`a3-432-v1`). |
 | Changed rows | `round_schedules` weekend v2: `active_to` set to the migration instant. |
-| New columns | `profiles.portfolio_sharing` = false and `portfolio_sharing_changed_at` = NULL for every row; `round_snapshots.edition` = 1 for every row; `snapshot_offers.oldest_observation_at` = NULL; on the empty `score_sets` and `round_scores`, nothing. |
-| Everything else | Identical row counts and content checksums (pre-existing columns). |
+| New columns | `profiles.portfolio_sharing` false and `…_changed_at` NULL; `round_snapshots.edition` 1; `snapshot_offers.oldest_observation_at` NULL. |
+| Everything else | Identical row counts and content checksums. |
 
 ```bash
-pg_ro -A -F $'\t' < "$APPDB/sql/counts_checksums.sql" > "$APPDB/post/stage1_counts_checksums.tsv" && diff "$APPDB/pre/counts_checksums.tsv" "$APPDB/post/stage1_counts_checksums.tsv"
+pg_ro_on diski9_phase9 -A -F $'\t' < "$APPDB/sql/counts_checksums.sql" > "$APPDB/post/stage1_counts_checksums.tsv" && diff "$APPDB/pre/copy_counts_checksums.tsv" "$APPDB/post/stage1_counts_checksums.tsv"
 ```
 
-**Expected:** `diff` lists only:
-
-- `championship_freezes` removed;
-- the six new tables, with `celebration_acks` holding the baseline rows and the others 0;
-- `round_schedules`, with one more row and a new checksum;
-- the footer, `(41 rows)` → `(46 rows)`.
-
 ```bash
-pg_ro < "$APPDB/sql/new_values.sql" | tee "$APPDB/post/new_values-stage1.txt"
+pg_ro_on diski9_phase9 < "$APPDB/sql/new_values.sql" | tee "$APPDB/post/new_values-stage1.txt"
 ```
 
 **Expected:**
 
-- `sharing_on 0`, `changed_at_set 0`;
-- `not_edition_1 0`, offers `set 0`;
-- results tables `0, 0`;
-- `celebration_acks`: rows = expected_rows (non-deleted users × 3) = pending, and `non_default 0`;
-- `app_0009`: `t | t | a3-432-v1 | t`;
-- table counts: `app 46`.
+- the `diff` lists only the changes in the table above, and the footer `(41 rows)` → `(46 rows)`;
+- the new-value checks are all as labelled, with table count `app 46`.
 
-Any other value: **stop** (R).
+Anything else: **stop** (R).
 
-### 11. Migration, stage 2: app_0012 to app_0014
+### 11. Migration stage 2: `diski9_phase9` from app_0012 to app_0014
 
 ```bash
-uv run diski9 app-db upgrade --revision app_0014 2>&1 | tee "$APPDB/post/upgrade-stage2-$TS.log" | tail -1 && echo STEP-OK || echo STEP-FAILED
+appdb_guard && uv run diski9 app-db upgrade --revision app_0014 2>&1 | tee "$APPDB/post/upgrade-stage2-$TS.log" | tail -1 && echo STEP-OK || echo STEP-FAILED
 ```
 
-**Expected:** `competition schema at app_0014 (…)`, then `STEP-OK`.
-
-`app_0013` and `app_0014` create the `match_research` schema (5 tables), with guard triggers,
-row-level security and grants for the two runtime roles. No `app` table changes.
+Then repeat the **original-unchanged** check from step 7. **Expected:** `ORIGINAL-UNCHANGED`, with
+`diski9` still at `app_0006`.
 
 ---
 
-## G4 — post-migration verification (read-only)
+## G4 — verification and the authoritative ledger identity (read-only)
 
-### 12. Verification
+### 12. Verification of `diski9_phase9`
 
 ```bash
-uv run diski9 app-db current && uv run diski9 app-db check
+appdb_guard && uv run diski9 app-db current && uv run diski9 app-db check
 ```
 
-**Expected:** `current app_0014; head app_0014`, then JSON with `"up_to_date": true`.
+**Expected:** `current app_0014; head app_0014`, and `"up_to_date": true`.
 
 ```bash
-pg_ro -A -F $'\t' < "$APPDB/sql/counts_checksums.sql" > "$APPDB/post/final_counts_checksums.tsv" && diff "$APPDB/post/stage1_counts_checksums.tsv" "$APPDB/post/final_counts_checksums.tsv" && echo APP-SCHEMA-UNCHANGED-BY-STAGE-2
+pg_ro_on diski9_phase9 -A -F $'\t' < "$APPDB/sql/counts_checksums.sql" > "$APPDB/post/final_counts_checksums.tsv" && diff "$APPDB/post/stage1_counts_checksums.tsv" "$APPDB/post/final_counts_checksums.tsv" && echo APP-SCHEMA-UNCHANGED-BY-STAGE-2
 ```
 
 ```bash
-pg_ro < "$APPDB/sql/new_values.sql" | tee "$APPDB/post/new_values-final.txt" | tail -6
-```
-
-**Expected:** table counts `app 46` and `match_research 5`.
-
-```bash
-pg_ro < "$APPDB/sql/post.sql" | tee "$APPDB/post/post.txt"
+pg_ro_on diski9_phase9 < "$APPDB/sql/new_values.sql" | tail -6 && pg_ro_on diski9_phase9 < "$APPDB/sql/post.sql" | tee "$APPDB/post/post.txt"
 ```
 
 **Expected:**
 
+- table counts `app 46`, `match_research 5`;
 - `app_0014`, and `championship_freezes` null;
 - all research counts 0;
 - `relrowsecurity` `t` for all five tables;
 - no unvalidated constraints.
 
 ```bash
-pg_ro < "$APPDB/sql/roles.sql" | tee "$APPDB/post/roles.txt"
+pg_ro_on diski9_phase9 < "$APPDB/sql/roles.sql" | tee "$APPDB/post/roles.txt"
 ```
 
-**Expected:** exactly the following. The dry run on a disposable PostgreSQL cluster produced
-exactly this.
+**Expected** (reproduced exactly in the disposable-cluster dry run):
 
 | Item | Expected value |
 |---|---|
-| Attributes, both roles | `canlogin`, `super`, `createrole`, `createdb`, `bypassrls`, `replication` all `f` |
+| Attributes, both roles | `canlogin`, `super`, `createrole`, `createdb`, `bypassrls`, `replication` all `f`; `rolinherit` `t` (default, expected) |
 | Memberships | none |
 | `diski9_app` table privileges | `judgement_rounds` INSERT,SELECT · `judgement_threads` INSERT,SELECT · `revisions` INSERT,SELECT · `runs` SELECT |
 | `diski9_research` table privileges | `revisions` INSERT,SELECT · `runs` INSERT,SELECT · `usage_ledger` INSERT,SELECT |
 | Column-level UPDATE | `diski9_app`: `revisions` (decided_at, decided_by, decision); `runs` (revealed_at). `diski9_research`: `runs` (completed_at, outcome_kind, record, record_hash, status). |
-| DELETE, TRUNCATE, `usage_ledger` UPDATE | none, for either role |
+| DELETE, TRUNCATE, `usage_ledger` UPDATE | none |
 | `app` tables with grants | `diski9_app` 46 (or 5, if it was created at G3); `diski9_research` none |
 | Policies | `diski9_app_own_runs`, `_own_revisions`, `_own_ledger`, `_own_threads`, `_own_rounds`; `diski9_research_own_runs`, `_own_revisions`, `_own_ledger` |
 
-Any additional privilege or policy: **stop and report.** No broad grants are introduced.
-
 ```bash
-pg_ro < "$APPDB/sql/identity.sql" > "$APPDB/post/identity.txt" && diff "$APPDB/pre/identity.txt" "$APPDB/post/identity.txt" && echo IDENTITY-UNCHANGED
+pg_ro_on diski9_phase9 < "$APPDB/sql/identity.sql" > "$APPDB/post/identity.txt" && diff "$APPDB/pre/original_identity.txt" "$APPDB/post/identity.txt" && echo IDENTITY-PRESERVED
 ```
 
 ```bash
-uv run python -m diski9.research_eval.c2a owners && uv run diski9 account list-privileged
+appdb_guard && uv run python -m diski9.research_eval.c2a owners
 ```
 
-**Expected:** `IDENTITY-UNCHANGED`, your `user_id` and username, and the privileged-role list.
-These are read-only.
+Repeat the step 7 **original-unchanged** check.
 
-### 13. Readiness, and the authoritative ledger identity
+### 13. The authoritative C2 ledger identity (R5)
 
 ```bash
-pg_ro -Atc "SELECT system_identifier || ' / ' || current_database() FROM pg_control_system()" | tee "$APPDB/post/ledger-identity.txt"
+echo "pg:$CLUSTER_SID/diski9_phase9" | tee "$APPDB/post/ledger-identity.txt"
 ```
 
-This is **the** C2 ledger identity (D1). Record it in the decision register at the first C2a
-preflight. Every C2a and C2b preflight must show a database that resolves to the same identity.
-
-**C2a:** the C2a preflight must report all of these:
-
-- `ledger: migrated to at least app_0013`;
-- the ledger read;
-- `research_database_role: diski9_research` (D2). If it reports `connecting user (local owner)`,
-  **stop**: the role or its privileges are missing.
-- a cumulative C2 programme position of US$0.00.
-
-**C2b:** the judgement tables, triggers and `diski9_app` grants are in place. C2b execution remains
-separately gated. Its tooling must apply the same cumulative US$8 / US$10 controls and the same
-ledger identity.
+- **The authoritative ledger:** this is the only C2 research ledger for C2a and C2b.
+- **Preflight confirmation:** the C2a preflight reads the identity independently, inside the
+  research transaction, and shows it as `values_for_run → --expected-ledger-identity`. It must
+  equal this line.
+- **Enforcement:** the run refuses any other ledger.
+- **Changing it:** restoring, resetting, replacing or switching this ledger during C2 requires
+  separate owner approval **and** reconciliation of all previous C2 spending (P9-CP95C2A-LEDGER).
+- **Residual risk:** a cluster identifier and database name cannot detect every possible restore or
+  replacement under the same name, so this rule covers what the identity check cannot.
+- **Starting position:** cumulative C2 spending is US$0.00. No live investigation has ever run, so
+  nothing earlier needs reconciling.
 
 ---
 
-## G5 — owner identity and Lucy entitlements (only if needed; separate approval)
+## G5 — owner identity and Lucy entitlements in the copy (only if needed; separate approval)
 
-Step 12 decides whether this is needed.
+These run against `diski9_phase9`, using the loaded Phase 9 connection.
 
-- **If no owner exists yet:**
+- **Supabase:** password verification uses the existing local Supabase Auth instance.
+- **Scope:** any grant is recorded in the copy's audit log and does not affect `diski9`.
+- **Not needed for C2a.**
 
-  ```bash
-  uv run diski9 account bootstrap-owner --email <your sign-in email> --confirm --reason "Phase 9 local owner"
-  ```
+```bash
+appdb_guard && uv run diski9 account bootstrap-owner --email <your sign-in email> --confirm --reason "Phase 9 evaluation owner"
+```
 
-  - It asks for your password, which the local Supabase Auth instance verifies; that instance must
-    be running.
-  - It grants the owner role plus `lucy.research`, `lucy.voice` and `lucy.presenter`.
-  - It is audited.
-- **If you are already an owner but lack `lucy.research`:**
-
-  ```bash
-  uv run diski9 account grant-feature --email <your sign-in email> --feature lucy.research --operator <your sign-in email> --reason "Phase 9 local research"
-  ```
-
-Neither is needed for the C2a runner.
+(Or `grant-feature --feature lucy.research --operator <your sign-in email>` if you are already an
+owner in the copy.)
 
 ---
 
-## R. Recovery (only if G3 fails or a verification shows unexpected differences)
+## Supabase Auth compatibility
 
-1. **Do not retry, and do not run `downgrade`.**
-2. Capture the state with `uv run diski9 app-db current`, and send the logs in `$APPDB/post/`.
-3. **A failed revision is rolled back.** The database stays at the last completed revision, which
-   is consistent.
-4. **Owner decision:** stay at that revision while investigating, or perform a full restore
-   (step 5).
-5. **Full restore** (owner approval required; step 4 must show no connections):
+- **What links the two:** the copy's `app.user_identities` links each account to the same local
+  Supabase Auth identities as the original. The restore keeps them, and step 12 verifies them by
+  count.
+- **C2a:** uses no sign-in. The owner identity is the `user_id` you pass, which must exist in the
+  copy.
+- **If a web app is run against the copy (CP9.6):** the same Supabase users sign in and map to the
+  same accounts.
+  - Accounts created, suspended or changed through one database **do not** appear in the other.
+  - Sessions in the copy's `app_sessions` are those that existed at backup time.
+- **Recommendation:** treat Supabase as shared and the two application databases as divergent from
+  the backup instant. Never point the main checkout at `diski9_phase9`.
 
-   ```bash
-   (cd "$APPDB/backups" && shasum -a 256 -c "SHA256SUMS-$TS") && echo CHECKSUM-OK || echo CHECKSUM-FAILED
-   ```
+## Implications for C2b and CP9.6
 
-   ```bash
-   [ "$(pg_ro -Atc "SELECT count(*) FROM pg_database WHERE datname = 'diski9_failed_$TS'")" = "0" ] && docker exec diski9-postgres-1 psql -U diski9 -d postgres -X -v ON_ERROR_STOP=1 -c "ALTER DATABASE diski9 RENAME TO \"diski9_failed_$TS\"" && echo STEP-OK || echo STEP-FAILED
-   ```
+- **C2b:** uses `diski9_phase9` and the same ledger identity.
+  - The cumulative US$8 / US$10 controls and the programme start apply unchanged.
+  - The judgement tables and `diski9_app` grants are in the copy.
+  - C2b tooling must bind to the same ledger identity (R5) and the research role (R6), as the C2a
+    runner does.
+- **CP9.6 (private workspace):** local development and testing use `diski9_phase9`, through the
+  Phase 9 connection file, with the Phase 9 code.
+  - **If `diski9_app` already existed** (step 3, 41 `app` tables with grants), the copy has the
+    full `app`-schema grants, so least-privilege testing under `diski9_app` works.
+  - **If it had to be created at G3**, a reviewed grant replay for the copy would be needed first.
+  - The original `diski9` and the main checkout stay as they are, for the older code.
+- **Phase 9 closure:** the copy is an evaluation database, not a migration path.
+  - Production follows the normal migration chain.
+  - At Phase 9 closure, the owner decides whether to retire the copy. Retiring it would end its
+    ledger, so C2 spending must be reconciled and archived first.
 
-   ```bash
-   [ "$(docker exec diski9-postgres-1 psql -U diski9 -d postgres -XAtc "SELECT count(*) FROM pg_database WHERE datname = 'diski9'")" = "0" ] && docker exec diski9-postgres-1 createdb -U diski9 diski9 && docker exec -i diski9-postgres-1 pg_restore -U diski9 -d diski9 --exit-on-error < "$APPDB/backups/diski9-app_0006-$TS.dump" && echo RESTORE-OK || echo RESTORE-FAILED
-   ```
+---
 
-   ```bash
-   pg_ro -A -F $'\t' < "$APPDB/sql/counts_checksums.sql" > "$APPDB/post/recovered_counts_checksums.tsv" && diff "$APPDB/pre/counts_checksums.tsv" "$APPDB/post/recovered_counts_checksums.tsv" && echo RECOVERED-IDENTICAL && uv run diski9 app-db current
-   ```
+## R. Recovery
 
-   **Expected:** `RECOVERED-IDENTICAL`, and `current app_0006`.
-   - Roles created at G3 remain. They are harmless `NOLOGIN` roles.
-   - Drop `diski9_failed_<TS>` later, only with owner approval.
-6. **If the restore itself fails:** stop. The renamed database and the backup are both intact.
+- **R1. Restore into `diski9_phase9` failed, or a G3 step failed before any research activity.**
+  - Remove the copy with the guarded command below. It refuses unless the database is exactly
+    `diski9_phase9` **and** its ledger is absent or empty.
+  - Repeat steps 6–7 (with approval).
+  - The original is untouched.
+
+  ```bash
+  [ "$(pg_ro_on postgres -Atc "SELECT count(*) FROM pg_database WHERE datname = 'diski9_phase9'")" = "1" ] && [ "$(pg_ro_on diski9_phase9 -Atc "SELECT CASE WHEN to_regclass('match_research.usage_ledger') IS NULL THEN '0' ELSE (xpath('/row/n/text()', query_to_xml('SELECT count(*) AS n FROM match_research.usage_ledger', false, true, '')))[1]::text END")" = "0" ] && docker exec diski9-postgres-1 dropdb -U diski9 diski9_phase9 && echo "DROPPED diski9_phase9 (no research ledger rows)" || echo "REFUSED: not diski9_phase9, or its ledger holds rows (ledger changes need owner approval and reconciliation)"
+  ```
+
+- **R2. A migration revision failed.** That revision was rolled back.
+  - Do not retry, and do not downgrade. Report the logs.
+  - Either stay at the last completed revision, or use R1 and repeat from step 6.
+- **R3. Anything after research activity has started.** No automatic action. The ledger cannot be
+  reset or replaced without owner approval and reconciliation (P9-CP95C2A-LEDGER).
+- **The original:** never part of recovery. It is verified unchanged at every gate. Its backup also
+  restores it if it is ever damaged, which is a separate owner decision.
 
 ## Limitations
 
-- **What the checksums compare:** pre-existing columns, by row text. New columns and generated
-  rows are verified explicitly instead (`new_values.sql`). Indexes, sequences and statistics are
-  not compared.
-- **What `pg_dump` covers:** this database only. Roles are recorded without passwords, and
-  Supabase Auth is separate.
-- **Main checkout:** after migration, run `app-db` commands from the Phase 9 worktree. The main
-  checkout's code does not know `app_0013` or `app_0014`.
-- **Schedule change:** `app_0009` activates the A3 weekend configuration for **new** weekend rounds
-  from the migration instant. Existing rounds keep their bindings.
-- **`diski9_app` created at G3:** the D2 limitation on earlier `app`-schema grants applies (a
-  conditional CP9.6 prerequisite).
-- **Not exercised in the dry run:** the recovery rename path (standard PostgreSQL).
+- **Two diverging databases.** Account, round and settlement changes made in one do not reach the
+  other. Supabase Auth is shared.
+- **Identity limits.** The cluster identifier and database name cannot detect every same-name
+  replacement; the owner rule above covers this.
+- **What the checksums compare:** pre-existing columns. New columns and generated rows are checked
+  explicitly. Indexes and sequences are not compared.
+- **Phase 8 tolerance does not apply.** The finding that the Phase 8 code tolerates `app_0014` does
+  not apply to your older main checkout, which is why this isolated approach is used.

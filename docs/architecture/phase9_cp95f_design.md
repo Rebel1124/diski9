@@ -3157,3 +3157,103 @@ competitions are switched off for research.
 
   Each would come with offline tests. Awaiting owner approval. The runbook recommends no live run
   until R4 is in place.
+
+## 39. Runner bindings, isolated application database and final runbook corrections (P9-CP95C2A-BIND, P9-CP95C2A-ISOLATED-APPDB, P9-CP95C2A-LEDGER)
+
+### 39.1 Runner bindings (owner-approved R4, R5, R6 and the baseline stamp; implementation `89cb7dc`; awaiting acceptance)
+
+`run` is bound to the owner-reviewed preflight. The preflight publishes `values_for_run`; `run`
+requires `--expected-credential-fingerprint`, `--expected-ledger-identity` and
+`--expected-baseline-stamp`. Missing or malformed values fail closed, before anything is loaded.
+
+| Binding | What it compares | Where |
+|---|---|---|
+| **R4 credential** | The expected fingerprint against the credential resolved by the in-run preflight, before the provider client is built; against the client's own key, before the investigation; again in a pre-send guard. | `parse_expected`, `compare_with_preflight`, `run_one`, `_PreSendGuard` |
+| **R5 ledger** | `pg:<system identifier>/<database>`, read inside the research transaction through the same repository, engine and role that the budget checks, reservation and persistence use. Never inferred from the URL. | `compare_with_preflight`, plus a fresh read immediately before the investigation; before and after recorded in the report |
+| **R6 role** | Research transactions must run as `diski9_research`: effective `current_user`, not a superuser or row-level-security bypass, ledger and run privileges, and the owner's row-level-security setting, all verified on an actual transaction. | `_context` always binds `diski9_research`, with no fallback to the connecting owner; the preflight fails and skips ledger reads otherwise; `run_one` re-verifies |
+| **Baseline** | The expected canonical stamp against the in-run preflight; a fresh baseline immediately before the investigation (state A, stamp, Goal Model version, parameter hash, kickoff in the future); and the outgoing request's fixture identity and estimated goals. | A change requires a new owner-reviewed preflight. A new baseline is never substituted. |
+
+**Report:** a `bindings` section with every expected and observed value.
+
+**Unchanged:** the methodology, provider settings, budget controls, single-run lock, no-retry
+rule and production architecture. No table or migration was added.
+
+**Tests:**
+
+- `tests/test_c2a_runner.py`: 75 tests, 36 of them new. They cover:
+  - matching, missing, malformed and mismatched values;
+  - a credential change between the separate preflight and run invocations;
+  - database switching (same name, another cluster), including mid-run and an unreadable identity;
+  - a missing or unusable research role, and the owner or superuser fallback;
+  - baseline changes (recalculated stamp, changed parameter hash);
+  - the pre-send guard;
+  - refusal before any request, with no lock and no ledger row on every failed safeguard;
+  - preservation of the existing budget, lock and no-retry tests.
+- `tests/backend/test_backend_c2a_bindings.py`: 5 PostgreSQL tests.
+  - The effective role on a real transaction is checked.
+  - The owner, the web role, a misbound repository and a missing role are each refused.
+  - The ledger identity is read from the database and differs for another database.
+- A real CLI preflight on a disposable cluster reported `research_database_role: diski9_research`
+  and a database-read ledger identity.
+
+**Collection:** 4,546 (4,504 + 36 + 5 + 1 wording test).
+
+### 39.2 Isolated application database (owner decision after G1)
+
+**G1 found** the main checkout on `feature/phase-6c6-operations` at `83ed03d` (newest migration
+`app_0009`), with `diski9` at `app_0006`. This fails D1.
+
+**Decision:** an isolated database `diski9_phase9` in the local instance.
+
+- It is restored from a verified `pg_dump` of `diski9`, verified identical before migration, and
+  then migrated alone to `app_0014`.
+- **Protections:**
+  - the original's URL is never exported in Phase 9 terminals;
+  - a `0600` connection file outside the worktrees names only `diski9_phase9`;
+  - `appdb_guard` (connected database and cluster identifier) precedes every migration command;
+  - the original is verified unchanged at every write gate;
+  - a guarded drop refuses unless the database is `diski9_phase9` and its ledger is absent or
+    empty.
+- **Cluster-wide roles:** `NOLOGIN`, granting nothing outside `diski9_phase9`.
+- **Supabase Auth:** shared. Account changes diverge between the two databases from the backup
+  instant.
+- **C2b:** uses the same database and ledger identity, with the R5 and R6 bindings.
+- **CP9.6:** develops against `diski9_phase9`. Where `diski9_app` is newly created, an exact grant
+  replay is needed before testing under that role.
+
+**Phase 8 compatibility, checked offline:** the Phase 8 code (`801c125`) tolerates `app_0014`.
+
+- `build_app`, `/healthz`, `/readyz`, the home page and application-database reads all succeeded.
+- The operator `ops check` reports `CRITICAL migration_head`.
+- This does not apply to the owner's older checkout, which is why the copy is isolated.
+
+### 39.3 Authoritative ledger policy (P9-CP95C2A-LEDGER)
+
+- `diski9_phase9`'s `match_research.usage_ledger` is the one authoritative C2 ledger for C2a and
+  C2b. Its identity is recorded at G4 and enforced by R5.
+- Restoring, resetting, replacing or switching it during C2 requires separate owner approval
+  **and** reconciliation of all previous C2 spending.
+- **Accepted limitation:** a cluster identifier and database name cannot detect every same-name
+  restore or replacement.
+- **Starting position:** no C2 spending has occurred, so it starts at US$0.00 with nothing to
+  reconcile.
+
+### 39.4 Runbook corrections
+
+**Football runbook:**
+
+- Recovery runs the guard before any filesystem change. `retire` renames, with no `chmod`, so a
+  link to the original can never alter it.
+- The pristine and post-refresh backups are checksum-verified (and integrity-checked) before
+  restoring.
+- `pre_run_check.py` evaluates the complete stored fixture set of both selected teams, untruncated,
+  and exits 0, 3 or 1. `verify_eval.py` no longer truncates its list.
+- `allowance.py` claims each API-Football slot exclusively before its command and never releases
+  it. Failed, interrupted or uncertain attempts count, and there is no reset.
+
+**Application database runbook:** `rolinherit = t` is stated as the expected PostgreSQL default.
+
+**Scheduling-tool note:** it now describes stored research-visible coverage, including accepted
+European main stages, and the limits of incomplete coverage (wording only, with a targeted test).
+
+**C2a runbook:** the final run arguments and expected outputs.

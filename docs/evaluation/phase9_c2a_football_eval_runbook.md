@@ -143,7 +143,7 @@ unset DISKI9_DATABASE_URL DISKI9_APP_DATABASE_URL DISKI9_API_FOOTBALL_KEY DISKI9
 export ORIG="$HOME/Desktop/diski9/data/diski9.sqlite" EVALDIR="$HOME/Diski9-Phase9-eval/football" && export EVAL="$EVALDIR/diski9-phase9-eval.sqlite" && mkdir -p "$EVALDIR/backups" "$EVALDIR/scripts" "$EVALDIR/reports" && chmod -R go-rwx "$HOME/Diski9-Phase9-eval" && echo "$ORIG" && echo "$EVAL"
 ```
 
-### 1. Write the four helper scripts (files only; nothing is run)
+### 1. Write the six helper scripts (files only; nothing is run)
 
 ```bash
 cat > "$EVALDIR/scripts/guard.py" <<'PY'
@@ -334,7 +334,7 @@ print("fixtures:", len(fx), "| completed:", len(done),
 names = dict(q(e, "SELECT id, name FROM teams"))
 past_open = sorted((ts(k), i, s, h, a) for i, k, s, h, a, _ in fx if s not in DONE and ts(k) < now)
 print("kicked off but no final result recorded:", len(past_open))
-for k, i, s, h, a in past_open[:20]:
+for k, i, s, h, a in past_open:  # complete list, never truncated
     print("  ", i, k.isoformat(), s, names.get(h, h), "v", names.get(a, a))
 print("latest fixture update:", max((str(r[5]) for r in fx), default=None))
 played = {}
@@ -397,11 +397,136 @@ PY
 ```
 
 ```bash
-ls -l "$EVALDIR/scripts" && uv run python -I "$EVALDIR/scripts/guard.py" new "$EVAL" "$ORIG"
+cat > "$EVALDIR/scripts/pre_run_check.py" <<'PY'
+"""Read-only pre-run freshness check for one fixture. Lists EVERY stored fixture of
+either selected team (all stored competitions) that has kicked off without a final
+result (no truncation), and checks the selected fixture is still unplayed with a future
+kickoff. Exit 0: no gaps. Exit 3: the only gaps are postponed, cancelled or abandoned
+matches (confirm each manually). Exit 1: any other gap, or the fixture is not eligible.
+Usage: pre_run_check.py EVAL_STORE FIXTURE_ID"""
+import sqlite3
+import sys
+from datetime import UTC, datetime
+
+DONE = ("FT", "AET", "PEN")
+NOT_PLAYED = ("PST", "CANC", "ABD", "AWD", "WO")
+
+
+def ts(v):
+    d = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+    return d if d.tzinfo else d.replace(tzinfo=UTC)
+
+
+ev, fid = sys.argv[1], int(sys.argv[2])
+c = sqlite3.connect(f"file:{ev}?mode=ro", uri=True)
+now = datetime.now(UTC)
+SEL = ("SELECT f.id, f.kickoff_utc, f.status_short, f.competition_id, f.home_team_id, "
+       "f.away_team_id, h.name, a.name FROM fixtures f JOIN teams h ON h.id = f.home_team_id "
+       "JOIN teams a ON a.id = f.away_team_id ")
+fx = c.execute(SEL + "WHERE f.id = ?", (fid,)).fetchone()
+if fx is None:
+    print("NOT ELIGIBLE: the fixture is not in the store")
+    sys.exit(1)
+print("now (UTC):", now.isoformat(timespec="seconds"))
+print("selected:", fx[0], fx[6], "v", fx[7], "| kickoff", ts(fx[1]).isoformat(), "| status", fx[2])
+eligible = fx[2] in ("NS", "TBD") and ts(fx[1]) > now
+teams = (fx[4], fx[5])
+rows = c.execute(SEL + "WHERE (f.home_team_id IN (?, ?) OR f.away_team_id IN (?, ?)) AND f.id <> ? "
+                 "ORDER BY f.kickoff_utc", (*teams, *teams, fid)).fetchall()
+for team_id, name in ((fx[4], fx[6]), (fx[5], fx[7])):
+    played = [r for r in rows if team_id in (r[4], r[5]) and r[2] in DONE]
+    last = played[-1] if played else None
+    print(f"latest completed for {name}:",
+          f"{ts(last[1]).isoformat()} {last[6]} v {last[7]} (competition {last[3]})" if last else "none")
+gaps = [r for r in rows if ts(r[1]) < now and r[2] not in DONE]
+print("unresolved matches involving either selected team (complete list):", len(gaps))
+for r in gaps:
+    kind = "postponed/cancelled/abandoned - confirm" if r[2] in NOT_PLAYED else "MISSING RESULT"
+    print("  ", r[0], ts(r[1]).isoformat(), r[2], r[6], "v", r[7], f"(competition {r[3]})", "-", kind)
+hard = [r for r in gaps if r[2] not in NOT_PLAYED]
+if not eligible:
+    print("RESULT: NOT ELIGIBLE (the selected fixture is not unplayed with a future kickoff)")
+    sys.exit(1)
+if hard:
+    print("RESULT: STOP - missing results for a selected team; the baseline is materially stale")
+    sys.exit(1)
+if gaps:
+    print("RESULT: CONFIRM MANUALLY - only postponed, cancelled or abandoned matches")
+    sys.exit(3)
+print("RESULT: OK - no unresolved match involves either selected team")
+sys.exit(0)
+PY
 ```
 
-**Expected:** the four `.py` files, then `TARGET OK (new): …`. Nothing exists yet at the evaluation
-path.
+```bash
+cat > "$EVALDIR/scripts/allowance.py" <<'PY'
+"""Local guard for the owner-authorised API-Football allowance: in total, one
+``fixtures`` request and one ``standings`` request. A slot is claimed exclusively BEFORE
+its command runs and is never released, so an unsuccessful, interrupted or uncertain
+request still counts. There is no reset: a further request needs a new owner
+authorisation. Usage: allowance.py DIR status | claim SLOT | record SLOT succeeded|failed"""
+import os
+import sys
+import time
+
+SLOTS = ("fixtures", "standings")
+d, action = sys.argv[1], sys.argv[2]
+os.makedirs(d, mode=0o700, exist_ok=True)
+
+
+def path(slot):
+    return os.path.join(d, f"{slot}.claimed")
+
+
+def stamp():
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+
+
+if action == "status":
+    for s in SLOTS:
+        p = path(s)
+        print(f"{s}:", open(p).read().strip().replace("\n", " | ") if os.path.exists(p) else "unused")
+    sys.exit(0)
+slot = sys.argv[3] if len(sys.argv) > 3 else None
+if slot not in SLOTS:
+    print("REFUSED: the slot must be fixtures or standings")
+    sys.exit(2)
+if action == "claim":
+    try:
+        fd = os.open(path(slot), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400)
+    except FileExistsError:
+        print(f"REFUSED: the {slot} request was already attempted; its allowance is used "
+              "(no reset without a new owner authorisation)")
+        sys.exit(3)
+    os.write(fd, f"attempted {stamp()} (counted from the claim)\n".encode())
+    os.close(fd)
+    print(f"CLAIMED {slot}: counted as one request from now")
+    sys.exit(0)
+if action == "record" and len(sys.argv) > 4 and sys.argv[4] in ("succeeded", "failed"):
+    p = path(slot)
+    if not os.path.exists(p):
+        print("REFUSED: nothing was claimed for this slot")
+        sys.exit(2)
+    os.chmod(p, 0o600)
+    with open(p, "a") as f:
+        f.write(f"outcome {sys.argv[4]} {stamp()}\n")
+    os.chmod(p, 0o400)
+    print(f"RECORDED {slot}: {sys.argv[4]} (still counted)")
+    sys.exit(0)
+print("REFUSED: usage: allowance.py DIR status | claim SLOT | record SLOT succeeded|failed")
+sys.exit(2)
+PY
+```
+
+```bash
+ls -l "$EVALDIR/scripts" && uv run python -I "$EVALDIR/scripts/guard.py" new "$EVAL" "$ORIG" && uv run python -I "$EVALDIR/scripts/allowance.py" "$EVALDIR/allowance" status
+```
+
+**Expected:**
+
+- the six `.py` files;
+- then `TARGET OK (new): …`, because nothing exists yet at the evaluation path;
+- then `fixtures: unused` and `standings: unused`.
 
 ### 2. Processes using the original store (read-only)
 
@@ -456,7 +581,7 @@ uv run python -I "$EVALDIR/scripts/compare_stores.py" "$ORIG" "$PRISTINE" | tee 
 `ALL-TABLES-IDENTICAL`, then `STEP-OK`.
 
 ```bash
-shasum -a 256 "$ORIG" && head -1 "$EVALDIR/reports/original-sha256-before.txt" && shasum -a 256 "$PRISTINE" | tee "$EVALDIR/backups/diski9-original-$TS.sha256"
+shasum -a 256 "$ORIG" && head -1 "$EVALDIR/reports/original-sha256-before.txt" && (cd "$EVALDIR/backups" && shasum -a 256 "diski9-original-$TS.sqlite" | tee "diski9-original-$TS.sha256")
 ```
 
 **Expected:** the first two checksums are identical (the original is unchanged). The third is the
@@ -465,10 +590,15 @@ backup's own checksum, kept for recovery.
 ### 6. Create the evaluation copy (guarded; never overwrites)
 
 ```bash
-uv run python -I "$EVALDIR/scripts/guard.py" new "$EVAL" "$ORIG" && cp "$PRISTINE" "$EVAL" && chmod 600 "$EVAL" && cmp "$PRISTINE" "$EVAL" && uv run python -I "$EVALDIR/scripts/guard.py" existing "$EVAL" "$ORIG" && echo STEP-OK || echo STEP-FAILED
+uv run python -I "$EVALDIR/scripts/guard.py" new "$EVAL" "$ORIG" && (cd "$EVALDIR/backups" && shasum -a 256 -c "diski9-original-$TS.sha256") && cp "$PRISTINE" "$EVAL" && chmod 600 "$EVAL" && cmp "$PRISTINE" "$EVAL" && uv run python -I "$EVALDIR/scripts/guard.py" existing "$EVAL" "$ORIG" && echo STEP-OK || echo STEP-FAILED
 ```
 
-**Expected:** `TARGET OK (new)`, then `TARGET OK (existing)`, then `STEP-OK`.
+**Expected:** `TARGET OK (new)`, then the pristine backup's checksum `OK`, then
+`TARGET OK (existing)`, then `STEP-OK`.
+
+**The `.sha256` file:** step 5 writes it with the backup's absolute path. If `shasum -c` reports
+that the file cannot be found, run step 5's last command again from inside
+`"$EVALDIR/backups"` so the file holds a relative name.
 
 ### 7. Local schema upgrade of the evaluation copy only: 0004 to 0005
 
@@ -536,42 +666,74 @@ grep -c '^DISKI9_API_FOOTBALL_KEY=' "$HOME/Desktop/diski9/.env"
 
 **Expected:** `1`. Otherwise **stop**.
 
-### 8.3 Request 1 of 2: fixtures and results
+### 8.3 Local allowance guard (prevents accidental repetition)
 
-This block runs one command in a subshell. It records a success marker **only** if the command
-succeeded **and** its log reports exactly one request.
+The authorisation covers **one fixtures request and one standings request in total**, across all
+sessions.
 
-```bash
-rm -f "$EVALDIR/reports/request1-ok-$TS" && uv run python -I "$EVALDIR/scripts/guard.py" existing "$EVAL" "$ORIG" && ( unset OPENAI_API_KEY DISKI9_APP_DATABASE_URL DISKI9_DATABASE_URL; export DISKI9_API_FOOTBALL_KEY="$(grep -E '^DISKI9_API_FOOTBALL_KEY=' "$HOME/Desktop/diski9/.env" | tail -n 1 | cut -d= -f2- | sed -E "s/^[\"']//; s/[\"']\$//")" DISKI9_API_FOOTBALL_REQUEST_BUDGET=1 DISKI9_API_FOOTBALL_MAX_RETRIES=0; uv run diski9 --database-url "sqlite:///$EVAL" ingest-fixtures --competitions 39 --seasons 2026 ) 2>&1 | tee "$EVALDIR/reports/refresh-fixtures-$TS.log" | tail -4 && grep -q '^API requests: 1$' "$EVALDIR/reports/refresh-fixtures-$TS.log" && touch "$EVALDIR/reports/request1-ok-$TS" && echo REQUEST-1-OK || echo REQUEST-1-FAILED
-```
-
-**Expected:** `39/2026: +0 ~N =M venues=…`, then `API requests: 1`, then `REQUEST-1-OK`.
-
-**On `REQUEST-1-FAILED`: stop.** Do not run request 2 (it would refuse anyway). Report the log
-(8.5).
-
-### 8.4 Request 2 of 2: standings (runs only after a successful request 1)
+- **Claimed first:** each slot is claimed by `allowance.py` **before** its command runs, using an
+  exclusive file in `"$EVALDIR/allowance"`.
+- **Never released:** a failed, interrupted (Ctrl-C, closed terminal, power loss) or uncertain
+  attempt therefore still counts.
+- **Repetition refused:** running either block a second time refuses before anything is sent.
+- **No reset:** there is no reset command. A further request needs a new owner authorisation, and
+  the claim files are kept as the record.
 
 ```bash
-[ -f "$EVALDIR/reports/request1-ok-$TS" ] && uv run python -I "$EVALDIR/scripts/guard.py" existing "$EVAL" "$ORIG" && ( unset OPENAI_API_KEY DISKI9_APP_DATABASE_URL DISKI9_DATABASE_URL; export DISKI9_API_FOOTBALL_KEY="$(grep -E '^DISKI9_API_FOOTBALL_KEY=' "$HOME/Desktop/diski9/.env" | tail -n 1 | cut -d= -f2- | sed -E "s/^[\"']//; s/[\"']\$//")" DISKI9_API_FOOTBALL_REQUEST_BUDGET=1 DISKI9_API_FOOTBALL_MAX_RETRIES=0; uv run diski9 --database-url "sqlite:///$EVAL" sync-standings --competitions 39 --season 2026 ) 2>&1 | tee "$EVALDIR/reports/refresh-standings-$TS.log" | tail -3 && echo REQUEST-2-OK || echo "REQUEST-2-FAILED or REFUSED (request 1 marker missing)"
+uv run python -I "$EVALDIR/scripts/allowance.py" "$EVALDIR/allowance" status
 ```
 
-**Expected:** `39/2026: new snapshot`, then `REQUEST-2-OK`.
+**Expected:** `fixtures: unused`, `standings: unused`.
+
+### 8.4 Request 1 of 2: fixtures and results
+
+This block does the following, in order:
+
+1. checks the target;
+2. claims the `fixtures` slot (refusing if already used);
+3. runs the one command in a subshell;
+4. records the outcome. A success marker is written **only** if the command succeeded **and**
+   logged exactly one request.
 
 ```bash
-env | grep -c '^DISKI9_API_FOOTBALL_KEY=' ; echo "(0 means the key is not in this terminal)"
+uv run python -I "$EVALDIR/scripts/guard.py" existing "$EVAL" "$ORIG" && uv run python -I "$EVALDIR/scripts/allowance.py" "$EVALDIR/allowance" claim fixtures && { ( unset OPENAI_API_KEY DISKI9_APP_DATABASE_URL DISKI9_DATABASE_URL; export DISKI9_API_FOOTBALL_KEY="$(grep -E '^DISKI9_API_FOOTBALL_KEY=' "$HOME/Desktop/diski9/.env" | tail -n 1 | cut -d= -f2- | sed -E "s/^[\"']//; s/[\"']\$//")" DISKI9_API_FOOTBALL_REQUEST_BUDGET=1 DISKI9_API_FOOTBALL_MAX_RETRIES=0; uv run diski9 --database-url "sqlite:///$EVAL" ingest-fixtures --competitions 39 --seasons 2026 ) 2>&1 | tee "$EVALDIR/reports/refresh-fixtures-$TS.log" | tail -4 && grep -q '^API requests: 1$' "$EVALDIR/reports/refresh-fixtures-$TS.log" && touch "$EVALDIR/reports/request1-ok-$TS" && uv run python -I "$EVALDIR/scripts/allowance.py" "$EVALDIR/allowance" record fixtures succeeded && echo REQUEST-1-OK || { uv run python -I "$EVALDIR/scripts/allowance.py" "$EVALDIR/allowance" record fixtures failed; echo "REQUEST-1-FAILED (counted as used)"; }; }
 ```
 
-**Expected:** `0`.
+**Expected:**
 
-### 8.5 If a request fails or the allowance is reached
+- `TARGET OK (existing)` and `CLAIMED fixtures`;
+- `39/2026: +0 ~N =M venues=…` and `API requests: 1`;
+- `RECORDED fixtures: succeeded`, then `REQUEST-1-OK`.
+
+**If it prints `REFUSED: the fixtures request was already attempted`,** nothing was sent; stop.
+
+**On `REQUEST-1-FAILED`: stop.** The slot stays used. Report the log (8.6).
+
+### 8.5 Request 2 of 2: standings (only after a successful request 1)
+
+```bash
+[ -f "$EVALDIR/reports/request1-ok-$TS" ] && uv run python -I "$EVALDIR/scripts/guard.py" existing "$EVAL" "$ORIG" && uv run python -I "$EVALDIR/scripts/allowance.py" "$EVALDIR/allowance" claim standings && { ( unset OPENAI_API_KEY DISKI9_APP_DATABASE_URL DISKI9_DATABASE_URL; export DISKI9_API_FOOTBALL_KEY="$(grep -E '^DISKI9_API_FOOTBALL_KEY=' "$HOME/Desktop/diski9/.env" | tail -n 1 | cut -d= -f2- | sed -E "s/^[\"']//; s/[\"']\$//")" DISKI9_API_FOOTBALL_REQUEST_BUDGET=1 DISKI9_API_FOOTBALL_MAX_RETRIES=0; uv run diski9 --database-url "sqlite:///$EVAL" sync-standings --competitions 39 --season 2026 ) 2>&1 | tee "$EVALDIR/reports/refresh-standings-$TS.log" | tail -3 && uv run python -I "$EVALDIR/scripts/allowance.py" "$EVALDIR/allowance" record standings succeeded && echo REQUEST-2-OK || { uv run python -I "$EVALDIR/scripts/allowance.py" "$EVALDIR/allowance" record standings failed; echo "REQUEST-2-FAILED (counted as used)"; }; } || echo "REFUSED before any request (request 1 marker missing, target or allowance)"
+```
+
+**Expected:** `CLAIMED standings`, `39/2026: new snapshot`, `RECORDED standings: succeeded`, then
+`REQUEST-2-OK`.
+
+```bash
+uv run python -I "$EVALDIR/scripts/allowance.py" "$EVALDIR/allowance" status && env | grep -c '^DISKI9_API_FOOTBALL_KEY=' ; echo "(0 means the key is not in this terminal)"
+```
+
+**Expected:** both slots show `attempted … | outcome succeeded`, then `0`.
+
+### 8.6 If a request fails or the allowance is reached
 
 - **The command stops**, with a provider error, a timeout or `QuotaGuardError`.
   - Nothing is retried.
   - Its database transaction is rolled back. Only a `failed` row is recorded in the copy's
     `ingestion_runs`.
-- **Do not re-run.** Report the log. Any further attempt needs a new authorisation that states the
-  requests already consumed.
+- **Do not re-run.** The allowance guard refuses anyway. Report the log.
+  - A failed or uncertain attempt counts as consumed.
+  - Any further attempt needs a new authorisation that states the requests already consumed, and a
+    new, separately named allowance directory. The existing claims are never deleted.
 - **Request 1 succeeded but request 2 failed:** the results refresh is usable. Standings can be
   retried later only with separate approval.
 - **Report the request count from three sources:**
@@ -635,7 +797,7 @@ PY
 ```
 
 ```bash
-chmod 444 "$EVAL" && ls -l "$EVALDIR" && uv run python -I "$EVALDIR/scripts/backup_store.py" "$EVAL" "$EVALDIR/backups/diski9-phase9-eval-refreshed-$TS.sqlite" && shasum -a 256 "$EVAL" | tee "$EVALDIR/reports/sealed-sha256.txt" && echo STEP-OK || echo STEP-FAILED
+chmod 444 "$EVAL" && ls -l "$EVALDIR" && uv run python -I "$EVALDIR/scripts/backup_store.py" "$EVAL" "$EVALDIR/backups/diski9-phase9-eval-refreshed-$TS.sqlite" && shasum -a 256 "$EVAL" | tee "$EVALDIR/reports/sealed-sha256.txt" && (cd "$EVALDIR/backups" && shasum -a 256 "diski9-phase9-eval-refreshed-$TS.sqlite" | tee "diski9-phase9-eval-refreshed-$TS.sha256") && echo STEP-OK || echo STEP-FAILED
 ```
 
 **Expected:**
@@ -673,6 +835,23 @@ Run this in the same session as the C2a preflight and run, right before them.
 uv run python -I "$EVALDIR/scripts/guard.py" existing "$EVAL" "$ORIG" && [ "$(shasum -a 256 "$EVAL" | cut -d' ' -f1)" = "$(cut -d' ' -f1 "$EVALDIR/reports/sealed-sha256.txt")" ] && echo STORE-UNCHANGED-SINCE-SEALING && uv run python -I "$EVALDIR/scripts/verify_eval.py" "$EVAL" "$PRISTINE" 39 | sed -n '1,25p'
 ```
 
+Complete check of the chosen fixture's two teams. It covers every stored competition and prints
+every unresolved match, never truncated. Replace `<fixture_id>`:
+
+```bash
+uv run python -I "$EVALDIR/scripts/pre_run_check.py" "$EVAL" <fixture_id> | tee "$EVALDIR/reports/pre-run-check.txt"; echo "exit status: $?"
+```
+
+**Reading the result (exit status of the script itself):**
+
+| Exit | Meaning |
+|---|---|
+| `0` | `RESULT: OK`. No unresolved match involves either team. |
+| `3` | `RESULT: CONFIRM MANUALLY`. Only postponed, cancelled or abandoned matches. Confirm each listed id against the official results before going on. |
+| `1` | `RESULT: STOP`. A selected team has a missing result, or the fixture is not unplayed with a future kickoff. **Do not proceed.** A new refresh needs separate approval. |
+
+With `pipefail` on, `$?` after `tee` is the script's own status.
+
 ```bash
 DISKI9_DATABASE_URL="sqlite:///$EVAL" uv run python -m diski9.research_eval.c2a candidates | grep -E '"fixture_id"|"home_team"|"away_team"|"kickoff"|"state"|"stamp"'
 ```
@@ -680,13 +859,10 @@ DISKI9_DATABASE_URL="sqlite:///$EVAL" uv run python -m diski9.research_eval.c2a 
 Proceed only if all of these hold:
 
 1. **The store is unchanged since sealing:** `STORE-UNCHANGED-SINCE-SEALING` is printed.
-2. **No unrecorded result has accumulated** since the refresh in the matches that matter:
-   - every match that has kicked off since the refresh shows as unrecorded, which is expected for a
-     sealed snapshot;
-   - **none of those involves either team in the chosen fixture**, which would make the baseline
-     materially stale.
-
-   If one does, **stop**. A new refresh needs separate approval. It is never done silently.
+2. **`pre_run_check.py` exited `0`**, or `3` with every listed match confirmed as genuinely
+   postponed, cancelled or abandoned.
+   - The script evaluates the complete set of the two teams' stored fixtures.
+   - The general `verify_eval.py` report is context only. It is not the basis for this decision.
 3. **The chosen fixture is still listed** as State A, with the same stamp.
 4. **Kickoff is still in the future**, with enough time for the run. The C2a preflight and run
    re-check State A and kickoff.
@@ -701,22 +877,39 @@ Proceed only if all of these hold:
 |---|---|---|
 | **R1.** Copy unusable before the refresh | Retire it (approved recovery), then repeat step 6 from the pristine backup. | 0 |
 | **R2.** Copy unusable after the refresh | Retire it, then restore the post-refresh backup (commands below). | 0 |
-| **R3.** Refresh failed | Stop and report (8.5). A new attempt needs separate authorisation. | as consumed |
+| **R3.** Refresh failed | Stop and report (8.6). A new attempt needs separate authorisation. | as consumed |
 | **R4.** Original suspected changed | Compare its checksum with `original-sha256-before.txt`. Every table of the original is held in the pristine backup. Restoring the live original is a separate decision. | 0 |
 
-Retire the evaluation store. This needs your explicit recovery approval, given by typing the flag:
+**Retire the evaluation store** (explicit recovery approval, given by typing the flag).
+
+- **The guard runs first,** before any permission change, rename or other filesystem action.
+  `guard.py retire` performs the checks (exact path, no symbolic link, not the original by path,
+  device and inode, a single link) and only then renames the file aside.
+- **No permission change is needed:** a rename needs only the folder's permission.
+- **Effect:** a symbolic or hard link to the original can never cause the original to be touched.
 
 ```bash
-chmod 600 "$EVAL" 2>/dev/null; uv run python -I "$EVALDIR/scripts/guard.py" retire "$EVAL" "$ORIG" --recovery-approved && ls -l "$EVALDIR"
+uv run python -I "$EVALDIR/scripts/guard.py" retire "$EVAL" "$ORIG" --recovery-approved && ls -l "$EVALDIR"
 ```
 
-**R2: restore the post-refresh backup into the now-free path** (guarded; never overwrites):
+**R2: restore the post-refresh backup into the now-free path.** The order is:
+
+1. the guard (`new`: never overwrites);
+2. the backup's recorded checksum;
+3. SQLite's integrity check of the backup;
+4. the copy, and a byte comparison.
 
 ```bash
-uv run python -I "$EVALDIR/scripts/guard.py" new "$EVAL" "$ORIG" && cp "$EVALDIR/backups/diski9-phase9-eval-refreshed-$TS.sqlite" "$EVAL" && chmod 444 "$EVAL" && shasum -a 256 "$EVAL" && echo STEP-OK || echo STEP-FAILED
+uv run python -I "$EVALDIR/scripts/guard.py" new "$EVAL" "$ORIG" && (cd "$EVALDIR/backups" && shasum -a 256 -c "diski9-phase9-eval-refreshed-$TS.sha256") && uv run python -I -c "import sqlite3,sys; c=sqlite3.connect('file:'+sys.argv[1]+'?mode=ro',uri=True); r=c.execute('pragma integrity_check').fetchone()[0]; print('backup integrity_check:', r); sys.exit(0 if r=='ok' else 1)" "$EVALDIR/backups/diski9-phase9-eval-refreshed-$TS.sqlite" && cp "$EVALDIR/backups/diski9-phase9-eval-refreshed-$TS.sqlite" "$EVAL" && cmp "$EVALDIR/backups/diski9-phase9-eval-refreshed-$TS.sqlite" "$EVAL" && chmod 444 "$EVAL" && uv run python -I "$EVALDIR/scripts/guard.py" existing "$EVAL" "$ORIG" && echo STEP-OK || echo STEP-FAILED
 ```
 
-**For R1:** run step 6 again; it is already guarded.
+**After R2:** the sealed-store checksum in `reports/sealed-sha256.txt` no longer applies, because
+the backup's bytes differ from the sealed file. Record the restored file's checksum as the new
+sealed reference (`shasum -a 256 "$EVAL" | tee "$EVALDIR/reports/sealed-sha256.txt"`) and tell
+Claude.
+
+**R1: start again from the pristine backup.** After retiring, run step 6 again. It is guarded and
+verifies the pristine checksum before copying.
 
 ## Separation from Lucy's research runtime (unchanged policy)
 
