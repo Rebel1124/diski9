@@ -4723,3 +4723,67 @@ Claude did not inspect the Mac-local files.**
 - zero API-Football and zero OpenAI requests;
 - no copy, migration or modification of any database;
 - F2 is separately authorised by the owner and run on the Mac at the same HEAD.
+
+## 57. F2 to F5 executed; Cycle A technically accepted (P9-CP95C2A-CYCLEA-ACCEPT)
+
+**Owner, 6 Dec 2026.** All five Cycle A checkpoints were executed on the Mac at approved HEAD
+`5f6b9f2032639cefd6d55f879e14ec395cf260d7` and formally accepted.
+
+**Two kinds of evidence:**
+
+- **Owner-executed, owner-reported Mac evidence:** everything below unless marked otherwise.
+  Claude did not inspect the Mac-local files.
+- **Independently verified GitHub evidence** (checked by ChatGPT and by Claude):
+  - `a7f9099` adds only two Markdown formatter-control comments around the pinned G4 helper;
+  - `5f6b9f2..a7f9099` touches three documentation files;
+  - the football runbook is byte-identical between the two commits, so the Mac's F2 to F5 ran the
+    same procedure as at `a7f9099`.
+
+**F2 (accepted):** pristine backup, evaluation copy and the local schema upgrade `0004→0005` of the
+copy only. The original was unchanged.
+
+**F3 (accepted):**
+
+- exactly **two successful API-Football requests**, under the Cycle A allowance:
+  `GET /fixtures?league=39&season=2026` and `GET /standings?league=39&season=2026`;
+- technical validation `EXIT 0`: 380 fixtures, 20 teams, 137 completed results, and two matches in
+  play at the refresh (`unfinished_at_refresh`).
+
+**F4 (accepted):**
+
+- 19 Goal Model 1.1 forecasts recorded, engine 3.1.0, parameters `d85a3cea30e6bc9d`;
+- preserved: the original 256 forecast snapshots, 8,430 fixtures and 6,457 completed historical
+  results;
+- technical validation `EXIT 0`, with no further requests.
+
+**F5 (accepted):**
+
+- Cycle A sealed at mode `0400`, with the post-refresh backup created;
+- all 19 State A candidates' baseline fingerprints unchanged before and after sealing;
+- sealed Cycle A SHA-256 `aa825f347e41a9573edb65ce838efe012de61582a63392a76ec34b18ea191511`;
+- original football store SHA-256 still `e8ae37f1a8d958d1724ec8d54bc86aa2e4b08ef3afdf025931744f0fe2c6c5d9`;
+- candidate readiness at F5 (information only): 9 `READY-NOW`, 2 `CONFIRM-POSTPONEMENTS`,
+  8 `NOT-READY`.
+
+**Status and limits:**
+
+- **Cycle A is technically accepted.** It is not research readiness and not a final-store
+  selection; steps 12a, 12b and 13 remain.
+- **Cycle B** is provisionally planned for Monday, 7 December 2026. It is strictly conditional on
+  official matchday completion, the CI review and a separate final owner authorisation, for at most
+  two further requests. No request is authorised yet.
+- **Requests consumed:** 2 of the maximum 4 (Cycle A complete; Cycle B at most 2).
+- **Dashboard reconciliation outstanding:** the two consumed requests are still to be reconciled
+  against the owner's API-Football dashboard counter. The runbook's three sources are each log's
+  `API requests:` line, `ingestion_runs.requests`, and the dashboard.
+
+**Known non-blocking defect in `technical_check.py` (explanatory text only):**
+
+- **The symptom:** two fixtures correctly classified `unfinished_at_refresh` about 13 minutes after
+  kickoff were printed with the phrase "more than 4 hours after kickoff (stale)".
+- **The cause:** in the in-play and not-started branches, the explanation string is always the
+  failure wording, whatever the classification. The classification, the counts, the exit status
+  and every acceptance decision are correct.
+- **Deferred until after C2a (owner decision, 6 Dec 2026):** the approved runbook and the extracted
+  helper stay unchanged for Cycle B. The narrow, disposable-tested correction (explanation chosen by
+  the classification) will be applied after C2a under its own review (P9-CP95C2A-TECHCHECK-TEXT).
