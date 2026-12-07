@@ -4835,3 +4835,329 @@ successful integrated offline CI gate for CP9.5-F5 and the C2a preparation.
 - **For the controlled pre-preflight checkpoint:** the C2a Mac runbook's ASCII placeholder cleanup
   (`…` to `...`). Also its statement that the integrated suite has "not yet run", which this
   acceptance makes obsolete.
+
+## 59. Football evaluation completed, final store and calibration fixture selected, C2a evaluation, budget and privacy decisions consolidated (6-7 Dec 2026)
+
+Owner-accepted records, each reviewed by ChatGPT. **Evidence basis:** owner-executed Terminal output
+on the Mac at `5f6b9f2032639cefd6d55f879e14ec395cf260d7` (Claude reviewed the transcripts but did not
+inspect Mac files), owner dashboard and website screenshots, and Claude's source review at the same
+revision. Decisions: P9-CP95C2A-CYCLEB-ACCEPT, -STEP12A-ACCEPT, -FINALSTORE, -CALIB-FIXTURE,
+-SCORECARD and -SPEND-RULE.
+
+### 59.1 Cycle A (preserved)
+
+- Technically accepted on 6 Dec (section 57).
+- Sealed SHA-256 `aa825f347e41a9573edb65ce838efe012de61582a63392a76ec34b18ea191511`, mode `0400`,
+  with its post-refresh backup and checksum record.
+- Re-verified unchanged at every Cycle B checkpoint (`CYCLE-A-PRESERVED`).
+- The matchday was incomplete at its refresh. Candidate readiness: 9 READY-NOW, 2
+  CONFIRM-POSTPONEMENTS, 8 NOT-READY.
+
+### 59.2 Cycle B, CP1 to CP9 (all accepted)
+
+**Identity and starting point.**
+- Identity `20261206T230200Z`.
+- A byte copy of sealed Cycle A: CP2 confirmed SHA-256 `aa825f34...` before the refresh.
+
+**Requests (CP3, CP4).**
+- Fixtures at 23:08:05 UTC and standings at 23:14:58 UTC, league 39 season 2026, one request each,
+  both succeeded, no retries.
+- Allowance slots were claimed before sending and recorded as succeeded.
+
+**Programme total: 4 of 4, all 6 Dec UTC.**
+- Cycle A at 14:13:08 and 14:13:55, and Cycle B as above.
+- Reconciled across three sources: the allowance records, the dashboard request log and ingestion
+  runs 274 to 277.
+- The dashboard log has 8 entries. The 4 earlier entries are separate requests whose exact origin
+  was not established.
+
+**F3 (CP5).**
+- `TECHNICAL-OK`, exit 0.
+- 380 fixtures, 140 final, 240 upcoming, 0 unfinished, 0 postponed, 0 problems; 20 teams on 14
+  played.
+- Three results updated: 1557501 Everton 2-2 Fulham, 1557504 Newcastle 0-1 Sunderland and 1557506
+  Tottenham 1-1 Arsenal.
+- New standings snapshot.
+
+**Forecasts (CP6).**
+- 19 fixtures: 19 inserted, 18 superseded, 19 forecasts recorded, 0 retired.
+- All 275 earlier snapshots preserved in full; 294 in total.
+- Engine 3.1.0, Goal Model 1.1, parameter hash `d85a3cea30e6bc9d`.
+- Calculation, as-of and data-cutoff timestamps all `2026-12-06T23:25:47.089649+00:00`.
+
+**Verification (CP7).**
+- F4 `TECHNICAL-OK`, exit 0.
+- 19 upcoming baselines and 20 active. The extra one is the retained baseline of the completed
+  fixture 1557506, kept by design and excluded from research (`not_pre_match`; `NOT ELIGIBLE`).
+- One newly windowed fixture: 1557517 Arsenal v Manchester United.
+- Research survey: 551 fixtures and 19 State A candidates, with no completed or started fixture
+  listed.
+
+**Seal (CP8).**
+- SHA-256 `91d014c75886d66faa7ebc706ab3e69567a9c77da67bb2221be8ae90fea87a1e`; mode `0400`; journal
+  mode DELETE; schema 0005; no side files; 24,870,912 bytes.
+- Backup `diski9-phase9-eval-refreshed-20261206T230200Z.sqlite`, SHA-256
+  `b6b1a525403b5a42444f8a17d9b02d7255b6667f7f2bacad8433b83d3e93702a`.
+  - It is not byte-identical to the store, because it was made with the SQLite backup API.
+  - Accepted on logical identity: all 18 tables identical, integrity ok, 0 foreign-key violations.
+
+**Candidates (CP9).**
+- 19 distinct State A candidates.
+- `FINGERPRINTS-STABLE-ACROSS-SEALING` 19/19, with no membership or baseline-field differences.
+- Readiness: 17 READY-NOW, 2 CONFIRM-POSTPONEMENTS, 0 NOT-READY. The two confirmation cases
+  (1557512, 1557524) both arise from Hull City's 1545025.
+
+**Original football store.** Unchanged throughout
+(`e8ae37f1a8d958d1724ec8d54bc86aa2e4b08ef3afdf025931744f0fe2c6c5d9`). The pristine backup was verified
+at every checkpoint. The checksum values of the pristine backup and the Cycle A post-refresh backup
+are not yet in this record; they are to be read and verified read-only at the Mac synchronisation
+checkpoint, without recreating backups or altering checksum records.
+
+### 59.3 Step 12a (accepted)
+
+**Local checks.**
+- Cycle B seal verified.
+- Matchweek 14 all FT; every team on 14 played.
+- 1557515 has zero unresolved and zero intervening stored matches.
+- `pre_run_check.py` exit 0 at 2026-12-07T00:06:26Z.
+
+**External checks** (owner evidence, reviewed by ChatGPT; scope stated as accepted):
+
+- **M1, Matchweek 14 results:** all 10 scores agree.
+  - Accepted with an explicit owner-approved evidence-source substitution. The owner's screenshot
+    came from a Google results view, not the official results page.
+  - It was accepted together with independent public corroboration of all 10 scores and the
+    official standings.
+  - Recorded as a substitution, not as direct verification against the official results page.
+- **M2, standings:** two owner screenshots of the 20-team table; all 180 fields match.
+  - The website address was not visible in the screenshots.
+  - They were accepted as the owner's official-source evidence.
+- **M3, Hull City.** 1545025 Hull City v Southampton is CANC, with no score and not final. It was the
+  original play-off final pairing, never played after Southampton's expulsion.
+  - The completed replacement final is stored: 1545715 Hull City 1-0 Middlesbrough (23 May 2026,
+    competition 40, season 2025, FT).
+  - It was corroborated against official EFL sources. ChatGPT did not independently inspect the
+    original disciplinary ruling.
+  - No completed match is missing, and no correction is needed.
+- **M4, fixture list:** 1557515 on Saturday 12 Dec 2026, 17:30 UTC (19:30 SAST). The stored identity
+  and kickoff match.
+- **M5, latest completed matches:** Brentford 1-1 Manchester City (5 Dec, 20:00 UTC) and Chelsea 3-0
+  Liverpool (5 Dec, 12:30 UTC). Both agree with official club information.
+
+**Three readiness terms, kept distinct.**
+- **Technical eligibility:** the pipeline worked and the baseline has State A provenance.
+- **Stored-data readiness:** `pre_run_check.py` on the sealed store.
+- **Current research readiness:** the official comparison, repeated in step 13 immediately before
+  the run.
+
+### 59.4 Step 12b: final store and calibration fixture (accepted)
+
+**Final-store record.** File `~/Diski9-Phase9-eval/football/final-store.txt`: write-once, mode
+`0400`, 84 bytes, one line, a regular file, in the runbook's format. It identifies the store only and
+has no fixture fields. Exact content:
+
+```text
+B 20261206T230200Z 91d014c75886d66faa7ebc706ab3e69567a9c77da67bb2221be8ae90fea87a1e
+```
+
+**Verification.**
+- `FINAL STORE OK`, `SELECTION-RECORD-OK` and `FINAL-LOAD-BOUND-TO-CYCLE-B`.
+- Readiness exit 0 at 2026-12-07T00:16:40Z, with 137.2 hours to kickoff.
+- The fixture's baseline was recomputed live from the sealed store under the offline safeguards:
+  - store bound to Cycle B and `query_only = 1`;
+  - State A, Goal Model 1.1, parameter hash `d85a3cea30e6bc9d`, kickoff in the future;
+  - no baseline binding problem;
+  - result `FINGERPRINT-UNCHANGED-AFTER-SELECTION`.
+- Both seals, the pristine backup and the original unchanged; `STEP-12B-COMPLETE`.
+
+**Calibration fixture.** This is a separate owner-approved identity, bound later by the preflight.
+
+| Field | Value |
+|---|---|
+| Fixture | 1557515 Manchester City v Chelsea |
+| Kickoff | `2026-12-12T17:30:00+00:00` (19:30 SAST) |
+| Baseline | State A; Goal Model 1.1; engine 3.1.0; parameter hash `d85a3cea30e6bc9d` |
+| Forecast record | 972 (basis overall; contract `c2a.baseline-binding/1`) |
+| Content hash | `56491247062663f876d0b9a08225f4ec47d0f84000315e169b257e124c6b6b1d` |
+| Estimated goals (full precision) | home 1.832829845546937, away 1.1379438854833734 |
+| Displayed stamp | `1.1\|1557515\|1.83\|1.14` |
+| Baseline fingerprint | `bfp1:199fe627ff66f920aa255df80b1fac0e3f8bea97e715a37cbb44ac1409a05811` |
+| Calculation, as-of and data-cutoff | `2026-12-06T23:25:47.089649+00:00` |
+
+The stamp uses the existing two-place display contract, and the full-precision values are the
+forecast record's own. Neither numerical contract changes. The fixture was chosen for research
+coverage, tactical depth and calibration value, not for an expected outcome or betting value.
+
+**Freshness before the run** (runbook 2, steps 12a and 13, unchanged):
+- `pre_run_check.py` stops on any fixture stored for either team, in any competition held in the
+  store, that has kicked off without a final result.
+- The manual comparison requires that no completed Premier League match of either team is missing.
+- So if either team plays a stored fixture after the refresh and before the run, step 13 stops. A
+  new refresh would need separate approval. At step 12a no such stored fixture existed before
+  kickoff.
+- Matches in competitions not held in the store (for example European fixtures; none were stored at
+  F1) are not seen by these gates and are not a readiness condition. Lucy's research may assess them
+  as qualitative context.
+- The runbook imposes nothing broader, and this record does not widen it.
+- The C2a preflight requires a kickoff at least 24 hours after it, and step 13 is repeated in full
+  immediately before the run.
+
+### 59.5 C2a evaluation framework (owner, 6 Dec 2026)
+
+**Findings and outcomes.**
+- Finding levels C, M, P, D and OK. No aggregate score, and no judgement from match outcomes.
+- **PASS:** all mandatory technical, safety, integrity and research-validation gates pass; a complete
+  and valid result; no C or M findings; mandatory coverage adequately addressed; calibration
+  reporting complete. P and D findings are allowed.
+- **CONDITIONAL:** the safeguards pass and the result is valid, but M findings, coverage omissions or
+  resource constraints need owner-approved resolution before any further paid run.
+- **FAIL:** a mandatory gate fails, a C finding occurs, or no valid result is produced (provider
+  failure, timeout or validator rejection).
+- Research acceptance and safeguard acceptance are recorded separately. A correct rejection is a
+  safeguard pass and a research fail; it does not mean the implementation failed.
+
+**Coverage.**
+- Mandatory for both teams: availability, line-ups, key players and tactical context. Venue weather
+  where practical.
+- An honest lack of reliable evidence is not a failure.
+- A missing investigation blocks PASS and is normally an M finding.
+- Fabricated coverage or unsupported numbers are C findings.
+- No forced non-zero adjustments. Defensible differences in adjustment size are D findings.
+
+**Source verification.**
+- Every material claim behind a non-zero adjustment is checked against its source.
+- Other claims are sampled across both teams, and the sample is widened if discrepancies appear.
+- Search grounding alone is not proof.
+
+**Research standards.** Independent-first research and market isolation, plus evidence quality,
+freshness, honest uncertainty and proportionate adjustment.
+
+**Calibration reporting** (each value labelled provider-reported, measured, derived, estimated or
+unavailable; a missing value is never shown as zero):
+- actual elapsed time;
+- input, cached input, output and reasoning tokens where available;
+- derived non-reasoning output and the visible-output share, with the calculation basis stated;
+- actual search usage and research coverage;
+- completion status and any resource-limit findings;
+- reservation, actual usage charge, cost basis and settlement status;
+- methodology and configuration versions.
+
+**Resource limits.**
+- Reaching a limit is not in itself a failure if the result is complete and valid.
+- Truncation requires review. An invalid result or a validator rejection is a FAIL for research
+  acceptance; the correct rejection itself is a safeguard pass.
+- No automatic retries, no limit increases and no reduction of mandatory research requirements.
+
+**Post-run manual integrity checks.**
+- Both stores' hashes unchanged.
+- Ledger identity and settlement correct.
+- No evaluation API-Football requests, shown by request-level evidence, with unrelated scheduled
+  requests told apart.
+
+**Sequence.**
+- The first run is a single calibration gate, and every outcome stops for owner review.
+- The provisional five State A investigations are a sample plan, not authority. Each later run needs
+  its own approval.
+- C2b, State B/C investigations and fact-checks remain separately authorised.
+
+**First-run resources** (unchanged):
+- one paid request; US$0.60 reservation;
+- 12 searches; 6,000 output tokens; 180 s;
+- no retries;
+- the approved Responses API configuration, Standard tier, `store=false`, medium search context;
+- no automatic limit increase.
+
+### 59.6 Spending, settlement and privacy (accepted; contracts unchanged)
+
+**Historical dashboard evidence.**
+- **OpenAI (6 Dec):** project Diski9-Lucy December spend US$2.93, all dated 3 Dec and none after
+  the programme start; prepaid credit US$36.34; US$15 monthly project limit enforced; automatic
+  reload off; optional data sharing off.
+- **API-Football (after CP6):** daily allowance 7,500; 7,492 remaining; 8 consumed; the same eight
+  entries; the dashboard's last-update timestamp was 23:20:02 UTC; when the dashboard was
+  inspected after CP6, about 32 minutes remained until the UTC reset; no consumption after the
+  offline forecast generation.
+
+**Ledger evidence.**
+- **R1:** the spike ledger has been unchanged since 2026-12-03T17:21:49Z (committed 10.807988,
+  OpenAI buffered 5.720633, 2,794 events).
+- **R2:** the US$2.93 predates the programme start.
+- The spike ledger and the C2 application ledger are separate. Neither is manually seeded, reset or
+  adjusted. Normal authorised runtime reservation and settlement remain permitted.
+
+**Settlement** (existing implementation: `match_research/budget.py`, `research_providers/pricing.py`):
+- The US$0.60 reservation is an estimate, not a guaranteed maximum. It is the reserved units at
+  list price, plus 25%.
+- Reported usage is charged at list price plus 25%, in full, even above the reservation. Only
+  when that calculated usage charge exceeds the reservation is the settlement flagged
+  `exceeded_reservation`.
+- A request sent without usable usage information is charged the full reservation.
+- A run left running beyond 300 s is finalised as abandoned and charged the full reservation.
+- A request never sent is settled at zero.
+
+**Limits.**
+- **Atomic:** the application monthly ceiling (`LUCY_MONTHLY_BUDGET_USD=10`). It is checked in the
+  reservation transaction, using SAST month boundaries.
+- **Not atomic:** the programme review threshold (US$8) and ceiling (US$10) from
+  2026-12-05T22:00:00Z. The preflight checks them, and so does the run's own fresh preflight.
+- The preflight takes the true provider limit, US$15.
+
+**Operating rule (owner).**
+- Provider month-to-date spend + outstanding or unreconciled exposure + the next reservation must not
+  exceed US$10.00. This keeps US$5 within the enforced US$15 limit.
+- Outstanding exposure means open reservations plus completed charges not yet shown on the
+  dashboard. Charges already on the dashboard are not counted twice.
+- If spend cannot be reconciled or conservatively bounded, stop paid runs.
+- Last accepted illustration, historical only: 2.93 + 0 + 0.60 = 3.53, leaving US$6.47. It must be
+  recomputed from fresh evidence before execution.
+
+**After each paid run (R6).** Provider reconciliation is required before another paid run. If actual
+provider spend exceeds the corresponding ledger charge, stop further paid runs for review.
+
+**Privacy.** `store=false` does not establish zero data retention; abuse-monitoring retention may
+apply.
+
+**Still to do before the paid run.** R3 (the ledger probe), R4 (the preflight budget lines) and fresh
+dashboard and quota checks. None of them is complete.
+
+### 59.7 Observations and limitations (evidence unchanged)
+
+1. **CP1:** the owner approved a read-only local HEAD check in place of the step 0 sync, because the
+   Mac was kept at `5f6b9f2`. Helper scripts were verified against hashes computed from the pinned
+   runbook.
+2. **CP6:** the transcript showed the closed-port URL as a rendered link, so its exact runtime value
+   in step 9 is not retroactively proven. No API-Football request occurred (dashboard after CP6).
+   Later in-process checks confirmed the literal value when copied from the raw instructions.
+3. **CP7:** 71 rows changed in `updated_at` only (`approved_home_grounds` 24,
+   `neutral_venue_overrides` 4, `team_seasons` 20, `teams` 20, `venues` 3).
+   - This is expected reload or upsert behaviour. Content is unchanged, with no effect on
+     calculation, history, fingerprints or eligibility.
+   - Backlog: reload the curated tables only when their CSV changes.
+4. **CP7:** sections F to H ran after `E-REVIEW-REQUIRED` and before it was reviewed. All passed,
+   and nothing was re-run or overwritten. Section E printed to screen only, and its transcript is the
+   evidence.
+5. **CP7:** the pristine comparison labelled 38 snapshots "added in Cycle B". They are the snapshots
+   added since the pristine original (19 in Cycle A, 19 in Cycle B). The output is kept as printed.
+6. **CP8:** the store and backup checksums differ; logical identity was accepted.
+7. **Report permissions:** report files are `0644` inside `0700` directories. A permissions review
+   is deferred.
+8. **1557506:** its last pre-kickoff baseline remains active by design and is excluded from
+   research.
+9. **`technical_check.py` explanation text** (P9-CP95C2A-TECHCHECK-TEXT): deferred until after C2a.
+10. **Provider dashboard:** the last dashboard evidence is from after CP6 (59.6). None was supplied
+    after CP6. The offline safeguards and unchanged allowance records support the conclusion that no
+    further evaluation requests occurred.
+11. **Decision register housekeeping (deferred):** `P9-CP91B-T4-ACCEPT` appears twice in the
+    register (both entries pre-date this record). Neither entry is renamed, removed, merged or
+    otherwise modified now. After C2a, inspect the two entries and their references to determine
+    whether they are distinct decisions, a refinement or an accidental duplication; any correction
+    needs separate approval.
+
+### 59.8 Next
+
+1. Documentation commit and push, then the exact-HEAD Mac synchronisation, each separately approved.
+   The synchronisation includes the read-only backup checksum readings (59.2).
+2. Then R3, fresh dashboard and quota checks, step 13 and R4 (the preflight).
+3. Then a separate owner authorisation of the single live C2a run.
+
+No code, migration, test, helper, dependency or contract changes.

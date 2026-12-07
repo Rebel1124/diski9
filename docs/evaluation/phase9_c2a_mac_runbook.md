@@ -45,8 +45,10 @@ key or database password. **No comments inside command blocks** (zsh).
   (6 Dec 2026). Use the approved remote head reported after that push.
 - **Three separate approvals:** accepting the implementation is not approval to execute G2, and
   neither is approval of the live investigation. Each needs its own explicit owner approval.
-- **Not yet run:** the integrated suite (expected collection 4,597). No CI workflow ran, since every
-  commit carries `[skip ci]`.
+- **Integrated suite:** accepted. CI run 214 (run ID 47659190404, attempt 1) on commit
+  `a7f90996c44a35ddd75c7dd9425bef9df223c9e4`: 4,597 collected, 4,597 passed, no failures, errors
+  or skips (P9-CP95C2A-CI214-ACCEPT). Every later commit is documentation only and carries
+  `[skip ci]`.
 - **Execution environment:** your existing Phase 9 worktree, `~/Desktop/diski9-p9`. The main
   checkout is not used.
 - **Superseded:** earlier versions of this runbook offered an "authorised push" or a Git bundle,
@@ -81,7 +83,7 @@ It then checks the resulting HEAD and a clean tree. This is the same block as ru
 cd ~/Desktop/diski9-p9 && [ "$(git rev-parse --abbrev-ref HEAD)" = "feature/phase-9-lucy" ] && [ -z "$(git status --porcelain)" ] && case "$APPROVED_HEAD" in *[^0-9a-f]*|'') false;; *) [ ${#APPROVED_HEAD} -eq 40 ];; esac && git fetch origin feature/phase-9-lucy && [ "$(git rev-parse FETCH_HEAD)" = "$APPROVED_HEAD" ] && git merge-base --is-ancestor HEAD FETCH_HEAD && git merge --ff-only FETCH_HEAD && [ "$(git rev-parse HEAD)" = "$APPROVED_HEAD" ] && [ -z "$(git status --porcelain)" ] && echo "SYNC-OK $(git log --oneline -1)" || echo "SYNC-REFUSED: wrong branch, unclean tree, malformed approved id, or the remote head is not exactly the approved commit"
 ```
 
-**Expected:** `SYNC-OK <approved commit> …`. On `SYNC-REFUSED`, stop and report. Do not merge,
+**Expected:** `SYNC-OK <approved commit> ...`. On `SYNC-REFUSED`, stop and report. Do not merge,
 reset or check out anything else.
 
 ```bash
@@ -118,7 +120,7 @@ export ORIG="$HOME/Desktop/diski9/data/diski9.sqlite" EVALDIR="$HOME/Diski9-Phas
 final_load
 ```
 
-**Expected:** `FINAL STORE OK: cycle <A or B> | …/cycle-<A or B>/diski9-phase9-eval.sqlite | <seal
+**Expected:** `FINAL STORE OK: cycle <A or B> | .../cycle-<A or B>/diski9-phase9-eval.sqlite | <seal
 checksum>`. It sets `DISKI9_DATABASE_URL` only after verifying the selected store is its sealed
 store. On `REFUSED`, stop: no store is set.
 
@@ -335,10 +337,10 @@ uv run python -m diski9.research_eval.c2a run \
   --approved-reservation-usd 0.60 \
   --provider-month-to-date-usd <same> --provider-limit-usd <same> \
   --credentials-file ~/.config/diski9/lucy-spike.env \
-  --expected-credential-fingerprint <sha256:…> \
-  --expected-ledger-identity <pg:…/diski9_phase9> \
+  --expected-credential-fingerprint <sha256:...> \
+  --expected-ledger-identity <pg:.../diski9_phase9> \
   --expected-baseline-stamp "<1.1|fixture|home|away>" \
-  --expected-baseline-fingerprint <bfp1:…> \
+  --expected-baseline-fingerprint <bfp1:...> \
   --out-dir c2a-output
 ```
 
