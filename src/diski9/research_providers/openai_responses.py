@@ -322,10 +322,14 @@ class OpenAIResponsesProvider:
     def _create(self, payload: dict, handle):
         client = self.client.with_options(max_retries=0, timeout=self._timeout())
         if handle is not None:
-            if handle.should_stop:
+            # atomic with the caller's stop(): a stopped call never dispatches (R-1)
+            if not handle.commit_dispatch():
                 raise ProviderFailure("request", "cancelled")
-            handle.mark_sent()
-        return client.responses.create(**payload)
+            handle.mark_call_started()
+        resp = client.responses.create(**payload)
+        if handle is not None:
+            handle.mark_responded()
+        return resp
 
     # ----------------------------------------------------------- investigation
     def research(self, request: ProviderRequest, *, handle=None) -> ProviderResult:

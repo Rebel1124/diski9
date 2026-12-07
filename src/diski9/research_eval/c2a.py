@@ -175,6 +175,12 @@ STAMP_RE = re.compile(
 BASELINE_BINDING = "c2a.baseline-binding/1"
 BASELINE_FP_RE = re.compile(r"\Abfp1:[0-9a-f]{64}\Z")  # \Z: no trailing newline
 CONTENT_HASH_RE = re.compile(r"\A[0-9a-f]{64}\Z")
+# CP9.5-C2a runtime safeguard correction (G1, owner decision D1): the evaluation requires an
+# active account, the effective lucy.research entitlement and the owner role
+C2A_FEATURE = "lucy.research"
+C2A_ROLE = "owner"
+AUTHORISATION_CHECK = ("authorisation: active account with effective lucy.research "
+                       "entitlement and owner role")  # fmt: skip
 BASELINE_CHANGED = ("the fixture baseline differs from the reviewed preflight; a new "
                     "owner-reviewed preflight is required")  # fmt: skip
 
@@ -434,11 +440,15 @@ class _PreSendGuard:
     baseline actually in the request against that record (two-place goals derived from
     the stored values, probabilities in the research input's canonical form of the stored
     values, information cutoff) and the
-    request's own input fingerprint. Nothing is sent on a mismatch."""
+    request's own input fingerprint. Nothing is sent on a mismatch. Its last step (C2)
+    re-authorises the owner from the application database; a refusal is a
+    ``ProviderFailure("request", "not_authorised")``, settled ``not_sent``."""
 
-    def __init__(self, inner, expected: Expected, fixture: dict, store=None, clock=None):
+    def __init__(self, inner, expected: Expected, fixture: dict, store=None, clock=None,
+                 *, authorise=None, owner=None):  # fmt: skip
         self._inner, self._expected, self._fixture = inner, expected, fixture
         self._store, self._clock = store, clock
+        self._authorise, self._owner = authorise, owner
 
     def __getattr__(self, name):
         return getattr(self._inner, name)
@@ -460,7 +470,19 @@ class _PreSendGuard:
                 or base.get("state") != "A" or eg != goals):  # fmt: skip
             raise C2aRefused("pre-send: the request does not carry the reviewed fixture baseline")
         self._check_record(request, ri, base)
+        self._reauthorise()  # C2: after the binding checks, immediately before dispatch
         return self._inner.research(request, *args, **kwargs)
+
+    def _reauthorise(self) -> None:
+        from diski9.match_research.provider import ProviderFailure
+        from diski9.research_service.authorisation import ResearchNotAuthorised
+
+        if self._authorise is None or self._owner is None:
+            raise C2aRefused("pre-send: the owner's authorisation cannot be re-verified")
+        try:
+            self._authorise(self._owner)
+        except ResearchNotAuthorised:
+            raise ProviderFailure("request", "not_authorised") from None
 
     def _check_record(self, request, ri: dict, base: dict) -> None:
         from diski9.match_research import projection, sealing
@@ -488,6 +510,18 @@ class _PreSendGuard:
             same = False
         if not same:
             raise C2aRefused("pre-send: the request baseline is not the reviewed forecast record")
+
+
+def _register_guard() -> None:
+    """The guard performs no request itself: the synthetic authoriser's offline check
+    examines the provider it wraps (the production path always uses the authoritative
+    authoriser, which needs no offline check)."""
+    from diski9.research_service.authorisation import register_provider_wrapper
+
+    register_provider_wrapper(_PreSendGuard, "_inner")
+
+
+_register_guard()
 
 
 # ------------------------------------------------------------------------- checks
@@ -659,6 +693,7 @@ def preflight(
     programme_start: datetime | None = None,
     research_role: dict | None = None,
     ledger_identity: str | None = None,
+    research_authorisation: dict | None = None,
 ) -> Preflight:
     """Readiness without any provider request or write. Dependencies are passed in so
     the same logic runs against the owner's databases or offline test doubles."""
@@ -690,6 +725,10 @@ def preflight(
         owner = TrustedOwner(owner_user_id, established_by="research_session")
     p.add("owner: valid user id", owner is not None)
     p.add("owner: exists in the application database", bool(owner_exists))
+    auth = research_authorisation if isinstance(research_authorisation, dict) else None
+    p.facts["research_authorisation"] = auth
+    p.add(AUTHORISATION_CHECK, bool(auth) and auth.get("ok") is True,
+          (auth or {}).get("reason") or "not resolved")  # fmt: skip
 
     p.add("credential: OPENAI_API_KEY available (value not shown)", key_source != "absent",
           key_source)  # fmt: skip
@@ -844,6 +883,30 @@ def _ledger_rows(repo, run_id: str) -> list[dict]:
             {"r": run_id}).mappings()]  # fmt: skip
 
 
+def authorise_run(runtime, owner):
+    """Gate B: the runtime carries the C2a policy (lucy.research and the owner role) and
+    the owner is authorised now, from the application database; the repository is bound
+    to the same owner. Refuses (``C2aRefused``) before any lock, row or reservation."""
+    from diski9.research_service.authorisation import ResearchNotAuthorised
+    from diski9.research_service.settings import check_authoriser, require_repository_owner
+
+    auth = getattr(runtime, "authorise", None)
+    if (
+        getattr(auth, "feature", None) != C2A_FEATURE
+        or getattr(auth, "require_role", None) != C2A_ROLE
+    ):
+        raise C2aRefused("authorisation: the C2a runtime must require lucy.research and the "
+                         "owner role")  # fmt: skip
+    try:
+        require_repository_owner(runtime.repo_for(owner), owner, check_authoriser(runtime))
+    except ResearchNotAuthorised as exc:
+        raise C2aRefused(f"authorisation: {exc.reason}") from None
+    result = auth.check(owner)
+    if not result.ok:
+        raise C2aRefused(f"authorisation: {result.reason}")
+    return result
+
+
 def run_one(*, runtime, owner, fixture_id: int, confirm: str, preflight_result: Preflight,
             out_dir: Path, expected: Expected, probe_ledger, probe_role,
             clock=time.monotonic) -> dict:  # fmt: skip
@@ -898,13 +961,15 @@ def run_one(*, runtime, owner, fixture_id: int, confirm: str, preflight_result: 
             "the fixture baseline no longer matches the reviewed preflight (or "
             "kickoff has passed); a new owner-reviewed preflight is required"
         )
+    authorisation = authorise_run(runtime, owner)  # B: before lock, row and reservation
     _acquire_run_lock(out_dir)
     repo = runtime.repo_for(owner)
     started_at = datetime.now(UTC)
     t0 = clock()
     error = None
     inner = runtime.provider
-    runtime.provider = _PreSendGuard(inner, expected, fx_now, runtime.store, runtime.clock)
+    runtime.provider = _PreSendGuard(inner, expected, fx_now, runtime.store, runtime.clock,
+                                     authorise=runtime.authorise, owner=owner)  # fmt: skip
     try:
         result = investigate(runtime, owner=owner, fixture_id=fixture_id, origin="text")
     except Exception as exc:  # noqa: BLE001 - reported, never retried
@@ -942,6 +1007,8 @@ def run_one(*, runtime, owner, fixture_id: int, confirm: str, preflight_result: 
                 None, (fx_now.get("forecast_record") or {}).get("params_hash")),
         },
         "research_role": role.get("effective_role"),
+        "research_authorisation": {"preflight": preflight_result.facts.get(
+            "research_authorisation"), "before_run": authorisation.facts()},
         "note": "the fingerprint shows credential consistency, not the OpenAI project identity",
     }  # fmt: skip
     report = build_report(preflight_result, result, error, elapsed, started_at, after, rows,
@@ -1043,7 +1110,9 @@ def build_report(pf: Preflight, result, error, elapsed_s, started_at, after, led
                 "including reservation and sealing",
             },  # fmt: skip
             "observed_timing": (rec or {}).get("timing"),
+            "dispatch": (tel or {}).get("dispatch"),
         },
+        "research_authorisation": pf.facts.get("research_authorisation"),
         "cost": {
             "basis": "application estimates priced from the versioned table; not invoices",
             "reservation_usd": (pf.facts.get("configuration") or {}).get("reservation_usd"),
@@ -1154,7 +1223,7 @@ def _context(args):
     store = FootballStore() if os.environ.get("DISKI9_DATABASE_URL") else None
     ok, _ = check_ledger_database(os.environ.get("DISKI9_APP_DATABASE_URL"),
                                   os.environ.get("DISKI9_APP_ENVIRONMENT"))  # fmt: skip
-    engine = rev = owner_exists = repo = identity = None
+    engine = rev = owner_exists = repo = identity = authoriser = authorisation = None
     role = {"ok": False, "effective_role": None, "reason": "no application database or owner"}
     if ok:
         engine = make_app_engine(BackendDatabaseSettings())
@@ -1164,6 +1233,14 @@ def _context(args):
                 owner_exists = conn.execute(text("SELECT count(*) FROM app.users WHERE "
                                                  "id::text = :u"), {"u": args.owner_user_id}
                                             ).scalar() == 1  # fmt: skip
+        if getattr(args, "owner_user_id", None):
+            from diski9.research_service.authorisation import EntitlementAuthoriser
+
+            # the authoritative authoriser (application engine, fresh read-only
+            # transaction per check); never a synthetic one on this path
+            authoriser = EntitlementAuthoriser(engine, feature=C2A_FEATURE,
+                                               require_role=C2A_ROLE)  # fmt: skip
+            authorisation = authoriser.check(args.owner_user_id).facts()
         if getattr(args, "owner_user_id", None) and owner_exists:
             # always the research role: there is no fallback to the connecting owner (R6)
             repo = PostgresResearchRepository(engine, user_id=args.owner_user_id,
@@ -1172,7 +1249,8 @@ def _context(args):
             identity = ledger_identity_of(repo) if role["ok"] else None
     return {"store": store, "engine": engine, "rev": rev, "owner_exists": owner_exists,
             "repo": repo, "role": role, "ledger_identity": identity,
-            "key_source": key_source}  # fmt: skip
+            "key_source": key_source, "authoriser": authoriser,
+            "authorisation": authorisation}  # fmt: skip
 
 
 def main(argv=None) -> int:
@@ -1249,7 +1327,8 @@ def main(argv=None) -> int:
                        provider_limit_usd=args.provider_limit_usd,
                        key_source=ctx["key_source"], git_state=_git_state(root),
                        research_role=ctx["role"],
-                       ledger_identity=ctx["ledger_identity"])  # fmt: skip
+                       ledger_identity=ctx["ledger_identity"],
+                       research_authorisation=ctx["authorisation"])  # fmt: skip
         if args.cmd == "preflight":
             print(json.dumps(pf.as_dict(), indent=1))
             return 0 if pf.ready else 2
@@ -1261,7 +1340,7 @@ def main(argv=None) -> int:
             raise C2aRefused("preflight not ready")
         compare_with_preflight(expected, pf)  # before any provider client is built
         repo = ctx["repo"]
-        rt = runtime_from_env(ctx["store"], lambda o: repo)
+        rt = runtime_from_env(ctx["store"], lambda o: repo, authorise=ctx["authoriser"])
         rep = run_one(runtime=rt, owner=owner, fixture_id=args.fixture_id, confirm=args.confirm,
                       preflight_result=pf, out_dir=Path(args.out_dir), expected=expected,
                       probe_ledger=lambda: ledger_identity_of(repo),

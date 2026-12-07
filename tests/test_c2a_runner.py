@@ -16,6 +16,7 @@ import pytest
 from diski9.football_tools import FootballStore
 from diski9.match_research.budget import BudgetConfig
 from diski9.research_eval import c2a, dry_run
+from diski9.research_service.authorisation import SyntheticAuthoriser
 
 from . import football_tools_store as S
 from .test_football_tools_analytics import single
@@ -25,6 +26,10 @@ DB = "postgresql+psycopg://owner:db-password-NEVER-PRINT@localhost:5432/diski9"
 EPL = "English Premier League"  # the synthetic store's name (the real store: Premier League)
 LEDGER = "pg:7716135477018523559/diski9"  # the authoritative ledger identity (R5)
 ROLE_OK = {"ok": True, "effective_role": "diski9_research", "reason": "ok"}  # R6
+# CP9.5-C2a runtime safeguard correction: the preflight authorisation facts (gate A) as the
+# authoritative resolver reports them for an active, entitled owner
+AUTH_OK = {"ok": True, "reason": "ok", "account_status": "active", "entitled": True,
+           "role_ok": True}  # fmt: skip
 
 
 @pytest.fixture(scope="module")
@@ -61,6 +66,8 @@ def make(store):
     d = dry_run.DryRun(store, clock=lambda: S.NOW,
                        config=BudgetConfig(monthly_ceiling_usd=Decimal("10")))  # fmt: skip
     d.client.api_key = KEY  # the key the provider client holds (scripted; never sent)
+    # offline: the C2a policy (lucy.research and the owner role), synthetic decisions
+    d.runtime.authorise = SyntheticAuthoriser(feature=c2a.C2A_FEATURE, require_role=c2a.C2A_ROLE)
     return d
 
 
@@ -71,7 +78,7 @@ def pf(st, d, **over):
               provider_limit_usd="15", key_source="file",
               git_state={"head": "abc", "clean": True, "runner_committed": True}, now=S.NOW,
               programme_start=S.NOW - timedelta(days=1), research_role=ROLE_OK,
-              ledger_identity=LEDGER)  # fmt: skip
+              ledger_identity=LEDGER, research_authorisation=AUTH_OK)  # fmt: skip
     kw.update(over)
     return c2a.preflight(**kw)
 

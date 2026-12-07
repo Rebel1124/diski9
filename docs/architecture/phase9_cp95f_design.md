@@ -5161,3 +5161,193 @@ dashboard and quota checks. None of them is complete.
 3. Then a separate owner authorisation of the single live C2a run.
 
 No code, migration, test, helper, dependency or contract changes.
+
+## 60. CP9.5-C2a runtime safeguard correction (G1-G6, R-0 to R-3; local, not accepted)
+
+**Status:** implemented and tested locally on `feature/phase-9-lucy` from
+`4a60fcc906708b4ec03e5520b2b6bdc281a3934f`; **not committed, not accepted**. R5, C2a and this
+checkpoint remain unaccepted. Decision: P9-CP95C2A-RSC (owner decisions D1-D6).
+
+### 60.1 Checkpoint observations since section 59 (established, owner-executed evidence)
+
+- **Mac synchronisation** to `4a60fcc` (fast-forward) with read-only backup checksums: pristine
+  `a107225176d7b7c2e62f79455cff12682fddda94754409e15617a7eb4e365f3f`, Cycle A backup
+  `ae200529a46aceb1e1ff2d4f700cde61d74995d832a565da91752386ea0cb7d5`, Cycle B backup
+  `b6b1a525403b5a42444f8a17d9b02d7255b6667f7f2bacad8433b83d3e93702a`.
+- **R3** (ledger verification) accepted through a read-only recovery verification of report
+  `ledger-probe-r3-20261207T045521Z.txt` (SHA-256
+  `9f72fe0cd712799a4a65db448a9b723d184583adc9c480667b863a243fb50cd7`). Cause of the recovery: in
+  interactive macOS zsh an `exit` inside a redirected command group lets the session-saving exit
+  hook write into the report after the exit marker. Later wrappers close the file before `exit`.
+- **Step 13** (final readiness) accepted: report `pre-run-check-20261207T052257Z.txt`, SHA-256
+  `e8f0499a6b0e667f17b62db78267cdc756b9a0f2b181a6c7efdb11863131b4ac`.
+- **R4** (preflight) accepted: report `preflight-r4-20261207T055028Z.txt`, 7,099 bytes, `0600`,
+  SHA-256 `3745a3f699b64018c4fa93047f27df927649eda0fa92f0c235698cfc1a40e91c` (creation, validation
+  and closing checksums identical); 24/24 checks; `values_for_run` credential fingerprint
+  `sha256:31d28f44efae`. **Procedural defect:** the section C pattern `*[!0-9.]*` failed in
+  interactive zsh (`event not found: 0`, history expansion); the approved correction is
+  `*[^0-9.]*`.
+- **Provider evidence (7 Dec):** OpenAI December US$2.93, limit US$15 (locked), credit US$36.34,
+  reload off, 575 requests and 508 responses unchanged; API-Football 7,500 of 7,500 remaining.
+
+### 60.2 Findings
+
+| Id | Severity | Finding | Outcome |
+|---|---|---|---|
+| G1 | Critical | The paid path verified identity format, account existence, research role and row ownership, but not an active, non-deleted account or the effective `lucy.research` entitlement, at any layer | Corrected (60.3) |
+| G2 | Material | `ResearchService.execute` could call a provider with no reservation, budget check or settlement | Corrected (60.4) |
+| G3 | Material | `fact_check()` (paid, pre-charged) had the same missing authorisation | Corrected (shared gates D and C1) |
+| G4 | Minor | Programme threshold and ceiling checked by the runtime preflight, not inside the reservation transaction | Accepted for exactly one owner-operated calibration; **mandatory reassessment before multi-run C2** |
+| G5 | Procedural | A run abandoned by a crash stays open until reconciled | R6 must detect open runs and stop paid activity until reconciled; no investigation started to trigger reconciliation |
+| G6 | Procedural | The run lock is per output directory | One fixed approved directory; no alternate directory or second run; stronger execution-level control reassessed before CP9.6 serving |
+| R-1 | Material (found reproducible) | Deadline or cancellation could win between the provider's stop check and its sent marking: the run was settled `not_sent` at US$0 and the request was then dispatched | Corrected (60.5) |
+
+### 60.3 Runtime authorisation (G1, G3)
+
+- **Resolver:** `research_service.authorisation.resolve` calls the authoritative
+  `backend.auth.accounts.account` (no duplicated validity SQL; no `Principal` built). Active means
+  `status = 'active'` (the schema ties `deleted` to `deleted_at`, so active is never deleted);
+  effective entitlement means not revoked, `valid_from <= transaction_timestamp()`, not expired.
+  Reason codes only: `account_not_found`, `account_suspended`, `account_deleted`,
+  `account_inactive`, `entitlement_absent`, `owner_role_absent`, `identity_mismatch`,
+  `invalid_identity`, `resolution_error:<type>`; at the runtime boundary (60.9) also
+  `authoriser_not_configured`, `synthetic_authoriser_not_allowed`, `feature_not_research` and
+  `repository_owner_unbound`.
+- **`EntitlementAuthoriser`:** a fresh, short, read-only transaction per check on the application
+  engine supplied by the trusted caller; never held across a provider call; any connection,
+  privilege or resolver failure is a refusal.
+- **Policy (D1):** the C2a runner requires `lucy.research` **and** the `owner` role; the generic
+  research service requires the feature only (feature-based access preserved for a future public
+  assistant).
+- **Gates:** A (named preflight check, 25 checks), B (C2a, before run lock, run row and
+  reservation, with the repository bound to the same owner), D (`require_runtime` at the
+  `investigate()` and `fact_check()` entry, before preparation, worker and reservation), C1 (in
+  the worker, after the reservation, before dispatch commitment), C2 (last step of the C2a
+  pre-send guard, after the binding checks). A refusal at C1 or C2 is
+  `ProviderFailure("request", "not_authorised")`, sealed `failed` and settled `not_sent` at US$0.
+- **Trust boundary and the contract CP9.6 must follow:** as refined in 60.9 (the original
+  wording, which identified offline providers by the absence of the real SDK client, is
+  superseded there). The caller establishes *who* (server session, or the operator-run C2a
+  runner); the authoriser decides *whether*, at every gate. This protects against accidental
+  application-level bypass, not against arbitrary code already running inside the trusted
+  process.
+- **Least privilege (R-3):** the reads use the existing connecting role (the one that already reads
+  `app.users`); no grant to `diski9_research`, no SECURITY DEFINER function, no superuser fallback,
+  no migration.
+
+### 60.4 Unreserved execution (G2)
+
+`ResearchService.execute` accepts only the exact offline `FakeProvider` class (scripted output, no
+client, no network; subclasses refused) on either repository; any provider holding a client, fake
+or real, is refused before any call. The existing offline examples and the PostgreSQL suites seal
+synthetic runs this way. No unreserved path can reach a paid provider. (Owner and reviewer
+decision, 7 Dec 2026: accepted on both repositories; the four PostgreSQL suites are not rewritten.
+This unreserved boundary is distinct from the synthetic-authorisation boundary of the reserved
+`investigate()` and `fact_check()` path, 60.9 A.)
+
+### 60.5 Dispatch commitment (R-1)
+
+Reproduced deterministically before the fix (worker parked between `should_stop` and `mark_sent`;
+the deadline or cancellation then arrives): settled `not_sent` at US$0, then dispatched.
+Correction within the existing execution handle: `commit_dispatch()` (provider) and `stop()`
+(caller) take the handle's lock, so exactly one wins. Stopped first: never dispatched,
+correctly `not_sent`. Committed first: treated as possibly sent; with no reported usage the full
+reservation is charged (existing conservative policy, unchanged). Settlement stays exactly once;
+no retry; deadline and cancellation unchanged. Reports separate `dispatch_committed` (settlement
+basis) from `provider_call_started` and `provider_responded` (observed). This local mechanism does
+not make the database authorisation check and the external request atomic.
+
+### 60.6 Fact-check settlement when authorisation is revoked before dispatch (unchanged semantics)
+
+Lookup reservation (pre-charge) row: estimated US$0.125, cap-relevant US$0.15625. Settlement row:
+`not_sent`, estimated 0, cap-relevant 0. Net cap-relevant US$0.15625 (the retained internal
+pre-charge counts toward monthly committed and, as a ledger row, toward the C2 programme
+cumulative); net provider-estimated expenditure 0 (`settled_estimated_provider_usd` unaffected).
+Daily lookup counter +1 (of 40); not in flight once settled. This is the existing, documented
+policy ("never sent: the pre-charge stays (conservative)", live plan; P9-CP95B-FINAL-ACCEPT
+"fact-check pre-charge over-count"), not provider expenditure; unchanged. The C2a calibration does
+not use fact-checks.
+
+### 60.7 Residual limitations (owner decision D6)
+
+- **R-0:** a window remains between the final authorisation check (C2) and the request leaving; it
+  has no guaranteed upper bound. An entitlement change after dispatch commitment does not cancel a
+  dispatched request, and provider-side processing and billing continue after local cancellation.
+- **R-2:** request-time semantics: a grant expiring during the call does not stop it.
+- **R-3:** the existing connecting-role privilege boundary is retained.
+- **G4, G5, G6:** as in 60.2.
+
+### 60.8 Checkpoint impact
+
+Unchanged and retained as historical evidence: football stores, backups, selection record,
+forecast record 972 and its fingerprint, R3, step 13 and R4 reports. After acceptance, commit,
+integrated CI and Mac synchronisation: step 13 repeated read-only against the new HEAD (new
+write-once report, no ingestion or forecast generation), then a new R4 (25 checks, new report).
+If the calibration fixture becomes unsuitable, a separate fixture selection decision is required.
+
+### 60.9 Trust-boundary refinement (independent review, 7 Dec 2026; local, not accepted)
+
+The independent review accepted G1/G3 (gates, resolver reuse, policy, fail-closed, read-only
+transactions), G2 (exact `FakeProvider` on both repositories), the R-1 correction and the retained
+fact-check policy, and required four refinements of the runtime trust boundary. Each was first
+established with synthetic providers, scripted transports and a network tripwire: before the
+refinement, an application-defined client wrapper, an unknown provider without a public `client`,
+a subclassed scripted client and a subclassed adapter were all treated as offline (only the real
+SDK package was recognised), an `EntitlementAuthoriser` subclass overriding `check` was accepted,
+any feature key was accepted, and a repository without `user_id` was accepted on every runtime.
+
+- **A. Positive offline enforcement.** `SyntheticAuthoriser` is accepted only when the runtime's
+  `production` flag is exactly `False` **and** both providers are positively identified as
+  offline by `authorisation.offline_provider`: the exact `FakeProvider`, or the exact
+  `OpenAIResponsesProvider` holding a client whose exact type was explicitly registered with
+  `register_offline_transport` (the dry-run `ScriptedClient` and the test `FakeClient`; a class
+  from the real SDK package can never be registered). Registered wrappers that perform no request
+  themselves (the C2a pre-send guard) are examined through their inner provider. An unknown
+  provider, an application wrapper, an unregistered or subclassed client, a subclassed adapter or
+  a provider without a client is not offline: refused `synthetic_authoriser_not_allowed` before
+  any authorisation decision, worker, run or reservation. The real-SDK check is retained as
+  supplementary evidence only. The unreserved `execute()` boundary (60.4) is unchanged and
+  separate.
+- **B. Authoritative authoriser type.** `EntitlementAuthoriser` is final (subclassing raises
+  `TypeError`) and uses `__slots__` with read-only `feature`/`require_role`, so `check`, `__call__`
+  or the policy cannot be replaced on an instance by ordinary code. `runtime_from_env` and every
+  gate match authorisers by **exact type** (`type(a) is ...`, which also refuses an object that
+  reports the authoritative class through `__class__`); a missing, ad hoc, look-alike or
+  unsupported authoriser is refused (`TypeError` at construction, `authoriser_not_configured` at
+  the gates).
+- **C. Feature policy.** Paid-research authorisers accept only the features in
+  `RESEARCH_FEATURES` (`lucy.research`): any other key (`lucy.voice`, `lucy.presenter`, an empty
+  key) is a `ValueError` at construction, and every gate (`investigate()` and `fact_check()`, C1,
+  and C2a gate B) also requires the runtime's authoriser feature to be `lucy.research`
+  (`feature_not_research`). The C2a owner-role requirement and the generic feature-only policy are
+  unchanged; no Jenkins entitlement is introduced (a future public assistant adds its own feature
+  deliberately). Effective-grant semantics remain those of `accounts.account`.
+- **D. Repository identity.** `require_repository_owner(repo, owner, mode)` uses the mode returned
+  by `check_authoriser`. An authoritative (production) runtime requires the repository's
+  `user_id` to exist (`repository_owner_unbound` otherwise) and to equal the authorised
+  `TrustedOwner` after UUID normalisation (`identity_mismatch`). The PostgreSQL repository applies
+  its RLS owner setting (`match_research.user_id`) from that same `user_id` in every transaction
+  and refuses rows for any other user, so the authorised account, the `TrustedOwner`, the
+  repository and the RLS setting agree (verified on PostgreSQL). Only an offline synthetic
+  runtime may use an unbound in-memory repository. Applied to `investigate()`, `fact_check()` and
+  C2a gate B, before any reservation. No grant, privilege, RLS policy or superuser fallback
+  changed.
+
+**CP9.6 integration contract (final).** A serving integration builds its runtime only with
+`runtime_from_env(store, repo_for, authorise=EntitlementAuthoriser(app_engine))` (feature
+`lucy.research`; no role for the generic service), with `repo_for(owner)` returning a
+`PostgresResearchRepository` bound to that `TrustedOwner` under the research role; it never
+constructs `ResearchRuntime` directly, never uses `SyntheticAuthoriser`, and never registers an
+offline transport or provider wrapper in production code. The programme-level concurrency
+limitation (G4) must be reassessed before multi-run C2, and the execution-level controls (G6)
+before CP9.6 serving. The C2a R4 repetition uses the 25-check preflight with the
+`research_authorisation` facts.
+
+Pre-existing test adjusted (no assertion removed): the CP9.5-B cancellation test used an ad hoc
+provider class with the synthetic authoriser, which A now refuses; its "running but never sent"
+case now drives the real adapter, the owner cancelling at the pre-dispatch gate, with the same
+assertions plus zero provider calls.
+
+Residual limitations: the boundary protects against accidental application-level bypass, not
+against deliberate code in the trusted process (which could, for example, register its own class
+as an offline transport or set private slots); R-0, R-2, R-3 and G4-G6 unchanged (60.7).

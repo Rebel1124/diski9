@@ -211,6 +211,11 @@ fits within the limit you state. It **cannot** read or verify the dashboard.
 
 ## 8. Preflight (no provider call, no database write)
 
+> **Interactive macOS zsh (R4 observation).** History expansion rewrites an unquoted `!` in an
+> interactive shell (`zsh: event not found`), including inside a `case` pattern such as
+> `*[!0-9.]*`. Owner-run commands use the equivalent `*[^0-9.]*` instead (approved correction,
+> 7 Dec 2026).
+
 ```bash
 unset OPENAI_BASE_URL OPENAI_ORG_ID OPENAI_PROJECT_ID
 ```
@@ -236,7 +241,9 @@ uv run python -m diski9.research_eval.c2a preflight \
 
 | Field | Required value |
 |---|---|
-| every check | `OK` |
+| every check | `OK` (25 checks since the CP9.5-C2a runtime safeguard correction; 24 before) |
+| `authorisation: active account with effective lucy.research entitlement and owner role` | `OK`, detail `ok`. Resolved from the application database by the authoritative account resolver (`accounts.account`): the account exists, `status` is `active` (so not deleted), `lucy.research` is an effective grant (not revoked, already valid, not expired) and the account has the `owner` role. Any other detail (`entitlement_absent`, `owner_role_absent`, `account_suspended`, `account_deleted`, `account_not_found`, `resolution_error:<type>`) means not ready. |
+| `research_authorisation` (facts) | `{"ok": true, "reason": "ok", "account_status": "active", "entitled": true, "role_ok": true}` (no identifiers, names or email) |
 | `research role: transactions run as diski9_research (no owner or superuser fallback)` | `OK`. Otherwise the preflight is not ready (R6), and the ledger is not read. |
 | `ledger: authoritative identity read from the research transaction` | `OK`, with `pg:<cluster id>/diski9_phase9` |
 | `research_database_role` | `diski9_research` |
@@ -262,6 +269,42 @@ sent.
 | `--expected-baseline-stamp` | the in-run preflight's fixture stamp; a freshly read baseline (state A, the same Goal Model version and parameter hash, kickoff still in the future); the fixture and estimated goals in the outgoing request | before the client is built; immediately before the investigation; pre-send |
 | `--expected-baseline-fingerprint` | the fingerprint of the exact forecast record: in the in-run preflight; recomputed from a fresh, re-verified read; and, in the pre-send guard, recomputed again, with the baseline actually in the request checked against that record | before the client is built; immediately before the investigation; pre-send |
 | Research role | every research transaction runs as `diski9_research`, not a superuser, with its ledger privileges and the owner's row-level-security setting | in the in-run preflight; again immediately before the investigation |
+| Runtime authorisation (CP9.5-C2a runtime safeguard correction) | an active account with the effective `lucy.research` entitlement and the `owner` role, resolved afresh from the application database each time (short read-only transaction), and a repository bound to the same owner | in the in-run preflight (A); before the run lock, run row and reservation (B); at the research service entry (D); in the worker before dispatch (C1); last step of the pre-send guard (C2) |
+
+**Runtime authorisation outcomes.** A refusal at A, B or D happens before any lock (A, B), run
+row or reservation: nothing is spent. A refusal at C1 or C2 happens after the reservation but
+before the request is committed for dispatch: the run is sealed `failed` with reason
+`not_authorised` and settled `not_sent` at US$0 (no provider expenditure). After the last check
+(C2) there remains a short, unbounded-by-guarantee window before the request leaves; an
+entitlement change after dispatch commitment does not cancel a request already dispatched.
+
+**Dispatch commitment (R-1 correction).** The provider commits to dispatch through the execution
+handle, atomically with the caller's deadline or cancellation: a run stopped first is never
+dispatched (and is settled `not_sent`); a run committed first is settled as possibly sent (the
+full reservation when no usage is reported). The report's `telemetry.dispatch` separates
+`dispatch_committed` (the settlement basis) from `provider_call_started` and `provider_responded`
+(observed evidence).
+
+**Runtime construction (trust-boundary refinement).** The runner builds its runtime only through
+the production builder with the authoritative database-backed authoriser for `lucy.research`
+and the owner role, and a PostgreSQL research repository bound to the owner (its row-level-security
+owner setting follows that binding). A missing or substituted authoriser, another feature or an
+unbound or mismatched repository is refused before any lock, row or reservation
+(`authorisation: <reason>`); none of these is an expected outcome on the Mac. The synthetic
+authoriser exists only for offline tests and dry runs.
+
+**Operational safeguards for the single calibration run (owner decisions, CP9.5-C2a runtime
+safeguard correction):**
+
+- **One run only (G4).** The C2 programme threshold and ceiling are checked by the runtime
+  preflight, not inside the reservation transaction. Accepted for exactly one owner-operated
+  calibration with no concurrent or subsequent paid investigation; reassessment is mandatory before
+  multi-run C2.
+- **Open runs (G5).** The post-run check (R6) must find no open (`running`) investigation; if one
+  exists, stop all paid activity until it is reconciled. Never start a new investigation to trigger
+  reconciliation.
+- **One fixed output directory (G6).** Use the single approved `--out-dir`; its run lock stays. No
+  alternate directory and no sequential second run as a workaround.
 
 **What the baseline binding guarantees (exactly as implemented, P9-CP95C2A-BASELINE-RECORD):**
 

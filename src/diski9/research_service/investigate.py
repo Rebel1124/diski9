@@ -31,7 +31,14 @@ from diski9.research_providers import pricing
 from diski9.research_providers.openai_responses import InputTooLarge, classify
 from diski9.research_providers.workers import CancelToken, ProviderBusy
 
-from .settings import ResearchRuntime, TrustedOwner, require_runtime
+from .settings import (
+    ResearchRuntime,
+    TrustedOwner,
+    authorise_before_dispatch,
+    check_authoriser,
+    require_repository_owner,
+    require_runtime,
+)
 
 ASSISTANT = "lucy"
 
@@ -87,7 +94,13 @@ def investigate(
         slot = rt.workers.acquire()
     except ProviderBusy:
         return InvestigationResult("refused", reason="provider_busy")
-    svc = ResearchService(rt.repo_for(owner))
+    try:
+        repo = rt.repo_for(owner)
+        require_repository_owner(repo, owner, check_authoriser(rt))
+    except Exception:
+        slot.release_unused()
+        raise
+    svc = ResearchService(repo)
     reservation = _reservation(rt, "research", pricing.INVESTIGATION_RESERVATION, rt.provider.model)
     try:
         run = svc.start_reserved(
@@ -101,9 +114,13 @@ def investigate(
     except Exception:
         slot.release_unused()
         raise
+
     # --- no provider call above this line: the reservation is committed ---
-    out = slot.run(lambda h: rt.provider.research(request, handle=h),
-                   deadline_s=rt.provider.cfg.deadline_s, cancel=cancel)  # fmt: skip
+    def call(h):
+        authorise_before_dispatch(rt, owner)  # C1: refusal is settled not_sent
+        return rt.provider.research(request, handle=h)
+
+    out = slot.run(call, deadline_s=rt.provider.cfg.deadline_s, cancel=cancel)
     return _finish(rt, svc, run, reservation, out)
 
 
@@ -156,9 +173,13 @@ def _finish(rt, svc: ResearchService, run: Run, reservation, out) -> Investigati
 
 
 def _telemetry(out) -> dict | None:
-    if out.status == "completed":
-        return getattr(out.value, "telemetry", None)
-    return getattr(out.error, "telemetry", None)
+    t = (getattr(out.value, "telemetry", None) if out.status == "completed"
+         else getattr(out.error, "telemetry", None))  # fmt: skip
+    evidence = getattr(out.handle, "evidence", None)
+    if evidence is None:
+        return t
+    # dispatch commitment (the settlement basis) kept apart from the observed call
+    return dict(t or {}) | {"dispatch": evidence()}
 
 
 _STAGES = ("request", "thinking", "searching", "writing", "awaiting_final", "parsing",

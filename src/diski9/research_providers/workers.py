@@ -17,6 +17,13 @@ even when no streaming event ever arrives, and monitors cancellation continuousl
   cancellations cannot accumulate threads or active provider calls without bound; new
   requests are refused (``ProviderBusy``) before any reservation while capacity is full.
 * Local cancellation does not stop provider-side processing or billing.
+* **Dispatch commitment (CP9.5-C2a runtime safeguard correction, R-1):** a provider
+  commits to dispatch through ``ExecutionHandle.commit_dispatch()`` and the caller gives
+  up through ``ExecutionHandle.stop()``. Both take the handle's lock, so exactly one of
+  them wins: a call stopped first never dispatches (and is correctly ``not_sent``), and a
+  call committed first is treated as possibly sent (settled conservatively). ``sent``
+  means *dispatch committed*, not "the provider received it"; ``call_started`` and
+  ``responded`` record the later, observed steps as evidence only.
 """
 
 from __future__ import annotations
@@ -57,7 +64,9 @@ class ExecutionHandle:
     def __init__(self, cancel: CancelToken, clock: Callable[[], datetime] = utc_now):
         self.cancel_token = cancel
         self.clock = clock
-        self.sent_at: datetime | None = None
+        self.sent_at: datetime | None = None  # dispatch committed (conservative basis)
+        self.call_started_at: datetime | None = None  # the provider call was entered
+        self.responded_at: datetime | None = None  # the provider call returned
         self.stage = "request"
         self.searches = 0
         self.stopped = threading.Event()  # set by the caller on deadline or cancellation
@@ -73,11 +82,61 @@ class ExecutionHandle:
     def should_stop(self) -> bool:
         return self.stopped.is_set() or self.cancel_token.cancelled
 
+    @property
+    def dispatch_committed(self) -> bool:
+        return self.sent_at is not None
+
+    @property
+    def call_started(self) -> bool:
+        return self.call_started_at is not None
+
+    @property
+    def responded(self) -> bool:
+        return self.responded_at is not None
+
     def mark_sent(self) -> None:
-        """Called by the provider immediately before the request is sent."""
+        """Unconditional sent marking (legacy and test callers). Paid providers use
+        :meth:`commit_dispatch`, which cannot win against :meth:`stop`."""
         with self._lock:
             if self.sent_at is None:
                 self.sent_at = self.clock()
+
+    def commit_dispatch(self) -> bool:
+        """Atomically commit to dispatching the request unless the caller has already
+        stopped waiting (deadline or cancellation). Returns False, and marks nothing,
+        when the caller won: the request must then not be sent. Once this returns True
+        the request is treated as possibly sent, whatever happens afterwards."""
+        with self._lock:
+            if self.stopped.is_set() or self.cancel_token.cancelled:
+                return False
+            if self.sent_at is None:
+                self.sent_at = self.clock()
+            return True
+
+    def stop(self) -> None:
+        """The caller gives up (deadline or cancellation). Serialised with
+        :meth:`commit_dispatch`: after this returns, ``sent`` is final for settlement."""
+        with self._lock:
+            self.stopped.set()
+
+    def mark_call_started(self) -> None:
+        with self._lock:
+            if self.call_started_at is None:
+                self.call_started_at = self.clock()
+
+    def mark_responded(self) -> None:
+        with self._lock:
+            if self.responded_at is None:
+                self.responded_at = self.clock()
+
+    def evidence(self) -> dict:
+        """Dispatch evidence for reports: commitment (the settlement basis) is kept
+        apart from the observed provider call."""
+        return {
+            "dispatch_committed": self.dispatch_committed,
+            "provider_call_started": self.call_started,
+            "provider_responded": self.responded,
+        }
 
     def register_closer(self, fn: Callable[[], Any]) -> None:
         with self._lock:
@@ -240,7 +299,7 @@ class Slot:
             return WorkerOutcome("completed" if ok else "failed", handle, box.get("value"),
                                  box.get("error"), box.get("finished_at"), self.pool.clock(),
                                  round(time.monotonic() - t0, 3))  # fmt: skip
-        handle.stopped.set()
+        handle.stop()  # serialised with commit_dispatch: ``sent`` is final from here
         self._spawn(handle.close, "research-provider-closer")  # never blocks the caller
         return WorkerOutcome(status, handle, ended_at=self.pool.clock(),
                              elapsed_s=round(time.monotonic() - t0, 3))  # fmt: skip

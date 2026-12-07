@@ -45,6 +45,7 @@ REASON_TEXT = {
     "abandoned": "the research did not finish: the service stopped before recording a result",
     "input_too_large": "the research input was larger than the allowed input budget",
     "provider_busy": "too many research requests were already running",
+    "not_authorised": "the account was not authorised for paid research when it was checked",
     "unexpected": "of an unexpected internal error",
 }
 
@@ -157,9 +158,9 @@ class FakeProvider:
     timing: ObservedTiming | None = None
 
     def research(self, request: ProviderRequest, *, handle=None) -> ProviderResult:
+        if handle is not None and not handle.commit_dispatch():
+            raise ProviderFailure("request", "cancelled")  # the caller stopped first
         self.calls.append(request)
-        if handle is not None:
-            handle.mark_sent()
         if self.failure is not None:
             raise self.failure
         return ProviderResult(self.output, dict(self.usage), 1.0, self.grounding, self.timing)

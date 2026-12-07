@@ -28,6 +28,7 @@ from diski9.research_providers.openai_responses import (
     OpenAIResponsesProvider,
 )
 from diski9.research_providers.workers import ProviderWorkers
+from diski9.research_service.authorisation import SyntheticAuthoriser, register_offline_transport
 from diski9.research_service.fact_check import fact_check
 from diski9.research_service.investigate import investigate, usage_summary
 from diski9.research_service.settings import ResearchRuntime, TrustedOwner
@@ -51,6 +52,7 @@ class _Responses:
         return item
 
 
+@register_offline_transport  # the explicit offline boundary for the synthetic authoriser
 class ScriptedClient:
     """Stands in for ``openai.OpenAI``: records every request, returns scripted
     responses. It has no network code and no credentials."""
@@ -108,6 +110,8 @@ class DryRun:
             fact_provider=OpenAIResponsesProvider(self.client, FACT_CHECK, clock=clock),
             workers=ProviderWorkers(1, clock=clock), config=self.config, clock=clock,
             enabled=True,  # the scripted client is the only provider: nothing can be paid
+            # offline only: refused for production runtimes and real SDK clients
+            authorise=SyntheticAuthoriser(),
         )  # fmt: skip
         assert isinstance(self.runtime.provider.client, ScriptedClient)
 

@@ -20,7 +20,7 @@ from diski9.football_tools import FootballStore
 from diski9.match_research import policy, projection
 from diski9.match_research.budget import BudgetConfig
 from diski9.match_research.lifecycle import InMemoryRepository, LifecycleError, ResearchService
-from diski9.match_research.provider import FakeProvider, ProviderFailure
+from diski9.match_research.provider import FakeProvider
 from diski9.research_providers.openai_responses import (
     FACT_CHECK,
     INVESTIGATION,
@@ -29,6 +29,7 @@ from diski9.research_providers.openai_responses import (
 from diski9.research_providers.workers import CancelToken, ProviderWorkers
 from diski9.research_service import fact_check as fc
 from diski9.research_service import reuse as ru
+from diski9.research_service.authorisation import EntitlementAuthoriser, SyntheticAuthoriser
 from diski9.research_service.investigate import investigate, usage_summary
 from diski9.research_service.settings import (
     ResearchDisabled,
@@ -85,7 +86,7 @@ class Env:
             OpenAIResponsesProvider(self.client, inv, clock=self.clock),
             OpenAIResponsesProvider(self.client, fcs, clock=self.clock),
             ProviderWorkers(2, clock=self.clock, poll_s=0.01), config or BudgetConfig(),
-            self.clock, enabled=True,
+            self.clock, enabled=True, authorise=SyntheticAuthoriser(),
         )  # fmt: skip
 
     def script(self, *items):
@@ -109,10 +110,10 @@ def test_disabled_by_default(env, monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     assert not ResearchSettings.from_env().active
     with pytest.raises(ResearchDisabled):
-        runtime_from_env(env.store, lambda o: env.repo)
+        runtime_from_env(env.store, lambda o: env.repo, authorise=EntitlementAuthoriser(object()))
     monkeypatch.setenv("LUCY_RESEARCH_ENABLED", "1")
     with pytest.raises(ResearchDisabled):  # enabled but no key: still refused
-        runtime_from_env(env.store, lambda o: env.repo)
+        runtime_from_env(env.store, lambda o: env.repo, authorise=EntitlementAuthoriser(object()))
     env.rt.enabled = False
     with pytest.raises(ResearchDisabled):
         env.investigate()
@@ -229,33 +230,28 @@ def test_timeout_is_charged_at_reservation(store_path):
 
 
 def test_cancellation_before_send_costs_nothing_and_during_read_is_conservative(env):
-    class NotYetSent:
-        model, cfg, name = "gpt-6.2-sol", INVESTIGATION, "openai"
-
-        def check_input(self, req):
-            pass
-
-        def metadata(self):
-            return {"provider": "openai", "model": self.model}
-
-        started = threading.Event()
-
-        def research(self, req, *, handle):
-            self.started.set()  # running, but the request was never sent
-            while not handle.should_stop:
-                time.sleep(0.005)
-            raise ProviderFailure("request", "cancelled")
-
-    real = env.rt.provider
-    env.rt.provider = provider = NotYetSent()
+    # CP9.5-C2a trust-boundary refinement: the synthetic authoriser accepts only
+    # positively offline providers, so the "running but never sent" case drives the real
+    # adapter (registered scripted client): the owner cancels while the worker is running,
+    # at the pre-dispatch gate, before the adapter commits to dispatch.
     tok = CancelToken()
-    threading.Thread(target=lambda: provider.started.wait(5) and tok.cancel()).start()
+    seen = []
+
+    def cancel_in_worker(uid):
+        seen.append(uid)
+        if len(seen) == 2:  # C1, in the worker: running, nothing sent yet
+            tok.cancel()
+
+    env.good()  # would be the response, were the request ever sent
+    saved, env.rt.authorise = env.rt.authorise, SyntheticAuthoriser(cancel_in_worker)
     r = env.investigate(cancel=tok)
+    env.rt.authorise = saved
+    assert env.client.responses.calls == []  # never dispatched
+    env.client.responses.script.clear()
     assert r.run.status == "cancelled"
     assert env.settlements()[-1]["units"]["charge_basis"] == "not_sent"
     assert env.settlements()[-1]["cap_relevant_usd"] == 0
 
-    env.rt.provider = real
     reading = threading.Event()
 
     def slow_stream(payload):

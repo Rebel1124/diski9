@@ -13,6 +13,8 @@ import threading
 import time
 from dataclasses import dataclass, field
 
+from diski9.research_service.authorisation import register_offline_transport
+
 CONSULTED_URL = "https://harbourcity.example/news/team-news"
 
 
@@ -102,6 +104,7 @@ class FakeResponses:
         return item
 
 
+@register_offline_transport  # scripted, no network: the synthetic authoriser may use it
 class FakeClient:
     def __init__(self, *script):
         self.responses = FakeResponses(list(script))

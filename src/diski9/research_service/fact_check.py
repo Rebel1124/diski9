@@ -35,7 +35,14 @@ from diski9.research_providers import pricing
 from diski9.research_providers.openai_responses import InputTooLarge
 from diski9.research_providers.workers import CancelToken, ProviderBusy
 
-from .settings import ResearchRuntime, TrustedOwner, require_runtime
+from .settings import (
+    ResearchRuntime,
+    TrustedOwner,
+    authorise_before_dispatch,
+    check_authoriser,
+    require_repository_owner,
+    require_runtime,
+)
 
 ASSISTANT = "lucy"
 MAX_QUESTION_CHARS = 300
@@ -211,7 +218,12 @@ def fact_check(
         slot = rt.workers.acquire()
     except ProviderBusy:
         return FactCheckResult("refused", reason="provider_busy")
-    repo = rt.repo_for(owner)
+    try:
+        repo = rt.repo_for(owner)
+        require_repository_owner(repo, owner, check_authoriser(rt))
+    except Exception:
+        slot.release_unused()
+        raise
     svc = ResearchService(repo)
     est, reserved = pricing.reservation_amounts(pricing.FACT_CHECK_RESERVATION)
     now = rt.clock()
@@ -229,9 +241,13 @@ def fact_check(
     except Exception:
         slot.release_unused()
         raise
+
     # --- no provider call above this line: the pre-charge is committed ---
-    out = slot.run(lambda h: rt.fact_provider.lookup(q, handle=h),
-                   deadline_s=rt.fact_provider.cfg.deadline_s, cancel=cancel)  # fmt: skip
+    def call(h):
+        authorise_before_dispatch(rt, owner)  # C1: refusal is settled not_sent
+        return rt.fact_provider.lookup(q, handle=h)
+
+    out = slot.run(call, deadline_s=rt.fact_provider.cfg.deadline_s, cancel=cancel)
     h = out.handle
     usage = None
     if out.status == "completed":

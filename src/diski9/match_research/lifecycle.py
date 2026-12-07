@@ -42,6 +42,7 @@ from . import summary as research_summary_contract
 from .contracts import Reason, ResearchContext, ResearchProposal
 from .grounding import Grounding
 from .provider import (
+    FakeProvider,
     ObservedTiming,
     ProviderFailure,
     ProviderRequest,
@@ -572,7 +573,19 @@ class ResearchService:
         return self.repo.get(run.id)
 
     def execute(self, run_id: str, provider: ResearchProvider, *, completed_at: datetime) -> Run:
-        """One provider call, then completion or failure. Never retried."""
+        """One **offline** provider call, then completion or failure. Never retried.
+
+        Unreserved: no budget reservation, settlement or authorisation happens here, so
+        it accepts only the exact offline ``FakeProvider`` (scripted output, no client,
+        no network; subclasses refused). It is how tests and examples seal synthetic runs
+        on either repository. Paid research goes through ``research_service`` (reserved,
+        authorised, settled); no unreserved path can reach a paid provider (CP9.5-C2a
+        runtime safeguard correction, G2)."""
+        if type(provider) is not FakeProvider:
+            raise LifecycleError(
+                "unreserved execution accepts only the offline FakeProvider; "
+                "paid research must use the reserved research service"
+            )
         run = self._running(run_id)
         request = ProviderRequest(
             methodology=methodology.methodology_text(run.context.baseline.state),
