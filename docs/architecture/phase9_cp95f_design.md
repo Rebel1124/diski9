@@ -5384,6 +5384,7 @@ as an offline transport or set private slots); R-0, R-2, R-3 and G4-G6 unchanged
   controlled calibration.
 - The R5 and R6 records keep the US$8 / US$10 programme thresholds and the headroom figures
   that applied at the time.
+- The R5 and R6 records are summarised in section 62.
 
 ### 61.2 Accepted configuration (single authority `match_research/limits.py`)
 
@@ -5552,6 +5553,9 @@ The authoritative proposed procedure delta is revision 3:
 [`../evaluation/phase9_c2a_candidate_d_procedure_delta.md`](../evaluation/phase9_c2a_candidate_d_procedure_delta.md).
 The complete gate-numbered readiness procedure is a later deliverable.
 
+*Note (8 Dec 2026, after the URL copy-path correction): revision 4 is now the authoritative
+proposed procedure delta; it adds only the renderer-safe URL amendment (section 63.5).*
+
 ### 61.7 Next (each step separately authorised)
 
 1. Independent review of this commit.
@@ -5576,3 +5580,175 @@ The complete gate-numbered readiness procedure is a later deliverable.
    - direct database identity and connection mode;
    - the final procedure and validators.
 6. A separate owner authorisation for one controlled C2a live calibration.
+
+## 62. R5 first paid calibration attempt and R6 verification (closed)
+
+**Status:** R5 **failed and unaccepted**. R6 **accepted and closed** (owner, 8 Dec 2026). This
+section records both in the repository for the first time. It does not reopen R6, repeat any
+verification or reinterpret the R5 research outcome. The decision rows are P9-CP95C2A-R5-RESULT
+and P9-CP95C2A-R6-ACCEPT to P9-CP95C2A-R6-LIMITS in the
+[decision register](../product/phase9_decisions.md).
+
+### 62.1 R5 (8 Dec 2026)
+
+- Owner-executed under R5 instructions revision 2 at `bbd785a`. Fixture 1557515 Manchester City
+  v Chelsea, State A, Goal Model 1.1; baseline expected goals home 1.832829845546937, away
+  1.1379438854833734.
+- Run `7d550e98-994b-4db5-b69c-459a98adf3db`: `research_failed`, stage `awaiting_final`, reason
+  `incomplete:max_output_tokens`. The provider returned `response.incomplete` with usage
+  reported. It was **not a timeout**. Local elapsed time 179.41 s.
+- **Usage:** 61,769 input tokens; 0 cached; 6,000 output tokens, of which 1,195 reasoning and
+  4,805 visible; **7 hosted web-search tool calls**, recorded in the settlement units as
+  `openai_web_search_call: 7` and described as "7 searches" in the contemporaneous records.
+  - The settlement priced each call under the pinned table (US$10 per thousand). The R6
+    retrospective's attribution of the matching provider-dashboard lines to these calls is
+    inference. Whether every hosted tool call is separately billed by the provider is a
+    readiness question, not established here.
+- **Financial:** sealed reservation US$0.60; estimate US$0.253538; cap-relevant buffered
+  settlement **US$0.316922** (reported basis, reservation not exceeded); no open reservation
+  remained. The contemporaneous programme thresholds were US$8 review and US$10 ceiling.
+- No accepted findings, no proposal, no reveal, no revision. **The research outcome is not
+  accepted.** Isolation, financial and artifact results were verified and carried forward
+  through R6.
+
+### 62.2 R6 (retrospective and owner-executed read-only verification)
+
+- **Revisions 1 and 2** stopped fail-closed because of an incorrect connecting-role predicate
+  (P9-CP95C2A-R6-DEFECT).
+- **Revision 3** (strengthened) completed every substantive check but returned
+  **`DB-REVIEW`, exit 3**, solely for `app.app_sessions: 9`. It is **not** recorded as
+  `DB-VERIFIED` or exit 0.
+- **The separate read-only session diagnostic** returned exit 0, `UNCHANGED-EXPIRY-ONLY`: the
+  nine rows matched the expected logical checksums with expiry-only differences and no
+  activity since the copy (P9-CP95C2A-R6-SESSIONS).
+- The owner accepted and closed R6. The evidence limitations recorded in
+  P9-CP95C2A-R6-LIMITS stand, including that the G4 reference digest was first captured on
+  8 Dec 2026 and that the R5 shell value for the API-Football base URL is unrecoverable.
+
+### 62.3 Evidence
+
+**Owner-reviewed records available in this development environment** (SHA-256 recomputed here
+on 8 Dec 2026 and matching the recorded values):
+
+| Record | SHA-256 |
+|---|---|
+| R5 instructions, revision 2 | `86213942b08a5c855250fbd4d97034d681a96a220d5393eed5ec9323d17098af` |
+| R5 preparation evidence | `3fd1cc943c1dcef86a977a0712d39594b3fb5d6d356e6d5f8a88c25685b4c2ad` |
+| R6 retrospective | `fde7d68c460b1679cfa3c04eda6f29dff411ac4c78365ae8a4bc034b613019d7` |
+| R6 revision 3 instructions | `ebea3ef9d0389775284c557fc7f7c9131b968891be9a15a03167e5393e909b3a` |
+| Connecting-role diagnostic | `9a8de259eac9b79bea2d4f13a835763d1ca2382ca1437dbee4906a01a86fd1c0` |
+| Session diagnostic | `de605b77ad504a49f5b5c4263f35b24db38fb900db0b7ebc70d4ce8ef8ca9de4` |
+| R6 closure record (owner-accepted) | `0718179befc9ec3870ad1cb66c395870ce41b6a78cfb863b2356582dc4d16d8d` |
+
+**Owner-held on the owner's Mac; recorded digests only, not rehashed here:**
+
+| Artifact | Recorded SHA-256 |
+|---|---|
+| R5 sealed research record (canonical record hash) | `2cc506a28ff5c33b1261a281a421eb4d409463036864edcd8cbce487a8c703af` |
+| R5 checksum record | `eb9f16539d84ebc043c9e634df79aeaa1470a4c12d40b80be89b13ccbf2d76b4` |
+| G4 reference file (captured 8 Dec 2026) | `314607a7abba75d671efaf17ae078cd9bc293e839756ef65df395a3039916fd8` |
+
+The R5 report, output directory, preflight report, attempt log, marker and lock, the R6
+execution and diagnostic outputs, and the dashboard screenshots are also owner-held. They are
+preserved unchanged and are not reproduced in the repository.
+
+### 62.4 Follow-ups
+
+- Output capacity: Candidate D (section 61).
+- The URL copy path: section 63.
+- The mandatory dedicated connecting role before external beta (P9-CP910-CONNROLE-REVIEW) and
+  the deferred verifier expiry split (P9-VERIFIER-EXPIRY-SPLIT).
+- Actual R5 record compatibility with E1: verified in the readiness procedure (section 61.5).
+
+## 63. API-Football renderer-safe URL copy-path correction (locally accepted; consolidated GitHub CI pending)
+
+**Status (owner, 8 Dec 2026):** implemented, independently reviewed by ChatGPT and **accepted
+locally**. Final integrated acceptance follows the single consolidated GitHub CI run covering
+Candidate D and this correction (P9-CP95C2A-CI-DEFERRAL). Decision rows
+P9-CP95C2A-URL-COPYPATH and P9-CP95C2A-PROC-URL.
+
+### 63.1 Original defect
+
+- Source: R6 retrospective section 5 (`fde7d68c…19d7`) and the owner's R6 closure decision.
+- The R5 paid procedure (R5 instructions revision 2, `86213942…98af`) set
+  `DISKI9_API_FOOTBALL_BASE_URL` to the conventional closed-port URL in the shell, twice: for
+  the preflight and for the run.
+- The owner observed Markdown-style link rendering of that URL. Copying rendered text can put a
+  link-formatted value inside the quotes, and zsh and bash both accept it silently.
+- **Classification:** a presentation and command-construction defect, not an execution defect.
+- **Runtime isolation was unaffected.** `c2a._context` calls `isolate_process_environment()`
+  before anything else; it deletes every `*API_FOOTBALL*KEY` variable and unconditionally
+  overwrites the base URL with `CLOSED_PORT_URL`. Preflight check 13 verifies the result. The
+  research path never constructs an API-Football client.
+- **The actual R5 shell value is unrecoverable**, and this correction does not imply otherwise.
+
+### 63.2 Offline reproduction (before the correction)
+
+- Both the R5 assignment and the football runbook step 9 contained a contiguous `http://`
+  followed by a host, the precondition for conventional (GitHub-Flavoured Markdown extended)
+  URL autolinking.
+- zsh and bash both accepted a pasted link-formatted value with exit status 0.
+- Root cause: the URL appeared in a linkable form in renderable procedures.
+
+### 63.3 Correction
+
+- `src/diski9/research_eval/c2a.py` gains the documentation-facing constant
+  `CLOSED_PORT_URL_SHELL = '"http""://127.0.0.1:9/"'`. It has **no runtime effect**.
+  - Both zsh and bash evaluate it to exactly `CLOSED_PORT_URL`.
+  - It contains no contiguous URL scheme, so conventional URL autolinking does not apply.
+  - It contains no expansion, history, glob or credential characters.
+- Football runbook step 9
+  ([`../evaluation/phase9_c2a_football_eval_runbook.md`](../evaluation/phase9_c2a_football_eval_runbook.md))
+  uses that form; the rest of the line is byte-identical and passes `zsh -n` and `bash -n`.
+- Preserved unchanged: `CLOSED_PORT_URL`; runtime key deletion and unconditional overwrite;
+  preflight check 13; isolation before other CLI context operations; cached football-data
+  boundaries; the lazy API-Football client and import guards; no live fallback; the
+  API-Football client and settings; the CI workflow; Candidate D configuration and safeguards.
+
+### 63.4 Evidence
+
+- `tests/test_c2a_url_copy_path.py`, 17 tests: negative controls; shell exactness (bash, and zsh
+  when present); non-linkability; a repository-procedures test over Markdown shell blocks under
+  `docs/` (it failed on the original runbook line and passes after the correction); runtime
+  overwrite of inherited link-form, live, empty, literal-quoted and port-only values with key
+  deletion; preflight check 13 refusals and pass; `_context` isolating first; no
+  `diski9.api_football` import.
+- Targeted mutations: **11 of 11 killed** (U1 to U11); every mutated file restored byte for byte.
+- Regression: focused set 1,012 passed; wider research and API-Football set 1,946 passed;
+  methodology and provider-facing schema hashes unchanged; lint, formatting, `git diff --check`
+  and the documentation-link check clean. No API-Football request was made.
+- Expected integrated count: 4,896 + 17 = **4,913** (collected 4,913). No existing test was
+  removed or modified.
+- Review artifacts (scratchpad, SHA-256): implementation diff (tracked files)
+  `b5d4dada8d2d29bc9a5c885d38335e1d73c238fa68296d6b96501ea867e8c49b`; new test module diff
+  `08cd28acb8ae84e61c64dd357501baec68afdb0c8b3ca506e6e75c7b119b97d0`; mutation results
+  `863727003cea3cf904d93112170b40cba338f6577ea7eeb26769f42d7d922c67`; offline reproduction
+  `a4409c5adac76f3350489e8f70b639b238a21e964a269c5ccd902fe4629a8ac0`; proposed checkpoint record
+  `d1ca063ddebee96fd64824049eba4a4fe7b7946cc5663c3c3f6527cf99ea41dc`; proposed R5/R6 entries
+  `43c56119f94146bc1b5c78236fe2432ec0ed336504f67b017aa4b867b0311ba8`.
+
+### 63.5 Procedure delta revision 4
+
+Revision 4
+([`../evaluation/phase9_c2a_candidate_d_procedure_delta.md`](../evaluation/phase9_c2a_candidate_d_procedure_delta.md),
+artifact SHA-256 `76e99aca3db2db8038dadfa9473b486e43b74f94646b72343aad5f6254dda9de`) is now the
+authoritative proposed procedure delta. It incorporates only this amendment into revision 3
+(`01e05c96…bfc0`, preserved in the file's history at `6a81cd2`):
+
+- future shell assignments use exactly `CLOSED_PORT_URL_SHELL`;
+- no procedure shell block contains a linkable closed-port URL;
+- commands are copied only from the raw procedure file;
+- the final procedure is validated mechanically;
+- runtime key deletion, the unconditional overwrite and preflight check 13 are unchanged.
+
+No other Candidate D procedure requirement changes. The complete gate-numbered calibration
+procedure remains a later readiness deliverable.
+
+### 63.6 Residual limitations
+
+- The renderer-safe property is structural and limited to conventional URL autolinking. Real
+  renderer and clipboard behaviour were not tested, and it is not a guarantee for every
+  possible renderer or clipboard implementation.
+- The repository test covers Markdown shell blocks under `docs/`. It is not a general-purpose
+  shell parser or proof of compliance for procedures outside the repository; the readiness
+  validators must check the gate-numbered calibration procedure explicitly.

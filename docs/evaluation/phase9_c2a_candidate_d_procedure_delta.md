@@ -1,11 +1,18 @@
-<!-- Authoritative proposed procedure delta for CP9.5-C2a Candidate D (revision 3; owner accepted in
-principle, 8 Dec 2026, subject to the later complete gate-numbered readiness procedure). Copied
-verbatim from the reviewed artifact, SHA-256 01e05c965c06abdd3f21408c115bdbaf1e74ca351346574fc382806f6679bfc0.
-Design record: ../architecture/phase9_cp95f_design.md section 61. Not executable; no owner action. -->
+<!-- Authoritative proposed procedure delta for CP9.5-C2a Candidate D (revision 4; revision 3 owner
+accepted in principle, 8 Dec 2026, plus the owner-accepted API-Football URL copy-path amendment,
+8 Dec 2026; subject to the later complete gate-numbered readiness procedure). Copied verbatim from
+the reviewed artifact, SHA-256 76e99aca3db2db8038dadfa9473b486e43b74f94646b72343aad5f6254dda9de.
+Revision 3 (artifact SHA-256 01e05c965c06abdd3f21408c115bdbaf1e74ca351346574fc382806f6679bfc0) is
+preserved unchanged in this file's history at commit 6a81cd2. Design record:
+../architecture/phase9_cp95f_design.md sections 61 and 63. Not executable; no owner action. -->
 
-# C2a Candidate D: proposed procedure delta, revision 3 (revision 2 plus E1 to E3)
+# C2a Candidate D: proposed procedure delta, revision 4 (revision 3 plus the URL copy-path amendment)
 
-**Status:** PROPOSED. Revision 2 was accepted in principle, subject to E1 to E3. Not executed. No owner Terminal work is requested now.
+**Status:** PROPOSED. Revision 3 was accepted in principle; the URL copy-path amendment was accepted by the owner on 8 Dec 2026. Not executed. No owner Terminal work is requested now.
+
+**Changes in revision 4** (revision 3, SHA-256 `01e05c965c06abdd3f21408c115bdbaf1e74ca351346574fc382806f6679bfc0`, is kept unchanged):
+
+- the accepted API-Football renderer-safe URL copy-path amendment only (P9-CP95C2A-PROC-URL): section 2, item 7, and one validator in section 3. No other requirement changes.
 
 **Changes in revision 3** (revision 2, SHA-256 `13d623f9…750a`, is kept unchanged):
 
@@ -88,6 +95,13 @@ These go in a new pre-run section, with an explicit owner confirmation line for 
    historical contract. Nothing is
    reconciled automatically to make the preflight pass. Such a row needs separate,
    owner-authorised review.
+7. **Renderer-safe API-Football base URL (revision 4).** Where a procedure sets
+   `DISKI9_API_FOOTBALL_BASE_URL` in the shell, it uses exactly
+   `DISKI9_API_FOOTBALL_BASE_URL="http""://127.0.0.1:9/"` (`c2a.CLOSED_PORT_URL_SHELL`). No
+   procedure shell block contains a linkable closed-port URL. The shell value is defence in
+   depth only: the runner always deletes API-Football keys and unconditionally overwrites the
+   URL, and preflight check 13 verifies the result; none of these runtime safeguards changes.
+   Copy commands only from the raw procedure file, never from rendered text.
 
 ## 3. Validators to update (at readiness)
 
@@ -97,7 +111,12 @@ Configuration and report validators (R4/R5 style):
 - they also check `reserved_units` and `abandon_after_s`;
 - the preflight check count moves from 25 to 28;
 - the programme check names and the `c2_programme_before` thresholds move to 12.00 / 15.00;
-- the `telemetry.dispatch` key set includes `provider_call_entry_refused`.
+- the `telemetry.dispatch` key set includes `provider_call_entry_refused`;
+- (revision 4) the final procedure is validated mechanically: the validator rejects a
+  procedure whose shell blocks contain a linkable closed-port URL, or any assignment of
+  `DISKI9_API_FOOTBALL_BASE_URL` other than `CLOSED_PORT_URL_SHELL`. This is the same rule as
+  `test_repository_procedures_set_the_base_url_only_in_the_renderer_safe_form`, which covers
+  only `docs/`; the validator must cover the gate-numbered calibration procedure explicitly.
 
 Outcome verification (R6 style):
 
