@@ -148,3 +148,6 @@
 {"actual_kickoff": null, "fixture_id": 1575247, "ft_away": 2, "ft_home": 5, "kickoff": "2026-12-06T16:30:00+00:00", "observed_at": "2026-12-07T07:16:19.121701+00:00", "status": "FT", "status_long": "Match Finished"}
 {"actual_kickoff": null, "fixture_id": 1600387, "ft_away": null, "ft_home": null, "kickoff": "2026-12-08T17:30:00+00:00", "observed_at": "2026-12-07T07:16:19.316559+00:00", "status": "PST", "status_long": "Match Postponed"}
 {"actual_kickoff": null, "fixture_id": 1600392, "ft_away": 1, "ft_home": 1, "kickoff": "2026-12-06T13:30:00+00:00", "observed_at": "2026-12-07T07:16:19.316559+00:00", "status": "FT", "status_long": "Match Finished"}
+{"actual_kickoff": null, "fixture_id": 1550219, "ft_away": 1, "ft_home": 3, "kickoff": "2026-12-07T19:45:00+00:00", "observed_at": "2026-12-08T07:15:48.398707+00:00", "status": "FT", "status_long": "Match Finished"}
+{"actual_kickoff": null, "fixture_id": 1550226, "ft_away": 1, "ft_home": 2, "kickoff": "2026-12-07T17:30:00+00:00", "observed_at": "2026-12-08T07:15:48.398707+00:00", "status": "FT", "status_long": "Match Finished"}
+{"actual_kickoff": null, "fixture_id": 1570481, "ft_away": 1, "ft_home": 6, "kickoff": "2026-12-07T20:00:00+00:00", "observed_at": "2026-12-08T07:15:48.398707+00:00", "status": "FT", "status_long": "Match Finished"}

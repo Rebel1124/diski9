@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-07T07:16:25.394024+00:00",
+  "generated_at": "2026-12-08T07:16:29.577945+00:00",
   "qualifying_pools": 1,
   "target": "6 to 8 qualifying pools",
   "capture_target_reached": false,
@@ -48,9 +48,6 @@
       "leagues_without_eligible_fixtures": [],
       "observed_void_codes": {},
       "pending_fixtures": [
-        1550219,
-        1550226,
-        1570481,
         1600391
       ],
       "capture_errors": {},
@@ -58,6 +55,6 @@
     }
   ],
   "missing_weeks": [],
-  "api_requests_recorded": 148,
+  "api_requests_recorded": 149,
   "observed_vs_simulated": "All void counts above are observed provider results. Simulated cancellation scenarios are produced separately by the D-29 validation report and are never mixed into these figures."
 }
