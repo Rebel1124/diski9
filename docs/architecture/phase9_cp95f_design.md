@@ -5351,3 +5351,228 @@ assertions plus zero provider calls.
 Residual limitations: the boundary protects against accidental application-level bypass, not
 against deliberate code in the trusted process (which could, for example, register its own class
 as an offline transport or set private slots); R-0, R-2, R-3 and G4-G6 unchanged (60.7).
+
+## 61. CP9.5-C2a Candidate D (locally accepted; final integrated acceptance pending consolidated GitHub CI)
+
+**Status (owner, 8 Dec 2026):**
+
+- **Candidate D: locally accepted.** It is implemented, independently reviewed by ChatGPT and
+  formally accepted locally.
+- **Final integrated implementation acceptance: pending.** It will follow one consolidated
+  GitHub CI run after the API-Football URL copy-path correction (P9-CP95C2A-CI-DEFERRAL).
+- **Last formally accepted GitHub CI baseline:** CI215 on `bbd785a`. It remains so until the
+  consolidated run passes and is independently accepted.
+- **Checkpoints:**
+  - R5 failed and unaccepted;
+  - R6 accepted and closed;
+  - C2a incomplete;
+  - C2b not started.
+- **Power and Tempo** (D1 to D26, including the League Scoring Environment) is accepted and
+  closed for architectural planning only.
+- **No live calibration is authorised.**
+
+### 61.1 Context (owner-held records; not rewritten here)
+
+- **R5, the first paid C2a attempt** (fixture 1557515, run `7d550e98-994b-4db5-b69c-459a98adf3db`),
+  failed with `incomplete:max_output_tokens`.
+  - Usage: 6,000 output tokens, of which 1,195 were reasoning; 61,769 input tokens; 7 searches;
+    179.41 s.
+  - Sealed reservation US$0.60; recorded estimate US$0.253538; buffered settlement US$0.316922.
+- **R6** verified that record read-only and closed it.
+- **The offline capacity assessment** (synthetic A1 to A3 profiles of about 7.4k, 10.2k and
+  12.7k visible tokens) found the 6,000-token ceiling inadequate. Candidate D was selected for
+  controlled calibration.
+- The R5 and R6 records keep the US$8 / US$10 programme thresholds and the headroom figures
+  that applied at the time.
+
+### 61.2 Accepted configuration (single authority `match_research/limits.py`)
+
+**Investigation:**
+
+- 20,000 output tokens, reasoning included. A ceiling, not a target.
+- Deadline 600 s; abandonment grace 120 s (an engineering assumption for the controlled
+  owner-only environment); derived abandonment threshold 720 s.
+- 12 hosted tool calls, all reserved as billable searches.
+- An input reservation allowance of 150,000. A budgeting assumption, not an enforceable
+  provider limit.
+- Reservation US$0.775 (estimate 0.62 × 1.25). A reservation, not a maximum provider charge.
+- Model-default reasoning, `store=false`, no retries.
+
+**Fact-check (unchanged):** low reasoning, 3 tool calls, 1,500 output tokens, 45 s, US$0.15625,
+in-flight window 120 s.
+
+**Shared settings:** the client default timeout stays at 180 s; per-request read timeouts are
+600 s for investigations and 45 s for fact-checks.
+
+**Pricing:** price table and `PRICING_VERSION` `e8d3a6d993aa451e` unchanged; safety factor 1.25.
+
+**Financial controls:**
+
+| Control | Value |
+|---|---|
+| C2a application monthly ceiling | exactly US$10 (U6) |
+| Global application default | unchanged (US$50) |
+| C2 programme review threshold (P9-CP95C2A-BUDGET-REV1) | US$12 |
+| C2 programme ceiling (P9-CP95C2A-BUDGET-REV1) | US$15 |
+| Provider project budget | stated US$15, pending readiness verification |
+
+The programme thresholds are preflight-only controls, defined in `research_eval/programme.py`.
+
+### 61.3 Implemented safeguards
+
+| Area | What is implemented |
+|---|---|
+| **U1** | Monotonic execution budget anchored at reservation time. `commit_dispatch` refuses at or after the deadline. A not-sent request settles at zero; a dispatched timeout without usage settles at the sealed reservation. |
+| **U3** | The C2a preflight refuses any running research row. So does a fresh final gate before the lock, and an exclusive gate under the budget lock before reconciliation. Nothing is reconciled to make C2a pass. |
+| **U4 / A / E1**, reservation provenance | A sealed reservation must carry all five sealing keys, a recognised provider identity and a model. It must also reconcile **exactly** to the recognised historical pricing contract `e8d3a6d993aa451e`: the CP9.5-B table, sf 1.25, the estimate as the unit total to 6 dp and the reservation as the unit total × 1.25 to 6 dp, half-even. Validation never revalues the sealed amount. A recognised offline `fake` row with no sealing metadata is legacy (US$0.60). Anything else fails closed (`reservation_unknown`), including extreme decimals. |
+| **C**, mixed-age reconciliation | Both repositories classify the owner's whole running set before writing. An unknown row refuses every trigger with no partial mutation. |
+| **D / E2**, owner scoping | Running-record, budget-state and summary queries carry explicit owner predicates alongside RLS. C2a reads require a repository bound to the same owner. |
+| **B / E3**, dispatch | See below. |
+| **U2** | Procedural operating conditions; see the procedure delta. |
+| **U5, U6** | Covered by the configuration in 61.2. |
+
+**Dispatch (B / E3).** Commitment, the final application entry check, SDK invocation, network
+transmission and provider processing are distinct steps.
+
+- The application refuses SDK invocation only when the final guard, under its lock, observes
+  the deadline, a stop or a cancellation.
+- A small scheduling window remains after that check, because the lock is released before the
+  SDK call.
+- `provider_call_started` is application-observed and is not proof of transmission.
+- Provider processing and billing may continue after a local timeout or cancellation.
+- Settlement stays conservative, late results are rejected and settlement is exactly once.
+
+### 61.4 Verification evidence
+
+**Full local integrated regression (8 Dec 2026, CI-equivalent):**
+
+| Item | Value |
+|---|---|
+| Collected | **4,896** (expected 4,896) |
+| Result | **4,896 passed; 0 failed, 0 skipped, 0 errors** |
+| Duration | **3,957.39 s** |
+| Command | `pytest -v -p no:cacheprovider -rfEs --durations=25` |
+| Required coverage | `DISKI9_REQUIRE_POSTGRES=1`, `DISKI9_REQUIRE_SUPABASE_AUTH=1` (a real local Supabase Auth server, v2.198.0) and `DISKI9_REQUIRE_BROWSER=1` (Playwright 1.63.0, Chromium) |
+| Before the run | The CI migration step (upgrade ×2, check, downgrade to base, upgrade), lint and formatting all passed |
+| Log SHA-256 | `21715f9e3b55e54bb7a84c61cb23146ab9f644105d925b2d206339412ebed2f0` |
+
+**Differences from GitHub CI, still to be verified by the consolidated run:**
+
+- PostgreSQL **16.15** locally, against **17** in CI;
+- the existing virtual environment was used rather than a fresh dependency installation.
+
+**Expected test count reconciliation:**
+
+| Step | Tests |
+|---|---:|
+| CI215 | 4,695 |
+| + Candidate D | 87 |
+| + targeted corrections | 93 |
+| + E1 / E2 | 21 |
+| **= total** | **4,896** |
+
+**Mutation testing:**
+
+- **Candidate D:** 36/36 killed.
+- **Targeted corrections:** a complete rerun, 68/68 killed (A6 after an added case).
+- **E1 to E3, a targeted rerun of 38 mutations:**
+  - **36 killed.** A5 was killed after two added cases; A9 was retargeted.
+  - **Two equivalent mutants survive:**
+    - 24, the non-positive amount check;
+    - A8, the version-format check.
+
+    The exact contract reconciliation subsumes both, and both checks stay as explicit early
+    errors.
+  - **No material survivors.**
+  - A6 and A7 (previous round) target code that E1 removed; E1b, E1c and E1d replace them.
+  - The P1 to P10 programme mutations and the unaffected Candidate D mutations were not rerun
+    in that round. Their earlier results stand.
+
+**Deterministic D4:** on a freshly created disposable database, running only
+`test_daily_investigation_count_is_owner_scoped_deterministically[None]`:
+
+- unmodified, the test passes;
+- with the daily-count owner predicate removed, it fails, counting exactly the other owner's
+  single run.
+
+**Other checks:**
+
+- the methodology and provider-facing schema hashes are unchanged;
+- the A1 to A3 profiles validate.
+
+### 61.5 Limitations and remaining unknowns
+
+- **R5 compatibility is code-derived.** The `bbd785a` reservation path produces 0.48 / 0.60 from
+  150,000 / 6,000 / 12 units under contract `e8d3…451e`. The actual protected R5 record has not
+  been inspected against E1. That is a readiness item.
+- **Residual dispatch window** (61.3). There is no guarantee against provider network activity
+  after the deadline.
+- **Procedural operating conditions:**
+  - a single same-owner client;
+  - no concurrent maintenance;
+  - the Mac stays awake;
+  - the intended direct local database;
+  - single-attempt locks.
+- **Engineering assumptions:**
+  - the 120 s grace;
+  - direct connections without statement or lock timeouts.
+- **Live-only unknowns:**
+  - completion within 20,000 tokens and 600 s;
+  - the reasoning share;
+  - throughput and actual cost;
+  - hosted-tool billing semantics.
+- **Mandatory before external beta:**
+  - a dedicated non-superuser, non-BYPASSRLS connection role;
+  - stronger lifecycle, concurrency and financial safeguards.
+
+### 61.6 Evidence preserved (owner-held review artifacts; SHA-256)
+
+| Artifact | SHA-256 |
+|---|---|
+| Capacity assessment | `ce7bb28ae5d3307587e9d9949e430803b9cf5f9e0a5b2448c65e3bbf3df75b24` |
+| Capacity reconciliation | `a4d539248942ccaaafbb44490c6d6384a72373c57480007d76fc4dbb0aaab4fa` |
+| Runtime and financial inspection | `3d3872057999f5c8f35f23a82bfc8799ebd0f9401ff516f1b1bbdd51f8686cae` |
+| Candidate D completion report | `8d2350d363cc8cf71a3675a2b7ddc4c6a6b5dcf71a87306b0f61b5f8156f92f4` |
+| Targeted corrections report | `7229080bf5c026d14cb1a1427ec1b041bdecd85a5afda2af15998c7a941b6623` |
+| E1 to E3 final report | `0428b1247e71a42a04808232b6ca004dbdb788daf2fc377fe937c4979b27293f` |
+| Procedure delta revision 1 | `8e63ab50a2c8d5c646d6a2b6daf573d34c043bef6c59e6a0f387b5efe3397a89` |
+| Procedure delta revision 2 | `13d623f9695c4cea3b71b55603b4f8fa25b2110ea25c0b89a132d88c40cc750a` |
+| Procedure delta revision 3 | `01e05c965c06abdd3f21408c115bdbaf1e74ca351346574fc382806f6679bfc0` |
+| Mutation results: Candidate D | `f91e12412b4098e09c90e4cf16adf3954e71209050dfb18a5742701922829067` |
+| Mutation results: corrections | `3f42252a58704cfaa9985abe9250dfbbf8655b285ec0f0893d5907d2d5cf6987` |
+| Mutation results: A6 rerun | `69eb8ce454643f24457fd66c88bf591c421fe7816d5a3502eab4073675cca79b` |
+| Mutation results: E1 to E3 | `2f7296ae4b264fdca1c531c3c23af4c65bb97d9329451460d0e41e5c23ea5264` |
+| Mutation results: E1 to E3 follow-up | `4a8498610ba6803efa29afc441d6595ed7465efe6dfbcc9714a7d509a42fe491` |
+| D4 evidence | `f204723c5e46fe9607d374a6c52c2366d0c67e08f6c5181c54a2219a968e655a` |
+
+Earlier reports are kept unchanged. Their superseded wording (for example "the SDK is never
+entered") is corrected by revision 3 and this section, not by editing them.
+
+The authoritative proposed procedure delta is revision 3:
+[`../evaluation/phase9_c2a_candidate_d_procedure_delta.md`](../evaluation/phase9_c2a_candidate_d_procedure_delta.md).
+The complete gate-numbered readiness procedure is a later deliverable.
+
+### 61.7 Next (each step separately authorised)
+
+1. Independent review of this commit.
+2. The API-Football renderer-safe URL copy-path correction, with targeted offline testing and
+   review.
+3. One consolidated GitHub CI run covering both changes:
+   - PostgreSQL 17 and a fresh dependency installation;
+   - migration validation, lint and formatting;
+   - real Supabase Auth and browser coverage;
+   - the complete suite with zero failures, skips or errors;
+   - no provider or API-Football calls.
+
+   It is expected to run 4,896 tests plus any authorised additions.
+4. Final integrated implementation acceptance.
+5. Financial and calibration readiness:
+   - pricing and tool billing;
+   - effective US$10 ceiling confirmation;
+   - provider budget enforceability;
+   - US$10 / US$15 reconciliation;
+   - current usage;
+   - actual R5 record compatibility;
+   - direct database identity and connection mode;
+   - the final procedure and validators.
+6. A separate owner authorisation for one controlled C2a live calibration.
