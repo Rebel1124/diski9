@@ -19,14 +19,22 @@ Commands (``python -m diski9.research_eval.c2a <command>``):
 Safeguards:
 
 * The provider configuration is the accepted ``INVESTIGATION`` setting (``gpt-6.2-sol``,
-  Standard tier, ``store=false``, default reasoning, strict structured output, 12
-  searches, 6,000 output tokens, 180 s, medium search context, ``max_retries=0``). The
-  runner cannot change it.
+  Standard tier, ``store=false``, default reasoning, strict structured output, medium
+  search context, ``max_retries=0``), with its output ceiling, deadline and tool-call
+  allowance taken from ``match_research.limits.INVESTIGATION_LIMITS`` (CP9.5-C2a
+  Candidate D: 20,000 output tokens including reasoning, 600 s, 12 hosted tool calls;
+  abandoned-run threshold 720 s; reservation US$0.775 under the pinned prices). The
+  runner cannot change it, and refuses unless every derived value agrees with the
+  limits (``research_service.settings.investigation_config_problems``).
 * The ledger is the application research ledger in the database named by
   ``DISKI9_APP_DATABASE_URL``. A test environment or a ``*_test`` database is refused, so
   a disposable ledger is never silently used.
-* The monthly application ceiling must be set explicitly (``LUCY_MONTHLY_BUDGET_USD``);
-  the built-in US$50 default is never used implicitly. The owner also states the
+* The monthly application ceiling must be set explicitly (``LUCY_MONTHLY_BUDGET_USD``)
+  and equal exactly the C2a ceiling (US$10, CP9.5-C2a U6); the built-in US$50 default is
+  never used, and the runtime ceiling must equal the preflight's.
+* No research row of the owner may be ``running`` (any period, recognised legacy rows
+  included), at preflight and again at the final execution gate under the budget lock
+  (U3). Nothing is reconciled automatically to make this pass. The owner also states the
   provider-side position (month-to-date spend and the project limit from the provider
   dashboard), which the runner records and checks; it never treats an empty
   application ledger as evidence of available provider budget.
@@ -70,6 +78,14 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+# Cumulative C2 programme controls across C2a and C2b: single authority in
+# ``research_eval.programme`` (US$12 review threshold, US$15 ceiling since 8 Dec 2026)
+from diski9.research_eval.programme import (
+    C2_PROGRAMME_CEILING_USD,
+    C2_PROGRAMME_START,
+    C2_REVIEW_THRESHOLD_USD,
+)
+
 REPORT_SCHEMA = "c2a.investigation_report/1"
 RUN_LOCK = "c2a-single-run.lock"
 MIN_MIGRATION = "app_0013"
@@ -79,12 +95,12 @@ TRUTHY = ("1", "true", "yes")
 # SDK settings that could silently redirect requests or bill another organisation/project
 PROVIDER_ROUTING_OVERRIDES = ("OPENAI_BASE_URL", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID")
 
-# Owner-approved cumulative C2 programme controls (P9-CP95C2A-BUDGET, 6 Dec 2026), across
-# C2a and C2b and across calendar months. The start is fixed in code (00:00 SAST on the
-# approval date), so it can only change through a reviewed commit, never by a run option.
-C2_PROGRAMME_START = datetime(2026, 12, 5, 22, 0, tzinfo=UTC)
-C2_REVIEW_THRESHOLD_USD = Decimal("8.00")
-C2_PROGRAMME_CEILING_USD = Decimal("10.00")
+# CP9.5-C2a U6: the effective application monthly ceiling for C2a calibration (exact)
+C2A_APPLICATION_CEILING_USD = Decimal("10")
+CONFIG_CHECK = ("configuration: investigation limits, reservation, abandonment threshold "
+                "and timeouts agree with the limits authority")  # fmt: skip
+RUNNING_CHECK = ("budget: no running research row for the owner (any period, legacy "
+                 "included)")  # fmt: skip
 
 
 class C2aRefused(RuntimeError):
@@ -574,6 +590,8 @@ def research_configuration() -> dict:
     from diski9.match_research import lifecycle, policy
 
     FINDINGS_SCHEMA = policy.FINDINGS_SCHEMA
+    from diski9.match_research.budget import BudgetConfig
+    from diski9.match_research.limits import INVESTIGATION_LIMITS
     from diski9.research_providers import openai_responses as oa
     from diski9.research_providers import pricing
 
@@ -589,7 +607,20 @@ def research_configuration() -> dict:
         "structured_output": "strict json_schema",
         "max_tool_calls": s.max_tool_calls,
         "max_output_tokens": s.max_output_tokens,
+        "max_output_tokens_note": "a ceiling including reasoning tokens, not a target",
         "deadline_s": s.deadline_s,
+        "deadline_basis": "monotonic, from the reservation (reservation processing, worker "
+        "setup and pre-dispatch authorisation included)",
+        "abandon_after_s": BudgetConfig().abandon_after_s,
+        "abandon_grace_s": INVESTIGATION_LIMITS.abandon_grace_s,
+        "http_read_timeout_s": s.deadline_s,
+        "limits_source": "diski9.match_research.limits.INVESTIGATION_LIMITS",
+        "reserved_units": dict(pricing.INVESTIGATION_RESERVATION),
+        "input_allowance_tokens": INVESTIGATION_LIMITS.input_allowance_tokens,
+        "input_allowance_note": "a budgeting allowance for the reservation, not an "
+        "enforceable provider input limit",
+        "tool_call_reservation_note": "every allowed hosted tool call is reserved as a "
+        "billable search (conservative assumption; billing semantics unverified)",
         "search_context_size": s.search_context_size,
         "client_max_retries": 0,
         "methodology_versions": {st: lifecycle.methodology_version(st) for st in "ABC"},
@@ -599,8 +630,9 @@ def research_configuration() -> dict:
         "safety_factor": str(pricing.SAFETY_FACTOR),
         "reservation_estimated_usd": est,
         "reservation_usd": reserved,
-        "reservation_note": "a conservative budget reservation, not a guaranteed maximum "
-        "cost: hosted search input is not capped by the provider",
+        "reservation_note": "a reservation calculated from the pinned assumptions, not a "
+        "maximum provider charge: hosted search input is not capped by the provider, "
+        "and reported costs above it are settled in full and flagged",
     }
 
 
@@ -631,6 +663,7 @@ def programme_spend(repo, user_id: str, *, start: datetime = C2_PROGRAMME_START)
     else:
         from sqlalchemy import text
 
+        user_id = _bound_owner(repo, user_id)
         with repo._tx() as conn:
             settled, count = conn.execute(text(
                 "SELECT coalesce(sum(cap_relevant_usd), 0), count(*) FROM "
@@ -641,7 +674,7 @@ def programme_spend(repo, user_id: str, *, start: datetime = C2_PROGRAMME_START)
                 "status = 'running' AND requested_at >= :s"),
                 {"u": str(user_id), "s": start})]  # fmt: skip
         settled = Decimal(settled)
-    open_res = sum((budget.legacy_reserved(p, Decimal("0.6")) for p in running), Decimal(0))
+    open_res = budget.open_reserved(running)  # sealed reservations; legacy rows 0.60
     cumulative = budget.q6(settled + open_res)
     return {
         "programme_start": start,
@@ -655,6 +688,47 @@ def programme_spend(repo, user_id: str, *, start: datetime = C2_PROGRAMME_START)
         "basis": "all of this owner's ledger rows since the programme start (conservative), "
         "cap-relevant estimates, plus open reservations; not invoices",
     }
+
+
+def running_research(repo, user_id: str) -> list:
+    """Provider metadata of every ``running`` research row of the owner, any period
+    (read-only; nothing is reconciled)."""
+    if hasattr(repo, "ledger"):  # offline repository
+        return [r.provider for r in repo._rows.values()
+                if str(r.user_id) == str(user_id) and r.status == "running"]  # fmt: skip
+    from sqlalchemy import text
+
+    owner = _bound_owner(repo, user_id)
+    with repo._tx() as conn:  # explicit owner predicate, in addition to row-level security
+        return [p for (p,) in conn.execute(text(
+            "SELECT provider FROM match_research.runs WHERE status = 'running' "
+            "AND user_id = :u"), {"u": owner})]  # fmt: skip
+
+
+def _bound_owner(repo, user_id: str) -> str:
+    """The repository's authenticated owner, which must be the owner asked about (never
+    an identity supplied only by the caller)."""
+    bound = getattr(repo, "user_id", None)
+    if bound is None or str(user_id) != str(bound):
+        raise C2aRefused("the research repository is not bound to this owner")
+    return str(bound)
+
+
+def static_config_problems() -> list[str]:
+    """The fixed investigation configuration agrees with the limits authority (no runtime
+    or client needed): settings, reservation units, abandonment threshold, the
+    per-request timeouts the providers would apply, and the unchanged fact-check."""
+    from diski9.match_research.budget import BudgetConfig
+    from diski9.research_providers.openai_responses import (
+        FACT_CHECK,
+        INVESTIGATION,
+        OpenAIResponsesProvider,
+    )
+    from diski9.research_service.settings import investigation_config_problems
+
+    return investigation_config_problems(OpenAIResponsesProvider(None, INVESTIGATION),
+                                         OpenAIResponsesProvider(None, FACT_CHECK),
+                                         BudgetConfig())  # fmt: skip
 
 
 def check_ledger_database(url: str | None, environment: str | None) -> tuple[bool, str]:
@@ -704,6 +778,8 @@ def preflight(
     cfg = research_configuration()
     p.facts["configuration"] = cfg
     now = now or datetime.now(UTC)
+    problems = static_config_problems()
+    p.add(CONFIG_CHECK, not problems, "; ".join(problems) or "consistent")
 
     if git_state is not None:
         p.facts["code"] = git_state
@@ -748,6 +824,9 @@ def preflight(
     p.add("budget: LUCY_MONTHLY_BUDGET_USD set explicitly (no implicit US$50 default)",
           ceiling is not None and ceiling > 0,
           f"{ceiling} USD" if ceiling else "not set")  # fmt: skip
+    p.add(f"budget: application ceiling exactly the C2a US${C2A_APPLICATION_CEILING_USD}",
+          ceiling is not None and ceiling == C2A_APPLICATION_CEILING_USD,
+          f"{ceiling} USD" if ceiling is not None else "missing or invalid")  # fmt: skip
     approved = _decimal(approved_reservation_usd)
     p.add("budget: owner-approved amount covers the reservation",
           approved is not None and approved >= cfg["reservation_usd"],
@@ -771,10 +850,27 @@ def preflight(
           isinstance(ledger_identity, str) and bool(LEDGER_IDENTITY_RE.match(ledger_identity)),
           ledger_identity or "unavailable")  # fmt: skip
 
+    summary = None
     if research_repo is not None and owner is not None and ceiling is not None and role.get("ok"):
-        summary = research_repo.usage_summary(
-            now, BudgetConfig(monthly_ceiling_usd=ceiling), user_id=owner.user_id
-        )
+        from diski9.match_research.budget import BudgetRefused, classify_reservation
+
+        try:
+            running = running_research(research_repo, owner.user_id)
+            for prov in running:
+                classify_reservation(prov)  # fails closed on unknown provenance
+            summary = research_repo.usage_summary(
+                now, BudgetConfig(monthly_ceiling_usd=ceiling), user_id=owner.user_id
+            )
+        except BudgetRefused as exc:
+            p.add("budget: every running research reservation can be established", False,
+                  exc.detail or exc.reason)  # fmt: skip
+        except C2aRefused as exc:
+            p.add("budget: research repository bound to the authenticated owner", False,
+                  str(exc))  # fmt: skip
+        else:
+            p.facts["running_research_rows"] = len(running)
+            p.add(RUNNING_CHECK, not running, f"{len(running)} running")
+    if summary is not None:
         p.facts["application_ledger_before"] = summary
         committed = Decimal(summary["committed_usd"])
         p.add("budget: application month-to-date + reservation within the ceiling",
@@ -786,12 +882,14 @@ def preflight(
                                start=programme_start or C2_PROGRAMME_START)  # fmt: skip
         p.facts["c2_programme_before"] = prog
         nxt = prog["cumulative_usd"] + cfg["reservation_usd"]
-        p.add("budget: C2 cumulative + reservation within the US$8 review threshold",
+        p.add(f"budget: C2 cumulative + reservation within the US${C2_REVIEW_THRESHOLD_USD} "
+              "review threshold",
               nxt <= C2_REVIEW_THRESHOLD_USD,
               f"{prog['cumulative_usd']} + {cfg['reservation_usd']} <= "
               f"{C2_REVIEW_THRESHOLD_USD}")  # fmt: skip
         p.add(
-            "budget: C2 cumulative + reservation within the US$10 programme ceiling",
+            f"budget: C2 cumulative + reservation within the US${C2_PROGRAMME_CEILING_USD} "
+            "programme ceiling",
             nxt <= C2_PROGRAMME_CEILING_USD,
         )
     else:
@@ -907,6 +1005,24 @@ def authorise_run(runtime, owner):
     return result
 
 
+def _final_running_gate(runtime, owner) -> None:
+    """U3: refuse (never reconcile) when any research row of the owner is running or a
+    running row's reservation cannot be established. Repeated under the budget lock by
+    ``investigate(exclusive=True)``."""
+    from diski9.match_research.budget import BudgetRefused, classify_reservation
+
+    try:
+        running = running_research(runtime.repo_for(owner), owner.user_id)
+        for prov in running:
+            classify_reservation(prov)
+    except BudgetRefused as exc:
+        raise C2aRefused(f"running research reservation cannot be established: "
+                         f"{exc.detail or exc.reason}") from None  # fmt: skip
+    if running:
+        raise C2aRefused(f"{len(running)} running research row(s) for the owner: separate "
+                         "review is required (nothing is reconciled automatically)")  # fmt: skip
+
+
 def run_one(*, runtime, owner, fixture_id: int, confirm: str, preflight_result: Preflight,
             out_dir: Path, expected: Expected, probe_ledger, probe_role,
             clock=time.monotonic) -> dict:  # fmt: skip
@@ -931,6 +1047,13 @@ def run_one(*, runtime, owner, fixture_id: int, confirm: str, preflight_result: 
     if (getattr(runtime.provider, "model", None) != preflight_result.facts["configuration"][
         "model"] or getattr(runtime.provider, "cfg", None) != INVESTIGATION):  # fmt: skip
         raise C2aRefused("the provider is not the accepted investigation configuration")
+    from diski9.research_service.settings import investigation_config_problems
+
+    problems = investigation_config_problems(runtime.provider,
+                                             getattr(runtime, "fact_provider", None),
+                                             runtime.config)  # fmt: skip
+    if problems:
+        raise C2aRefused("configuration: " + "; ".join(problems))
     if not isinstance(expected, Expected):
         raise C2aRefused("the values from the owner-reviewed preflight are required")
     compare_with_preflight(expected, preflight_result)
@@ -943,6 +1066,8 @@ def run_one(*, runtime, owner, fixture_id: int, confirm: str, preflight_result: 
     ceiling = Decimal(preflight_result.facts["application_ledger_before"]["ceiling_usd"])
     if runtime.config.monthly_ceiling_usd != ceiling:
         raise C2aRefused("the runtime ceiling differs from the preflight ceiling")
+    if ceiling != C2A_APPLICATION_CEILING_USD:
+        raise C2aRefused(f"the application ceiling is not exactly US${C2A_APPLICATION_CEILING_USD}")
     role = probe_role()
     if not role.get("ok"):
         raise C2aRefused("research role: " + role.get("reason", "not verified"))
@@ -962,6 +1087,7 @@ def run_one(*, runtime, owner, fixture_id: int, confirm: str, preflight_result: 
             "kickoff has passed); a new owner-reviewed preflight is required"
         )
     authorisation = authorise_run(runtime, owner)  # B: before lock, row and reservation
+    _final_running_gate(runtime, owner)  # U3: fresh read before the lock and reservation
     _acquire_run_lock(out_dir)
     repo = runtime.repo_for(owner)
     started_at = datetime.now(UTC)
@@ -971,7 +1097,10 @@ def run_one(*, runtime, owner, fixture_id: int, confirm: str, preflight_result: 
     runtime.provider = _PreSendGuard(inner, expected, fx_now, runtime.store, runtime.clock,
                                      authorise=runtime.authorise, owner=owner)  # fmt: skip
     try:
-        result = investigate(runtime, owner=owner, fixture_id=fixture_id, origin="text")
+        # exclusive: the running-row gate is repeated under the budget lock, before any
+        # reconciliation and before the reservation is inserted (U3)
+        result = investigate(runtime, owner=owner, fixture_id=fixture_id, origin="text",
+                             exclusive=True)  # fmt: skip
     except Exception as exc:  # noqa: BLE001 - reported, never retried
         result, error = None, type(exc).__name__
     finally:

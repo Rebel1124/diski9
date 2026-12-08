@@ -42,8 +42,20 @@ T = datetime(2026, 12, 4, 10, 0, tzinfo=UTC)
 
 # ============================================================ pricing and settlement
 def test_reservation_amounts_and_pricing_version():
+    # CP9.5-C2a Candidate D: 150k input + 20,000 output + 12 searches, x1.25
+    assert pricing.INVESTIGATION_RESERVATION == {
+        "openai_input": 150_000,
+        "openai_output": 20_000,
+        "openai_web_search_call": 12,
+    }
     assert pricing.reservation_amounts(pricing.INVESTIGATION_RESERVATION) == (
+        Decimal("0.620000"), Decimal("0.775000"))  # fmt: skip
+    # the formula itself is unchanged: the R5-era units still give exactly 0.60
+    assert pricing.reservation_amounts({"openai_input": 150_000, "openai_output": 6000,
+                                        "openai_web_search_call": 12}) == (
         Decimal("0.480000"), Decimal("0.600000"))  # fmt: skip
+    # PRICING_VERSION covers prices and the safety factor only: unchanged by units
+    assert pricing.PRICING_VERSION == "e8d3a6d993aa451e"
     assert pricing.reservation_amounts(pricing.FACT_CHECK_RESERVATION) == (
         Decimal("0.125000"), Decimal("0.156250"))  # fmt: skip
     assert Decimal("1.25") == pricing.SAFETY_FACTOR and len(pricing.PRICING_VERSION) == 16
@@ -129,11 +141,14 @@ def test_periods_use_johannesburg_day_and_month():
 def test_config_defaults_and_env(monkeypatch):
     assert (CFG.monthly_ceiling_usd, CFG.daily_investigations, CFG.daily_fact_checks,
             CFG.max_running_investigations, CFG.max_inflight_fact_checks,
-            CFG.abandon_after_s) == (Decimal("50"), 15, 40, 1, 1, 300)  # fmt: skip
+            CFG.abandon_after_s) == (Decimal("50"), 15, 40, 1, 1, 720)  # fmt: skip
+    # derived (deadline 600 + grace 120), never read from the environment
     monkeypatch.setenv("LUCY_DAILY_INVESTIGATIONS", "3")
     monkeypatch.setenv("LUCY_MONTHLY_BUDGET_USD", "10")
+    monkeypatch.setenv("LUCY_ABANDON_AFTER_S", "300")  # not a recognised setting
     c = budget.BudgetConfig.from_env()
     assert (c.daily_investigations, c.monthly_ceiling_usd) == (3, Decimal("10"))
+    assert c.abandon_after_s == 720
 
 
 # ============================================================ bounded workers
@@ -298,7 +313,7 @@ def test_investigation_request_is_exactly_the_approved_one():
                             "stream"}  # fmt: skip
     assert payload["model"] == "gpt-6.2-sol" and payload["service_tier"] == "default"
     assert "reasoning" not in payload  # default reasoning
-    assert (payload["max_tool_calls"], payload["max_output_tokens"]) == (12, 6000)
+    assert (payload["max_tool_calls"], payload["max_output_tokens"]) == (12, 20_000)
     assert payload["store"] is False and payload["stream"] is True
     assert payload["include"] == ["web_search_call.action.sources"]
     (tool,) = payload["tools"]
@@ -319,7 +334,7 @@ def test_fact_check_settings():
     assert payload["reasoning"] == {"effort": "low"} and payload["stream"] is False
     assert (payload["max_tool_calls"], payload["max_output_tokens"]) == (3, 1500)
     assert payload["store"] is False and FACT_CHECK.deadline_s == 45
-    assert INVESTIGATION.deadline_s == 180
+    assert INVESTIGATION.deadline_s == 600  # Candidate D; the fact-check keeps 45 s
     timeout = client.options[0]["timeout"]
     assert getattr(timeout, "read", None) == 45 and getattr(timeout, "connect", None) == 10
 

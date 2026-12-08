@@ -263,27 +263,29 @@ class PostgresResearchRepository:
     def _budget_state(self, conn: Connection, r) -> budget.BudgetState:
         per = budget.periods(r.now, r.config.timezone)
         one = lambda sql, **kw: conn.execute(text(sql), kw).scalar_one()  # noqa: E731
-        running = [p for (p,) in conn.execute(text(
-            "SELECT provider FROM match_research.runs WHERE status = 'running'"))]  # fmt: skip
+        running = self._running_providers(conn)
+        u = self.user_id  # explicit owner predicates, in addition to row-level security
         return budget.BudgetState(
             month_cap_used=Decimal(one(
                 "SELECT coalesce(sum(cap_relevant_usd), 0) FROM match_research.usage_ledger "
-                "WHERE at >= :a AND at < :b", a=per.month_start, b=per.month_end)),
-            open_reserved=sum((budget.legacy_reserved(p, r.reserved_usd) for p in running),
-                              Decimal(0)),
+                "WHERE user_id = :u AND at >= :a AND at < :b", u=u, a=per.month_start,
+                b=per.month_end)),
+            open_reserved=budget.open_reserved(running),
             running_investigations=len(running),
             investigations_today=one(
-                "SELECT count(*) FROM match_research.runs WHERE requested_at >= :a "
-                "AND requested_at < :b", a=per.day_start, b=per.day_end),
+                "SELECT count(*) FROM match_research.runs WHERE user_id = :u AND "
+                "requested_at >= :a AND requested_at < :b", u=u, a=per.day_start,
+                b=per.day_end),
             fact_checks_today=one(
-                "SELECT count(*) FROM match_research.usage_ledger WHERE operation = 'lookup' "
-                "AND units->>'kind' = 'reservation' AND at >= :a AND at < :b",
-                a=per.day_start, b=per.day_end),
+                "SELECT count(*) FROM match_research.usage_ledger WHERE user_id = :u AND "
+                "operation = 'lookup' AND units->>'kind' = 'reservation' AND at >= :a "
+                "AND at < :b", u=u, a=per.day_start, b=per.day_end),
             inflight_fact_checks=one(
-                "SELECT count(*) FROM match_research.usage_ledger r WHERE r.operation = "
-                "'lookup' AND r.units->>'kind' = 'reservation' AND r.at > :since AND NOT "
-                "EXISTS (SELECT 1 FROM match_research.usage_ledger s WHERE s.units->>'kind' "
-                "= 'settlement' AND s.units->>'lookup_id' = r.units->>'lookup_id')",
+                "SELECT count(*) FROM match_research.usage_ledger r WHERE r.user_id = :u AND "
+                "r.operation = 'lookup' AND r.units->>'kind' = 'reservation' AND r.at > :since "
+                "AND NOT EXISTS (SELECT 1 FROM match_research.usage_ledger s WHERE "
+                "s.user_id = :u AND s.units->>'kind' = 'settlement' AND s.units->>'lookup_id' "
+                "= r.units->>'lookup_id')", u=u,
                 since=r.now - timedelta(seconds=r.config.fact_check_inflight_s)),
         )  # fmt: skip
 
@@ -296,29 +298,59 @@ class PostgresResearchRepository:
             cap_relevant_usd=settlement.cap_relevant_usd, at=at,
         )  # fmt: skip
 
-    def _reconcile(self, conn, now, cfg, reconcile, default) -> list[str]:
+    def _running_providers(self, conn: Connection) -> list:
+        """Provider metadata of the authenticated owner's running rows (explicit owner
+        predicate in addition to row-level security)."""
+        return [p for (p,) in conn.execute(text(
+            "SELECT provider FROM match_research.runs WHERE status = 'running' "
+            "AND user_id = :u"), {"u": self.user_id})]  # fmt: skip
+
+    def _reconcile(self, conn, now, cfg, reconcile) -> list[str]:
+        # every running row of the owner (due or not) is classified before anything is
+        # written: an unknown reservation refuses, and rolls back, whichever operation
+        # triggered reconciliation (investigation, fact-check or maintenance)
+        budget.open_reserved(self._running_providers(conn))
         ids = conn.execute(
             text("SELECT id FROM match_research.runs WHERE status = 'running' "
-                 "AND requested_at <= :t ORDER BY requested_at"),
-            {"t": now - timedelta(seconds=cfg.abandon_after_s)},
+                 "AND user_id = :u AND requested_at <= :t ORDER BY requested_at"),
+            {"u": self.user_id, "t": now - timedelta(seconds=cfg.abandon_after_s)},
         ).scalars().all()  # fmt: skip
-        done = []
+        due = []
         for rid in ids:
             run = self._load(conn, str(rid), lock=True)
             if run.status != "running":
                 continue
-            settlement = budget.abandoned_settlement(run.provider, default)
+            # the run's sealed reservation (legacy rows: 0.60); an unknown reservation
+            # raises before anything is written, rolling back the whole transaction
+            due.append((run, budget.abandoned_settlement(run.provider)))
+        done = []
+        for run, settlement in due:
             self._finish(conn, reconcile(run, now=now))
             self._settle_row(conn, run.id, settlement, now)
             done.append(run.id)
         return done
 
+    def _refuse_if_running(self, conn, reservation) -> None:
+        """CP9.5-C2a final execution gate: under the budget lock, before reconciliation."""
+        if not getattr(reservation, "refuse_if_running", False):
+            return
+        n = conn.execute(
+            text("SELECT count(*) FROM match_research.runs WHERE status = 'running' "
+                 "AND user_id = :u"), {"u": self.user_id},
+        ).scalar_one()  # fmt: skip
+        if n:
+            raise budget.BudgetRefused(
+                "running_research_present",
+                "an unresolved running research row exists for this owner; it needs separate "
+                "review (nothing is reconciled automatically on this path)",
+            )
+
     def reserve_and_insert(self, run: Run, reservation, *, reconcile) -> None:
         self._owner(run.user_id)
         with self._tx() as conn:
             self._lock(conn)
-            self._reconcile(conn, reservation.now, reservation.config, reconcile,
-                            reservation.reserved_usd)  # fmt: skip
+            self._refuse_if_running(conn, reservation)
+            self._reconcile(conn, reservation.now, reservation.config, reconcile)
             budget.check(self._budget_state(conn, reservation), reservation)
             self._insert(conn, run)
 
@@ -342,8 +374,7 @@ class PostgresResearchRepository:
             ).first()
             if used:
                 raise LifecycleError("fact-check identifier already used")
-            self._reconcile(conn, reservation.now, reservation.config, reconcile,
-                            reservation.reserved_usd)  # fmt: skip
+            self._reconcile(conn, reservation.now, reservation.config, reconcile)
             budget.check(self._budget_state(conn, reservation), reservation)
             record_usage(
                 conn, user_id=self.user_id, assistant=assistant, run_id=None,
@@ -369,21 +400,21 @@ class PostgresResearchRepository:
             self._settle_row(conn, None, settlement, at)
             return True
 
-    def reconcile_abandoned(self, now, config, *, user_id, reconcile, default) -> list[str]:
+    def reconcile_abandoned(self, now, config, *, user_id, reconcile) -> list[str]:
         self._owner(user_id)
         with self._tx() as conn:
             self._lock(conn)
-            return self._reconcile(conn, now, config, reconcile, default)
+            return self._reconcile(conn, now, config, reconcile)
 
     def usage_summary(self, now, config, *, user_id) -> dict:
         self._owner(user_id)
         per = budget.periods(now, config.timezone)
         with self._tx() as conn:
             rows = [dict(r) for r in conn.execute(text(
-                "SELECT * FROM match_research.usage_ledger WHERE at >= :a AND at < :b"),
-                {"a": per.month_start, "b": per.month_end}).mappings()]  # fmt: skip
-            running = [p for (p,) in conn.execute(text(
-                "SELECT provider FROM match_research.runs WHERE status = 'running'"))]  # fmt: skip
+                "SELECT * FROM match_research.usage_ledger WHERE user_id = :u AND at >= :a "
+                "AND at < :b"), {"u": self.user_id, "a": per.month_start,
+                                 "b": per.month_end}).mappings()]  # fmt: skip
+            running = self._running_providers(conn)
         return summarise(rows, running, now, config)
 
     def runs_for_fixture(self, user_id, assistant, fixture_id) -> list[Run]:

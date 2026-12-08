@@ -15,10 +15,19 @@ Approved architecture (D-5B-1 to D-5B-3, D-5B-7), migration-free:
   settlement row (``kind = "settlement"``) is inserted at most once per ``lookup_id``,
   under the lock, only when the reservation exists; it is cap-relevant only for usage
   above the pre-charge.
-* **Abandoned runs.** A run still ``running`` ``abandon_after_s`` (300 s: the 180 s
-  deadline plus 120 s grace) after it was requested is finalised as ``failed`` /
-  ``research_failed`` (reason ``abandoned``) and charged its full reservation, without
-  any provider call.
+* **Abandoned runs.** A run still ``running`` ``abandon_after_s`` after it was requested
+  is finalised as ``failed`` / ``research_failed`` (reason ``abandoned``) and charged its
+  full **sealed** reservation, without any provider call. ``abandon_after_s`` is derived
+  from the single limits authority as the investigation deadline plus a 120 s grace
+  (CP9.5-C2a Candidate D: 600 + 120 = 720 s). The grace is an engineering assumption for
+  the controlled owner-only environment, not a universal guarantee.
+* **Sealed reservations (CP9.5-C2a U4).** A run's reservation is read from its sealed
+  provider metadata (``reservation_metadata``), never from the current configuration, so
+  a configuration change never revalues a record. Only recognised offline
+  (``FakeProvider``) rows with no sealing metadata are legacy and use the historical
+  ``LEGACY_INVESTIGATION_RESERVED_USD`` (0.60). Missing, unrecognised, partial or
+  malformed metadata cannot be classified: ``ReservationUnknown`` (a ``BudgetRefused``)
+  fails closed instead of guessing (``reservation_record``).
 * **Scope.** Per authenticated owner (row-level security makes other owners' rows
   invisible). App-wide limits for a multi-user deployment need a separate review.
 
@@ -31,10 +40,13 @@ The monthly ceiling is a runtime limit, not a spending authorisation.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_EVEN, Decimal, localcontext
 from zoneinfo import ZoneInfo
+
+from .limits import INVESTIGATION_LIMITS
 
 CENTS6 = Decimal("0.000001")
 CHARGE_BASES = ("reported", "unreported_reservation", "abandoned", "not_sent")
@@ -46,6 +58,56 @@ class BudgetRefused(RuntimeError):
     def __init__(self, reason: str, detail: str = ""):
         self.reason, self.detail = reason, detail
         super().__init__(f"research refused: {reason}" + (f" ({detail})" if detail else ""))
+
+
+class ReservationUnknown(BudgetRefused):
+    """A running research row whose reservation cannot be established (partial or
+    malformed reservation metadata). Fails closed: nothing is reserved, reconciled or
+    summarised on a guessed amount."""
+
+    def __init__(self, detail: str):
+        super().__init__("reservation_unknown", detail)
+
+
+# The reservation that applied to every investigation before reservation metadata was
+# sealed with runs (historical semantics; never the current configuration's value).
+LEGACY_INVESTIGATION_RESERVED_USD = Decimal("0.60")
+RESERVATION_KEYS = ("reserved_usd", "reserved_estimated_usd", "reserved_units")
+# every key ``reservation_metadata`` has sealed since CP9.5-B
+SEALED_KEYS = RESERVATION_KEYS + ("safety_factor", "pricing_version")
+PAID_PROVIDER = "openai"
+# recognised provider identities: the paid provider, and the offline FakeProvider (the
+# only research provider before CP9.5-B; the only one the unreserved path accepts)
+OFFLINE_PROVIDERS = ("fake",)
+RECOGNISED_PROVIDERS = (PAID_PROVIDER, *OFFLINE_PROVIDERS)
+# the unit names of the price table, unchanged since CP9.5-B (PRICING_VERSION
+# e8d3a6d993aa451e); a historical contract, not imported from the current table
+RESERVATION_UNIT_NAMES = frozenset(
+    {"openai_input", "openai_cached_input", "openai_output", "openai_web_search_call"}
+)
+_PRICING_VERSION = re.compile(r"[0-9a-f]{16}")
+# Recognised historical pricing contracts (CP9.5-C2a targeted refinement E1): the price
+# table and safety factor each sealed ``pricing_version`` stands for, copied from the
+# repository history (``research_providers/pricing.py``, identical from CP9.5-B
+# ``def6bff`` to ``bbd785a``; its SHA-256-based version is ``e8d3a6d993aa451e``). A sealed
+# reservation must reconcile exactly to its contract under the original rounding: the
+# estimate is the unit total rounded to 6 dp, the reservation is the unit total x safety
+# factor rounded to 6 dp (Decimal default context: 28 digits, ROUND_HALF_EVEN). This is a
+# frozen historical record, not a pricing registry: a new price table is a new entry here
+# only through owner-approved review.
+HISTORICAL_PRICING_CONTRACTS = {
+    "e8d3a6d993aa451e": (
+        {
+            "openai_input": Decimal("2.00") / 1_000_000,
+            "openai_cached_input": Decimal("0.10") / 1_000_000,
+            "openai_output": Decimal("10.00") / 1_000_000,
+            "openai_web_search_call": Decimal("10.00") / 1000,
+        },
+        Decimal("1.25"),
+    ),
+}
+SEALED = "sealed"
+LEGACY = "legacy"
 
 
 def _env_int(name: str, default: int) -> int:
@@ -63,7 +125,9 @@ class BudgetConfig:
     max_running_investigations: int = 1
     max_inflight_fact_checks: int = 1
     timezone: str = "Africa/Johannesburg"
-    abandon_after_s: int = 300
+    # derived from the single limits authority (deadline + grace); not read from the
+    # environment, and production runtimes refuse any other value
+    abandon_after_s: int = INVESTIGATION_LIMITS.abandon_after_s
     fact_check_inflight_s: int = 120
     alert_levels_usd: tuple = (Decimal("25"), Decimal("40"))
 
@@ -112,6 +176,12 @@ class Reservation:
     model: str
     units: dict = field(default_factory=dict)  # the reserved units
     safety_factor: Decimal = Decimal("1.25")
+    # CP9.5-C2a U1: the monotonic reading taken with ``now``; the local execution
+    # budget of an investigation counts from here (None: from worker start)
+    started_monotonic: float | None = None
+    # CP9.5-C2a U3: refuse, under the budget lock and before any reconciliation, when
+    # the owner has any running research row (the C2a final execution gate)
+    refuse_if_running: bool = False
 
 
 @dataclass
@@ -238,35 +308,174 @@ def lookup_reservation_units(lookup_id: str, r: Reservation) -> dict:
     }
 
 
-def abandoned_settlement(provider: dict | None, default_reserved: Decimal) -> Settlement:
-    """Full-reservation charge for an abandoned run (no provider call needed)."""
-    p = provider or {}
-    reserved = legacy_reserved(p, default_reserved)
-    sf = Decimal(str(p.get("safety_factor", "1.25")))
-    est = Decimal(str(p.get("reserved_estimated_usd", reserved / sf)))
-    return Settlement("research", "abandoned", q6(est), q6(reserved), sf, q6(reserved), None,
-                      False, p.get("pricing_version", "unknown"), p.get("provider", "unknown"),
-                      p.get("model", "unknown"))  # fmt: skip
+def abandoned_settlement(provider: dict | None) -> Settlement:
+    """Full-reservation charge for an abandoned run (no provider call needed), at the
+    run's sealed reservation (recognised legacy rows: the historical 0.60), built only
+    from validated metadata (``reservation_record``)."""
+    r = reservation_record(provider)
+    return Settlement("research", "abandoned", q6(r.estimated_usd), q6(r.reserved_usd),
+                      r.safety_factor, q6(r.reserved_usd), None, False, r.pricing_version,
+                      r.provider, r.model)  # fmt: skip
 
 
-def legacy_reserved(provider: dict | None, default: Decimal) -> Decimal:
-    """The reservation of a running row (rows from before CP9.5-B: the default)."""
+@dataclass(frozen=True)
+class ReservationRecord:
+    """The validated reservation of a running research row (what settlement consumes)."""
+
+    kind: str  # SEALED or LEGACY
+    reserved_usd: Decimal
+    estimated_usd: Decimal
+    safety_factor: Decimal
+    pricing_version: str
+    provider: str
+    model: str
+
+
+def _positive(value, name: str) -> Decimal:
+    if isinstance(value, bool):
+        raise ReservationUnknown(f"{name} is not a decimal amount")
     try:
-        return Decimal(str((provider or {})["reserved_usd"]))
-    except (KeyError, TypeError, ArithmeticError):
-        return default
+        d = Decimal(str(value))
+    except (TypeError, ArithmeticError, ValueError):
+        raise ReservationUnknown(f"{name} is not a decimal amount") from None
+    if not d.is_finite() or d <= 0:
+        raise ReservationUnknown(f"{name} is not a positive finite amount")
+    return d
+
+
+def _text(value, name: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ReservationUnknown(f"{name} is not a non-empty string")
+    return value
+
+
+def _units(units) -> None:
+    """Reserved units under the historical contract (CP9.5-B onwards): an object of
+    known unit names (``RESERVATION_UNIT_NAMES``) to non-negative integer quantities,
+    at least one positive. Quantities are not compared with any current configuration."""
+    if not isinstance(units, dict) or not units:
+        raise ReservationUnknown("reserved_units is not a non-empty object")
+    unknown = sorted(str(k) for k in units if k not in RESERVATION_UNIT_NAMES)
+    if unknown:
+        raise ReservationUnknown("reserved_units has unknown unit names: " + ", ".join(unknown))
+    for k, q in units.items():
+        if isinstance(q, bool) or not isinstance(q, int) or q < 0:
+            raise ReservationUnknown(f"reserved_units.{k} is not a non-negative integer")
+    if not any(units.values()):
+        raise ReservationUnknown("reserved_units reserves nothing")
+
+
+def reservation_record(provider) -> ReservationRecord:
+    """The validated reservation of a running research row, from its sealed provider
+    metadata only. Never the current configuration's reservation, never the requesting
+    operation's, and never recomputed from the current price table.
+
+    * ``sealed``: every reserved run since CP9.5-B (R5 at 0.60, Candidate D at 0.775).
+      ``reservation_metadata`` has always written all of ``SEALED_KEYS``; each is
+      validated: positive finite amounts, a safety factor of at least 1 under which the
+      sealed estimate and reservation agree (to rounding), a 16-hex pricing version,
+      reserved units under the historical contract (``_units``) and a recognised
+      provider identity with a model. The sealed amount is authoritative.
+    * ``legacy``: a recognised offline row with no sealing metadata at all, i.e. the
+      ``FakeProvider`` identity (``OFFLINE_PROVIDERS``): the only research provider
+      before CP9.5-B and the only one the unreserved path accepts since. Charged the
+      historical ``LEGACY_INVESTIGATION_RESERVED_USD``.
+    * anything else is ``ReservationUnknown`` (fails closed): provider metadata that is
+      missing, not an object or empty; a missing or unrecognised provider identity; a
+      paid-provider row without reservation metadata; partial or malformed metadata."""
+    if not isinstance(provider, dict):
+        raise ReservationUnknown("provider metadata is missing or not an object")
+    ident = provider.get("provider")
+    if not isinstance(ident, str) or ident not in RECOGNISED_PROVIDERS:
+        raise ReservationUnknown("provider identity is missing or not recognised")
+    present = [k for k in SEALED_KEYS if k in provider]
+    if not present:
+        if ident not in OFFLINE_PROVIDERS:
+            # every paid (OpenAI) run has been reserved since CP9.5-B, when that
+            # provider was introduced: a paid row without reservation metadata is not
+            # legacy
+            raise ReservationUnknown("a paid-provider run without reservation metadata")
+        model = provider.get("model", "unknown")
+        _text(model, "model")
+        sf = Decimal("1.25")
+        reserved = LEGACY_INVESTIGATION_RESERVED_USD
+        return ReservationRecord(LEGACY, reserved, reserved / sf, sf,
+                                 str(provider.get("pricing_version", "unknown")), ident,
+                                 model)  # fmt: skip
+    if len(present) != len(SEALED_KEYS):
+        missing = sorted(set(SEALED_KEYS) - set(present))
+        raise ReservationUnknown("partial reservation metadata (missing " + ", ".join(missing)
+                                 + ")")  # fmt: skip
+    reserved = _positive(provider["reserved_usd"], "reserved_usd")
+    est = _positive(provider["reserved_estimated_usd"], "reserved_estimated_usd")
+    sf = _positive(provider["safety_factor"], "safety_factor")
+    version = provider["pricing_version"]
+    if not isinstance(version, str) or not _PRICING_VERSION.fullmatch(version):
+        raise ReservationUnknown("pricing_version is not a 16-hex pricing table version")
+    units = provider["reserved_units"]
+    _units(units)
+    _reconcile_contract(version, units, est, reserved, sf)
+    model = _text(provider.get("model"), "model")
+    # the sealed amounts are returned as sealed: the contract only verifies them
+    return ReservationRecord(SEALED, reserved, est, sf, version, ident, model)
+
+
+def _reconcile_contract(version, units, est, reserved, sf) -> None:
+    """Verify a sealed reservation against its recognised historical pricing contract
+    (E1). Raises ``ReservationUnknown``; never computes a replacement amount."""
+    contract = HISTORICAL_PRICING_CONTRACTS.get(version)
+    if contract is None:
+        raise ReservationUnknown("pricing_version is not a recognised historical contract")
+    prices, contract_sf = contract
+    if sf != contract_sf:
+        raise ReservationUnknown("safety_factor differs from the historical contract")
+    try:
+        with localcontext() as ctx:  # the original arithmetic: default context, traps on
+            ctx.prec, ctx.rounding = 28, ROUND_HALF_EVEN
+            total = sum((prices[k] * Decimal(q) for k, q in units.items()), Decimal(0))
+            expected_est = total.quantize(CENTS6)
+            expected_reserved = (total * contract_sf).quantize(CENTS6)
+            matches = expected_est == est and expected_reserved == reserved
+    except ArithmeticError:  # e.g. a quantity too large to quantise
+        raise ReservationUnknown("reserved_units cannot be priced under the contract") from None
+    if not matches:
+        raise ReservationUnknown("sealed amounts do not reconcile to the reserved units "
+                                 "under the historical pricing contract")  # fmt: skip
+
+
+def classify_reservation(provider) -> tuple[str, Decimal]:
+    """(kind, cap-relevant reservation) of a running research row
+    (``reservation_record``; fails closed with ``ReservationUnknown``)."""
+    r = reservation_record(provider)
+    return r.kind, r.reserved_usd
+
+
+def sealed_reservation(provider) -> Decimal:
+    """The cap-relevant reservation of a running research row (``classify_reservation``)."""
+    return classify_reservation(provider)[1]
+
+
+def open_reserved(running) -> Decimal:
+    """Sum of the sealed reservations of running research rows (fails closed)."""
+    return sum((sealed_reservation(p) for p in running), Decimal(0))
 
 
 __all__ = [
     "CHARGE_BASES",
+    "LEGACY_INVESTIGATION_RESERVED_USD",
     "BudgetConfig",
     "BudgetRefused",
+    "ReservationRecord",
+    "ReservationUnknown",
     "BudgetState",
     "Periods",
     "Reservation",
     "Settlement",
     "check",
-    "legacy_reserved",
+    "classify_reservation",
+    "open_reserved",
     "periods",
+    "reservation_record",
+    "sealed_reservation",
     "settle",
 ]

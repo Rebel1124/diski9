@@ -254,7 +254,7 @@ class Repository(Protocol):
     def finish_with_settlement(self, run: Run, settlement, *, at: datetime) -> None: ...
     def reserve_lookup(self, lookup_id, reservation, *, user_id, assistant, reconcile): ...
     def settle_lookup(self, lookup_id, settlement, *, user_id, assistant, at) -> bool: ...
-    def reconcile_abandoned(self, now, config, *, user_id, reconcile, default) -> list: ...
+    def reconcile_abandoned(self, now, config, *, user_id, reconcile) -> list: ...
     def usage_summary(self, now: datetime, config, *, user_id) -> dict: ...
     def runs_for_fixture(self, user_id: str, assistant: str, fixture_id: int) -> list[Run]: ...
 
@@ -330,14 +330,12 @@ class InMemoryRepository:
         mine = [x for x in self._rows.values() if x.user_id == user_id]
         rows = [x for x in self.ledger if x["user_id"] == user_id]
         running = [x for x in mine if x.status == "running"]
-        default = r.reserved_usd
         settled = {x["units"].get("lookup_id") for x in rows
                    if x["units"].get("kind") == "settlement"}  # fmt: skip
         return budget.BudgetState(
             month_cap_used=sum((x["cap_relevant_usd"] for x in rows
                                 if per.month_start <= x["at"] < per.month_end), Decimal(0)),
-            open_reserved=sum((budget.legacy_reserved(x.provider, default) for x in running),
-                              Decimal(0)),
+            open_reserved=budget.open_reserved(x.provider for x in running),
             running_investigations=len(running),
             investigations_today=sum(per.day_start <= x.requested_at < per.day_end for x in mine),
             fact_checks_today=sum(x["operation"] == "lookup"
@@ -351,15 +349,32 @@ class InMemoryRepository:
             ),
         )  # fmt: skip
 
-    def _reconcile_locked(self, user_id, now, cfg, reconcile, default) -> list[str]:
+    def _running_locked(self, user_id) -> list:
+        return [x for x in self._rows.values() if x.user_id == user_id and x.status == "running"]
+
+    def _reconcile_locked(self, user_id, now, cfg, reconcile) -> list[str]:
+        running = self._running_locked(user_id)
+        # every running row (due or not) is classified before anything changes, so an
+        # unknown reservation anywhere in the owner's running set refuses with no partial
+        # mutation, whichever operation triggered reconciliation (the PostgreSQL
+        # repository classifies the same set and rolls back the same way)
+        settlements = [(x, budget.abandoned_settlement(x.provider)) for x in running]
         done = []
-        for x in list(self._rows.values()):
-            if (x.user_id == user_id and x.status == "running"
-                    and (now - x.requested_at).total_seconds() >= cfg.abandon_after_s):  # fmt: skip
-                run = reconcile(copy.deepcopy(x), now=now)
-                self._finish_locked(run, budget.abandoned_settlement(x.provider, default), now)
-                done.append(x.id)
+        for x, settlement in settlements:
+            if (now - x.requested_at).total_seconds() < cfg.abandon_after_s:
+                continue
+            run = reconcile(copy.deepcopy(x), now=now)
+            self._finish_locked(run, settlement, now)
+            done.append(x.id)
         return done
+
+    def _refuse_if_running_locked(self, user_id, reservation) -> None:
+        if getattr(reservation, "refuse_if_running", False) and self._running_locked(user_id):
+            raise budget.BudgetRefused(
+                "running_research_present",
+                "an unresolved running research row exists for this owner; it needs separate "
+                "review (nothing is reconciled automatically on this path)",
+            )
 
     def _ledger_row(self, user_id, assistant, run_id, operation, provider, model, units,
                     est, sf, cap, at) -> None:  # fmt: skip
@@ -383,8 +398,8 @@ class InMemoryRepository:
 
     def reserve_and_insert(self, run, reservation, *, reconcile) -> None:
         with self._lock:
-            self._reconcile_locked(run.user_id, reservation.now, reservation.config, reconcile,
-                                   reservation.reserved_usd)  # fmt: skip
+            self._refuse_if_running_locked(run.user_id, reservation)
+            self._reconcile_locked(run.user_id, reservation.now, reservation.config, reconcile)
             budget.check(self._budget_state(run.user_id, reservation), reservation)
             if self.running_for(run.user_id, run.assistant, run.context.fixture_id):
                 raise LifecycleError("research for this fixture is already running")
@@ -398,8 +413,7 @@ class InMemoryRepository:
         with self._lock:
             if any(x["units"].get("lookup_id") == lookup_id for x in self.ledger):
                 raise LifecycleError("fact-check identifier already used")
-            self._reconcile_locked(user_id, reservation.now, reservation.config, reconcile,
-                                   reservation.reserved_usd)  # fmt: skip
+            self._reconcile_locked(user_id, reservation.now, reservation.config, reconcile)
             budget.check(self._budget_state(user_id, reservation), reservation)
             units = budget.lookup_reservation_units(lookup_id, reservation)
             self._ledger_row(user_id, assistant, None, "lookup", reservation.provider,
@@ -421,9 +435,9 @@ class InMemoryRepository:
                              settlement.cap_relevant_usd, at)  # fmt: skip
             return True
 
-    def reconcile_abandoned(self, now, config, *, user_id, reconcile, default) -> list[str]:
+    def reconcile_abandoned(self, now, config, *, user_id, reconcile) -> list[str]:
         with self._lock:
-            return self._reconcile_locked(user_id, now, config, reconcile, default)
+            return self._reconcile_locked(user_id, now, config, reconcile)
 
     def usage_summary(self, now, config, *, user_id) -> dict:
         with self._lock:
@@ -448,7 +462,7 @@ def summarise(rows: list[dict], running: list[dict], now: datetime, config) -> d
     total = lambda xs, k: sum((Decimal(x[k]) for x in xs), Decimal(0))  # noqa: E731
     pre = [x for x in month if x["operation"] == "lookup"
            and x["units"].get("kind") == "reservation"]  # fmt: skip
-    open_res = sum((budget.legacy_reserved(p, Decimal("0.6")) for p in running), Decimal(0))
+    open_res = budget.open_reserved(running)  # sealed reservations (legacy rows: 0.60)
     cap = total(month, "cap_relevant_usd")
     lookup_unreported = [x for x in by("unreported_reservation") if x["operation"] == "lookup"]
     research_unreported = [x for x in by("unreported_reservation") if x["operation"] == "research"]

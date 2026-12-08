@@ -4,7 +4,8 @@
   fact-checks never exceed one running investigation or the monthly ceiling);
 * finalisation and settlement exactly once (concurrent finishers, late completion vs
   abandoned-run reconciliation, duplicate fact-check settlement);
-* abandoned-run reconciliation without provider calls, not before 300 s;
+* abandoned-run reconciliation without provider calls, not before 720 s (Candidate D:
+  deadline 600 + grace 120), charged each run's sealed reservation;
 * daily limits counting failed requests; month and day boundaries; row-level security;
 * everything as the research worker role (``diski9_research``), no new grants.
 """
@@ -191,14 +192,14 @@ def test_concurrent_finalisation_settles_exactly_once(engine, owner):
 
 
 def test_late_completion_versus_abandonment_finalises_once(engine, owner):
-    t0 = now() - timedelta(seconds=400)
+    t0 = now() - timedelta(seconds=800)  # past the 720 s threshold
     svc, run = reserve_run(engine, owner, at=t0)
     late = FakeProvider(shifted(X.ex1_confirmed_injury(), run.context.as_of)).research(None)
 
     def go(i):
         if i == 0:
             return repo(engine, owner).reconcile_abandoned(
-                now(), CFG, user_id=owner, reconcile=svc.seal_abandoned, default=RESERVED
+                now(), CFG, user_id=owner, reconcile=svc.seal_abandoned
             )
         return svc.complete(
             run.id, late, completed_at=now(), settlement=settle({"openai_input": 1000})
@@ -214,25 +215,24 @@ def test_late_completion_versus_abandonment_finalises_once(engine, owner):
 
 
 def test_abandonment_threshold_is_not_premature(engine, owner):
-    t0 = now() - timedelta(seconds=290)
+    assert CFG.abandon_after_s == 720  # Candidate D: deadline 600 + grace 120
+    t0 = now() - timedelta(seconds=710)
     svc, run = reserve_run(engine, owner, at=t0)
     r = repo(engine, owner)
     assert (
         r.reconcile_abandoned(
-            t0 + timedelta(seconds=299),
+            t0 + timedelta(seconds=719),
             CFG,
             user_id=owner,
             reconcile=svc.seal_abandoned,
-            default=RESERVED,
         )
         == []
     )
     assert r.reconcile_abandoned(
-        t0 + timedelta(seconds=300),
+        t0 + timedelta(seconds=720),
         CFG,
         user_id=owner,
         reconcile=svc.seal_abandoned,
-        default=RESERVED,
     ) == [run.id]
     done = r.get(run.id)
     assert done.status == "failed" and done.record["failure"]["reason"] == "abandoned"
@@ -322,7 +322,9 @@ def test_row_level_security_isolates_budgets(engine, owner):
     assert s["open_investigation_reservations"]["count"] == 1
 
 
-def test_legacy_running_rows_count_at_the_default_reservation(engine, owner):
+def test_legacy_running_rows_count_at_the_historical_reservation(engine, owner):
+    """U4: a running row with no reservation metadata (before CP9.5-B) is a recognised
+    legacy investigation at the historical 0.60, never the current Candidate D 0.775."""
     from tests.backend.test_backend_match_research import Services  # noqa: PLC0415
 
     legacy = Services("postgres", engine, owner).start()  # a pre-CP9.5-B running row
@@ -331,4 +333,5 @@ def test_legacy_running_rows_count_at_the_default_reservation(engine, owner):
         reserve_run(engine, owner)
     assert e.value.reason == "investigation_running"
     s = repo(engine, owner).usage_summary(now(), CFG, user_id=owner)
-    assert s["open_investigation_reservations"]["usd"] == Decimal("0.6")
+    assert s["open_investigation_reservations"]["usd"] == Decimal("0.60")
+    assert budget.LEGACY_INVESTIGATION_RESERVED_USD == Decimal("0.60") != RESERVED

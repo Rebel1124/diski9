@@ -136,8 +136,15 @@ def test_grounded_investigation_is_sealed_and_settled_once(env):
     assert r.status == "completed" and r.run.status == "succeeded" and r.run.actionable
     rec = r.run.record
     assert rec["grounding"]["metadata_status"] == "reported"
-    assert rec["provider"]["reserved_usd"] == "0.600000"
+    # Candidate D: the sealed reservation and units of a new investigation
+    assert rec["provider"]["reserved_usd"] == "0.775000"
+    assert rec["provider"]["reserved_units"] == {
+        "openai_input": 150_000,
+        "openai_output": 20_000,
+        "openai_web_search_call": 12,
+    }
     assert rec["provider"]["settings"]["max_tool_calls"] == 12
+    assert rec["provider"]["settings"]["max_output_tokens"] == 20_000
     assert {"provider_request_started_at", "provider_response_received_at"} <= set(rec["timing"])
     (row,) = env.settlements()
     assert row["run_id"] == r.run.id and row["units"]["charge_basis"] == "reported"
@@ -224,7 +231,9 @@ def test_timeout_is_charged_at_reservation(store_path):
     assert r.run.record["failure"]["reason"] == "timeout"
     (row,) = env.settlements()
     assert row["units"]["charge_basis"] == "unreported_reservation"
-    assert row["cap_relevant_usd"] == Decimal("0.600000")
+    # a dispatched timeout without usage is charged the full sealed reservation
+    assert row["cap_relevant_usd"] == Decimal(r.run.record["provider"]["reserved_usd"])
+    assert row["cap_relevant_usd"] == Decimal("0.775000")
     assert "provider_ended_at" in r.run.record["timing"]
     store.dispose()
 
@@ -296,11 +305,12 @@ def test_abandoned_run_reconciled_and_late_completion_rejected(env):
                              origin="button", context=ctx,
                              research_input=res.data["research_input"],
                              provider=env.rt.provider.metadata(), requested_at=S.NOW)  # fmt: skip
-    env.clock.t = S.NOW + timedelta(seconds=299)
+    # Candidate D: the threshold is deadline 600 + grace 120 = 720 s from requested_at
+    env.clock.t = S.NOW + timedelta(seconds=719)
     from diski9.research_service.investigate import reconcile_abandoned  # noqa: PLC0415
 
     assert reconcile_abandoned(env.rt, owner=env.owner) == []  # not yet: still active
-    env.clock.t = S.NOW + timedelta(seconds=300)
+    env.clock.t = S.NOW + timedelta(seconds=720)
     assert reconcile_abandoned(env.rt, owner=env.owner) == [run.id]
     done = env.repo.get(run.id)
     assert done.status == "failed" and done.record["failure"]["reason"] == "abandoned"
@@ -309,6 +319,7 @@ def test_abandoned_run_reconciled_and_late_completion_rejected(env):
         svc.complete(run.id, late, completed_at=env.clock.t, settlement=object())
     rows = [x for x in env.repo.ledger if x["run_id"] == run.id]
     assert len(rows) == 1 and rows[0]["units"]["charge_basis"] == "abandoned"
+    assert rows[0]["cap_relevant_usd"] == Decimal("0.775000")  # its sealed reservation
     assert svc.verify(run.id) == []
 
 
@@ -343,12 +354,13 @@ def test_open_reservation_survives_the_month_boundary():
         dict(pricing.INVESTIGATION_RESERVATION),
     )
     run = svc.start_reserved(reservation=resv, user_id="u", assistant="lucy", origin="button",
-                             context=ctx, research_input=inp, provider={"provider": "openai"},
+                             context=ctx, research_input=inp,
+                             provider={"provider": "openai", "model": "gpt-6.2-sol"},
                              requested_at=late)  # fmt: skip
     dec = late + timedelta(minutes=2)
     s = repo.usage_summary(dec, cfg, user_id="u")
     assert s["month_start"].month == 12 and s["open_investigation_reservations"]["count"] == 1
-    assert s["committed_usd"] == Decimal("0.600000")
+    assert s["committed_usd"] == reserved == Decimal("0.775000")  # its sealed reservation
     res = FakeProvider(X.ex1_confirmed_injury()).research(None)
     st = budget.settle(
         pricing,

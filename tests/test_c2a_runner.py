@@ -74,7 +74,7 @@ def make(store):
 def pf(st, d, **over):
     kw = dict(env=env(), store=st, research_repo=d.repo, migration_current="app_0014",
               owner_exists=True, owner_user_id=d.owner.user_id, fixture_id=S.FIX_A,
-              approved_reservation_usd="0.60", provider_month_to_date_usd="2.86",
+              approved_reservation_usd="0.775", provider_month_to_date_usd="2.86",
               provider_limit_usd="15", key_source="file",
               git_state={"head": "abc", "clean": True, "runner_committed": True}, now=S.NOW,
               programme_start=S.NOW - timedelta(days=1), research_role=ROLE_OK,
@@ -96,9 +96,14 @@ def test_ready_preflight_reports_configuration_without_secrets(store):
     cfg = f["configuration"]
     assert (cfg["model"], cfg["store"], cfg["max_tool_calls"], cfg["max_output_tokens"],
             cfg["deadline_s"], cfg["search_context_size"], cfg["client_max_retries"]) == (
-        "gpt-6.2-sol", False, 12, 6000, 180.0, "medium", 0)  # fmt: skip
-    assert cfg["reservation_usd"] == "0.600000" and "not a guaranteed maximum" in cfg[
+        "gpt-6.2-sol", False, 12, 20_000, 600.0, "medium", 0)  # fmt: skip
+    assert cfg["reservation_usd"] == "0.775000" and "not a maximum provider charge" in cfg[
         "reservation_note"]  # fmt: skip
+    assert (cfg["abandon_after_s"], cfg["abandon_grace_s"], cfg["http_read_timeout_s"]) == (
+        720, 120, 600.0)  # fmt: skip
+    assert cfg["reserved_units"] == {"openai_input": 150_000, "openai_output": 20_000,
+                                     "openai_web_search_call": 12}  # fmt: skip
+    assert "not an enforceable provider input limit" in cfg["input_allowance_note"]
     assert f["fixture"]["state"] == "A" and f["fixture"]["goal_model_version"] == "1.1"
     assert f["application_ledger_before"]["ceiling_usd"] == "10"
     dumped = json.dumps(p.as_dict())
@@ -244,7 +249,8 @@ def test_missing_telemetry_is_reported_as_unavailable(store, tmp_path):
     assert t["provider_reported"]["input_tokens"] is None
     assert "input_tokens" in t["unavailable"] and "reasoning_tokens" in t["unavailable"]
     assert rep["cost"]["charge_basis"] == "unreported_reservation"  # charged in full
-    assert Decimal(rep["cost"]["cap_relevant_usd"]) == Decimal("0.6")
+    # no usage reported: charged the run's sealed Candidate D reservation
+    assert Decimal(rep["cost"]["cap_relevant_usd"]) == Decimal("0.775")
 
 
 # ============================================================ credentials, isolation
@@ -412,7 +418,10 @@ def test_programme_spend_is_cumulative_across_months_and_operations(store):
     s = c2a.programme_spend(d.repo, uid, start=start)
     assert s["ledger_rows"] == 5 and s["settled_cap_relevant_usd"] == Decimal("1.306250")
     assert s["cumulative_usd"] == Decimal("1.306250") and s["open_reservations"]["count"] == 0
-    assert s["remaining_to_review_threshold_usd"] == Decimal("8.00") - Decimal("1.306250")
+    # revised programme review threshold (owner decision, 8 Dec 2026): US$12
+    assert s["review_threshold_usd"] == Decimal("12.00") == c2a.C2_REVIEW_THRESHOLD_USD
+    assert s["programme_ceiling_usd"] == Decimal("15.00") == c2a.C2_PROGRAMME_CEILING_USD
+    assert s["remaining_to_review_threshold_usd"] == Decimal("12.00") - Decimal("1.306250")
     assert start == c2a.C2_PROGRAMME_START  # fixed in code, not a run option
 
 
@@ -421,15 +430,20 @@ def test_programme_threshold_refuses_and_counts_overruns_failures_and_open_runs(
     uid = d.owner.user_id
     t = S.NOW - timedelta(hours=1)
     d.repo.ledger += [
-        _row(uid, t, "6.95"),  # includes an overrun in full
+        _row(uid, t, "4.95"),  # includes an overrun in full
         _row(uid, t, "0.60"),
     ]  # failed call: full reservation
-    p = pf(store, d)
-    assert p.facts["c2_programme_before"]["cumulative_usd"] == Decimal("7.550000")
-    assert not p.ready and "budget: C2 cumulative + reservation within the US$8 review threshold" \
-        in failed(p)  # fmt: skip
-    d.repo.ledger.pop()  # 6.95 + 0.60 <= 8: allowed
-    assert pf(store, d).ready
+    # the application month holds 5.55 (+0.775 stays inside the US$10 ceiling); an earlier
+    # month inside the programme brings the programme total to 11.55, which the revised
+    # US$12 review threshold refuses (the programme spans months, the ceiling does not)
+    d.repo.ledger += [_row(uid, S.NOW - timedelta(days=40), "6.00")]
+    start = S.NOW - timedelta(days=60)
+    p = pf(store, d, programme_start=start)
+    assert p.facts["c2_programme_before"]["cumulative_usd"] == Decimal("11.550000")
+    assert not p.ready and "budget: C2 cumulative + reservation within the US$12.00 review " \
+        "threshold" in failed(p)  # fmt: skip
+    del d.repo.ledger[-2]  # drop the failed call: 4.95 + 6.00 + 0.775 = 11.725 <= 12
+    assert pf(store, d, programme_start=start).ready
 
 
 def test_settled_runs_are_not_counted_twice(store, tmp_path):
@@ -453,7 +467,20 @@ def test_open_investigations_count_their_reservation(store):
     class R:
         user_id, status = d.owner.user_id, "running"
         requested_at = datetime(2026, 12, 7, tzinfo=UTC)
-        provider = {"reserved_usd": "0.600000"}
+        # an R5-era sealed reservation keeps its own 0.60 under Candidate D
+        provider = {
+            "provider": "openai",
+            "reserved_usd": "0.600000",
+            "reserved_estimated_usd": "0.480000",
+            "safety_factor": "1.25",
+            "pricing_version": "e8d3a6d993aa451e",
+            "model": "gpt-6.2-sol",
+            "reserved_units": {
+                "openai_input": 150_000,
+                "openai_output": 6000,
+                "openai_web_search_call": 12,
+            },
+        }
 
     d.repo._rows["r1"] = R()
     s = c2a.programme_spend(d.repo, d.owner.user_id)
@@ -517,7 +544,7 @@ def test_cli_run_refuses_without_expected_values_before_loading_anything(monkeyp
     monkeypatch.setattr(c2a, "_context", lambda a: pytest.fail("nothing may be loaded"))
     rc = c2a.main(["run", "--owner-user-id", "00000000-0000-0000-0000-000000000001",
                    "--fixture-id", str(S.FIX_A), "--confirm", "A v B",
-                   "--approved-reservation-usd", "0.60", "--provider-month-to-date-usd", "0",
+                   "--approved-reservation-usd", "0.775", "--provider-month-to-date-usd", "0",
                    "--provider-limit-usd", "15"])  # fmt: skip
     assert rc == 2 and "expected-credential-fingerprint" in capsys.readouterr().err
 

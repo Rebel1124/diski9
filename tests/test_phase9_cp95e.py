@@ -271,7 +271,8 @@ def test_provider_request_shape_and_limits_unchanged():
     from diski9.research_service import fact_check
 
     cfg = o.INVESTIGATION
-    assert (cfg.max_tool_calls, cfg.max_output_tokens, cfg.deadline_s) == (12, 6000, 180.0)
+    # CP9.5-C2a Candidate D limits; everything else in the request shape is unchanged
+    assert (cfg.max_tool_calls, cfg.max_output_tokens, cfg.deadline_s) == (12, 20_000, 600.0)
     assert (cfg.search_context_size, cfg.reasoning_effort, cfg.max_input_chars) == (
         "medium",
         None,

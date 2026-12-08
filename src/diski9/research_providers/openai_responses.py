@@ -11,9 +11,11 @@ repository, analytics, owner tools or market data, and never retries:
 * if ``filters.blocked_domains`` is rejected the request fails (no flag-only re-send);
 * ``store=false``; Standard tier; strict ``json_schema`` output.
 
-Settings are the accepted feasibility settings (D-5-3): investigation ``gpt-6.2-sol``,
-default reasoning, at most 12 searches and 6,000 output tokens, 180 s overall deadline;
-fact-check low reasoning, 3 searches, 1,500 output tokens, 45 s. The overall deadline
+Settings: investigation ``gpt-6.2-sol``, default reasoning, its tool-call allowance,
+output ceiling and deadline taken from ``match_research.limits.INVESTIGATION_LIMITS``
+(CP9.5-C2a Candidate D: 12 hosted tool calls, 20,000 output tokens including reasoning,
+600 s); fact-check (accepted feasibility settings, D-5-3) low reasoning, 3 searches,
+1,500 output tokens, 45 s. The overall deadline
 and cancellation are enforced by ``workers`` on the caller side; connect, read, write
 and pool timeouts bound each HTTP operation. Hosted search content adds input tokens
 beyond the application's direct control: the pre-send input budget bounds only what the
@@ -35,6 +37,7 @@ from datetime import date
 
 from diski9.match_research import leakage
 from diski9.match_research.grounding import Grounding
+from diski9.match_research.limits import INVESTIGATION_LIMITS
 from diski9.match_research.provider import (
     ObservedTiming,
     ProviderFailure,
@@ -53,9 +56,10 @@ class ProviderSettings:
     model: str = MODEL
     service_tier: str = "default"  # Standard tier
     reasoning_effort: str | None = None  # None: the model's default reasoning
-    max_tool_calls: int = 12
-    max_output_tokens: int = 6000
-    deadline_s: float = 180.0
+    # investigation defaults come from the single limits authority (never edited here)
+    max_tool_calls: int = INVESTIGATION_LIMITS.max_tool_calls
+    max_output_tokens: int = INVESTIGATION_LIMITS.max_output_tokens
+    deadline_s: float = INVESTIGATION_LIMITS.deadline_s
     search_context_size: str = "medium"
     stream: bool = True
     max_input_chars: int = 120_000  # pre-send budget for what the application sends
@@ -68,7 +72,12 @@ class ProviderSettings:
         return asdict(self)
 
 
-INVESTIGATION = ProviderSettings(kind="investigation")
+INVESTIGATION = ProviderSettings(
+    kind="investigation",
+    max_tool_calls=INVESTIGATION_LIMITS.max_tool_calls,
+    max_output_tokens=INVESTIGATION_LIMITS.max_output_tokens,
+    deadline_s=INVESTIGATION_LIMITS.deadline_s,
+)
 FACT_CHECK = ProviderSettings(
     kind="fact_check",
     reasoning_effort="low",
@@ -324,8 +333,17 @@ class OpenAIResponsesProvider:
         if handle is not None:
             # atomic with the caller's stop(): a stopped call never dispatches (R-1)
             if not handle.commit_dispatch():
-                raise ProviderFailure("request", "cancelled")
-            handle.mark_call_started()
+                # stopped first (cancellation or deadline), or the execution budget has
+                # already expired: nothing is sent (settled not_sent)
+                reason = "timeout" if getattr(handle, "deadline_expired", False) else "cancelled"
+                raise ProviderFailure("request", reason)
+            # final application check before invoking the SDK (targeted corrections B,
+            # E3): a stop, cancellation or deadline observed here refuses invocation;
+            # still settled conservatively because dispatch was committed. The check's
+            # lock is released before the SDK call, so a small window remains.
+            if not handle.enter_provider_call():
+                reason = "timeout" if getattr(handle, "deadline_expired", False) else "cancelled"
+                raise ProviderFailure("request", reason)
         resp = client.responses.create(**payload)
         if handle is not None:
             handle.mark_responded()

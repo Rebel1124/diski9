@@ -155,9 +155,13 @@ def test_dry_run_fact_check(store):
 # ============================================================ C2 programme and budget
 def test_programme_reservations_match_the_implemented_pricing():
     rows = dry_run.reservation_exposure()
-    assert [r["reservations_usd"] for r in rows] == [Decimal("2.712500"), Decimal("3.468750"),
-                                                     Decimal("2.268750")]  # fmt: skip
-    assert rows[-1]["cumulative_usd"] == Decimal("8.450000")
+    # CP9.5-C2a Candidate D (investigation reservation 0.775, fact-check unchanged 0.15625):
+    # the planning tool follows the implemented pricing. The worst-case reservation
+    # exposure of the whole proposed programme is US$10.55: above the historical US$10
+    # ceiling, inside the revised US$15 ceiling and US$12 review threshold (8 Dec 2026).
+    assert [r["reservations_usd"] for r in rows] == [Decimal("3.412500"), Decimal("4.343750"),
+                                                     Decimal("2.793750")]  # fmt: skip
+    assert rows[-1]["cumulative_usd"] == Decimal("10.550000")
     assert sum(r["investigations"] for r in rows) == 12
     assert sum(r["fact_checks"] for r in rows) == 8
 
@@ -167,10 +171,21 @@ def test_programme_scenarios_and_stop_threshold():
     assert low["stopped"] is None and high["stopped"] is None
     assert Decimal("2.5") < low["cap_relevant_usd"] < high["cap_relevant_usd"] < Decimal("5.5")
     worst = dry_run.simulate_programme("worst_unreported")
-    assert worst["completed"] == 17 and worst["stopped"]["batch"] == "Batch 3"
-    assert worst["cap_relevant_usd"] <= dry_run.EVALUATION_STOP_USD
-    assert not dry_run.allowance_allows(Decimal("7.5"), Decimal(0), Decimal("0.6"))
-    assert dry_run.allowance_allows(Decimal("7.4"), Decimal(0), Decimal("0.6"))
+    # every request charged at its reservation: under the revised US$12 review stop the
+    # whole programme replays (US$10.55, US$1.45 below the stop, US$4.45 below the ceiling)
+    assert Decimal("12.00") == dry_run.EVALUATION_STOP_USD
+    assert Decimal("15.00") == dry_run.EVALUATION_CAP_USD
+    assert worst["completed"] == 20 and worst["stopped"] is None
+    assert worst["cap_relevant_usd"] == Decimal("10.550000") <= dry_run.EVALUATION_STOP_USD
+    assert worst["estimated_usd"] == Decimal("8.440000")
+    # the historical US$8 stop would have stopped it in Batch 3 after 14 requests
+    old = dry_run.simulate_programme("worst_unreported", stop_at=Decimal("8.00"))
+    assert old["completed"] == 14 and old["stopped"]["batch"] == "Batch 3"
+    # inclusive boundary at the revised stop: below and at allowed, above refused
+    r = Decimal("0.775")
+    assert dry_run.allowance_allows(Decimal("11.224999"), Decimal(0), r)
+    assert dry_run.allowance_allows(Decimal("11.225"), Decimal(0), r)
+    assert not dry_run.allowance_allows(Decimal("11.225001"), Decimal(0), r)
 
 
 # ============================================================ fixture survey

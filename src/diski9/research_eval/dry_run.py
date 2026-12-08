@@ -21,6 +21,7 @@ from decimal import Decimal
 
 from diski9.match_research import budget
 from diski9.match_research.lifecycle import InMemoryRepository
+from diski9.research_eval.programme import C2_PROGRAMME_CEILING_USD, C2_REVIEW_THRESHOLD_USD
 from diski9.research_providers import pricing
 from diski9.research_providers.openai_responses import (
     FACT_CHECK,
@@ -139,8 +140,9 @@ PROGRAMME = (
     ("Batch 2", {"A": 2, "B": 2, "C": 1, "fact_checks": 3}),
     ("Batch 3", {"A": 1, "B": 1, "C": 1, "fact_checks": 3}),
 )
-EVALUATION_CAP_USD = Decimal("10.00")  # proposed, not approved
-EVALUATION_STOP_USD = Decimal("8.00")  # proposed local stop, not approved
+# the owner-approved programme controls (single authority: ``research_eval.programme``)
+EVALUATION_CAP_USD = C2_PROGRAMME_CEILING_USD
+EVALUATION_STOP_USD = C2_REVIEW_THRESHOLD_USD
 # Usage scenarios (units) bracketing the accepted spike's observations (research
 # US$0.14-0.32 buffered, 52-114 s, 3-9 searches; fact-check about US$0.10).
 SCENARIOS = {
@@ -177,8 +179,9 @@ def reservation_exposure(programme=PROGRAMME) -> list[dict]:
 
 def allowance_allows(committed: Decimal, open_reserved: Decimal, next_reserved: Decimal,
                      stop_at: Decimal = EVALUATION_STOP_USD) -> bool:  # fmt: skip
-    """The proposed evaluation stop: refuse a request whose reservation would take
-    evaluation cap-relevant usage plus open reservations past ``stop_at``."""
+    """The programme review stop: refuse a request whose reservation would take
+    programme cap-relevant usage plus open reservations past ``stop_at`` (inclusive
+    boundary: exactly ``stop_at`` is allowed)."""
     return committed + open_reserved + next_reserved <= stop_at
 
 

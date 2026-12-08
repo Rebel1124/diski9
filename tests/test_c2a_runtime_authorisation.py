@@ -277,6 +277,7 @@ def test_entitled_owner_succeeds_with_d_and_c1(store):
     assert len(auth.calls) == 2  # D at entry, C1 before dispatch
     assert len(settlements(repo)) == 1
     assert r.telemetry["dispatch"] == {"dispatch_committed": True, "provider_call_started": True,
+                                       "provider_call_entry_refused": False,
                                        "provider_responded": True}  # fmt: skip
 
 
@@ -394,10 +395,18 @@ def test_existing_offline_examples_still_seal():
 
 
 # ============================================================ C2a: gates A, B, C2
-def test_preflight_has_25_checks_and_the_named_authorisation_check(store):
+def test_preflight_has_28_checks_and_the_named_authorisation_check(store):
+    # CP9.5-C2a Candidate D adds three: limits consistency, the exact US$10 application
+    # ceiling and no running research row
     d = make(store)
     p = pf(store, d)
-    assert p.ready and len(p.checks) == 25
+    assert p.ready and len(p.checks) == 28
+    names = {c.name for c in p.checks}
+    assert {
+        c2a.CONFIG_CHECK,
+        c2a.RUNNING_CHECK,
+        "budget: application ceiling exactly the C2a US$10",
+    } <= names
     assert [c for c in p.checks if c.name == c2a.AUTHORISATION_CHECK][0].ok
     assert p.facts["research_authorisation"] == AUTH_OK
 
@@ -601,10 +610,14 @@ def test_commit_before_stop_is_settled_conservatively(store, monkeypatch, mode):
     assert s["units"]["charge_basis"] == "unreported_reservation"  # possibly sent
     assert s["cap_relevant_usd"] == RESERVED
     assert r.telemetry["dispatch"] == {"dispatch_committed": True, "provider_call_started": False,
+                                       "provider_call_entry_refused": False,
                                        "provider_responded": False}  # fmt: skip
     park.go.set()
     assert _wait(lambda: rt.workers.active == 0)
-    assert len(client.responses.calls) <= 1 and len(settlements(repo)) == 1  # no retry
+    # targeted corrections B/E3: the caller stopped after commitment and before the final
+    # entry check, which observes the stop and refuses SDK invocation (still settled
+    # conservatively, exactly once)
+    assert client.responses.calls == [] and len(settlements(repo)) == 1
 
 
 def test_fake_provider_also_respects_the_commit(store):

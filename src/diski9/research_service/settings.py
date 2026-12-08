@@ -16,6 +16,71 @@ class ResearchDisabled(RuntimeError):
     """Paid research is off (D-5B-4): explicit enable setting and configured key needed."""
 
 
+class ConfigurationMismatch(RuntimeError):
+    """The investigation resource configuration has drifted from the single limits
+    authority (CP9.5-C2a): no runtime is built and nothing is dispatched."""
+
+    def __init__(self, problems: list[str]):
+        self.problems = list(problems)
+        super().__init__("investigation configuration mismatch: " + "; ".join(self.problems))
+
+
+FACT_CHECK_RESERVATION_EXPECTED = {
+    "openai_input": 40_000,
+    "openai_output": 1500,
+    "openai_web_search_call": 3,
+}
+
+
+def investigation_config_problems(provider, fact_provider, config) -> list[str]:
+    """Fail-closed invariants between the limits authority and everything derived from
+    it (CP9.5-C2a): the investigation provider settings, the reservation units, the
+    abandoned-run threshold, the effective per-request HTTP timeouts, the unchanged
+    fact-check settings and reservation, model-default reasoning and no retries.
+    Returns the problems found (empty when consistent)."""
+    from diski9.match_research.limits import INVESTIGATION_LIMITS as L
+    from diski9.research_providers import pricing
+    from diski9.research_providers.openai_responses import FACT_CHECK, INVESTIGATION
+
+    out: list[str] = []
+    cfg = getattr(provider, "cfg", None)
+    fcfg = getattr(fact_provider, "cfg", None)
+    if cfg != INVESTIGATION:
+        out.append("the investigation provider settings are not INVESTIGATION")
+    if cfg is not None:
+        for name in ("max_output_tokens", "max_tool_calls", "deadline_s"):
+            if getattr(cfg, name, None) != getattr(L, name):
+                out.append(f"investigation {name} {getattr(cfg, name, None)} != limits "
+                           f"{getattr(L, name)}")  # fmt: skip
+        if getattr(cfg, "reasoning_effort", "unset") is not None:
+            out.append("investigation reasoning is not the model default")
+    if getattr(config, "abandon_after_s", None) != L.abandon_after_s:
+        out.append(f"abandon_after_s {getattr(config, 'abandon_after_s', None)} != deadline "
+                   f"{int(L.deadline_s)} + grace {L.abandon_grace_s}")  # fmt: skip
+    if L.reservation_units() != pricing.INVESTIGATION_RESERVATION:
+        out.append("investigation reservation units differ from the limits")
+    if pricing.FACT_CHECK_RESERVATION != FACT_CHECK_RESERVATION_EXPECTED:
+        out.append("fact-check reservation units changed")
+    if fcfg != FACT_CHECK:
+        out.append("the fact-check provider settings are not FACT_CHECK")
+    for label, prov, want in (("investigation", provider, L.deadline_s),
+                              ("fact-check", fact_provider, FACT_CHECK.deadline_s)):  # fmt: skip
+        timeout = getattr(prov, "_timeout", None)
+        read = getattr(timeout(), "read", None) if callable(timeout) else None
+        if read != want:
+            out.append(f"{label} per-request read timeout {read} != {want}")
+        retries = getattr(getattr(prov, "client", None), "max_retries", 0)
+        if retries not in (0, None):
+            out.append(f"{label} client retries are enabled ({retries})")
+    return out
+
+
+def require_investigation_config(provider, fact_provider, config) -> None:
+    problems = investigation_config_problems(provider, fact_provider, config)
+    if problems:
+        raise ConfigurationMismatch(problems)
+
+
 @dataclass(frozen=True)
 class TrustedOwner:
     """The owner as established server-side (session principal or server-minted
@@ -88,13 +153,17 @@ def runtime_from_env(store, repo_for, *, authorise, workers: ProviderWorkers | N
                         "EntitlementAuthoriser for lucy.research")  # fmt: skip
     ResearchSettings.from_env().require()
     client = build_client()
+    provider = OpenAIResponsesProvider(client, INVESTIGATION)
+    fact_provider = OpenAIResponsesProvider(client, FACT_CHECK)
+    config = BudgetConfig.from_env()
+    require_investigation_config(provider, fact_provider, config)  # CP9.5-C2a, fail closed
     return ResearchRuntime(
         store=store,
         repo_for=repo_for,
-        provider=OpenAIResponsesProvider(client, INVESTIGATION),
-        fact_provider=OpenAIResponsesProvider(client, FACT_CHECK),
+        provider=provider,
+        fact_provider=fact_provider,
         workers=workers or ProviderWorkers(),
-        config=BudgetConfig.from_env(),
+        config=config,
         enabled=True,
         authorise=authorise,
         production=True,
@@ -143,6 +212,8 @@ def require_runtime(rt: ResearchRuntime, owner) -> None:
         raise ResearchDisabled("paid research is disabled")
     if not isinstance(owner, TrustedOwner):
         raise TypeError("research needs a server-established TrustedOwner")
+    if rt.production:  # CP9.5-C2a: re-checked at every entry of a production runtime
+        require_investigation_config(rt.provider, rt.fact_provider, rt.config)
     check_authoriser(rt)
     rt.authorise(owner)
 

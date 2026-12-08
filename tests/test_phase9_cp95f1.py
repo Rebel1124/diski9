@@ -1008,11 +1008,13 @@ def test_instructions_fit_the_existing_input_budget(state):
     assert len(methodology.methodology_text(state)) < INVESTIGATION.max_input_chars // 4
 
 
-def test_provider_limits_are_unchanged():
+def test_provider_limits_are_the_accepted_candidate_d_limits():
+    """CP9.5-C2a Candidate D (owner-approved): 12 tool calls, 20,000 output tokens
+    including reasoning, 600 s; search context and the fact-check unchanged."""
     from diski9.research_providers.openai_responses import FACT_CHECK, INVESTIGATION
 
     assert (INVESTIGATION.max_tool_calls, INVESTIGATION.max_output_tokens,
-            INVESTIGATION.deadline_s, INVESTIGATION.search_context_size) == (12, 6000, 180.0,
+            INVESTIGATION.deadline_s, INVESTIGATION.search_context_size) == (12, 20_000, 600.0,
                                                                             "medium")  # fmt: skip
     assert (FACT_CHECK.max_tool_calls, FACT_CHECK.max_output_tokens) == (3, 1500)
 

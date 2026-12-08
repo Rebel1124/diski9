@@ -97,11 +97,13 @@ def test_investigation_through_the_real_sdk():
                          "stream"}  # fmt: skip
     assert (body["model"], body["store"], body["stream"], body["service_tier"]) == (
         "gpt-6.2-sol", False, True, "default")  # fmt: skip
-    assert (body["max_tool_calls"], body["max_output_tokens"]) == (12, 6000)
+    assert (body["max_tool_calls"], body["max_output_tokens"]) == (12, 20_000)
     assert body["tools"][0]["filters"]["blocked_domains"] == list(BLOCKED_DOMAINS)
     assert body["include"] == ["web_search_call.action.sources"]
     assert body["text"]["format"]["strict"] is True and "reasoning" not in body
-    assert req.extensions["timeout"] == {"connect": 10.0, "read": 180.0, "write": 30.0,
+    # the effective per-request read timeout is the investigation deadline (600 s under
+    # Candidate D), not the shared client's 180 s default
+    assert req.extensions["timeout"] == {"connect": 10.0, "read": 600.0, "write": 30.0,
                                          "pool": 10.0}  # fmt: skip
     assert res.output == {"ok": 1}
     assert res.usage == {"openai_input": 1000, "openai_cached_input": 200, "openai_output": 300,

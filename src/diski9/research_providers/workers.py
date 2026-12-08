@@ -16,7 +16,8 @@ even when no streaming event ever arrives, and monitors cancellation continuousl
   thread **and** its closer thread have both finished, so repeated timeouts or
   cancellations cannot accumulate threads or active provider calls without bound; new
   requests are refused (``ProviderBusy``) before any reservation while capacity is full.
-* Local cancellation does not stop provider-side processing or billing.
+* Local cancellation or timeout does not necessarily stop provider-side processing or
+  billing; either may continue.
 * **Dispatch commitment (CP9.5-C2a runtime safeguard correction, R-1):** a provider
   commits to dispatch through ``ExecutionHandle.commit_dispatch()`` and the caller gives
   up through ``ExecutionHandle.stop()``. Both take the handle's lock, so exactly one of
@@ -24,6 +25,29 @@ even when no streaming event ever arrives, and monitors cancellation continuousl
   call committed first is treated as possibly sent (settled conservatively). ``sent``
   means *dispatch committed*, not "the provider received it"; ``call_started`` and
   ``responded`` record the later, observed steps as evidence only.
+* **Monotonic execution budget (CP9.5-C2a U1):** the deadline is measured on the pool's
+  monotonic clock from ``started_monotonic`` when the caller gives one (an
+  investigation passes the reading taken with its reservation), otherwise from worker
+  start. Wall-clock changes cannot extend it. ``commit_dispatch`` also refuses once the
+  deadline has passed, under the same lock, so a delayed authorisation or a scheduling
+  race can never dispatch after the deadline even before the caller's next poll; an
+  already exhausted budget returns ``timeout`` without starting the call (not sent).
+* **Commitment, final entry check, SDK invocation, transmission and provider processing
+  are distinct (targeted corrections B and E3).** ``commit_dispatch`` is the settlement
+  basis. Between it and the SDK call, ``enter_provider_call`` re-checks stop,
+  cancellation and the deadline under the handle's lock. The guarantee is limited to
+  what that check observes: if a stop, cancellation or the deadline is observed there,
+  the application refuses to invoke the SDK (the committed request is still settled
+  conservatively). The lock is released before the SDK is invoked, so a small
+  scheduling window remains in which the deadline can pass after the check and the SDK
+  is still invoked; network transmission (request building, connection, TLS) happens
+  inside the SDK and is not observed by the application. ``provider_call_started``
+  records that the final check passed and the application proceeded to invoke the SDK;
+  it is not proof that anything was transmitted. Provider-side processing and billing
+  may continue after a local timeout, cancellation or close. No guarantee is made that
+  the SDK is never invoked, or that no network activity reaches the provider, after
+  the deadline; settlement stays conservative, late results are discarded and
+  settlement is exactly once.
 """
 
 from __future__ import annotations
@@ -39,6 +63,11 @@ from typing import Any
 
 def utc_now() -> datetime:
     return datetime.now(UTC)
+
+
+def monotonic_now() -> float:
+    """The execution-budget clock (resolved at call time, never the wall clock)."""
+    return time.monotonic()
 
 
 class ProviderBusy(RuntimeError):
@@ -61,11 +90,19 @@ class ExecutionHandle:
     """Shared between the caller and the provider call: sent marking (the
     application-observed request start), stage diagnostics, cancellation and closers."""
 
-    def __init__(self, cancel: CancelToken, clock: Callable[[], datetime] = utc_now):
+    def __init__(self, cancel: CancelToken, clock: Callable[[], datetime] = utc_now, *,
+                 monotonic: Callable[[], float] = monotonic_now,
+                 deadline_at: float | None = None):  # fmt: skip
         self.cancel_token = cancel
         self.clock = clock
+        self.monotonic = monotonic
+        self.deadline_at = deadline_at  # monotonic instant after which nothing dispatches
+        self.deadline_expired = False
         self.sent_at: datetime | None = None  # dispatch committed (conservative basis)
-        self.call_started_at: datetime | None = None  # the provider call was entered
+        # the final entry check passed and the application proceeded to invoke the SDK
+        # (application-observed; not proof of transmission)
+        self.call_started_at: datetime | None = None
+        self.entry_refused = False  # committed, but stopped before the SDK was entered
         self.responded_at: datetime | None = None  # the provider call returned
         self.stage = "request"
         self.searches = 0
@@ -109,6 +146,9 @@ class ExecutionHandle:
         with self._lock:
             if self.stopped.is_set() or self.cancel_token.cancelled:
                 return False
+            if self.deadline_at is not None and self.monotonic() >= self.deadline_at:
+                self.deadline_expired = True  # never dispatch after the deadline
+                return False
             if self.sent_at is None:
                 self.sent_at = self.clock()
             return True
@@ -124,17 +164,41 @@ class ExecutionHandle:
             if self.call_started_at is None:
                 self.call_started_at = self.clock()
 
+    def enter_provider_call(self) -> bool:
+        """The final application check before the SDK call (CP9.5-C2a targeted
+        corrections B and E3), after :meth:`commit_dispatch`. Under the handle's lock,
+        serialised with :meth:`stop`: returns False, and records ``entry_refused``, when
+        it observes that the caller has stopped waiting, the request was cancelled or
+        the execution deadline has passed; otherwise records ``call_started_at`` (the
+        application is proceeding to invoke the SDK) and returns True. The lock is
+        released before the SDK is invoked, so a deadline that passes after this check
+        is not observed here. Dispatch stays committed either way, so a refused entry is
+        still settled conservatively (commitment is the settlement basis)."""
+        with self._lock:
+            expired = self.deadline_at is not None and self.monotonic() >= self.deadline_at
+            if self.stopped.is_set() or self.cancel_token.cancelled or expired:
+                self.deadline_expired = self.deadline_expired or expired
+                self.entry_refused = True
+                return False
+            if self.call_started_at is None:
+                self.call_started_at = self.clock()
+            return True
+
     def mark_responded(self) -> None:
         with self._lock:
             if self.responded_at is None:
                 self.responded_at = self.clock()
 
     def evidence(self) -> dict:
-        """Dispatch evidence for reports: commitment (the settlement basis) is kept
-        apart from the observed provider call."""
+        """Dispatch evidence for reports, as the application observes it: commitment
+        (the settlement basis); ``provider_call_started`` (the final check passed and
+        the SDK was about to be invoked, not proof of transmission);
+        ``provider_call_entry_refused`` (committed, but the final check refused SDK
+        invocation); ``provider_responded`` (the SDK call returned)."""
         return {
             "dispatch_committed": self.dispatch_committed,
             "provider_call_started": self.call_started,
+            "provider_call_entry_refused": self.entry_refused,
             "provider_responded": self.responded,
         }
 
@@ -172,11 +236,13 @@ class WorkerOutcome:
 
 class ProviderWorkers:
     def __init__(self, max_active: int = 2, *, clock: Callable[[], datetime] = utc_now,
-                 poll_s: float = 0.05):  # fmt: skip
+                 poll_s: float = 0.05,
+                 monotonic: Callable[[], float] = monotonic_now):  # fmt: skip
         if max_active < 1:
             raise ValueError("max_active must be at least 1")
         self.max_active = max_active
         self.clock = clock
+        self.monotonic = monotonic  # the execution-budget clock (never the wall clock)
         self.poll_s = poll_s
         self._sem = threading.BoundedSemaphore(max_active)
         self._lock = threading.Lock()
@@ -263,16 +329,25 @@ class Slot:
         *,
         deadline_s: float,
         cancel: CancelToken | None = None,
+        started_monotonic: float | None = None,
     ) -> WorkerOutcome:
         cancel = cancel or CancelToken()
-        handle = ExecutionHandle(cancel, self.pool.clock)
-        t0 = time.monotonic()
+        mono = self.pool.monotonic
+        t0 = mono() if started_monotonic is None else started_monotonic
+        handle = ExecutionHandle(cancel, self.pool.clock, monotonic=mono,
+                                 deadline_at=t0 + deadline_s)  # fmt: skip
         with self._lock:
             self._used = True
         if cancel.cancelled:  # cancelled before anything was sent
             self._used = False
             self.release_unused()
             return WorkerOutcome("cancelled", handle, ended_at=self.pool.clock())
+        if mono() - t0 >= deadline_s:  # budget exhausted before the call: nothing sent
+            self._used = False
+            self.release_unused()
+            handle.stop()
+            return WorkerOutcome("timeout", handle, ended_at=self.pool.clock(),
+                                 elapsed_s=round(mono() - t0, 3))  # fmt: skip
         box: dict = {}
         done = threading.Event()
 
@@ -291,18 +366,18 @@ class Slot:
             if cancel.cancelled:
                 status = "cancelled"
                 break
-            if time.monotonic() - t0 >= deadline_s:
+            if mono() - t0 >= deadline_s:
                 status = "timeout"
                 break
         if status is None:
             ok = "error" not in box
             return WorkerOutcome("completed" if ok else "failed", handle, box.get("value"),
                                  box.get("error"), box.get("finished_at"), self.pool.clock(),
-                                 round(time.monotonic() - t0, 3))  # fmt: skip
+                                 round(mono() - t0, 3))  # fmt: skip
         handle.stop()  # serialised with commit_dispatch: ``sent`` is final from here
         self._spawn(handle.close, "research-provider-closer")  # never blocks the caller
         return WorkerOutcome(status, handle, ended_at=self.pool.clock(),
-                             elapsed_s=round(time.monotonic() - t0, 3))  # fmt: skip
+                             elapsed_s=round(mono() - t0, 3))  # fmt: skip
 
 
 __all__ = [

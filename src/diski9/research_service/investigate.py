@@ -55,11 +55,16 @@ class InvestigationResult:
     telemetry: dict | None = None
 
 
-def _reservation(rt: ResearchRuntime, kind: str, units: dict, model: str) -> budget.Reservation:
+def _reservation(rt: ResearchRuntime, kind: str, units: dict, model: str, *,
+                 exclusive: bool = False) -> budget.Reservation:  # fmt: skip
     est, reserved = pricing.reservation_amounts(units)
-    return budget.Reservation(kind, reserved, est, rt.clock(), rt.config,
+    # U1: the wall-clock ``now`` (persisted as requested_at; abandonment is measured from
+    # it) and the monotonic starting point of the local execution budget, taken together
+    now, started = rt.clock(), rt.workers.monotonic()
+    return budget.Reservation(kind, reserved, est, now, rt.config,
                               pricing.PRICING_VERSION, "openai", model, dict(units),
-                              pricing.SAFETY_FACTOR)  # fmt: skip
+                              pricing.SAFETY_FACTOR, started_monotonic=started,
+                              refuse_if_running=exclusive)  # fmt: skip
 
 
 def investigate(
@@ -69,8 +74,17 @@ def investigate(
     fixture_id: int,
     origin: str = "button",
     cancel: CancelToken | None = None,
+    exclusive: bool = False,
 ) -> InvestigationResult:
-    """One explicitly requested, fresh investigation (never replaced by reuse)."""
+    """One explicitly requested, fresh investigation (never replaced by reuse).
+
+    ``exclusive`` (the CP9.5-C2a final execution gate, U3): refuse under the budget lock,
+    before any reconciliation, if the owner has any running research row.
+
+    The local execution budget (``rt.provider.cfg.deadline_s``) counts on a monotonic
+    clock from the reservation (U1), so reservation processing, repository retrieval,
+    worker setup and pre-dispatch authorisation all consume it, and no dispatch can be
+    committed after it expires."""
     require_runtime(rt, owner)
     cancel = cancel or CancelToken()
     res, ctx = prepare_research(rt.store, fixture_id)
@@ -101,7 +115,8 @@ def investigate(
         slot.release_unused()
         raise
     svc = ResearchService(repo)
-    reservation = _reservation(rt, "research", pricing.INVESTIGATION_RESERVATION, rt.provider.model)
+    reservation = _reservation(rt, "research", pricing.INVESTIGATION_RESERVATION,
+                               rt.provider.model, exclusive=exclusive)  # fmt: skip
     try:
         run = svc.start_reserved(
             reservation=reservation, user_id=owner.user_id, assistant=ASSISTANT,
@@ -120,7 +135,8 @@ def investigate(
         authorise_before_dispatch(rt, owner)  # C1: refusal is settled not_sent
         return rt.provider.research(request, handle=h)
 
-    out = slot.run(call, deadline_s=rt.provider.cfg.deadline_s, cancel=cancel)
+    out = slot.run(call, deadline_s=rt.provider.cfg.deadline_s, cancel=cancel,
+                   started_monotonic=reservation.started_monotonic)  # fmt: skip
     return _finish(rt, svc, run, reservation, out)
 
 
@@ -192,9 +208,9 @@ def reconcile_abandoned(rt: ResearchRuntime, *, owner: TrustedOwner) -> list[str
         raise TypeError("research needs a server-established TrustedOwner")
     repo = rt.repo_for(owner)
     svc = ResearchService(repo)
-    _, reserved = pricing.reservation_amounts(pricing.INVESTIGATION_RESERVATION)
+    # each abandoned run is charged its own sealed reservation (legacy rows: 0.60)
     return repo.reconcile_abandoned(rt.clock(), rt.config, user_id=owner.user_id,
-                                    reconcile=svc.seal_abandoned, default=reserved)  # fmt: skip
+                                    reconcile=svc.seal_abandoned)  # fmt: skip
 
 
 def usage_summary(rt: ResearchRuntime, *, owner: TrustedOwner) -> dict:

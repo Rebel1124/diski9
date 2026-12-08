@@ -15,6 +15,8 @@ import hashlib
 import json
 from decimal import Decimal
 
+from diski9.match_research.limits import INVESTIGATION_LIMITS
+
 SAFETY_FACTOR = Decimal("1.25")
 PRICES = {
     "openai_input": Decimal("2.00") / 1_000_000,
@@ -22,14 +24,14 @@ PRICES = {
     "openai_output": Decimal("10.00") / 1_000_000,
     "openai_web_search_call": Decimal("10.00") / 1000,
 }
-# Reserved (pessimistic) units. Input includes hosted search content, which the
-# application cannot cap directly: 150k is an allowance for budgeting, not an
-# enforceable provider token ceiling.
-INVESTIGATION_RESERVATION = {
-    "openai_input": 150_000,
-    "openai_output": 6000,
-    "openai_web_search_call": 12,
-}
+# Reserved (pessimistic) units, derived from the single limits authority (CP9.5-C2a
+# Candidate D): the output ceiling (reasoning included), every allowed hosted tool call
+# counted as a billable search (a conservative assumption, not a billing statement), and
+# the input allowance. Input includes hosted search content, which the application cannot
+# cap directly: the allowance is for budgeting, not an enforceable provider token ceiling.
+# The units are sealed with each run (``budget.reservation_metadata``); PRICING_VERSION
+# covers prices and the safety factor only.
+INVESTIGATION_RESERVATION = INVESTIGATION_LIMITS.reservation_units()
 FACT_CHECK_RESERVATION = {
     "openai_input": 40_000,
     "openai_output": 1500,
