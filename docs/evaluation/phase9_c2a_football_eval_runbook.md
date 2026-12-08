@@ -1147,7 +1147,7 @@ F="$REPORTS/f3-technical-$TS.txt"; if [ -e "$F" ] || [ -L "$F" ]; then echo "REF
 ### 9. Goal Model 1.1 baselines and official forecasts (local; requests blocked)
 
 ```bash
-[ -f "$REPORTS/request1-ok-$TS" ] && [ -f "$REPORTS/request2-ok-$TS" ] && [ -f "$REPORTS/f3-validated-$TS" ] && uv run python -I "$EVALDIR/scripts/guard.py" writable "$EVAL" "$ORIG" && ( unset OPENAI_API_KEY DISKI9_APP_DATABASE_URL DISKI9_DATABASE_URL DISKI9_API_FOOTBALL_KEY; export DISKI9_API_FOOTBALL_BASE_URL=http://127.0.0.1:9/ DISKI9_API_FOOTBALL_REQUEST_BUDGET=0 DISKI9_API_FOOTBALL_MAX_RETRIES=0; uv run diski9 --database-url "sqlite:///$EVAL" screener-refresh --competitions 39 --days 14 ) 2>&1 | tee "$REPORTS/goal-model-$TS.log" | tail -2 && echo STEP-OK || echo STEP-FAILED
+[ -f "$REPORTS/request1-ok-$TS" ] && [ -f "$REPORTS/request2-ok-$TS" ] && [ -f "$REPORTS/f3-validated-$TS" ] && uv run python -I "$EVALDIR/scripts/guard.py" writable "$EVAL" "$ORIG" && ( unset OPENAI_API_KEY DISKI9_APP_DATABASE_URL DISKI9_DATABASE_URL DISKI9_API_FOOTBALL_KEY; export DISKI9_API_FOOTBALL_BASE_URL="http""://127.0.0.1:9/" DISKI9_API_FOOTBALL_REQUEST_BUDGET=0 DISKI9_API_FOOTBALL_MAX_RETRIES=0; uv run diski9 --database-url "sqlite:///$EVAL" screener-refresh --competitions 39 --days 14 ) 2>&1 | tee "$REPORTS/goal-model-$TS.log" | tail -2 && echo STEP-OK || echo STEP-FAILED
 ```
 
 **Expected:** `N fixtures: {'inserted': N, 'unchanged': 0, …, 'forecasts_recorded': N, 'retired_old_version': M}`,

@@ -90,6 +90,13 @@ REPORT_SCHEMA = "c2a.investigation_report/1"
 RUN_LOCK = "c2a-single-run.lock"
 MIN_MIGRATION = "app_0013"
 CLOSED_PORT_URL = "http://127.0.0.1:9/"
+# The renderer-safe shell representation of CLOSED_PORT_URL for procedures (CP9.5-C2a URL
+# copy-path correction; R6 retrospective section 5). It evaluates to exactly CLOSED_PORT_URL
+# in POSIX shells (zsh, bash) but contains no contiguous "http://", so Markdown renderers
+# cannot autolink it and a rendered copy cannot paste a link-formatted value. Documentation
+# only: the runtime always overwrites the base URL (isolate_process_environment) and
+# preflight check 13 verifies it, whatever the shell passed in.
+CLOSED_PORT_URL_SHELL = '"http""://127.0.0.1:9/"'
 DEFAULT_CREDENTIALS = Path("~/.config/diski9/lucy-spike.env").expanduser()
 TRUTHY = ("1", "true", "yes")
 # SDK settings that could silently redirect requests or bill another organisation/project
