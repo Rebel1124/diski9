@@ -5352,7 +5352,9 @@ Residual limitations: the boundary protects against accidental application-level
 against deliberate code in the trusted process (which could, for example, register its own class
 as an offline transport or set private slots); R-0, R-2, R-3 and G4-G6 unchanged (60.7).
 
-## 61. CP9.5-C2a Candidate D (locally accepted; final integrated acceptance pending consolidated GitHub CI)
+## 61. CP9.5-C2a Candidate D (accepted and closed; CI216)
+
+**Final integrated acceptance (owner, 9 Dec 2026):** accepted and closed after consolidated GitHub CI216 (section 64). The status text below is kept as written on 8 Dec 2026.
 
 **Status (owner, 8 Dec 2026):**
 
@@ -5660,7 +5662,9 @@ preserved unchanged and are not reproduced in the repository.
   the deferred verifier expiry split (P9-VERIFIER-EXPIRY-SPLIT).
 - Actual R5 record compatibility with E1: verified in the readiness procedure (section 61.5).
 
-## 63. API-Football renderer-safe URL copy-path correction (locally accepted; consolidated GitHub CI pending)
+## 63. API-Football renderer-safe URL copy-path correction (accepted and closed; CI216)
+
+**Final integrated acceptance (owner, 9 Dec 2026):** accepted and closed after consolidated GitHub CI216 (section 64). The status text below is kept as written on 8 Dec 2026.
 
 **Status (owner, 8 Dec 2026):** implemented, independently reviewed by ChatGPT and **accepted
 locally**. Final integrated acceptance follows the single consolidated GitHub CI run covering
@@ -5752,3 +5756,84 @@ procedure remains a later readiness deliverable.
 - The repository test covers Markdown shell blocks under `docs/`. It is not a general-purpose
   shell parser or proof of compliance for procedures outside the repository; the readiness
   validators must check the gate-numbered calibration procedure explicitly.
+
+## 64. CI216 final integrated acceptance (owner, 9 Dec 2026)
+
+**Accepted by the owner after independent review by ChatGPT** (decision row
+P9-CP95C2A-CI216-ACCEPT):
+
+- Candidate D's final integrated implementation, including corrections A to D and refinements
+  E1 to E3 (section 61);
+- the API-Football renderer-safe URL copy-path correction (section 63);
+- consolidated GitHub CI216;
+- procedure delta revision 4 as the authoritative proposed readiness baseline (section 63.5);
+- the R5/R6 documentation consolidation (section 62), and the previously accepted
+  P9-CP910-CONNROLE-REVIEW and P9-VERIFIER-EXPIRY-SPLIT;
+- the Power & Tempo documentation consolidation and the reconciliation of the earlier entries:
+  P9-PT-ACCEPT is historical and superseded in scope by the final D1 to D26 record;
+  P9-PT-C3A-ID and P9-PT-C3A-POISSON remain C3-A acceptance requirements subordinate to the
+  final record ([index](phase9_power_tempo/README.md));
+- the disclosed warnings and limitations.
+
+### 64.1 Accepted integrated baseline
+
+| Item | Value |
+|---|---|
+| CI run | 216, run ID 48166255649, automatic on push (exactly one consolidated run) |
+| Tested commit | `fe2417cf281f23260dccfe962b04e94688ef26bf` |
+| Tests | 4,913 expected; 4,913 collected; **4,913 passed**; 0 failed; 0 skipped; 0 errors |
+| Durations | test step 3,212.91 s (pytest); workflow 54 min 41 s |
+| Database | PostgreSQL 17.12 (service image `postgres:17`) |
+| Dependencies | fresh installation (new virtual environment, 65 packages) |
+| Checks | migration validation, lint and formatting passed; full scope (not the documentation-only path) |
+| Authentication | real Supabase Auth, `supabase/gotrue:v2.198.0` |
+| Browser | pinned Playwright with headless Chromium; required browser tests passed |
+
+- **CI216 supersedes CI215** as the formally accepted integrated implementation baseline.
+  CI215 (run 47769598029, `bbd785a1200d3de39ed969256d23546094c5ffbc`, 4,695 passed) is
+  preserved as the preceding accepted baseline.
+- **The accepted baseline is the tested commit `fe2417c`.** The later documentation-only
+  acceptance commit that adds this section (`[skip ci]`) changes no source or test file and is
+  not a separately tested baseline.
+- **Outstanding verifications resolved.** The two differences disclosed for the local
+  integrated run (PostgreSQL 16.15 rather than 17; an existing virtual environment rather than a
+  fresh installation; P9-CP95C2A-D-INTEGRATED, P9-CP95C2A-CI-DEFERRAL) are resolved by CI216.
+- The local regression and mutation evidence in sections 61.4, 61.6 and 63.4 is preserved
+  unchanged; historical reports are not altered.
+- **CI216 log evidence.** The full job log (job 147831842477) was downloaded to the development
+  session scratchpad (`ci216/job.log`, SHA-256
+  `47c9fd4b603e3c449b2bb7eab3ae3ba9656f7bc32d9ff76880918b599fc8f4be`). The scratchpad is
+  temporary session storage, not a repository record; the authoritative run is GitHub Actions run
+  48166255649, and this section is the repository-native record. The log shows the unchanged
+  workflow environment value for the closed-port API-Football URL; no API-Football or provider
+  request was made.
+
+### 64.2 Status after this acceptance
+
+- Candidate D: **accepted and closed**.
+- URL copy-path correction: **accepted and closed**.
+- CI216: **formally accepted integrated baseline**.
+- R5: failed and unaccepted. R6: accepted and closed.
+- CP9.5-C2a: **incomplete**. CP9.5-C2b: not started.
+- C3 Power & Tempo: architecture accepted and closed for planning; implementation not started
+  and not authorised.
+- CP9.6 and later checkpoints: not started.
+
+Integrated implementation acceptance is **not** calibration readiness or live research
+acceptance. All Candidate D configuration, financial controls (C2a application ceiling exactly
+US$10; programme US$12 review / US$15 ceiling), historical pricing contracts, privacy controls,
+runtime isolation, owner scoping, deadline safeguards and settlement behaviour are unchanged.
+The mandatory dedicated non-superuser, non-BYPASSRLS connecting role before external beta and the
+stronger lifecycle, concurrency and financial safeguards required before external beta remain
+outstanding.
+
+### 64.3 Next (each step separately authorised)
+
+1. Master Roadmap and Chat Handover updates (owner and ChatGPT).
+2. Financial and calibration readiness: provider prices and billing semantics; hosted tool-call
+   enforcement and usage; timeout and cancellation billing; the effective US$10 application
+   ceiling; provider budget enforceability and the US$10 / US$15 reconciliation; current usage
+   and headroom; actual R5 record compatibility with E1; direct database identity and connection
+   mode; the gate-numbered procedure with revision 4 applied; configuration and outcome
+   validators; independent readiness review. STOP before paid execution.
+3. A separately authorised controlled C2a live attempt.
