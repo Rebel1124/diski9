@@ -358,10 +358,13 @@ WEATHER_GUIDANCE = (
     "example about weather and scoring: assess the match-specific conditions, football "
     "mechanisms and uncertainty. Record it in structured_findings.weather with the same "
     "status as the weather coverage entry: venue; local kickoff with its UTC offset and "
-    "IANA timezone; forecast issue and retrieval times; a target period that includes "
+    "IANA timezone; the issue time if stated, else null; retrieved_at (optional, "
+    "unverified); a target period that includes "
     "kickoff and the forecast's scope; reported conditions; measurements; forecast "
     "uncertainty; and the football implications (an inference with no predetermined "
-    "direction). Searched without a reliable forecast: insufficient_evidence with a note, "
+    "direction). Ordinary conditions need no adjustment. A forecast issued after the "
+    "research time is context only; an unknown issue time keeps a weather effect Small. "
+    "Searched without a reliable forecast: insufficient_evidence with a note, "
     "no evidence and no measurements; not searched: not_investigated with a note."
 )
 
@@ -437,7 +440,9 @@ def coverage_guidance(state: str) -> str:
         "evidence behind investigated_material"
         + (" and already_reflected" if state in ("A", "B") else "")
         + ". affects lists the sides whose scoring a finding concerns (default: the "
-        "entry's own side; both for fixture items). In uncertainty, say whether availability, "
+        "entry's own side; both for fixture items). A team entry cites evidence about that "
+        "team and, for a comparative assessment, may also cite correctly attributed "
+        "opponent evidence. In uncertainty, say whether availability, "
         "line-ups, weather and key players were covered for both teams, and list any "
         "checklist item not investigated and why (for example, the search budget ran out). "
         "Never claim coverage you did not undertake: coverage is self-reported, it is "
@@ -695,8 +700,11 @@ def methodology_text(state: str) -> str:
             "Separate fact confidence (is it true?) from impact confidence (how much does "
             "it change estimated goals?). A confirmed fact does not establish a large "
             "impact.",
-            "Baseline incorporation: state reflected, not_reflected or uncertain, with a "
-            "basis. The information cutoff is evidence, not proof, in both directions. "
+            "Baseline incorporation: state reflected, not_reflected, partially_reflected or "
+            "uncertain, with a basis. partially_reflected: the event is in the baseline but a "
+            "stated aspect is not; the basis names both and only the incremental aspect may "
+            "support an effect. The information cutoff is evidence, not proof, in both "
+            "directions. "
             "Reflected information never justifies an adjustment for the same effect.",
             bands_guidance(),
             "Double counting: give each piece of evidence an event_key for the underlying "

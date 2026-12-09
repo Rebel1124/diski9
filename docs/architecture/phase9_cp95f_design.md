@@ -5837,3 +5837,109 @@ outstanding.
    mode; the gate-numbered procedure with revision 4 applied; configuration and outcome
    validators; independent readiness review. STOP before paid execution.
 3. A separately authorised controlled C2a live attempt.
+
+## 65. C2a R7 investigation and targeted contract refinement (9 Dec 2026)
+
+### 65.1 R7 result (accepted assessment)
+
+One authorised paid C2a calibration investigation (R7) ran under Candidate D on fixture 1557515
+(Manchester City v Chelsea) on 9 Dec 2026 at 08:41:08Z. The owner accepted the technical
+execution and safeguard results after independent review by ChatGPT (decision row
+P9-C2A-R7-RESULT):
+
+| Item | Value |
+|---|---|
+| Outcome | completed, not truncated; sealed proposal **rejected** under the contract then in force |
+| Run / record hash | `e536c87c-e257-4480-b252-a466775d1916` / `937a62b7c5de32e0c7827d40692c1ca5b094c005961ce815cdc8405a6a43ab38` |
+| Elapsed / usage | 186.4 s; input 93,400, cached 0, output 12,514 (reasoning 2,045); 8 hosted searches |
+| Cost | estimate US$0.391940; cap-relevant US$0.489925; one ledger row; ledger 0.316922 → 0.806847 |
+| Provider | month-to-date US$3.19 → US$3.58 (+US$0.39) at the immediate post-run check |
+| Rejection | `weather_after_research_time`; `coverage_wrong_team` ×2; warning `incorporation_contrary_to_dates` (E6) |
+
+Candidate D resolved the R5 capacity issue. The R7 proposal **remains rejected**: its sealed
+status is never changed retrospectively. Validation-contract failure is distinguished from
+football research quality, which the validator does not assess. C2a remains open.
+
+### 65.2 Simplified financial reconciliation (P9-C2A-FIN-SIMPLIFY)
+
+The routine 30-minute and next-day provider dashboard checks (R2a, R2b) are no longer separate
+mandatory owner actions. Retained unchanged: pre-run financial verification; application usage
+accounting and buffered settlement; the immediate post-run provider reconciliation during
+calibration; every ceiling, reservation, pricing contract, long-context safeguard and stop rule.
+The next routine pre-run verification includes the drift and attribution checks: the provider
+month-to-date increase since the last immediate post-run check must not exceed the remaining
+buffer of the runs since then (for R7: 0.489925 − 0.39 = US$0.0999), and the Diski9-Lucy project
+must show no other usage in the interval. Enhanced reconciliation (later readings, run-day line
+items, cache-write investigation) is required only for missing usage, unexplained or
+unattributable expenditure, a month-boundary run or an exceeded buffered settlement. No routine
+screenshot requirement is added. R7's reconciliation is provisionally satisfactory; **the
+accepted residual risk is that the provider may post further R7 charges later** (daily
+granularity, undocumented reporting delay): the reported charge is not claimed to be final.
+No financial configuration changed.
+
+### 65.3 Contract refinement (P9-C2A-R7-CONTRACT)
+
+Owner-approved; policy version `7120690edd8b702e` (from `014415ac9f495137`); methodology
+versions A `b4c4eab9b178464a`, B `8fe2945821b54c84`, C `bb624a4f6cd3a7cf`. All new behaviour
+applies to runs with application-observed provider timing (every production run); legacy and test
+runs without it keep the earlier rules (consistent with D-5-5).
+
+**Weather (W1–W7).** The forecast issue time is source information; the weather `retrieved_at`
+is the model's own unverified report.
+
+- `retrieved_at` is never compared with the research time (`as_of` is fixed before dispatch, so
+  live retrieval always follows it). It may be null (flag `weather_retrieval_time_unknown`). A
+  value outside the observed request window (±1 day, as for evidence) or earlier than the issue
+  time is flagged (`weather_retrieved_at_outside_request_window`, `weather_times_inconsistent`),
+  never rejected.
+- A forecast issued after the research time is context only: it cannot support
+  `investigated_material` (rejection `weather_effect_inadmissible`) or any adjustment (effect
+  problem `weather_effect_inadmissible`); otherwise it is flagged
+  (`weather_issued_after_research_time`).
+- Weather evidence is capped at Small when the issue time is unknown (retained for now).
+- Honest weather gaps (`insufficient_evidence`, `not_investigated`) and ordinary conditions with a
+  zero value are valid; `forecast_target`, `forecast_scope` and `reported_conditions` stay required
+  for investigated weather.
+
+**Comparative coverage.** A team coverage entry may also cite correctly attributed opponent
+evidence for a comparative assessment, provided at least one cited usable item concerns its own
+side (otherwise `coverage_wrong_team`). Comparative use raises the informational flag
+`coverage_comparative_evidence` (no owner approval required). No reciprocal citation requirement
+and no new quantitative category. Item attribution, effect alignment (`check_alignment`), category
+and band limits and the per-event, per-team double-counting rules are unchanged; one event may
+affect both teams through distinct mechanisms.
+
+**Partial incorporation.** `partially_reflected` is added to the incorporation enum (the strict
+output schema changes accordingly). It needs a basis naming what the baseline already captures and
+what is incremental (`incorporation_basis_missing` otherwise); only the incremental aspect,
+described in the effect's existing `incremental_justification`, may support an adjustment; it is
+capped at Small as the conservative default for this checkpoint (partial incorporation alone is
+not necessarily a permanent reason to limit magnitude; future calibration may revisit this); the
+date-contradiction flag is not raised for it. `reflected`, `not_reflected` and `uncertain` keep
+their meaning.
+
+**Compatibility.** Sealed records are never rewritten or revalidated for status. The changes relax
+rules or add flags; the enum is a superset. Revision departures recorded under the F1 policy remain
+reproducible (`check_alignment` is unchanged; both policy versions map to the same ruleset).
+Earlier accepted runs become ineligible for reuse under the new policy and methodology, as
+intended. The longest methodology text is 29,785 characters, inside the existing 30,000-character
+input budget.
+
+### 65.4 Offline replay (P9-C2A-R7-REPLAY)
+
+`src/diski9/research_eval/replay.py` revalidates a sealed proposal from a C2a report JSON
+(checksum-verified, read-only) with the validator of a chosen source tree: evaluation only, never
+resealed, never written to a database, never applied. Results for R7 (report SHA-256
+`0876ad62e6882b394f2da7e4fffb5b6dfe8565aa45ef8dd6d884c84468ea96a0`):
+
+| Validator | Outcome | Reasons | Flags |
+|---|---|---|---|
+| Original (`8f79e65`, policy `014415ac9f495137`) | `proposal_rejected`, **reproduces the sealed outcome exactly** | the three sealed reasons | E6 date warning |
+| Corrected (policy `7120690edd8b702e`) | `proposal_accepted` | none | `coverage_comparative_evidence` ×2 (informational); E6 date warning (preserved) |
+
+The proposal was not modified. Replayed values: fitness City −0.05, Chelsea +0.05 (final 1.78 /
+1.19 from 1.83 / 1.14). Review-only Goal Model probabilities: baseline home 0.5351, draw 0.2289,
+away 0.2359; replayed home 0.5121, draw 0.2330, away 0.2549 (over 2.5 unchanged at 0.5701, as the
+total is unchanged). No market information; nothing applied to Your View. Replay tests the
+validator against real output, not the corrected prompts; C2a acceptance also requires one
+successful live investigation under the corrected prompts and validator.

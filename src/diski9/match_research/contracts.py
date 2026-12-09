@@ -32,7 +32,9 @@ STATES = ("A", "B", "C")
 MODEL_VERSION_RE = re.compile(r"^[0-9]+(\.[0-9]+){0,3}$")
 PARAMS_HASH_RE = re.compile(r"^[0-9a-f]{16}$")
 TEAMS = ("home", "away", "both", "neither")
-INCORPORATION = ("reflected", "not_reflected", "uncertain")
+# partially_reflected (P9-C2A-R7-CONTRACT): the event's direct outcome is captured in the
+# baseline, a stated aspect is not; only that incremental aspect may support an effect
+INCORPORATION = ("reflected", "not_reflected", "partially_reflected", "uncertain")
 DIRECTIONS = ("up", "down", "none", "unclear")
 RELATIONS = ("primary", "distinct_incremental")
 

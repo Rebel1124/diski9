@@ -121,6 +121,9 @@ class ItemInfo:
     tier_sources: list[int] = field(default_factory=list)
     class_problem: str | None = None
     capped: list[str] = field(default_factory=list)  # reasons limiting it to Small
+    # P9-C2A-R7-CONTRACT: why this item may not support any adjustment (still usable as
+    # context, e.g. a forecast issued after the research time)
+    inadmissible: str | None = None
     # sources that may support numbers: all sources (legacy, no grounding) or only
     # provider-reported consulted sources (CP9.5-B)
     support: list = field(default_factory=list)
@@ -269,6 +272,9 @@ def _assess(
     # conservative Small-band caps (D5)
     if e.baseline_incorporation == "uncertain":
         info.capped.append("baseline incorporation uncertain")
+    if e.baseline_incorporation == "partially_reflected":
+        # P9-C2A-R7-CONTRACT: conservative default for this checkpoint
+        info.capped.append("baseline incorporation partial")
     if info.undated:
         info.capped.append("undated evidence")
     if ctx.baseline.state == "B" and info.cutoff_relation == "before":
@@ -320,6 +326,22 @@ def _freshness(
 
 
 # --------------------------------------------------------------------------- governance
+def _weather_admissibility(infos: dict, sf, ctx) -> None:
+    """P9-C2A-R7-CONTRACT (observed timing only): weather evidence follows the forecast
+    issue time recorded in the structured weather findings. Unknown: capped at Small. After
+    the research time: never adjustment support (it stays usable context)."""
+    wx = getattr(sf, "weather", None)
+    if wx is None:
+        return
+    for i in infos.values():
+        if i.item.claim_type not in structured.WEATHER_EVIDENCE_TYPES:
+            continue
+        if wx.forecast_issued_at is None:
+            i.capped.append("weather forecast issue time unknown")
+        elif wx.forecast_issued_at > ctx.as_of:
+            i.inadmissible = "forecast issued after the research time"
+
+
 def _unmet(info: ItemInfo, band: str) -> list[str]:
     """Conditions an item fails for supporting an adjustment in ``band``."""
     e, out = info.item, []
@@ -506,6 +528,8 @@ def validate(
         )
 
     infos = {e.id: _assess(e, ctx, flags, grounding, observed) for e in proposal.evidence}
+    if observed is not None:
+        _weather_admissibility(infos, proposal.structured_findings or findings_reference, ctx)
     exp = exposure.assess_proposal(proposal, state, grounding)
     for eid in exp.evidence_with_market_content:
         infos[eid].excluded = infos[eid].excluded or "market_content"
@@ -532,6 +556,18 @@ def validate(
         if i.class_problem:
             flags.append(
                 Reason("class_inconsistent_with_sources", f"evidence.{i.item.id}", i.class_problem)
+            )
+        if (
+            i.item.baseline_incorporation == "partially_reflected"
+            and not (i.item.incorporation_basis or "").strip()
+        ):
+            reasons.append(
+                Reason(
+                    "incorporation_basis_missing",
+                    f"evidence.{i.item.id}",
+                    "partially_reflected needs a basis naming what the baseline already "
+                    "captures and what is incremental",
+                )
             )
         if i.item.baseline_incorporation == "not_reflected" and i.cutoff_relation == "before":
             flags.append(
@@ -652,7 +688,9 @@ def validate(
     # structured findings (CP9.5-F1): descriptive, never a calculation input
     sf = proposal.structured_findings
     if findings_mode == "required" and sf is not None:
-        r, fl = structured.check_findings(sf, proposal, ctx, infos, state, Reason)
+        r, fl = structured.check_findings(
+            sf, proposal, ctx, infos, state, Reason, observed=observed
+        )
         reasons += r
         flags += fl
         r, fl = structured.check_alignment(sf, proposal, state, Reason)
@@ -812,6 +850,8 @@ def _effect_checks(
             problems.append(("unavailable_evidence_used", "no evidence"))
         if e.baseline_incorporation == "reflected" and not relative:
             problems.append(("reflected_evidence_used", "already reflected in the baseline"))
+        if i.inadmissible:
+            problems.append(("weather_effect_inadmissible", i.inadmissible))
         if not e.fixture_relevant:
             problems.append(
                 ("irrelevant_evidence_used", "relevance to the fixture not established")

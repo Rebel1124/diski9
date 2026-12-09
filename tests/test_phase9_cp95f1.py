@@ -28,6 +28,8 @@ STATES = ("A", "B", "C")
 F1_METHODOLOGY = {"A": "42b35db55a9fe8d5", "B": "8b0809bf159480a6", "C": "65787850ec37e927"}
 F1_POLICY = "014415ac9f495137"  # F1 refinement: revision departures flagged
 CP95E_POLICY = "fb4f1e694e935760"
+R7_METHODOLOGY = {"A": "b4c4eab9b178464a", "B": "8fe2945821b54c84", "C": "bb624a4f6cd3a7cf"}
+R7_POLICY = "7120690edd8b702e"  # C2a R7 refinement (P9-C2A-R7-CONTRACT)
 A = b.context(b.baseline_a())
 C = b.context(b.baseline_c())
 
@@ -567,13 +569,23 @@ def test_cross_team_support_is_never_implied():
     )
 
 
-def test_cross_side_evidence_leakage_is_rejected():
-    def m(raw):
-        # the home entry cannot carry away evidence to support the home effect
+def test_cross_side_evidence_needs_an_own_side_anchor():
+    # P9-C2A-R7-CONTRACT: correctly attributed opponent evidence may inform a comparative
+    # team entry (informational flag); an entry with no evidence about its own side is
+    # still rejected
+    def comparative(raw):
         cov(raw, "availability", "away")["affects"] = []
         cov(raw, "availability", "home")["evidence_ids"] = ["e1", "e3"]
 
-    assert "coverage_wrong_team" in codes(out("A", m))
+    o = out("A", comparative)
+    assert "coverage_wrong_team" not in codes(o)
+    assert "coverage_comparative_evidence" in o.flag_codes()
+
+    def opponent_only(raw):
+        cov(raw, "availability", "away")["affects"] = []
+        cov(raw, "availability", "home")["evidence_ids"] = ["e3"]
+
+    assert "coverage_wrong_team" in codes(out("A", opponent_only))
 
 
 def test_immaterial_sibling_factor_or_other_team_does_not_block_an_adjustment():
@@ -960,9 +972,11 @@ def test_schema_and_parser_share_the_findings_fields():
 
 # ======================================================================= versions
 def test_versions_are_pinned():
-    assert {s: lifecycle.methodology_version(s) for s in STATES} == F1_METHODOLOGY
-    assert policy.POLICY_VERSION == F1_POLICY
-    assert policy.POLICY_VERSION != CP95E_POLICY
+    # P9-C2A-R7-CONTRACT: the R7 refinement changed the policy and the methodology text
+    assert {s: lifecycle.methodology_version(s) for s in STATES} == R7_METHODOLOGY
+    assert policy.POLICY_VERSION == R7_POLICY
+    assert policy.POLICY_VERSION not in (CP95E_POLICY, F1_POLICY)
+    assert all(lifecycle.methodology_version(s) != F1_METHODOLOGY[s] for s in STATES)
 
 
 def test_policy_version_depends_on_the_findings_rules(monkeypatch):
@@ -1100,7 +1114,15 @@ def test_unrelated_team_evidence_is_never_attributed_to_the_wrong_team():
     def coverage_mix(raw):
         cov(raw, "key_players", "home")["evidence_ids"] = ["s1", "s2"]
 
-    assert "coverage_wrong_team" in codes(out("A", coverage_mix))
+    # P9-C2A-R7-CONTRACT: comparative coverage keeps each item's attribution (flagged)
+    o = out("A", coverage_mix)
+    assert "coverage_wrong_team" not in codes(o)
+    assert "coverage_comparative_evidence" in o.flag_codes()
+
+    def coverage_opponent_only(raw):
+        cov(raw, "key_players", "home")["evidence_ids"] = ["s2"]
+
+    assert "coverage_wrong_team" in codes(out("A", coverage_opponent_only))
 
     def profile_mix(raw):
         profile(raw, "P2")["evidence_ids"] = ["s1", "s2"]

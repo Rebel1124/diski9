@@ -57,7 +57,13 @@ SCHEMA = "research.summary/1"
 # pre-refinement F1 policy (``28ab02661eaf56ff``, never pushed) rejected departures,
 # so no revision sealed under it can carry one; it is deliberately not listed.
 CURRENT_ALIGNMENT_RULESET = "cp95f1-revision-alignment/1"
-REVISION_ALIGNMENT_RULESETS = {"014415ac9f495137": CURRENT_ALIGNMENT_RULESET}
+# The C2a R7 refinement (P9-C2A-R7-CONTRACT, ``7120690edd8b702e``) changes coverage,
+# weather and incorporation checks but not ``check_alignment``, so revision departures
+# recorded under the F1 policy stay reproducible under the same ruleset.
+REVISION_ALIGNMENT_RULESETS = {
+    "014415ac9f495137": CURRENT_ALIGNMENT_RULESET,
+    "7120690edd8b702e": CURRENT_ALIGNMENT_RULESET,
+}
 
 ANALYTICAL_FRAME = {
     "goal_model": "incremental_to_goal_model_baseline",

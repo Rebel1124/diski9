@@ -656,7 +656,42 @@ def _premises_ok(ck, premises, where, known_evidence, finding_ids) -> None:
             ck.no("unknown_premise", where, r)
 
 
-def _check_weather(ck, w: Weather, ctx, infos, state) -> None:
+def _check_weather_times(ck, w: Weather, ctx, observed, where) -> None:
+    """Weather times with application-observed provider timing (P9-C2A-R7-CONTRACT,
+    consistent with D-5-5). The forecast issue time is source information: a time after
+    the research time (``as_of``) keeps the forecast from supporting a material finding
+    (and, in validation, any adjustment). The retrieval time is the model's own report:
+    it is never compared with ``as_of`` (live retrieval always follows it) and an
+    implausible value is flagged, never rejected."""
+    issued, got = w.forecast_issued_at, w.retrieved_at
+    if issued is not None and issued > ctx.as_of:
+        if w.status == "investigated_material":
+            ck.no("weather_effect_inadmissible", f"{where}.forecast_issued_at",
+                  "a forecast issued after the research time cannot support a material "
+                  "weather finding")  # fmt: skip
+        else:
+            ck.flag("weather_issued_after_research_time", f"{where}.forecast_issued_at",
+                    "forecast issued after the research time: context only")  # fmt: skip
+    if got is None:
+        return
+    if issued is not None and issued > got:
+        ck.flag("weather_times_inconsistent", where,
+                "issue time later than the model-reported retrieval time (unverified)")  # fmt: skip
+    started = getattr(observed, "request_started_at", None)
+    received = getattr(observed, "response_received_at", None)
+    if (
+        started is not None
+        and received is not None
+        and not (started - timedelta(days=1)).date()
+        <= got.date()
+        <= (received + timedelta(days=1)).date()
+    ):
+        ck.flag("weather_retrieved_at_outside_request_window", f"{where}.retrieved_at",
+                "model-reported retrieval time outside the observed provider request "
+                "window (unverified)")  # fmt: skip
+
+
+def _check_weather(ck, w: Weather, ctx, infos, state, observed=None) -> None:
     where = "structured_findings.weather"
     if state == "C" and w.status == "already_reflected":
         ck.no("already_reflected_in_state_c", where, "State C has no baseline to reflect it")
@@ -670,7 +705,13 @@ def _check_weather(ck, w: Weather, ctx, infos, state) -> None:
             ck.no("weather_evidence_mismatch", where, "cite at least one weather evidence item")
         for k in ("retrieved_at", "forecast_target", "forecast_scope", "reported_conditions"):
             if getattr(w, k) is None:
-                ck.no("weather_incomplete", f"{where}.{k}", f"{w.status} needs {k}")
+                if k == "retrieved_at" and observed is not None:
+                    # P9-C2A-R7-CONTRACT: a model-reported retrieval time is a diagnostic,
+                    # not evidence; its absence is disclosed, never a rejection
+                    ck.flag("weather_retrieval_time_unknown", f"{where}.{k}",
+                            "retrieval time not stated (model-reported in any case)")  # fmt: skip
+                else:
+                    ck.no("weather_incomplete", f"{where}.{k}", f"{w.status} needs {k}")
     else:
         if not w.note:
             ck.no("weather_note_missing", where, f"{w.status} needs a note saying what happened")
@@ -705,12 +746,17 @@ def _check_weather(ck, w: Weather, ctx, infos, state) -> None:
             if local is not None and local.utcoffset() != ctx.kickoff_at.astimezone(tz).utcoffset():
                 ck.no("weather_timezone_mismatch", f"{where}.timezone",
                       "the local offset does not match the time zone at kickoff")  # fmt: skip
-    if w.forecast_issued_at and w.retrieved_at and w.forecast_issued_at > w.retrieved_at:
-        ck.no("weather_times_inconsistent", where, "a forecast is issued before it is retrieved")
-    for k in ("forecast_issued_at", "retrieved_at"):
-        t = getattr(w, k)
-        if t is not None and t > ctx.as_of:
-            ck.no("weather_after_research_time", f"{where}.{k}", "after the research time")
+    if observed is not None:
+        _check_weather_times(ck, w, ctx, observed, where)
+    else:
+        # legacy and test runs without application-observed timing: unchanged rules
+        if w.forecast_issued_at and w.retrieved_at and w.forecast_issued_at > w.retrieved_at:
+            ck.no("weather_times_inconsistent", where,
+                  "a forecast is issued before it is retrieved")  # fmt: skip
+        for k in ("forecast_issued_at", "retrieved_at"):
+            t = getattr(w, k)
+            if t is not None and t > ctx.as_of:
+                ck.no("weather_after_research_time", f"{where}.{k}", "after the research time")
     t = w.forecast_target
     if t is not None:
         span = t.end - t.start
@@ -725,7 +771,7 @@ def _check_weather(ck, w: Weather, ctx, infos, state) -> None:
                   f"{int(limit.total_seconds() // 3600)} hours")  # fmt: skip
 
 
-def check_findings(sf: StructuredFindings, proposal, ctx, infos, state, reason_cls):
+def check_findings(sf: StructuredFindings, proposal, ctx, infos, state, reason_cls, observed=None):
     """Current-contract checks of one structured findings object. Returns (reasons, flags)."""
     ck = _Checks(reason_cls)
     base = "structured_findings"
@@ -801,7 +847,7 @@ def check_findings(sf: StructuredFindings, proposal, ctx, infos, state, reason_c
             _check_stat(ck, s, sw, container="insight", team=None, infos=infos, ctx=ctx)
             _check_derived(ck, stats, s, sw)
     # weather
-    _check_weather(ck, sf.weather, ctx, infos, state)
+    _check_weather(ck, sf.weather, ctx, infos, state, observed)
     wstats = {s.id: s for s in sf.weather.measurements}
     for s in sf.weather.measurements:
         sw = f"{base}.weather.measurements.{s.id}"
@@ -832,11 +878,21 @@ def _check_coverage(ck, sf: StructuredFindings, infos, state) -> None:
             usable = _usable(c.evidence_ids, infos)
             if not usable:
                 ck.no("coverage_without_evidence", w, f"{c.status} needs usable evidence")
-            elif c.side in TEAM_SIDES and not all(_concerns(i, c.side) for i in usable):
-                # no cross-side leakage: an opponent effect goes through the opponent's
-                # entry with an explicit ``affects``
-                ck.no("coverage_wrong_team", w,
-                      f"cited evidence must concern the {c.side} team")  # fmt: skip
+            elif c.side in TEAM_SIDES:
+                # P9-C2A-R7-CONTRACT: a team entry is anchored on its own side's evidence;
+                # correctly attributed opponent evidence may inform a comparative
+                # assessment (attribution is never changed; effect alignment, limits and
+                # double counting apply unchanged)
+                if not any(_concerns(i, c.side) for i in usable):
+                    ck.no("coverage_wrong_team", w,
+                          f"cites no usable evidence concerning the {c.side} team")  # fmt: skip
+                opponent = [i.item.id for i in usable if not _concerns(i, c.side)]
+                if opponent:
+                    ck.flag(
+                        "coverage_comparative_evidence",
+                        w,
+                        "comparative use of opponent evidence: " + ", ".join(opponent),
+                    )
         if c.status == "not_investigated" and c.evidence_ids:
             ck.no("coverage_evidence_unexpected", w, "not investigated cites no evidence")
         if c.status in ("not_investigated", "insufficient_evidence") and not c.note:

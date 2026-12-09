@@ -24,14 +24,16 @@ from .c2a_capacity_profiles import PROFILES, build
 
 # bbd785a values (CP9.5-C2a capacity assessment); any change is a representation change
 SCHEMA_SHA256 = {
-    "A": "3123c34b59987bf31337e9bafe046edb45689721cbdb740c20bf7562e9f56e71",
-    "B": "fef4a9aa6820a307b840c6cd573d31e9ca0cb1f9f1286c5eaff3970d90dda1fa",
-    "C": "c4be96c27f73e62e7492a7165da2bb04ac6c81c7848a38bdb02d6796c8cb92fe",
+    # P9-C2A-R7-CONTRACT: partially_reflected added to the incorporation enum
+    "A": "f7880479f082fdbe88d6bda5465d0e1cc10f0adcf0d7f24e1d58cf640f874289",
+    "B": "c3168fb7c3f136f3a842dcff1b1656f1a43d0cb715aa1dd28c521a0c05edbcf5",
+    "C": "edb70c21ec6d39ca7fc6bbb6610b19acb256fd53b6c8b4ebc24675d629dba914",
 }
 METHODOLOGY_SHA256 = {
-    "A": "56d1fdeb0574523dc20ee03710008f38a7af80cd4529acc134f0d63473e37c89",
-    "B": "98e617df9036d69329f5747233acbd8c802e7ed3056ac4a4824d08a837917970",
-    "C": "a61b66e493d5772ac36f23e8b93900c3b927b8ed270e888e3753a215b2ab9dda",
+    # P9-C2A-R7-CONTRACT: weather times, comparative coverage, partial incorporation
+    "A": "34fca91c958552cfcb6f8f31fc60ca5fc371ea455d988fadc6f26f1c18432d46",
+    "B": "93f1b0ca93cbd2fc05fd0957370991afdd3c8bbca657b606c91d677508ba106a",
+    "C": "5c0632f51bae531e5b533abd907f18eb8cf71e333f92127af76543a5268de685",
 }
 # measured in the capacity assessment (strict-schema shape, compact JSON)
 MEASURED_CHARS = {"A1": 28_951, "A2": 39_616, "A3": 49_689}

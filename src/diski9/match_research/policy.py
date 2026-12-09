@@ -307,6 +307,25 @@ CP95F_RULES = {
 }
 
 
+# CP9.5-C2a R7 contract refinement (P9-C2A-R7-CONTRACT; owner-approved after the R7
+# review). Applies to runs with application-observed provider timing; legacy and test
+# runs without it keep the earlier rules unchanged.
+C2A_R7_RULES = {
+    "weather_timing": "forecast issue time is source information: unknown is allowed; a "
+    "time after the research time keeps the forecast from supporting a material weather "
+    "finding or any adjustment (flagged otherwise); weather retrieved_at is a model-reported "
+    "diagnostic (may be null; outside the observed request window or before the issue time "
+    "is flagged, never rejected)",
+    "weather_cap": "weather evidence is capped at Small when the forecast issue time is unknown",
+    "comparative_coverage": "a team coverage entry may also cite correctly attributed "
+    "opponent evidence (comparative assessment, informational flag) provided at least one "
+    "cited usable item concerns its own side",
+    "partial_incorporation": "partially_reflected needs a basis naming the captured and the "
+    "incremental aspects; capped at Small; only the incremental aspect supports an effect; "
+    "no date-contradiction flag",
+}
+
+
 def _version() -> str:
     blob = json.dumps(
         {
@@ -337,6 +356,9 @@ def _version() -> str:
             "cp95d": CP95D_RULES,
             # CP9.5-F1: mandatory structured findings, coverage and statistics rules
             "cp95f": CP95F_RULES,
+            # CP9.5-C2a R7 refinement: weather timing, comparative coverage and partial
+            # incorporation change validation behaviour
+            "c2a_r7": C2A_R7_RULES,
         },
         sort_keys=True,
     )
