@@ -584,9 +584,11 @@ def test_state_b_requires_the_market_incorporation_view(research):
                         [add("J1", "-0.05", ["A1.e1"], incorporation="The market priced the "
                              "injury but not the weaker replacement.")], name="B_fresh")  # fmt: skip
     assert snap(t)["state"] == "B"
-    with pytest.raises(JudgementRejected) as e:
-        one_round(research, FACT, FACT_OK, [add("J1", "-0.05", ["A1.e1"], incorporation="x")])
-    assert "incorporation_basis_in_state_a" in e.value.codes()
+    # P9-C2B-CONSOLIDATED: in State A an incorporation note is explanatory only, never a
+    # reason to refuse; State B still requires the market-incorporation basis (above)
+    t, _, _ = one_round(research, FACT, FACT_OK,
+                        [add("J1", "-0.05", ["A1.e1"], incorporation="Not in the model.")])  # fmt: skip
+    assert snap(t)["state"] == "A"
 
 
 def test_state_c_is_qualitative_only(research):

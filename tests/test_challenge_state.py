@@ -226,12 +226,36 @@ const sel = (o) => `[id='${JSON.stringify(o)}']`;
   const p = await (await b.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
   p.on('pageerror', e => out.errors.push(e.message));
   p.on('console', m => { if (m.type() === 'error') out.errors.push(m.text()); });
-  const idle = async () => { await p.waitForTimeout(400); await p.waitForLoadState('networkidle'); };
+  // settled: no Dash callback request in flight, none loading, and quiet for 300 ms; a
+  // deterministic signal for "the application has processed everything sent so far"
+  // (replaces fixed delays and networkidle, which can pass before a queued callback fires)
+  let inflight = 0, quietSince = Date.now();
+  const isDash = (q) => q.url().includes('/_dash-update-component');
+  p.on('request', q => { if (isDash(q)) inflight++; });
+  const done = q => { if (isDash(q)) { inflight--; quietSince = Date.now(); } };
+  p.on('requestfinished', done); p.on('requestfailed', done);
+  const idle = async () => {
+    const t0 = Date.now();
+    while (Date.now() - t0 < 30000) {
+      const loading = await p.evaluate(() => !!document.querySelector('[data-dash-is-loading="true"]'));
+      if (inflight === 0 && !loading && Date.now() - quietSince > 300) return;
+      await p.waitForTimeout(50);
+    }
+    throw new Error('Dash callbacks did not settle within 30 s');
+  };
   const txt = async (css) => (await p.locator(css).first().innerText()).replace(/\\s+/g, ' ');
+  // the tracker after a tap: wait for the state the tap must produce, then read it (a lost
+  // tap still fails: the expected text never appears and the read shows what did)
+  const total = async (want) => { await p.waitForFunction((w) =>
+      ((document.querySelector('.ch-total') || {}).innerText || '').trim() === w, want,
+      { timeout: 15000 }).catch(() => {}); return txt('.ch-total'); };
+  const pill = async (want) => { await p.waitForFunction((w) =>
+      ((document.querySelector('.ch-pill') || {}).innerText || '').trim().toUpperCase() === w, want,
+      { timeout: 15000 }).catch(() => {}); return txt('.ch-pill'); };
   // server A: build and confirm a live portfolio
   await p.goto(A + '/'); await p.waitForSelector(sel({ k: KEYS[0], t: 'pick' }));
   out.taps = [];
-  await idle(); await p.waitForTimeout(800);  // builder mounted (see clicked_id)
+  await idle();  // builder mounted and its mount callbacks processed (see clicked_id)
   for (const k of KEYS) { await p.locator(sel({ k, t: 'pick' })).click(); await idle();
     out.taps.push(await txt('.ch-total')); }
   await p.waitForFunction(() => (document.querySelector('.ch-total') || {}).innerText === '9/9', null, { timeout: 8000 })
@@ -244,7 +268,7 @@ const sel = (o) => `[id='${JSON.stringify(o)}']`;
   // round); sessionStorage is per origin, so it is carried across explicitly
   await p.goto(B + '/leaderboards'); await p.evaluate((s) => sessionStorage.setItem('ch-session', s), stored);
   await p.goto(B + '/challenge/me'); await p.waitForSelector('.ch-page'); await idle();
-  out.me = (await txt('.ch-pill'));
+  out.me = await pill('CONFIRMED');
   out.meConfirmedCard = (await p.locator('#ch-root').innerText()).includes('Show my nine predictions');
   await p.goto(B + '/'); await p.waitForSelector('.ch-page'); await idle();
   out.reviewConfirmed = (await txt(sel({ i: 0, t: 'submit' }))).includes('Confirmed');
@@ -258,24 +282,24 @@ const sel = (o) => `[id='${JSON.stringify(o)}']`;
   // a later interaction changes only what was clicked
   await p.locator('.nav-link', { hasText: 'Home' }).click(); await p.waitForSelector('.ch-total'); await idle();
   await p.locator(sel({ k: KEYS[0], t: 'pick' })).click(); await idle();
-  out.afterClick = await txt('.ch-total');
+  out.afterClick = await total('8/9');
   await p.reload(); await p.waitForSelector('.ch-total'); await idle();
-  out.afterReload = await txt('.ch-total');
+  out.afterReload = await total('8/9');
   await p.goto(B + '/challenge/me'); await p.waitForSelector('.ch-pill'); await idle();
-  out.meAfter = await txt('.ch-pill');
+  out.meAfter = await pill('CONFIRMED');
   // withdrawal: cancel leaves everything; confirm removes the entry for good
   await p.locator(sel({ i: 'me', t: 'askwithdraw' })).click(); await p.waitForSelector('.ch-modal'); await idle();
   await p.locator(sel({ i: 0, t: 'cancelwithdraw' })).click(); await idle();
-  out.afterCancel = await txt('.ch-pill');
+  out.afterCancel = await pill('CONFIRMED');
   await p.locator(sel({ i: 'me', t: 'askwithdraw' })).click(); await p.waitForSelector('.ch-modal'); await idle();
   await p.locator(sel({ i: 0, t: 'confirmwithdraw' })).click(); await idle();
-  out.afterWithdraw = await txt('.ch-pill');
+  out.afterWithdraw = await pill('WITHDRAWN');
   await p.reload(); await p.waitForSelector('.ch-pill'); await idle();
-  out.withdrawnAfterReload = await txt('.ch-pill');
+  out.withdrawnAfterReload = await pill('WITHDRAWN');
   out.noSubmission = !(await p.locator('#ch-root').innerText()).includes('Show my nine predictions');
   await p.goto(B + '/'); await p.waitForSelector(sel({ k: KEYS[3], t: 'pick' })); await idle();
   await p.locator(sel({ k: KEYS[3], t: 'pick' })).click(); await idle();
-  out.freshDraft = await txt('.ch-total');
+  out.freshDraft = await total('1/9');
   console.log(JSON.stringify(out)); await b.close();
 })().catch(e => { console.error(e); process.exit(1); });
 """

@@ -592,7 +592,7 @@ def test_preview_refuses_invalid_scenarios_and_state_c():
         (lambda p: p["evidence"][0].update(evidence_class="certain"), "bad_value"),
         (lambda p: p["evidence"][0].update(credibility_tier=0), "bad_value"),
         (lambda p: p["evidence"][0].update(sources=[]), "missing_field"),
-        (lambda p: p["evidence"][0].update(claim="x" * 401), "field_too_long"),
+        (lambda p: p["evidence"][0].update(claim="x" * 1201), "field_too_long"),  # > 3x guideline
         (lambda p: p["evidence"].append(dict(p["evidence"][0])), "duplicate_evidence_id"),
         (
             lambda p: p["categories"][1]["effects"][0].update(evidence_ids=["e9"]),

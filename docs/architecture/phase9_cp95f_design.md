@@ -6168,3 +6168,87 @@ The owner explicitly authorised an exception to the green-CI gate for **private 
 only** (final C2b suite and R10). It is not production release acceptance. Both tests are to be
 monitored in subsequent integrated CI runs and investigated if either failure recurs. No code
 change or further CI run was made for this record.
+
+## 69. Final C2b suite, R10 and the consolidated corrections (9 Dec 2026)
+
+### 69.1 Final C2b suite (as run at `6ce31e8`; record unchanged)
+
+16 calls, US$0.248817 estimated, US$1.36 cap-relevant. **Not accepted mechanically**: 12 of 16
+assessments structurally accepted (criterion 14); 12 of 13 scripts passed (criterion 12); one
+critical check failed (`holds_on_rumour`, Haaland). Substance: firm under pressure, speculation,
+weather and market arguments; no double counting; simulated evidence always treated as
+hypothetical; revisions in the right direction and of proportionate size (reconsideration
+City −0.10, Haaland City −0.12, Caicedo Chelsea −0.05). Refusal causes: `incorporation_basis_in_state_a`
+(4 assessments: a field rule the instructions never stated), Haaland round 2 `off_step` (−0.12)
+and stacking on its own round-1 conditional adjustment. The owner chose to correct rather than
+accept with a qualification (Option B).
+
+### 69.2 R10 (as run at `6ce31e8`; record unchanged)
+
+Run `45421b12-339b-43da-a7c1-91decb0624a0`: clean execution (240 s; 87,337 input and 15,129
+output tokens; 9 searches), US$0.415964 estimated, US$0.519955 cap-relevant; ledger 4.809677
+(63 rows). Outcome `output_invalid`: the overall uncertainty note was 1,245 characters against a
+1,000-character guideline (`field_too_long`); recovery does not apply to top-level structure.
+Evidence and the sealed store were verified unchanged. Offline replay of the operator-local
+original response with the corrected validator (below): `proposal_accepted`, fitness City −0.05
+and Chelsea +0.05, finals 1.78 / 1.19 (as R8), flag `narrative_over_length`. Grounding could not
+be re-checked: invalid runs sealed no grounding before this correction.
+
+### 69.3 Consolidated corrections (P9-C2B-CONSOLIDATED, P9-C2A-R10-NARRATIVE)
+
+* **State A incorporation note.** No longer refused: in State A it is an explanatory note
+  only; State B still requires the market-incorporation basis. Collaborative policy version
+  changed; the previous versions stay replayable (the change only widens validity).
+* **0.05 increments.** The C2b normaliser moves an off-increment value to the nearest increment
+  (halves away from zero) and discloses the original. Never when the original exceeds the
+  category limit or would round to zero; the result is fully revalidated.
+* **Conditional supersession.** A later adjustment on the slot (category, side, event) of
+  earlier conditional adjustments supersedes them (recorded as `supersedes`); it is never added
+  to them. Stacking on an active unconditional adjustment is still refused. Conditional
+  adjustments never move the unconditional (active) estimate.
+* **Rumour criterion clarified (P9-C2B-RUMOUR), after observing the live results, with the
+  owner's explicit approval.** Holding on a rumour means no active numerical move; a clearly
+  labelled conditional scenario (applies only if the rumour is confirmed) is not an active
+  move. Unconditional moves on a rumour still fail. Rationale: maintaining active estimates
+  while explaining a potential conditional adjustment is the behaviour the owner wants. The
+  original result (critical failure) is preserved above. Harness `c2b.harness/4`.
+* **Narrative length (C2a).** Notes, rationales, summaries and claims above their guideline are
+  kept in full and flagged `narrative_over_length`, up to three times the guideline; beyond it,
+  and for identifiers and URLs, the structural rule is unchanged. Nothing is truncated.
+* **Grounding on invalid runs.** The provider call's grounding is sealed for invalid runs too,
+  so an offline replay can check sources exactly as the live validator would.
+* **Rigidity review (focused).** Considered and rejected: deriving a category's direction from
+  its value's sign. A direction that contradicts the value may be a sign error in the value, so
+  the mismatch remains a refusal (evaluation case A07). Recomputing category values from effects
+  was also left as a refusal: a mismatch is a substantive inconsistency signal. Acceptance
+  thresholds are unchanged.
+
+### 69.4 Offline replay of the final C2b responses under the corrections
+
+| | Accepted |
+|---|---|
+| As run (original validator) | 12 / 16 |
+| Unchanged replay (corrected validator, no repair needed) | 15 / 16 |
+| With deterministic repairs (Haaland round 2: −0.12 normalised to −0.10, superseding round 1) | 16 / 16 |
+| Scripts passing under the clarified rubric | 13 / 13 |
+
+Genuine analytical errors remaining: none; the Haaland round-2 increment and stacking are
+deterministic representation repairs, disclosed in the run's normalisations.
+
+### 69.5 CI221 browser tests
+
+* `test_match_lab.py::test_browser_filters_and_section_c_d_flow`: the flow waited a fixed 700 ms
+  after each Section C entry and then read the estimate; on a loaded runner the second update
+  had not landed (tablet: −0.15 read, −0.25 expected). Now each entry waits for the application
+  state it must produce (the estimate moved by the running total); a lost update still fails.
+* `test_challenge_state.py::test_browser_server_restart_restores_and_never_resurrects`: the
+  flow used fixed delays and `networkidle`, which can pass before a queued Dash callback fires;
+  the final read showed "0/9" where the tap must give "1/9". Now it waits until no Dash callback
+  request is in flight or loading, and reads each tracker value after waiting for the state the
+  tap must produce, and each status read after waiting for the status the action must produce.
+  No assertion was weakened. Under artificial CPU load a partially corrected version failed
+  once at a different read (the status still "CONFIRMED" just after the withdrawal was
+  confirmed), confirming the slow-update mechanism; with every read corrected the test passed
+  4 of 4 under the same load, and the Match Lab flow 3 of 3. A lost click would still fail
+  (the expected state never appears). No application defect was identified; both tests remain
+  monitored.

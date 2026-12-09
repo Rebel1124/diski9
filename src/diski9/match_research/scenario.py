@@ -95,6 +95,11 @@ COLLAB_RULES = {
     "disagreement": "an argued element not accepted or unresolved, or an own countering element",
     "unsupported_owner_inference": "an owner inference without premises may be classified as "
     "an inference only when not accepted",
+    # Consolidated C2b corrections (owner, 9 Dec 2026)
+    "state_a_incorporation_note": "State A: an incorporation note is explanatory only; State B "
+    "requires the market-incorporation basis",
+    "conditional_supersession": "a later adjustment on the slot of earlier conditional "
+    "adjustments supersedes them; never added to them",
 }
 MAX_ACTIVE_CONDITIONS = COLLAB_RULES["max_active_conditions"]
 COLLAB_POLICY_VERSION = sealing.digest(COLLAB_RULES)[:16]
@@ -106,6 +111,9 @@ REPLAY_POLICIES = {COLLAB_POLICY_VERSION: "judgement-replay/1"}
 # The C2b disagreement correction only widens what is valid, so threads recorded under
 # the previous policy replay identically under the current rules.
 REPLAY_POLICIES["4e32024813beac85"] = "judgement-replay/1"
+# The consolidated corrections (State A incorporation note, conditional supersession) only
+# widen what is valid: threads recorded under the previous policy replay identically.
+REPLAY_POLICIES["9d0a5e3608e1b33c"] = "judgement-replay/1"
 SUPPORTED_THREAD_SCHEMAS = (THREAD_SCHEMA,)
 
 # How the sealed historical analytics are calculated (F4): the Goal Model function and the
@@ -283,6 +291,8 @@ class ActiveAdjustment:
     effect_band: str | None = None  # the band of its own magnitude
     departure: Decimal | None = None  # signed change from the anchor
     pending_reasons: tuple[str, ...] = ()
+    # P9-C2B-SUPERSEDE: earlier conditional adjustments on the same slot this one replaced
+    supersedes: tuple[str, ...] = ()
 
     def record(self) -> dict:
         a = self.adj
@@ -311,6 +321,7 @@ class ActiveAdjustment:
             "confidence": self.confidence,
             "origin": self.origin,
             **({"pending_reasons": list(self.pending_reasons)} if self.pending_reasons else {}),
+            **({"supersedes": list(self.supersedes)} if self.supersedes else {}),
         }
 
 
@@ -1082,12 +1093,16 @@ def _check_adj(st: State, adj: judgement.Adjustment, where: str, out: list, *, o
                 "State B: how the market-implied baseline has incorporated it",
             )
         )
-    if anchor.state == "A" and adj.incorporation_basis:
-        out.append(
-            Reason(
-                "incorporation_basis_in_state_a", where, "State A is incremental to the Goal Model"
-            )
-        )
+    # State A: an incorporation note is explanatory only (P9-C2B-CONSOLIDATED); it never
+    # stands in for the State B market-incorporation basis and is never a reason to refuse
+
+
+def _supersedable(layer: dict, pending: dict, slot, seq: int) -> bool:
+    """Every adjustment on ``slot`` is conditional and from an earlier round."""
+    on = [x for x in (*layer.values(), *pending.values())
+          if (x.adj.category, x.adj.side, x.adj.event_key) == slot]  # fmt: skip
+    return bool(on) and all(x.adj.conditional and (x.origin or {}).get("round", seq) < seq
+                            for x in on)  # fmt: skip
 
 
 def _apply_ops(st: State, ops, a: judgement.Assessment, seq: int):
@@ -1135,6 +1150,15 @@ def _apply_ops(st: State, ops, a: judgement.Assessment, seq: int):
                         "a replacement keeps the category, side and event",
                     )
                 )
+        elif occupied(slot) and o.op == "add" and _supersedable(layer, pending, slot, seq):
+            # a later position on the slot of earlier conditional adjustments replaces them
+            gone = [k for k, x in (*layer.items(), *pending.items())
+                    if (x.adj.category, x.adj.side, x.adj.event_key) == slot]  # fmt: skip
+            for k in gone:
+                layer.pop(k, None)
+                pending.pop(k, None)
+            layer[adj.id] = ActiveAdjustment(adj, a.confidence, origin, supersedes=tuple(gone))
+            continue
         elif occupied(slot):
             out.append(
                 Reason(

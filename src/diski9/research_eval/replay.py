@@ -59,7 +59,7 @@ def sealed_outcome(report: dict) -> dict:
     }
 
 
-def replay(report: dict, *, recover: bool = False) -> dict:
+def replay(report: dict, *, recover: bool = False, raw=None) -> dict:
     """Validate the sealed proposal again with the importable validator. ``recover``
     applies the new-research recovery step (P9-C2A-RELIABILITY) as live research would."""
     from diski9.backend.repositories.match_research import _baseline
@@ -83,11 +83,13 @@ def replay(report: dict, *, recover: bool = False) -> dict:
     timing = rec["timing"]
     observed = ObservedTiming(t(timing["provider_request_started_at"]),
                               t(timing["provider_response_received_at"]))  # fmt: skip
-    raw = rec.get("proposal") or rec["rejected_proposal_diagnostic"]["proposal"]
+    if raw is None:  # an invalid run: pass the operator-local original response as ``raw``
+        raw = rec.get("proposal") or rec["rejected_proposal_diagnostic"]["proposal"]
     out = validate(
         raw,
         ctx,
-        grounding=Grounding.from_record(rec["grounding"]),
+        # runs sealed before P9-C2A-R10 recorded no grounding when the output was invalid
+        grounding=Grounding.from_record(rec["grounding"]) if "grounding" in rec else None,
         observed=observed,
         recover=recover,
     )

@@ -42,7 +42,7 @@ from .contracts import (
     ResearchContext,
     ResearchProposal,
     StructureError,
-    parse_proposal,
+    parse_proposal_noted,
 )
 from .framework import CONTEXT_KEY, RESEARCH_KEYS, SIDES, limit, on_step
 from .grounding import ANNOTATED, CONSULTED, Grounding
@@ -517,7 +517,7 @@ def _validate(
     if findings_mode not in ("required", "revision"):
         raise ValueError(f"unknown findings mode {findings_mode!r}")
     try:
-        proposal = parse_proposal(raw)
+        proposal, narrative_notes = parse_proposal_noted(raw)
     except StructureError as exc:
         return Outcome("output_invalid", reasons=exc.reasons)
     if (
@@ -547,7 +547,7 @@ def _validate(
         )
 
     reasons: list[Reason] = []
-    flags: list[Reason] = []
+    flags: list[Reason] = list(narrative_notes)
     state = ctx.baseline.state
     if grounding is not None and not grounding.usable:
         # fail closed: no consulted-source metadata, no actionable result

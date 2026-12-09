@@ -666,10 +666,18 @@ const { chromium, devices } = require('playwright');
     await p.waitForSelector('#lab-home-input');
     const base = parseFloat(await p.locator('#lab-home-input').inputValue());
     const cats = p.locator('.cat-acc');
+    // each Section C entry is followed by a wait for the application state it must
+    // produce (the final estimate moved by the running total), never a fixed delay: a
+    // lost or overwritten update still fails, because the expected value never appears
+    let running = 0;
     for (const [i, v] of [[0, '-0.15'], [1, '-0.10']]) {
       await cats.nth(i).locator('summary').click();
       const inp = cats.nth(i).locator('.cat-input input').first();
-      await inp.fill(v); await inp.press('Tab'); await p.waitForTimeout(700);
+      await inp.fill(v); await inp.press('Tab');
+      running += parseFloat(v);
+      await p.waitForFunction(([b, d]) => {
+        const x = parseFloat((document.querySelector('#lab-home-input') || {}).value);
+        return Math.abs(x - b - d) < 0.005; }, [base, running], { timeout: 15000 }).catch(() => {});
     }
     r.afterC = Math.round((parseFloat(await p.locator('#lab-home-input').inputValue()) - base) * 100) / 100;
     await p.locator('#lab-home-input').fill((base - 0.5).toFixed(2));

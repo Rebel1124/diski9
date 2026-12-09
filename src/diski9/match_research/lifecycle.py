@@ -30,6 +30,7 @@ CP9.2-C database triggers will. No persistence, retries or provider calls of its
 from __future__ import annotations
 
 import copy
+import dataclasses
 import threading
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -655,6 +656,10 @@ class ResearchService:
             # private, non-actionable: identifies the original response without storing it
             from .recovery import output_digest
 
+            if grounding is not None and outcome.grounding is None:
+                # the provider call's grounding is sealed for invalid runs too, so an
+                # offline replay can check sources exactly as the live validator would
+                outcome = dataclasses.replace(outcome, grounding=grounding.record([]))
             diagnostic = {
                 "actionable": False,
                 "output": output_digest(result.output),

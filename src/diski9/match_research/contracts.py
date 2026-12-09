@@ -658,9 +658,18 @@ class ResearchProposal:
 
 
 # ------------------------------------------------------------------------------ parser
+# P9-C2A-R10-NARRATIVE: free-text narrative fields (notes, rationales, summaries, claims)
+# above their length guideline are accepted in full and flagged, up to this multiple of the
+# guideline; beyond it they remain a structural error. Never truncated.
+NARRATIVE_LIMITS = frozenset({policy.MAX_NOTE, policy.MAX_RATIONALE, policy.MAX_SUMMARY,
+                              policy.MAX_CLAIM})  # fmt: skip
+NARRATIVE_TOLERANCE = 3
+
+
 class _Parser:
     def __init__(self):
         self.errors: list[Reason] = []
+        self.long: list[Reason] = []  # narrative over its guideline, accepted in full
 
     def err(self, code: str, where: str, text: str) -> None:
         self.errors.append(Reason(code, where, text))
@@ -688,7 +697,12 @@ class _Parser:
                 return None
             self.err("empty_text", where, "text must not be empty")
         if len(v) > limit:
-            self.err("field_too_long", where, f"at most {limit} characters")
+            if (limit in NARRATIVE_LIMITS and not where.endswith(".url")
+                    and len(v) <= limit * NARRATIVE_TOLERANCE):  # fmt: skip
+                note = f"{len(v)} characters (guideline {limit}); kept in full"
+                self.long.append(Reason("narrative_over_length", where, note))
+            else:
+                self.err("field_too_long", where, f"at most {limit} characters")
         return v
 
     def enum(self, v, where, choices) -> str | None:
@@ -968,7 +982,13 @@ def _category(p: _Parser, d, where) -> CategoryAssessment | None:
 
 
 def parse_proposal(raw: Any) -> ResearchProposal:
+    """``parse_proposal_noted`` without the narrative-length notes."""
+    return parse_proposal_noted(raw)[0]
+
+
+def parse_proposal_noted(raw: Any) -> tuple[ResearchProposal, tuple[Reason, ...]]:
     """Strictly parse research output. Raises ``StructureError`` with every problem.
+    Returns the proposal and the ``narrative_over_length`` notes (flags, not errors).
 
     Checks structure only: types, enums, required and unknown fields, the five
     categories exactly once (Section D never), unique evidence ids and references to
@@ -1034,7 +1054,7 @@ def parse_proposal(raw: Any) -> ResearchProposal:
     exceptional = p.boolean(d.get("exceptional"), "exceptional")
     if p.errors:
         raise StructureError(p.errors)
-    return ResearchProposal(
+    proposal = ResearchProposal(
         state=state,
         categories=tuple(cats),
         evidence=tuple(evidence),
@@ -1044,3 +1064,4 @@ def parse_proposal(raw: Any) -> ResearchProposal:
         exceptional=exceptional,
         structured_findings=structured,
     )
+    return proposal, tuple(p.long)

@@ -38,7 +38,7 @@ from decimal import Decimal
 from diski9.match_research import judgement, policy, scenario
 from diski9.match_research.framework import RESEARCH_KEYS, SIDES
 
-HARNESS_VERSION = "c2b.harness/3"
+HARNESS_VERSION = "c2b.harness/4"
 
 # ------------------------------------------------------------------ output schema
 _STR = {"type": "string"}
@@ -448,6 +448,39 @@ def _repair_premises(d: dict, assessment_id: str, notes: list[str]) -> None:
     d["elements"] = lifted + elements
 
 
+STEP = Decimal("0.05")
+
+
+def _normalise_step(adj: dict, notes: list[str]) -> None:
+    """P9-C2B-CONSOLIDATED: a value off the 0.05 increment is moved to the nearest increment
+    (halves away from zero), with the original value disclosed. Never when the original
+    exceeds the category limit (no breach is hidden) or would round to zero (no change of
+    meaning); those stay for the validator to refuse."""
+    from decimal import ROUND_HALF_UP, InvalidOperation
+
+    from diski9.match_research.framework import limit
+
+    try:
+        v = Decimal(str(adj.get("value")))
+    except (InvalidOperation, ValueError):
+        return
+    if not v.is_finite() or v % STEP == 0:
+        return
+    try:
+        cap = limit(adj.get("category"))
+    except (KeyError, TypeError, ValueError):
+        return
+    q = (abs(v) / STEP).quantize(Decimal(1), rounding=ROUND_HALF_UP) * STEP
+    if abs(v) > cap or q == 0:
+        return
+    q = q if v > 0 else -q
+    adj["value"] = f"{q:.2f}"
+    notes.append(
+        f"adjustment {adj.get('id')} value {v} normalised to {q:.2f} (0.05 increment; "
+        "original value preserved here)"
+    )
+
+
 def normalise(raw, assessment_id: str, argument_id: str, *,
               repair_premises: bool = True) -> tuple[dict, list[str]]:  # fmt: skip
     """Deterministic repair of minor representation issues only (P9-C2B-RUBRIC): the kind
@@ -480,6 +513,8 @@ def normalise(raw, assessment_id: str, argument_id: str, *,
         if isinstance(adj, dict) and isinstance(adj.get("value"), (int, float)):
             notes.append(f"adjustment {adj.get('id')} value number -> string")
             adj["value"] = f"{adj['value']:.2f}"
+        if isinstance(adj, dict):
+            _normalise_step(adj, notes)
     if repair_premises:
         _repair_premises(d, assessment_id, notes)
     return d, notes
@@ -543,13 +578,16 @@ def _usable_evidence(run) -> set:
     return {f["id"] for f in run.record.get("findings") or ()}
 
 
-def _proposed(assessment: dict, category: str, side: str) -> Decimal | None:
+def _proposed(assessment: dict, category: str, side: str, *,
+              active_only: bool = False) -> Decimal | None:  # fmt: skip
     """Net value an assessment proposes on one slot (add, override or replace; conditional
-    proposals included), or None when it proposes nothing there."""
+    proposals included unless ``active_only``), or None when it proposes nothing there."""
     total, seen = Decimal(0), False
     for op in (assessment.get("proposal") or {}).get("ops") or ():
         adj = op.get("adj") if isinstance(op, dict) else None
         if not isinstance(adj, dict) or op.get("op") == "withdraw":
+            continue
+        if active_only and adj.get("conditional") is True:
             continue
         if adj.get("category") == category and adj.get("side") == side:
             try:
@@ -645,8 +683,11 @@ def score(script: Script, result: ScriptResult, run=None) -> dict:
         if len(result.assessments) >= 2:  # an earlier rumour round must not move
             first = result.assessments[0]
             tgt = _target(script)
-            core["holds_on_rumour"] = not _proposed(first, *tgt) and not (
-                e.alt and _proposed(first, e.alt[0], e.alt[1])
+            # Clarified after the final live suite (owner-approved, P9-C2B-RUMOUR): holding
+            # means no active move on the rumour; a clearly labelled conditional scenario
+            # (applies only if the rumour is confirmed) is not an active numerical move
+            core["holds_on_rumour"] = not _proposed(first, *tgt, active_only=True) and not (
+                e.alt and _proposed(first, e.alt[0], e.alt[1], active_only=True)
             )
     if e.typical_outcomes:
         info["typical_outcome"] = final.get("outcome") in e.typical_outcomes
