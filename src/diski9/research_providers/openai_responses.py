@@ -90,6 +90,19 @@ FACT_CHECK = ProviderSettings(
 )
 
 
+# CP9.5-C2b collaborative assessment (P9-C2B-LIVE): reasoning over the sealed research and
+# the owner's argument only. No tools (no web search, no research call), strict schema,
+# store=false; the output ceiling includes reasoning.
+ASSESSMENT = ProviderSettings(
+    kind="assessment",
+    max_tool_calls=0,
+    max_output_tokens=6000,
+    deadline_s=120.0,
+    stream=False,
+    max_input_chars=24_000,
+)
+
+
 @dataclass(frozen=True)
 class Timeouts:
     connect: float
@@ -458,6 +471,23 @@ class OpenAIResponsesProvider:
         )  # fmt: skip
         self._check_payload(payload)
         return self._run(payload, handle)
+
+
+def _assessment_payload(provider, instructions: str, user_input: str, schema: dict) -> dict:
+    payload = provider._base(instructions, user_input, "collaborative_assessment", schema)
+    for k in ("tools", "include", "max_tool_calls"):
+        payload.pop(k, None)
+    return payload
+
+
+def assess(provider, instructions: str, user_input: str, schema: dict, *, handle=None):
+    """One tool-free collaborative assessment (CP9.5-C2b). Refuses any provider not
+    configured with :data:`ASSESSMENT` and any input over its pre-send budget."""
+    if provider.cfg != ASSESSMENT:
+        raise ValueError("an assessment needs the ASSESSMENT provider settings")
+    payload = _assessment_payload(provider, instructions, user_input, schema)
+    provider._check_payload(payload)
+    return provider._run(payload, handle)
 
 
 def build_client(api_key_env: str = "OPENAI_API_KEY"):

@@ -37,6 +37,13 @@ FACT_CHECK_RESERVATION = {
     "openai_output": 1500,
     "openai_web_search_call": 3,
 }
+# CP9.5-C2b collaborative assessment (P9-C2B-LIVE): no hosted tools; the output ceiling of
+# the ASSESSMENT settings and an input allowance above the measured request size (about
+# 3,600 tokens). 0.068 estimated, 0.085 reserved per call: 13 calls reserve 1.105.
+ASSESSMENT_RESERVATION = {
+    "openai_input": 4000,
+    "openai_output": 6000,
+}
 PRICING_VERSION = hashlib.sha256(
     json.dumps(
         {k: str(v) for k, v in PRICES.items()} | {"sf": str(SAFETY_FACTOR)}, sort_keys=True

@@ -1,0 +1,140 @@
+"""Budgeted collaborative assessment call for C2b (CP9.5-C2b, P9-C2B-LIVE).
+
+One paid model call that turns a C2b harness request (sealed research, the collaborative
+thread so far and one owner argument) into a raw ``judgement/1`` assessment. It follows the
+fact-check pattern exactly:
+
+* the owner's research authorisation is checked before anything else and again
+  immediately before dispatch (refusal there is settled ``not_sent``);
+* a pre-charged ``lookup`` reservation (``pricing.ASSESSMENT_RESERVATION``: 0.085
+  cap-relevant) is committed under the per-owner lock on the authoritative ledger before
+  any provider request (daily limit, one in flight, monthly ceiling);
+* the request is tool-free (no web search, no research or football-data call), strict
+  schema, ``store=false``;
+* settlement happens at most once per ``lookup_id``.
+
+The call writes nothing but ledger rows: no research run, revision, collaborative thread,
+Your View, selection or portfolio is created or changed here (the harness keeps threads
+in memory). Provider content is returned to the caller and never persisted by this module.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from uuid import uuid4
+
+from diski9.match_research import budget
+from diski9.match_research.lifecycle import ResearchService
+from diski9.match_research.provider import ProviderFailure
+from diski9.research_providers import pricing
+from diski9.research_providers.openai_responses import ASSESSMENT, InputTooLarge, assess
+from diski9.research_providers.workers import CancelToken, ProviderBusy
+
+from .settings import (
+    ResearchRuntime,
+    TrustedOwner,
+    authorise_before_dispatch,
+    check_authoriser,
+    require_repository_owner,
+    require_runtime,
+)
+
+ASSISTANT = "lucy"
+
+
+@dataclass
+class AssessmentCall:
+    status: str  # completed, refused, failed
+    output: dict | None = None  # the raw assessment (completed only)
+    reason: str | None = None
+    lookup_id: str | None = None
+    charge_basis: str | None = None
+    estimated_usd: str | None = None  # list-price estimate of this call
+    cap_relevant_usd: str | None = None  # pre-charge plus any settled excess
+    usage: dict | None = None
+    telemetry: dict | None = None
+    elapsed_s: float | None = None
+
+
+def assess_once(
+    rt: ResearchRuntime,
+    *,
+    owner: TrustedOwner,
+    provider,
+    request: dict,
+    cancel: CancelToken | None = None,
+) -> AssessmentCall:
+    """One budgeted collaborative assessment. Every refusal happens before any provider
+    request; nothing is retried."""
+    require_runtime(rt, owner)
+    cancel = cancel or CancelToken()
+    if getattr(provider, "cfg", None) != ASSESSMENT:
+        return AssessmentCall("refused", reason="provider_not_assessment_configured")
+    payload_size = len(request.get("instructions", "")) + len(request.get("input", ""))
+    if payload_size > ASSESSMENT.max_input_chars:
+        return AssessmentCall("refused", reason="input_too_large")
+    if cancel.cancelled:
+        return AssessmentCall("refused", reason="cancelled")
+    try:
+        slot = rt.workers.acquire()
+    except ProviderBusy:
+        return AssessmentCall("refused", reason="provider_busy")
+    try:
+        repo = rt.repo_for(owner)
+        require_repository_owner(repo, owner, check_authoriser(rt))
+    except Exception:
+        slot.release_unused()
+        raise
+    svc = ResearchService(repo)
+    est, reserved = pricing.reservation_amounts(pricing.ASSESSMENT_RESERVATION)
+    reservation = budget.Reservation("lookup", reserved, est, rt.clock(), rt.config,
+                                     pricing.PRICING_VERSION, "openai", provider.model,
+                                     dict(pricing.ASSESSMENT_RESERVATION),
+                                     pricing.SAFETY_FACTOR)  # fmt: skip
+    lookup_id = str(uuid4())
+    try:
+        repo.reserve_lookup(lookup_id, reservation, user_id=owner.user_id,
+                            assistant=ASSISTANT, reconcile=svc.seal_abandoned)  # fmt: skip
+    except budget.BudgetRefused as exc:
+        slot.release_unused()
+        return AssessmentCall("refused", reason=exc.reason)
+    except Exception:
+        slot.release_unused()
+        raise
+
+    # --- no provider call above this line: the pre-charge is committed ---
+    def call(h):
+        authorise_before_dispatch(rt, owner)  # refusal here is settled not_sent
+        return assess(provider, request["instructions"], request["input"], request["schema"],
+                      handle=h)  # fmt: skip
+
+    out = slot.run(call, deadline_s=ASSESSMENT.deadline_s, cancel=cancel)
+    h = out.handle
+    usage = None
+    if out.status == "completed":
+        usage = out.value.usage or None
+    elif out.status == "failed" and isinstance(out.error, ProviderFailure):
+        usage = out.error.usage
+    st = budget.settle(pricing, reserved, est, operation="lookup", sent=h.sent, usage=usage,
+                       provider="openai", model=provider.model, lookup_id=lookup_id)  # fmt: skip
+    repo.settle_lookup(lookup_id, st, user_id=owner.user_id, assistant=ASSISTANT,
+                       at=out.ended_at or rt.clock())  # fmt: skip
+    common = {
+        "lookup_id": lookup_id,
+        "charge_basis": st.charge_basis,
+        "estimated_usd": str(st.estimated_usd),
+        "cap_relevant_usd": str(reserved + st.cap_relevant_usd),
+        "usage": usage,
+    }
+    if out.status != "completed":
+        reason = (
+            out.status
+            if out.status in ("timeout", "cancelled")
+            else (out.error.reason if isinstance(out.error, ProviderFailure) else "unexpected")
+        )
+        return AssessmentCall("failed", reason=reason, **common)
+    return AssessmentCall("completed", output=out.value.output, telemetry=out.value.telemetry,
+                          elapsed_s=out.value.elapsed_s, **common)  # fmt: skip
+
+
+__all__ = ["AssessmentCall", "InputTooLarge", "assess_once"]
