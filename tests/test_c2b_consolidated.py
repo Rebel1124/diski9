@@ -150,7 +150,7 @@ def test_conditional_scenario_on_a_rumour_is_not_an_active_move(conditional, hol
     active = c2b._proposed(first, *tgt, active_only=True)
     assert (not active) is holds
     assert c2b._proposed(first, *tgt) == Decimal("-0.05")  # still visible to the reviewer
-    assert c2b.HARNESS_VERSION == "c2b.harness/4" and script.expect.alt
+    assert c2b.HARNESS_VERSION == "c2b.harness/5" and script.expect.alt
 
 
 # ------------------------------------------------------------------ C2a narrative and grounding

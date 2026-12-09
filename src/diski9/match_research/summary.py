@@ -65,6 +65,9 @@ REVISION_ALIGNMENT_RULESETS = {
     "7120690edd8b702e": CURRENT_ALIGNMENT_RULESET,
     # P9-C2A-R8-UNITS (wind units, weather wording): check_alignment unchanged
     "81ec885a49576778": CURRENT_ALIGNMENT_RULESET,
+    # P9-C2A-WEATHER / P9-C2A-STATS (optional weather, /2 findings, statistic recovery):
+    # check_alignment unchanged
+    "4db6a218caa4db52": CURRENT_ALIGNMENT_RULESET,
 }
 
 ANALYTICAL_FRAME = {
@@ -221,7 +224,8 @@ def structured_view(sf: dict, usable: set[str]) -> dict:
             side: [_profile(p) for p in players if p["team"] == side] for side in ("home", "away")
         },
         "matchups": [_matchup(m) for m in sf.get("matchups") or ()],
-        "weather": _weather(sf["weather"]),
+        # /1 records only; /2 (P9-C2A-WEATHER) has no structured weather section
+        "weather": _weather(sf["weather"]) if sf.get("weather") else None,
         "coverage": [_coverage(c, usable) for c in sf.get("coverage") or ()],
         "insights": [_insight(i) for i in sf.get("insights") or ()],
     }

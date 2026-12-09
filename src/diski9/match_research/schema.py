@@ -129,7 +129,6 @@ def category(state: str) -> dict:
 # ------------------------------------------------- structured findings (CP9.5-F1)
 NINT = {"type": ["integer", "null"]}
 NDATE = {"type": ["string", "null"], "format": "date"}
-NDATETIME = {"type": ["string", "null"], "format": "date-time"}
 IDS = {"type": "array", "items": STR}
 
 
@@ -140,9 +139,15 @@ def _arr(items: dict, max_items: int | None = None) -> dict:
     return out
 
 
+# P9-C2A-WEATHER: new research (/2) records no weather statistics: weather metrics and
+# forecast periods are not offered (weather figures stay in the evidence claim text)
+_STAT_METRICS = tuple(m for m, v in policy.STAT_METRICS.items() if v[0] != "weather")
+_PERIOD_KINDS = tuple(k for k in policy.STAT_PERIOD_KINDS
+                      if k not in policy.WEATHER_PERIOD_KINDS)  # fmt: skip
+
 PERIOD = _obj(
     {
-        "kind": _enum(policy.STAT_PERIOD_KINDS),
+        "kind": _enum(_PERIOD_KINDS),
         "season": NSTR,
         "competition": NSTR,
         "n": NINT,
@@ -156,7 +161,7 @@ PERIOD = _obj(
 STAT = _obj(
     {
         "id": STR,
-        "metric": _enum(tuple(policy.STAT_METRICS)),
+        "metric": _enum(_STAT_METRICS),
         "label": NSTR,
         "value": STR,  # decimal text: never a float, never quantised
         "unit": _enum(policy.STAT_UNITS),
@@ -217,41 +222,6 @@ MATCHUP = _obj(
     (),
 )
 
-TARGET = _obj(
-    {
-        "kind": _enum(policy.FORECAST_TARGET_KINDS),
-        "start": {"type": "string", "format": "date-time"},
-        "end": {"type": "string", "format": "date-time"},
-    },
-    fd.TARGET_FIELDS,
-    (),
-)
-
-
-def weather(state: str) -> dict:
-    statuses = policy.COVERAGE_STATUSES if state in ("A", "B") else policy.COVERAGE_STATUSES_C
-    return _obj(
-        {
-            "status": _enum(statuses),
-            "venue": NSTR,
-            "kickoff_local": NSTR,
-            "timezone": NSTR,
-            "forecast_issued_at": NDATETIME,
-            "retrieved_at": NDATETIME,
-            "forecast_target": {"anyOf": [TARGET, {"type": "null"}]},
-            "forecast_scope": _enum(policy.FORECAST_SCOPES, nullable=True),
-            "reported_conditions": NSTR,
-            "measurements": _arr(STAT, CAPS["weather_measurements"]),
-            "forecast_uncertainty": NSTR,
-            "football_implications": NSTR,
-            "evidence_ids": IDS,
-            "note": NSTR,
-        },
-        fd.WEATHER_FIELDS,
-        (),
-    )
-
-
 INSIGHT = _obj(
     {
         "id": STR,
@@ -272,7 +242,7 @@ def coverage_entry(state: str) -> dict:
     statuses = policy.COVERAGE_STATUSES if state in ("A", "B") else policy.COVERAGE_STATUSES_C
     return _obj(
         {
-            "factor": _enum(tuple(fd.FACTOR_CATEGORY)),
+            "factor": _enum(fd.CURRENT_FACTORS),
             "side": _enum((*fd.TEAM_SIDES, "fixture")),
             "status": _enum(statuses),
             "evidence_ids": IDS,
@@ -291,7 +261,6 @@ def structured_findings(state: str) -> dict:
             "schema": _enum([policy.FINDINGS_SCHEMA]),
             "players": _arr(PROFILE, 2 * CAPS["players_per_team"]),
             "matchups": _arr(MATCHUP, CAPS["matchups"]),
-            "weather": weather(state),
             "coverage": {
                 "type": "array",
                 "items": coverage_entry(state),

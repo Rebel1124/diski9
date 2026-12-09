@@ -43,6 +43,7 @@ underlying event and team), with the ceiling set by the accepted basis:
 from __future__ import annotations
 
 import itertools
+import re
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field, replace
@@ -100,6 +101,12 @@ COLLAB_RULES = {
     "requires the market-incorporation basis",
     "conditional_supersession": "a later adjustment on the slot of earlier conditional "
     "adjustments supersedes them; never added to them",
+    # P9-C2B-PREMISES (owner, 10 Dec 2026): an accepted inference with no named premises is
+    # linked to usable sealed evidence it cites itself or that Lucy's assessment names
+    # (disclosed); otherwise it stays qualitative (disclosed) and never supports a number
+    "inference_premises": "accepted inference without premises: linked to usable cited or "
+    "named sealed evidence (disclosed, no extra allowance), else qualitative only; as an "
+    "adjustment basis without either it is rejected",
 }
 MAX_ACTIVE_CONDITIONS = COLLAB_RULES["max_active_conditions"]
 COLLAB_POLICY_VERSION = sealing.digest(COLLAB_RULES)[:16]
@@ -114,6 +121,9 @@ REPLAY_POLICIES["4e32024813beac85"] = "judgement-replay/1"
 # The consolidated corrections (State A incorporation note, conditional supersession) only
 # widen what is valid: threads recorded under the previous policy replay identically.
 REPLAY_POLICIES["9d0a5e3608e1b33c"] = "judgement-replay/1"
+# P9-C2B-PREMISES only widens what is valid (a round it accepts was refused before), so
+# threads recorded under the previous policy replay identically.
+REPLAY_POLICIES["f6d15c9c15f9591f"] = "judgement-replay/1"
 SUPPORTED_THREAD_SCHEMAS = (THREAD_SCHEMA,)
 
 # How the sealed historical analytics are calculated (F4): the Goal Model function and the
@@ -280,6 +290,9 @@ class ElementState:
     market_basis: bool = False
     argument_id: str | None = None  # owner elements: the argument they belong to
     bearing: str | None = None  # Lucy's view: supports, counters or context
+    # P9-C2B-PREMISES: an accepted inference with no premises and no usable sealed evidence
+    # stays qualitative and can never be an adjustment basis
+    qualitative_only: bool = False
 
 
 @dataclass
@@ -338,11 +351,30 @@ class State:
     snapshot: dict | None = None
     agreements: dict = field(default_factory=dict)  # round seq -> {"withdrawn": bool}
     last_assessment: judgement.Assessment | None = None
+    # P9-C2B-PREMISES disclosures: (round seq, code, where, text); recomputed on replay,
+    # never part of a hashed snapshot
+    disclosures: list = field(default_factory=list)
 
 
 # ------------------------------------------------------------------- classification
+def _linked_evidence(st: State, e: judgement.Element, note: str | None) -> list[str]:
+    """Usable sealed research evidence an inference cites itself, or that Lucy's own
+    assessment note names by its exact id (P9-C2B-PREMISES). Exact anchor ids only (a
+    standalone token, so "A1.e1" never names "e1"): nothing is inferred from wording, and
+    nothing outside the anchor research is ever linked."""
+    ev = st.anchor.evidence
+    note = note or ""
+    named = [r for r in ev if re.search(rf"(?<![\w.]){re.escape(r)}(?![\w.])", note)]
+    out: list[str] = []
+    for r in (*e.evidence_ids, *sorted(named)):
+        if r in ev and ev[r].usable and r not in out:
+            out.append(r)
+    return out
+
+
 def _check_classification(st: State, e: judgement.Element, kind: str, where: str, out: list,
-                          *, standing: str | None = None):  # fmt: skip
+                          *, standing: str | None = None, note: str | None = None,
+                          notes: list | None = None):  # fmt: skip
     """Lucy's classification rules: a verified fact needs usable sealed research
     evidence (traceability, never automatic verification of anything else); a credible
     observation names its source; an inference names its premises."""
@@ -372,9 +404,31 @@ def _check_classification(st: State, e: judgement.Element, kind: str, where: str
         # an owner inference Lucy does not accept may lack premises: naming it an
         # unsupported inference is the judgement (C2b correction, P9-C2B-CORRECT)
         if not e.premises and (standing is None or standing in ACCEPTED):
-            out.append(
-                Reason("inference_without_premises", where, "an inference names its premises")
-            )
+            linked = _linked_evidence(st, e, note)
+            if notes is None:  # callers without disclosure keep the strict rule
+                if not linked:
+                    out.append(Reason("inference_without_premises", where,
+                                      "an inference names its premises"))  # fmt: skip
+            elif linked:
+                notes.append(
+                    (
+                        "inference_premises_linked",
+                        where,
+                        e.id,
+                        f"{e.id}: factual support linked to sealed evidence "
+                        f"{', '.join(linked)} (no premises named; no extra allowance)",
+                    )
+                )
+            else:
+                notes.append(
+                    (
+                        "inference_qualitative_only",
+                        where,
+                        e.id,
+                        f"{e.id}: no premises and no usable sealed evidence; kept as "
+                        "qualitative commentary that cannot support a number",
+                    )
+                )
         for p in e.premises:
             if p not in st.elements and p != e.id:
                 out.append(Reason("unknown_premise", where, p))
@@ -611,6 +665,11 @@ def _evaluate(
         missing = [b for b in adj.basis if b not in st.elements]
         if missing:
             out.append(Reason("unknown_basis_element", w, ", ".join(missing)))
+        bare = [e.element.id for e in acc if e.qualitative_only]
+        if bare:  # P9-C2B-PREMISES: an unsupported inference never supports a number
+            out.append(Reason("inference_without_premises", w,
+                              "an adjustment basis inference names its premises or cites "
+                              "usable sealed evidence: " + ", ".join(bare)))  # fmt: skip
         if not adj.basis or len(acc) < len(adj.basis) - len(missing) or not acc:
             out.append(
                 Reason(
@@ -918,8 +977,9 @@ def _assessment(st: State, raw, seq: int) -> list[ActiveAdjustment] | None:
         st.elements[e.id] = ElementState(
             e, "lucy", kind=e.kind, standing="accepted", bearing=e.bearing
         )
+    notes: list = []
     for i, e in enumerate(a.elements):
-        _check_classification(st, e, e.kind, f"assessment.elements[{i}]", out)
+        _check_classification(st, e, e.kind, f"assessment.elements[{i}]", out, notes=notes)
     seen = set()
     for i, ea in enumerate(a.element_assessments):
         w = f"assessment.element_assessments[{i}]"
@@ -930,7 +990,8 @@ def _assessment(st: State, raw, seq: int) -> list[ActiveAdjustment] | None:
         if es is None:
             out.append(Reason("unknown_element", w, ea.element_id))
             continue
-        _check_classification(st, es.element, ea.kind, w, out, standing=ea.standing)
+        _check_classification(st, es.element, ea.kind, w, out, standing=ea.standing,
+                              note=ea.note, notes=notes)  # fmt: skip
         es.kind, es.standing, es.market_basis = ea.kind, ea.standing, ea.market_basis
         es.bearing = ea.bearing
     target = [e.id for e in arg.elements]
@@ -1004,6 +1065,10 @@ def _assessment(st: State, raw, seq: int) -> list[ActiveAdjustment] | None:
         st.conditions[c.id] = c
     if out:
         raise JudgementRejected(out)
+    for code, where, eid, text in notes:
+        if code == "inference_qualitative_only" and eid in st.elements:
+            st.elements[eid].qualitative_only = True
+        st.disclosures.append((seq, code, where, text))
     st.assessments[a.id] = (seq, a)
     st.last_assessment = a
     if a.ops is None:
@@ -1395,9 +1460,15 @@ def _carry(st: State, content: dict, seq: int, parent_hash: str) -> dict:
         if es.kind not in judgement.ELEMENT_KINDS or es.standing not in judgement.STANDINGS:
             out.append(Reason("invalid_carried_element", f"carry.elements[{i}]", e.id))
         st.elements[e.id] = es
+    notes: list = []
     for e in list(st.elements.values()):
         if e.kind:
-            _check_classification(st, e.element, e.kind, f"carry.elements.{e.element.id}", out)
+            _check_classification(st, e.element, e.kind, f"carry.elements.{e.element.id}", out,
+                                  standing=e.standing, notes=notes)  # fmt: skip
+    for code, where, eid, text in notes:
+        if code == "inference_qualitative_only" and eid in st.elements:
+            st.elements[eid].qualitative_only = True
+        st.disclosures.append((seq, code, where, text))
     for c in content.get("conditions") or ():
         cond = judgement.Condition(c["id"], c["text"], c["kind"], tuple(c.get("excludes") or ()))
         st.conditions[cond.id] = cond
@@ -1486,6 +1557,13 @@ def _replay_state(thread: Thread, an: Anchor) -> State:
         if snap is not None:
             st.snapshot = snap
     return st
+
+
+def disclosures(thread: Thread, run, problems) -> list[dict]:
+    """The deterministic disclosures of a thread's accepted rounds (P9-C2B-PREMISES),
+    recomputed by replay: never stored, never part of a hashed snapshot."""
+    st = _replay_state(thread, _anchor_for(thread, run, problems))
+    return [{"seq": q, "code": c, "where": w, "text": t} for q, c, w, t in st.disclosures]
 
 
 def append(
@@ -1811,6 +1889,7 @@ __all__ = [
     "COLLAB_RULES",
     "CALCULATION_VERSION",
     "REPLAY_POLICIES",
+    "disclosures",
     "Anchor",
     "JudgementRejected",
     "Thread",

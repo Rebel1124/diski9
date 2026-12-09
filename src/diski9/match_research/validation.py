@@ -330,17 +330,23 @@ def _freshness(
 # --------------------------------------------------------------------------- governance
 def _weather_admissibility(infos: dict, sf, ctx) -> None:
     """P9-C2A-R7-CONTRACT (observed timing only): weather evidence follows the forecast
-    issue time recorded in the structured weather findings. Unknown: capped at Small. After
-    the research time: never adjustment support (it stays usable context)."""
-    wx = getattr(sf, "weather", None)
-    if wx is None:
+    issue time: the structured weather section's (/1) or, with no such section (/2,
+    P9-C2A-WEATHER), the item's latest stated source publication time. Unknown: capped at
+    Small. After the research time: never adjustment support (it stays usable context)."""
+    if sf is None:
         return
+    wx = getattr(sf, "weather", None)
     for i in infos.values():
         if i.item.claim_type not in structured.WEATHER_EVIDENCE_TYPES:
             continue
-        if wx.forecast_issued_at is None:
+        if wx is not None:  # /1: the structured weather section's issue time
+            issued = wx.forecast_issued_at
+        else:  # /2 (P9-C2A-WEATHER): the item's own sources' publication times
+            known = [s.published_at for s in i.item.sources if s.published_at is not None]
+            issued = max(known) if known else None
+        if issued is None:
             i.capped.append("weather forecast issue time unknown")
-        elif wx.forecast_issued_at > ctx.as_of:
+        elif issued > ctx.as_of:
             i.inadmissible = "forecast issued after the research time"
 
 

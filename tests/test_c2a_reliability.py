@@ -25,8 +25,8 @@ from diski9.research_eval import structured_examples as X
 from .test_match_research_lifecycle import finished
 
 
-def _base():
-    raw, ctx, _ = X.case("A")
+def _base(*, v1=False):
+    raw, ctx, _ = X.case("A", v1=v1)
     start = ctx.as_of + timedelta(seconds=1)
     return raw, ctx, ObservedTiming(start, start + timedelta(minutes=3))
 
@@ -161,13 +161,56 @@ def test_ghost_reference_is_dropped_like_invalid_evidence():
 
 
 def test_weather_relying_only_on_invalid_evidence_is_downgraded_with_its_measurements():
-    raw, ctx, obs = _base()
+    raw, ctx, obs = _base(v1=True)  # the /1 weather section (P9-C2A-WEATHER keeps it)
     _ev(raw, "w1")["sources"] = []
     o = _v(raw, ctx, obs)
     assert o.kind == "proposal_accepted", o.reasons
     w = o.proposal.structured_findings.weather
     assert w.status == "insufficient_evidence" and not w.measurements
     assert "weather_downgraded" in _actions(o)
+
+
+def test_optional_weather_item_relying_on_invalid_evidence_is_simply_excluded():
+    # findings /2: no weather section to downgrade; the invalid item is excluded
+    raw, ctx, obs = _base()
+    _ev(raw, "w1")["sources"] = []
+    o = _v(raw, ctx, obs)
+    assert o.kind == "proposal_accepted", o.reasons
+    assert o.proposal.structured_findings.weather is None
+    assert "weather_downgraded" not in _actions(o)
+
+
+# ------------------------------------------------- invalid statistics (P9-C2A-STATS)
+def _profile(raw, pid):
+    return next(p for p in raw["structured_findings"]["players"] if p["id"] == pid)
+
+
+def test_invalid_descriptive_statistic_is_removed_and_disclosed():
+    raw, ctx, obs = _base()
+    stat = _profile(raw, "P1")["stats"][0]
+    stat["value"] = "999999"  # implausible: a statistic check fails, nothing else changes
+    plain = validate(copy.deepcopy(raw), ctx, observed=obs)
+    assert plain.kind == "proposal_rejected"
+    # the derived per-90 figure built on it fails too
+    assert plain.codes() == {"stat_out_of_range", "stat_derivation_mismatch"}, plain.reasons
+    o = _v(raw, ctx, obs)
+    assert o.kind == "proposal_accepted", o.reasons
+    kept = {s.id for p in o.proposal.structured_findings.players for s in p.stats}
+    assert stat["id"] not in kept and "P1.s3" not in kept and "P1.s2" in kept
+    rep = [r for r in o.recovery["repairs"] if r.get("id") == stat["id"]]
+    assert rep and rep[0]["action"] == "finding_removed"
+    assert rep[0]["because"].startswith("statistic check failed (stat_")
+    assert "recovered_output" in o.flag_codes()
+    # the calculation is untouched: statistics are never an input
+    assert o.proposal.values() == validate(X.case("A")[0], ctx, observed=obs).proposal.values()
+
+
+def test_market_quantity_statistic_is_never_removed():
+    raw, ctx, obs = _base()
+    stat = _profile(raw, "P1")["stats"][0]
+    stat.update(metric="other", unit="other_unit", unit_label=None, label="implied odds")
+    o = _v(raw, ctx, obs)
+    assert o.kind == "proposal_rejected" and "stat_prohibited_quantity" in o.codes()
 
 
 # ------------------------------------------------------------- refusals

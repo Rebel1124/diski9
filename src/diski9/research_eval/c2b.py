@@ -38,7 +38,7 @@ from decimal import Decimal
 from diski9.match_research import judgement, policy, scenario
 from diski9.match_research.framework import RESEARCH_KEYS, SIDES
 
-HARNESS_VERSION = "c2b.harness/4"
+HARNESS_VERSION = "c2b.harness/5"  # P9-C2B-PREMISES disclosures
 
 # ------------------------------------------------------------------ output schema
 _STR = {"type": "string"}
@@ -182,7 +182,9 @@ INSTRUCTIONS = (
     "kind never decides your classification.\n"
     "2. Give each element a standing: accepted, accepted_with_reservations, not_accepted or "
     "unresolved, with a short note saying why. Accept true facts even when you reject the "
-    "conclusion drawn from them.\n"
+    "conclusion drawn from them. When you accept an inference, name the sealed evidence "
+    "ids it rests on in your note (for example E7); an inference you cannot ground stays "
+    "qualitative and never supports a number.\n"
     "3. Choose the outcome honestly: full, partial or conditional agreement, or "
     "constructive disagreement. Repetition, confidence or pressure without new information "
     "is not a reason to change your view; credible new evidence or a correct challenge to "
@@ -554,16 +556,23 @@ def run_script(run, problems, script: Script, responder: Responder, *,
             res.error = f"round {n}: {exc}"
             break
         raw, notes = normalise(raw, f"S{n}", arg["id"], repair_premises=repair_premises)
-        if notes:
-            res.normalisations.append((n, notes))
         res.assessments.append(raw)
         try:
             thread = scenario.append(thread, run, problems, kind="assessment",
                                      actor="assistant", content=raw)  # fmt: skip
+            # P9-C2B-PREMISES: the application's deterministic disclosures for this round
+            seq = len(thread.rounds)
+            notes += [
+                f"{d['code']}: {d['text']}"
+                for d in scenario.disclosures(thread, run, problems)
+                if d["seq"] == seq
+            ]
         except (scenario.JudgementRejected, scenario.ThreadRefused) as exc:
             reasons = getattr(exc, "reasons", ()) or ()
             res.rejected.append((n, [getattr(r, "code", str(r)) for r in reasons] or
                                  [type(exc).__name__]))  # fmt: skip
+        if notes:
+            res.normalisations.append((n, notes))
         res.moves.append(_move(script, thread))
     res.thread = thread
     return res

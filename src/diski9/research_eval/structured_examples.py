@@ -3,9 +3,11 @@
 Clearly fictional (the CP9.5-C1 synthetic fixture, ``.example`` URLs). One output per
 analytical case - State A, fresh State B, historical State B and State C - with
 both-team player profiles and descriptive statistics (one derived per-90 figure),
-an evidence-backed and an inferred matchup, a fully specified kickoff-specific weather
-investigation, all sixteen coverage items and discussion insights. The State A and B
-outputs include a cross-team mechanism: an away defender's suspension supporting a
+an evidence-backed and an inferred matchup, an optional weather evidence item, every
+coverage item and discussion insights. Current research uses findings /2 (P9-C2A-WEATHER:
+no structured weather section, no weather coverage item); ``complete_output_v1`` keeps the
+/1 form (a fully specified kickoff-specific weather investigation) for compatibility tests.
+The State A and B outputs include a cross-team mechanism: an away defender's suspension supporting a
 home increase, declared through ``affects``. Used by the F1 tests, the effective-prompt
 document and the output-size estimate; never sent to a provider.
 """
@@ -187,7 +189,7 @@ def _weather() -> dict:
     }  # fmt: skip
 
 
-def _coverage(state: str) -> list[dict]:
+def _coverage(state: str, v1: bool = False) -> list[dict]:
     numeric = state in ("A", "B")
     c = b.coverage_entry
     form = (
@@ -206,11 +208,11 @@ def _coverage(state: str) -> list[dict]:
         c("key_players", "away", "investigated_material", ["s2", "e3"]),
         c("fitness_schedule", "home", "investigated_nothing_material"),
         c("fitness_schedule", "away", "not_investigated",
-          note="search budget used on availability and weather"),
+          note="search budget used on availability"),
         c("managerial_tactical", "home", "investigated_nothing_material"),
         c("managerial_tactical", "away", "investigated_nothing_material"),
         c("matchups", "fixture", "investigated_material", ["s2"]),
-        c("weather", "fixture", "investigated_nothing_material", ["w1"]),
+        *([c("weather", "fixture", "investigated_nothing_material", ["w1"])] if v1 else []),
         c("venue_pitch", "fixture", "investigated_nothing_material"),
         c("motivation", "home", "investigated_nothing_material"),
         c("motivation", "away", "investigated_nothing_material"),
@@ -235,9 +237,17 @@ def _insights() -> list[dict]:
 
 
 def structured_findings(state: str) -> dict:
-    return {"schema": "match_research.structured_findings/1", "players": _players(),
-            "matchups": _matchups(), "weather": _weather(), "coverage": _coverage(state),
+    """Current findings (/2): no structured weather section (P9-C2A-WEATHER)."""
+    return {"schema": "match_research.structured_findings/2", "players": _players(),
+            "matchups": _matchups(), "coverage": _coverage(state),
             "insights": _insights()}  # fmt: skip
+
+
+def structured_findings_v1(state: str) -> dict:
+    """The /1 form, as sealed before P9-C2A-WEATHER (compatibility tests)."""
+    return {"schema": "match_research.structured_findings/1", "players": _players(),
+            "matchups": _matchups(), "weather": _weather(),
+            "coverage": _coverage(state, v1=True), "insights": _insights()}  # fmt: skip
 
 
 def _categories(state: str) -> list[dict]:
@@ -277,13 +287,14 @@ def _categories(state: str) -> list[dict]:
     return [context, squad, fitness, tactics, conditions]
 
 
-def complete_output(state: str) -> dict:
-    """A complete synthetic research output for State A, B or C."""
+def complete_output(state: str, *, v1: bool = False) -> dict:
+    """A complete synthetic research output for State A, B or C (findings /2, or the /1
+    form with ``v1``)."""
     return b.proposal(
         state, _categories(state), _evidence(state),
-        structured_findings=structured_findings(state),
+        structured_findings=structured_findings_v1(state) if v1 else structured_findings(state),
         summary="Synthetic structured research: both teams' availability, key players, "
-        "matchups, weather and coverage recorded.",
+        "matchups and coverage recorded.",
         uncertainty="Line-ups expected, not confirmed. Not investigated: away fitness and "
         "schedule (search budget).",
     )  # fmt: skip
@@ -297,11 +308,12 @@ CASES = {
 }
 
 
-def case(name: str):
-    """(raw output, context, expected outcome kind) for one named case."""
+def case(name: str, *, v1: bool = False):
+    """(raw output, context, expected outcome kind) for one named case (findings /2, or
+    the /1 form with ``v1``)."""
     make, kind = CASES[name]
     baseline = make()
-    return copy.deepcopy(complete_output(baseline.state)), b.context(baseline), kind
+    return copy.deepcopy(complete_output(baseline.state, v1=v1)), b.context(baseline), kind
 
 
-__all__ = ["CASES", "case", "complete_output", "structured_findings"]
+__all__ = ["CASES", "case", "complete_output", "structured_findings", "structured_findings_v1"]

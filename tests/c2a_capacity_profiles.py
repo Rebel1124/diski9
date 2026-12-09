@@ -5,7 +5,7 @@ TEST FIXTURES ONLY (from the accepted capacity assessment). Clearly fictional fi
 the CP9.5-C1 synthetic fixture), fictional players, `.example` URLs. Not real research,
 not football-store evidence, never sent to a provider. Built with the pinned bbd785a
 research_eval builders so the output is in the accepted canonical contract
-(match_research.structured_findings/1, State A strict schema).
+(match_research.structured_findings/2, State A strict schema).
 
 Every item carries a profile level (1 = A1 typical, 2 = A2 information-rich, 3 = A3 high
 complexity). A profile includes every item with level <= its own; references to items
@@ -1108,7 +1108,7 @@ def build(level: int) -> dict:
         "away",
         "investigated_nothing_material" if level >= 2 else "not_investigated",
         ["x2", "x3"],
-        note=None if level >= 2 else "search budget used on availability and weather",
+        note=None if level >= 2 else "search budget used on availability",
     )
     setc("managerial_tactical", "home", "investigated_nothing_material", ["t2", "t4"])
     setc("managerial_tactical", "away", "investigated_nothing_material", ["t1", "t3"])
@@ -1124,12 +1124,10 @@ def build(level: int) -> dict:
             e["status"] = "investigated_nothing_material"
     coverage = [cov[k] for k in MANDATORY_COVERAGE]
 
-    weather = X._weather()
-    sf = {
-        "schema": "match_research.structured_findings/1",
+    sf = {  # P9-C2A-WEATHER: findings /2 (no structured weather section)
+        "schema": "match_research.structured_findings/2",
         "players": players,
         "matchups": matchups,
-        "weather": weather,
         "coverage": coverage,
         "insights": insights,
     }

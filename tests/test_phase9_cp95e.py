@@ -81,9 +81,9 @@ def test_both_teams_and_mandatory_checks_are_explicit():
     inv = methodology.INVESTIGATION_GUIDANCE
     assert "mandatory web checks for both teams" in inv
     assert "expected or confirmed line-ups (say which" in inv
-    # P9-C2A-R8-UNITS: weather became an optional, qualitative check
+    # P9-C2A-WEATHER: no dedicated weather research; weather only where material
     assert "current availability always needs an active web check" in inv
-    assert "optional, qualitative weather check" in inv
+    assert "no dedicated weather research" in inv
     assert "no item needs a search of its own" in inv
     assert "both teams covered in every category" in methodology.final_check("A")
     plan = methodology.SEARCH_PLAN_GUIDANCE
@@ -130,27 +130,27 @@ def test_key_players_are_flexible_descriptive_and_recorded_with_their_evidence()
 
 
 def test_weather_instructions_venue_local_kickoff_uncertainty_and_absence():
+    # P9-C2A-WEATHER: optional, materiality-driven weather within Match Conditions
     w = methodology.WEATHER_GUIDANCE
     for phrase in (
-        "local kickoff date and time",
-        "national meteorological service",
-        "nearby location or a daily rather than hourly forecast",
-        "temperature",
-        "humidity",
-        "gusts",
-        "severe-weather warnings",
-        "climate averages",
-        "issue time, horizon and uncertainty",
-        "ordinary conditions are a valid finding",
-        "no predetermined direction or size",
+        "Weather (optional, materiality-driven)",
+        "no dedicated weather search, weather section, forecast measurements or kickoff-hour "
+        "forecast is required",
+        "ordinary conditions need no mention",
+        "credible information indicates conditions that could materially affect this match",
+        "extreme heat or cold, severe wind, heavy snow or rain",
+        "Match Conditions & Motivation",
+        "venue_pitch coverage entry",
         "relevance_note stating the match location, the kickoff",
         "event_date the local match date",
-        "publisher_type specialist_authority",
-        "too far ahead",
-        "do not repeat the search",
-        "never describe unavailable evidence as ordinary conditions",
+        "weather figures are not statistics",
+        "no predetermined direction or size",
+        "same evidence, materiality and double-counting rules as any other effect",
+        "unknown issue time keeps a weather effect Small",
     ):
         assert phrase in w, phrase
+    for gone in ("Weather (mandatory)", "structured_findings.weather", "at most one weather"):
+        assert all(gone not in methodology.methodology_text(s) for s in STATES), gone
     assert "daylight saving" in methodology.SCOPE_GUIDANCE
     assert "kickoff_at is in UTC" in methodology.SCOPE_GUIDANCE
     # the validator rules the prompt now states (CP9.5-D review finding)
@@ -623,8 +623,8 @@ def test_state_b_precedence_over_statistical_framing():
 
 def test_weather_precedence_is_explicit():
     for state in STATES:
-        t = text(state)
-        assert "These research-specific weather instructions take precedence" in t
+        t = text(state)  # P9-C2A-WEATHER: the optional weather text replaces the old one
+        assert methodology.WEATHER_GUIDANCE in t
     for state in "AB":
         t = text(state)
         note = methodology.TENDENCY_NOTE

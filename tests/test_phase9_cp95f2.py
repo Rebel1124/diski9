@@ -168,7 +168,7 @@ def test_original_research_is_presented_as_sealed(sealed, name):
     # every item is labelled original; nothing is corrected or inferred
     assert {p["origin"] for side in ("home", "away") for p in view["players"][side]} == {"original"}
     assert {m["origin"] for m in view["matchups"]} == {"original"}
-    assert view["weather"]["origin"] == "original"
+    assert view["weather"] is None  # P9-C2A-WEATHER: findings /2 have no weather section
 
 
 @pytest.mark.parametrize("name", sorted(X.CASES))
@@ -232,9 +232,12 @@ def test_facts_statistics_interpretations_and_uncertainty_are_distinct(sealed):
     assert basis == {m["id"]: "predicted" if m["inference"] else "observed"
                      for m in sf["matchups"]}  # fmt: skip
     assert set(basis.values()) == {"observed", "predicted"}
-    w = view["weather"]
-    assert w["facts"]["measurements"] and all(
-        m["nature"] == "reported_statistic" for m in w["facts"]["measurements"]
+    # a /1 record (sealed before P9-C2A-WEATHER) still presents its weather section
+    w = S.structured_view(X.structured_findings_v1("A"), {"w1"})["weather"]
+    assert (
+        w["origin"] == "original"
+        and w["facts"]["measurements"]
+        and all(m["nature"] == "reported_statistic" for m in w["facts"]["measurements"])
     )
     assert "football_implications" in w["interpretation"] and "uncertainty" in w
     assert all(i["nature"] == "interpretation" for i in view["insights"])
@@ -244,7 +247,7 @@ def test_coverage_distinguishes_evidence_backed_from_self_reported(sealed):
     svc, run, _ = sealed("A")
     s = svc.research_summary(run.id)
     cov = s["original_research"]["structured_findings"]["coverage"]
-    assert len(cov) == 17
+    assert len(cov) == 16  # P9-C2A-WEATHER: no weather coverage item in findings /2
     for c in cov:
         investigated = c["status"] in ("investigated_material", "investigated_nothing_material",
                                        "already_reflected")  # fmt: skip

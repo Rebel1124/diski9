@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -37,13 +37,25 @@ from . import policy
 from .framework import RESEARCH_KEYS, SIDES
 
 TEAM_SIDES = ("home", "away")
-FACTOR_CATEGORY = {f: c for f, c, _ in policy.COVERAGE_FACTORS}
-FACTOR_SCOPE = {f: s for f, _, s in policy.COVERAGE_FACTORS}
-MANDATORY_COVERAGE = tuple(
-    (f, side)
-    for f, _, scope in policy.COVERAGE_FACTORS
-    for side in (TEAM_SIDES if scope == "team" else ("fixture",))
-)
+# every factor that a readable record may carry (/1 includes weather)
+FACTOR_CATEGORY = {f: c for f, c, _ in policy.COVERAGE_FACTORS_V1}
+FACTOR_SCOPE = {f: s for f, _, s in policy.COVERAGE_FACTORS_V1}
+# the factors that new research (/2) may record
+CURRENT_FACTORS = tuple(f for f, _, _ in policy.COVERAGE_FACTORS)
+
+
+def _mandatory(factors) -> tuple[tuple[str, str], ...]:
+    return tuple(
+        (f, side) for f, _, scope in factors
+        for side in (TEAM_SIDES if scope == "team" else ("fixture",))
+    )  # fmt: skip
+
+
+MANDATORY_COVERAGE = _mandatory(policy.COVERAGE_FACTORS)  # current contract (/2)
+MANDATORY_COVERAGE_BY_SCHEMA = {
+    policy.FINDINGS_SCHEMA_V1: _mandatory(policy.COVERAGE_FACTORS_V1),
+    policy.FINDINGS_SCHEMA: MANDATORY_COVERAGE,
+}
 DECIMAL_RX = re.compile(rf"^-?\d{{1,7}}(?:\.\d{{1,{policy.STAT_MAX_DECIMALS}}})?$")
 SEASON_RX = re.compile(r"^\d{4}(?:/\d{2})?$")
 # model or market quantities that a free label must never introduce
@@ -184,7 +196,9 @@ class StructuredFindings:
     schema: str
     players: tuple[PlayerProfile, ...]
     matchups: tuple[Matchup, ...]
-    weather: Weather
+    # /1 only; /2 (P9-C2A-WEATHER) has none and leaves it out of the canonical form, so
+    # /1 records keep their exact canonical form and integrity hashes
+    weather: Weather | None = field(metadata={"omit_if_none": True})
     coverage: tuple[CoverageEntry, ...]
     insights: tuple[Insight, ...]
 
@@ -193,7 +207,7 @@ class StructuredFindings:
         for p in self.players:
             for s in p.stats:
                 yield p.id, s
-        for s in self.weather.measurements:
+        for s in self.weather.measurements if self.weather else ():
             yield "weather", s
         for i in self.insights:
             for s in i.stats:
@@ -207,9 +221,9 @@ class StructuredFindings:
                     p.uncertainty or "", *p.strengths]  # fmt: skip
         for m in self.matchups:
             out += [m.home_element, m.away_element, m.insight, m.uncertainty or ""]
-        w = self.weather
-        out += [w.venue or "", w.reported_conditions or "", w.forecast_uncertainty or "",
-                w.football_implications or "", w.note or ""]  # fmt: skip
+        if (w := self.weather) is not None:
+            out += [w.venue or "", w.reported_conditions or "", w.forecast_uncertainty or "",
+                    w.football_implications or "", w.note or ""]  # fmt: skip
         for c in self.coverage:
             out.append(c.note or "")
         for i in self.insights:
@@ -239,7 +253,8 @@ WEATHER_FIELDS = ("status", "venue", "kickoff_local", "timezone", "forecast_issu
 INSIGHT_FIELDS = ("id", "topic", "insight", "basis", "evidence_ids", "premises", "stats",
                   "related_categories")  # fmt: skip
 COVERAGE_FIELDS = ("factor", "side", "status", "evidence_ids", "affects", "note")
-FINDINGS_FIELDS = ("schema", "players", "matchups", "weather", "coverage", "insights")
+FINDINGS_FIELDS_V1 = ("schema", "players", "matchups", "weather", "coverage", "insights")
+FINDINGS_FIELDS = ("schema", "players", "matchups", "coverage", "insights")  # /2
 
 
 # ----------------------------------------------------------------------------- parser
@@ -467,19 +482,20 @@ def parse_findings(p, raw, known_evidence: set[str]) -> StructuredFindings | Non
     Used for current research and for stored records alike; ``check_findings`` applies
     the current contract."""
     where = "structured_findings"
-    d = p.obj(raw, where, FINDINGS_FIELDS)
+    v1 = isinstance(raw, dict) and raw.get("schema") == policy.FINDINGS_SCHEMA_V1
+    d = p.obj(raw, where, FINDINGS_FIELDS_V1 if v1 else FINDINGS_FIELDS)
     if d is None:
         return None
-    if d.get("schema") != policy.FINDINGS_SCHEMA:
+    if d.get("schema") not in policy.FINDINGS_SCHEMAS:
         p.err("bad_value", f"{where}.schema", f"expected {policy.FINDINGS_SCHEMA}")
     k = known_evidence
     return StructuredFindings(
-        schema=policy.FINDINGS_SCHEMA,
+        schema=policy.FINDINGS_SCHEMA_V1 if v1 else policy.FINDINGS_SCHEMA,
         players=tuple(x for i, r in enumerate(_list(p, d.get("players"), f"{where}.players"))
                       if (x := _profile(p, r, f"{where}.players[{i}]", k)) is not None),
         matchups=tuple(x for i, r in enumerate(_list(p, d.get("matchups"), f"{where}.matchups"))
                        if (x := _matchup(p, r, f"{where}.matchups[{i}]", k)) is not None),
-        weather=_weather(p, d.get("weather"), f"{where}.weather", k),
+        weather=_weather(p, d.get("weather"), f"{where}.weather", k) if v1 else None,
         coverage=tuple(x for i, r in enumerate(_list(p, d.get("coverage"), f"{where}.coverage"))
                        if (x := _coverage(p, r, f"{where}.coverage[{i}]", k)) is not None),
         insights=tuple(x for i, r in enumerate(_list(p, d.get("insights"), f"{where}.insights"))
@@ -526,7 +542,7 @@ def _effective_unit(s: Stat, units) -> str:
     return s.unit
 
 
-def _check_stat(ck, s: Stat, where, *, container, team, infos, ctx) -> None:
+def _check_stat(ck, s: Stat, where, *, container, team, infos, ctx, container_v1=True) -> None:
     family, units, (lo, hi), integer = policy.STAT_METRICS[s.metric]
     as_of_day = ctx.as_of.date()
     if container == "weather":
@@ -538,7 +554,10 @@ def _check_stat(ck, s: Stat, where, *, container, team, infos, ctx) -> None:
             ck.no("stat_period_mismatch", where, "a weather measurement needs a forecast period")
     else:
         if family == "weather":
-            ck.no("stat_wrong_container", where, "weather measurements belong in weather")
+            # /2 (P9-C2A-WEATHER): weather figures stay in the evidence claim text
+            ck.no("stat_wrong_container", where, "weather measurements belong in weather"
+                  if container_v1 else "weather figures are not statistics; keep them in "
+                  "the weather evidence claim")  # fmt: skip
         if s.period.kind in policy.WEATHER_PERIOD_KINDS:
             ck.no("stat_period_mismatch", where, "forecast periods are for weather only")
         expected = ("player",) if container == "profile" else ("team", "fixture")
@@ -826,7 +845,16 @@ def check_findings(sf: StructuredFindings, proposal, ctx, infos, state, reason_c
         stats = {s.id: s for s in p.stats}
         for s in p.stats:
             sw = f"{w}.stats.{s.id}"
-            _check_stat(ck, s, sw, container="profile", team=p.team, infos=infos, ctx=ctx)
+            _check_stat(
+                ck,
+                s,
+                sw,
+                container="profile",
+                team=p.team,
+                infos=infos,
+                ctx=ctx,
+                container_v1=sf.weather is not None,
+            )
             _check_derived(ck, stats, s, sw)
     # matchups: evidence-backed, or a declared inference with premises
     for m in sf.matchups:
@@ -856,15 +884,25 @@ def check_findings(sf: StructuredFindings, proposal, ctx, infos, state, reason_c
         stats = {s.id: s for s in i.stats}
         for s in i.stats:
             sw = f"{w}.stats.{s.id}"
-            _check_stat(ck, s, sw, container="insight", team=None, infos=infos, ctx=ctx)
+            _check_stat(
+                ck,
+                s,
+                sw,
+                container="insight",
+                team=None,
+                infos=infos,
+                ctx=ctx,
+                container_v1=sf.weather is not None,
+            )
             _check_derived(ck, stats, s, sw)
-    # weather
-    _check_weather(ck, sf.weather, ctx, infos, state, observed)
-    wstats = {s.id: s for s in sf.weather.measurements}
-    for s in sf.weather.measurements:
-        sw = f"{base}.weather.measurements.{s.id}"
-        _check_stat(ck, s, sw, container="weather", team=None, infos=infos, ctx=ctx)
-        _check_derived(ck, wstats, s, sw)
+    # weather: the /1 contract only (P9-C2A-WEATHER: /2 has no structured weather section)
+    if sf.weather is not None:
+        _check_weather(ck, sf.weather, ctx, infos, state, observed)
+        wstats = {s.id: s for s in sf.weather.measurements}
+        for s in sf.weather.measurements:
+            sw = f"{base}.weather.measurements.{s.id}"
+            _check_stat(ck, s, sw, container="weather", team=None, infos=infos, ctx=ctx)
+            _check_derived(ck, wstats, s, sw)
     _check_coverage(ck, sf, infos, state)
     return ck.reasons, ck.flags
 
@@ -909,17 +947,24 @@ def _check_coverage(ck, sf: StructuredFindings, infos, state) -> None:
             ck.no("coverage_evidence_unexpected", w, "not investigated cites no evidence")
         if c.status in ("not_investigated", "insufficient_evidence") and not c.note:
             ck.no("coverage_note_missing", w, f"{c.status} needs a note")
-    for key in MANDATORY_COVERAGE:
+    mandatory = MANDATORY_COVERAGE_BY_SCHEMA.get(sf.schema, MANDATORY_COVERAGE)
+    for key in mandatory:
         if seen.get(key, 0) == 0:
             ck.no("coverage_missing", f"{base}.{key[0]}.{key[1]}", "mandatory coverage item")
         elif seen[key] > 1:
             ck.no("coverage_duplicate", f"{base}.{key[0]}.{key[1]}", "recorded more than once")
-    unknown = [k for k in seen if k not in MANDATORY_COVERAGE]
+    unknown = [k for k in seen if k not in mandatory]
     for k in unknown:
+        if k[0] == "weather" and sf.weather is None:
+            # /2 has no weather item; an entry is disclosed and ignored, never a rejection
+            ck.flag("weather_coverage_ignored", f"{base}.weather.fixture",
+                    "weather is not a /2 coverage item; record material weather under "
+                    "venue_pitch")  # fmt: skip
+            continue
         if FACTOR_SCOPE.get(k[0]):
             continue  # side mismatch already reported
         ck.no("coverage_side_invalid", f"{base}.{k[0]}.{k[1]}", "unknown coverage item")
-    weather_cov = [c for c in sf.coverage if c.factor == "weather"]
+    weather_cov = [c for c in sf.coverage if c.factor == "weather"] if sf.weather else []
     if weather_cov and weather_cov[0].status != sf.weather.status:
         ck.no(
             "weather_coverage_mismatch",

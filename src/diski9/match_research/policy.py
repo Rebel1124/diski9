@@ -189,7 +189,12 @@ CP95D_RULES = {
 # output. Descriptive only: never a calculation input or an adjustment category. These
 # tables change validation behaviour, so they are part of the policy identity. The
 # mandatory-findings rule is fixed here by trusted code, never by research output.
-FINDINGS_SCHEMA = "match_research.structured_findings/1"
+FINDINGS_SCHEMA_V1 = "match_research.structured_findings/1"
+# P9-C2A-WEATHER (owner, 10 Dec 2026): weather is an optional, materiality-driven
+# consideration. New research uses /2, which has no structured weather section and no
+# weather coverage item; /1 records keep their original contract (replay, review).
+FINDINGS_SCHEMA = "match_research.structured_findings/2"
+FINDINGS_SCHEMAS = (FINDINGS_SCHEMA_V1, FINDINGS_SCHEMA)
 FINDINGS_REQUIRED = True
 
 COVERAGE_STATUSES = (
@@ -202,8 +207,10 @@ COVERAGE_STATUSES = (
 )
 COVERAGE_STATUSES_C = tuple(s for s in COVERAGE_STATUSES if s != "already_reflected")
 
-# (factor, category, scope): "team" factors are recorded per side, "fixture" factors once
-COVERAGE_FACTORS = (
+# (factor, category, scope): "team" factors are recorded per side, "fixture" factors once.
+# COVERAGE_FACTORS_V1 is the /1 contract; /2 drops the mandatory weather item (material
+# weather is recorded under venue_pitch, in Match Conditions & Motivation).
+COVERAGE_FACTORS_V1 = (
     ("availability", "squad", "team"),
     ("expected_lineup", "squad", "team"),
     ("key_players", "squad", "team"),
@@ -215,6 +222,7 @@ COVERAGE_FACTORS = (
     ("motivation", "conditions", "team"),
     ("form_standings_h2h", "context", "team"),
 )
+COVERAGE_FACTORS = tuple(f for f in COVERAGE_FACTORS_V1 if f[0] != "weather")
 
 FINDINGS_CAPS = {
     "players_per_team": 6,
@@ -342,6 +350,26 @@ C2A_R7_RULES = {
 }
 
 
+# P9-C2A-WEATHER (owner-approved, 10 Dec 2026, after R11): weather is optional and
+# materiality-driven. Evidence, materiality, magnitude, double-counting, freshness and
+# forecast-timing safeguards are unchanged whenever weather evidence is used.
+C2A_WEATHER_RULES = {
+    "schema": FINDINGS_SCHEMA,
+    "readable": list(FINDINGS_SCHEMAS),
+    "weather": "no mandatory weather research, structured weather section, weather "
+    "coverage item or forecast measurements; material weather is ordinary evidence "
+    "(claim_type weather) in Match Conditions & Motivation, covered under venue_pitch",
+    "statistics": "weather metrics and forecast periods are not statistics in /2",
+    "timing": "/2: a weather item's issue time is its sources' published_at; unknown caps "
+    "it at Small; after the research time it never supports an adjustment",
+    "legacy": "/1 records keep the /1 weather contract unchanged",
+    # P9-C2A-STATS: recovery removes (and discloses) a profile or insight statistic that
+    # fails a statistic check; a market or model quantity stays critical
+    "statistics_recovery": "invalid descriptive statistic removed and disclosed; "
+    "stat_prohibited_quantity stays critical",
+}
+
+
 def _version() -> str:
     blob = json.dumps(
         {
@@ -376,6 +404,8 @@ def _version() -> str:
             # incorporation change validation behaviour
             "c2a_r7": C2A_R7_RULES,
             "unit_aliases": STAT_UNIT_LABEL_ALIASES,
+            # P9-C2A-WEATHER: optional weather and the /2 findings contract
+            "c2a_weather": C2A_WEATHER_RULES,
         },
         sort_keys=True,
     )

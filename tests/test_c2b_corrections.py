@@ -66,7 +66,7 @@ def test_schema_constrains_premises_and_references_to_ids():
     assert element["properties"]["evidence_ids"]["items"]["pattern"] == judgement.ID_RX.pattern
     assert "element ids only" in c2b.INSTRUCTIONS
     assert "Declining to move when the evidence warrants it" in c2b.INSTRUCTIONS
-    assert c2b.HARNESS_VERSION == "c2b.harness/4"
+    assert c2b.HARNESS_VERSION == "c2b.harness/5"
 
 
 # ------------------------------------------------------------- premise repair (live)
@@ -168,8 +168,9 @@ def test_owner_inference_without_premises_may_be_named_and_rejected():
                                                          bearing="counters")])  # fmt: skip
     assert not _play(rejected, arg).rejected
     accepted = _assess("full_agreement", [_ea("A1.e1", "inference", "accepted")])
-    res = _play(accepted, arg)  # an accepted inference still needs its premises
-    assert res.rejected and "inference_without_premises" in res.rejected[0][1]
+    res = _play(accepted, arg)  # P9-C2B-PREMISES: no proposal, so it stays qualitative
+    assert not res.rejected
+    assert any("inference_qualitative_only" in n for _, ns in res.normalisations for n in ns)
 
 
 def test_collaborative_policy_versions_and_replay_compatibility():

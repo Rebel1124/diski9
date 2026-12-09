@@ -108,6 +108,13 @@ NOTE_LIMIT = policy.MAX_NOTE
 CLASS_RANK = {"confirmed": 3, "credible_report": 2}
 CONFIDENCE_RANK = {"high": 3, "medium": 2, "low": 1}
 
+# P9-C2A-STATS (owner-approved simplification, 10 Dec 2026): a descriptive statistic in a
+# player profile or insight that fails a statistic check is removed (disclosed, verbatim in
+# the repair record) instead of rejecting the research. Statistics are discussion material,
+# never a calculation input. A statistic naming a model or market quantity is not removable:
+# it stays critical (market exposure).
+_STAT_WHERE = re.compile(r"^structured_findings\.(?:players|insights)\.[^.]+\.stats\.(.+)$")
+NON_REMOVABLE_STAT_CODES = frozenset({"stat_prohibited_quantity"})
 _EV_INDEX = re.compile(r"^evidence\[(\d+)\]")
 _EV_ID = re.compile(r"^evidence\.([^.\[\]]+)(?:\.|$)")
 _CITATION = re.compile(r"^categories\.([a-z_]+)\.effects\[(\d+)\]:(.+)$")
@@ -202,6 +209,7 @@ class Defects:
         self.invalid: dict[str, str] = {}  # parse-invalid ids: removed from the proposal
         self.invalid_indexes: dict[int, str] = {}  # parse-invalid items without a usable id
         self.citations: dict[tuple[str, int, str], str] = {}  # (category, effect, ref)
+        self.stats: dict[str, str] = {}  # statistic id -> its statistic-check code
 
 
 def _evidence_list(raw) -> list:
@@ -256,6 +264,9 @@ def classify(raw, outcome) -> Defects:
             d.excluded.setdefault(r.where.split(".", 1)[1], f"invalid_evidence:{r.code}")
         elif r.code.startswith(CONSEQUENTIAL_PREFIXES) or r.code in CONSEQUENTIAL_CODES:
             continue
+        elif (r.code.startswith("stat_") and r.code not in NON_REMOVABLE_STAT_CODES
+              and (m := _STAT_WHERE.match(r.where))):  # fmt: skip
+            d.stats.setdefault(m.group(1), r.code)
         else:
             raise _Refused(f"critical:{r.code}")
     return d
@@ -282,7 +293,7 @@ def _cited_ids(raw) -> set[str]:
 
 
 def has_defect(raw, d: Defects) -> bool:
-    return bool(d.invalid or d.invalid_indexes or d.citations
+    return bool(d.invalid or d.invalid_indexes or d.citations or d.stats
                 or set(d.excluded) & _cited_ids(raw))  # fmt: skip
 
 
@@ -487,7 +498,9 @@ class _Repair:
                                                   "measurements"):  # fmt: skip
                     keep = []
                     for i, x in enumerate(v):
-                        why = self._unsupported(x, gone)
+                        sid = x.get("id") if isinstance(x, dict) and k == "stats" else None
+                        why = (f"statistic check failed ({self.d.stats[sid]})"
+                               if sid in self.d.stats else self._unsupported(x, gone))  # fmt: skip
                         if why:
                             fid = x.get("id") if isinstance(x, dict) else None
                             if isinstance(fid, str):

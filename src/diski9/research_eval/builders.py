@@ -213,11 +213,10 @@ def auto_findings(raw: dict) -> dict:
     the effect's evidence (an explicit ``affects`` when the evidence concerns the other
     team). No profiles, matchups, insights or weather measurements are invented."""
     from diski9.match_research.findings import MANDATORY_COVERAGE
-    from diski9.match_research.policy import COVERAGE_FACTORS
+    from diski9.match_research.policy import COVERAGE_FACTORS, FINDINGS_SCHEMA
 
     evidence = {e["id"]: e for e in raw.get("evidence", []) if isinstance(e, dict)}
     entries = {key: coverage_entry(*key) for key in MANDATORY_COVERAGE}
-    entries[("weather", "fixture")] = coverage_entry("weather", "fixture", "not_investigated")
     for c in raw.get("categories", []):
         for f in c.get("effects", []) or []:
             factor = MECHANISM_FACTOR.get(f.get("mechanism"))
@@ -254,10 +253,19 @@ def auto_findings(raw: dict) -> dict:
             if ids and entry["status"] == "investigated_nothing_material":
                 entry.update(status="already_reflected", evidence_ids=ids, note=None)
     return {
-        "schema": "match_research.structured_findings/1",
+        "schema": FINDINGS_SCHEMA,  # current contract (/2: no structured weather section)
         "players": [],
         "matchups": [],
-        "weather": weather_not_investigated(),
         "insights": [],
         "coverage": [entries[k] for k in MANDATORY_COVERAGE],
     }
+
+
+def as_v1(sf: dict) -> dict:
+    """A /2 structured findings object restated in the /1 (pre-P9-C2A-WEATHER) contract,
+    for historical-compatibility tests: weather not investigated, with its coverage item."""
+    out = dict(sf, schema="match_research.structured_findings/1",
+               weather=weather_not_investigated())  # fmt: skip
+    out["coverage"] = [*sf["coverage"],
+                       coverage_entry("weather", "fixture", "not_investigated")]  # fmt: skip
+    return out

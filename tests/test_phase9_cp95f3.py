@@ -212,9 +212,47 @@ def test_credible_observation_and_inference_name_their_source_and_premises(resea
     with pytest.raises(JudgementRejected) as e:
         one_round(research, OWNER, [J.ea("A1.e1", "credible_observation", "accepted", "x")], None)
     assert "credible_observation_without_source" in e.value.codes()
+    # P9-C2B-PREMISES: an accepted inference with no premises and nothing to link stays
+    # qualitative (disclosed); as the basis of a number it is still refused
+    t, run, problems = one_round(research, OWNER, [J.ea("A1.e1", "inference", "accepted", "x")],
+                                 None)  # fmt: skip
+    assert [d["code"] for d in scenario.disclosures(t, run, problems)] == [
+        "inference_qualitative_only"
+    ]
     with pytest.raises(JudgementRejected) as e:
-        one_round(research, OWNER, [J.ea("A1.e1", "inference", "accepted", "x")], None)
+        one_round(research, OWNER, [J.ea("A1.e1", "inference", "accepted", "x")],
+                  [add("S1.adj1", "-0.05", ["A1.e1"])])  # fmt: skip
     assert "inference_without_premises" in e.value.codes()
+
+
+def test_inference_linked_to_its_own_or_named_sealed_evidence(research):
+    """P9-C2B-PREMISES: support already present is linked, disclosed, never invented."""
+    own = [J.el("A1.e1", "Given research e1, the attack suffers.", evidence=["e1"])]
+    t, run, problems = one_round(research, own, [J.ea("A1.e1", "inference", "accepted", "ok")],
+                                 None)  # fmt: skip
+    d = scenario.disclosures(t, run, problems)
+    assert [x["code"] for x in d] == ["inference_premises_linked"] and "e1" in d[0]["text"]
+    # named by its exact id in Lucy's note
+    t, run, problems = one_round(
+        research, OWNER, [J.ea("A1.e1", "inference", "accepted", "Research e1 supports it.")],
+        None)  # fmt: skip
+    assert [x["code"] for x in scenario.disclosures(t, run, problems)] == [
+        "inference_premises_linked"
+    ]
+    # an id outside the sealed research, or inside another id, is never linked
+    for note in ("E99 supports it.", "As A1.e1 says.", "see e12"):
+        t, run, problems = one_round(
+            research, OWNER, [J.ea("A1.e1", "inference", "accepted", note)], None
+        )
+        assert [x["code"] for x in scenario.disclosures(t, run, problems)] == [
+            "inference_qualitative_only"
+        ], note
+    # a linked inference may be a basis but adds no allowance beyond an inference's
+    t, run, problems = one_round(research, own, [J.ea("A1.e1", "inference", "accepted", "ok")],
+                                 [add("S1.adj1", "-0.05", ["A1.e1"])])  # fmt: skip
+    before = Decimal(t.initial_snapshot["values"]["squad"]["home"])
+    after = Decimal(scenario.current_snapshot(t)["values"]["squad"]["home"])
+    assert after - before == Decimal("-0.05")
 
 
 def test_every_element_is_assessed_once(research):

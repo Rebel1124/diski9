@@ -5,7 +5,7 @@ voice style are added by the assistant layer, never here. Extends the accepted
 spike's ``methodology_text`` and ``INDEPENDENCE_RULES``.
 
 CP9.5-E (P9-CP95E-PROMPTS) separates a shared, state-neutral investigation protocol
-(fixture and venue, mandatory availability and weather checks, the expanded factor
+(fixture and venue, mandatory availability checks, the expanded factor
 checklist, key players, matchups, search planning, coverage disclosure and a final
 self-check) from the state-specific analytical instructions: State A statistical
 framing, State B relative-market framing with fresh and historical sections, and a
@@ -13,6 +13,10 @@ State C text with no numerical limits, bands or incorporation guidance. Every nu
 in the text is rendered from ``framework``, ``policy`` or ``calculation``; nothing is
 restated by hand. The methodology version is a digest of this text, so the change
 versions new runs only.
+
+P9-C2A-WEATHER (owner, 10 Dec 2026): weather is an optional, materiality-driven
+consideration within Match Conditions & Motivation: no dedicated weather search, no
+structured weather section and no forecast measurements are required.
 """
 
 from __future__ import annotations
@@ -212,7 +216,7 @@ SCOPE_GUIDANCE = (
     "disagree with the supplied fixture (date, venue or opponent), say so in uncertainty "
     "instead of switching fixture. kickoff_at is in UTC: establish the venue's location "
     "and the local kickoff date and time (time zone and daylight saving) before checking "
-    "team news or weather. Comprehensive research does not mean more or larger effects."
+    "team news. Comprehensive research does not mean more or larger effects."
 )
 
 INVESTIGATION_GUIDANCE = (
@@ -221,7 +225,8 @@ INVESTIGATION_GUIDANCE = (
     "provenance; (2) mandatory web checks for both teams: current injuries, suspensions "
     "and availability, and expected or confirmed line-ups (say which: confirmed line-ups "
     "are usually published only shortly before kickoff and may not exist yet); "
-    "(3) optional, qualitative weather check for the venue and kickoff (below); (4) key players "
+    "(3) no dedicated weather research: weather only where credible information indicates "
+    "conditions that could materially affect the match (below); (4) key players "
     "for both teams; (5) schedules, recovery, travel and rotation; managerial and "
     "tactical developments and the matchup; competition circumstances and motivation; "
     "(6) verify material claims and resolve conflicts where possible. Reliable, current "
@@ -236,10 +241,10 @@ SEARCH_PLAN_GUIDANCE = (
     "limits are boundaries, not targets. Plan before searching so that both teams' "
     "availability and the key players are covered before the budget runs "
     "out: combined team-news searches per team (injuries, suspensions, expected line-up, "
-    "the manager's pre-match comments), at most one weather search, then key "
+    "the manager's pre-match comments), then key "
     "players, schedules and tactics, then corroboration of material claims. Prefer "
-    "sources that cover several items at once (official club and league pages, a "
-    "national weather service, reputable match previews without betting content) and "
+    "sources that cover several items at once (official club and league pages, "
+    "reputable match previews without betting content) and "
     "avoid repeated searches for the same item. Keep the output concise so it is not cut "
     "off: short claims and profiles, one evidence item cited by every finding it supports "
     "rather than repeated, no repeated text."
@@ -283,7 +288,7 @@ CHECKLIST = {
         "is not new information"
     ),
     "conditions": (
-        "weather (optional, below); unusual or neutral venues and stadium changes; pitch "
+        "material weather only (below); unusual or neutral venues and stadium changes; pitch "
         "quality and natural or artificial surface; altitude; travel and familiarity; "
         "crowd restrictions, closed doors or an unusual atmosphere; derbies and rivalries; "
         "title, relegation, promotion, qualification, knockout and aggregate-score "
@@ -331,48 +336,27 @@ MATCHUP_GUIDANCE = (
 )
 
 WEATHER_GUIDANCE = (
-    "Weather (mandatory): identify the actual venue, its location and the local kickoff "
-    "date and time. Search for a venue- and kickoff-specific forecast, preferring the "
-    "national meteorological service or another credible forecaster; say when you rely "
-    "on a nearby location or a daily rather than hourly forecast. Consider temperature, "
-    "humidity, rain, snow or freezing, wind speed and gusts, extreme heat or cold, "
-    "severe-weather warnings and pitch implications. Distinguish a forecast from current "
-    "observations, past observations and climate averages; note the forecast's issue "
-    "time, horizon and uncertainty, and preserve conflicting forecasts as a conflict. "
-    "Judge whether the conditions are unusual for these teams and this venue (playing "
-    "styles, physical demands, surface, familiarity); ordinary conditions are a valid "
-    "finding. Possible mechanisms, with no predetermined direction or size: wind affects "
-    "crossing, long passing, aerial play, shooting and goalkeeping; rain affects traction, "
-    "ball speed and errors; heat and humidity affect workload, pressing and tempo; snow "
-    "and freezing affect traction and execution; the teams may be affected differently "
-    "or not materially. Record a forecast as an evidence item: claim_type weather; "
-    "categories including conditions; team both (or the affected side); event_date the "
-    "local match date; relevance_note stating the match location, the kickoff and the "
-    "forecast period; the forecaster's issue or publication time as published_at when "
-    "it is stated; the conditions and their uncertainty in the claim. A national weather "
-    "service is publisher_type specialist_authority. If no reliable forecast exists yet "
-    "(the match is too far ahead) or none could be found, say what you tried in the "
-    "conditions rationale and in uncertainty; never invent measurements or dates, do not "
-    "repeat the search, and never describe unavailable evidence as ordinary conditions. "
-    "These research-specific weather instructions take precedence over any general "
-    "example about weather and scoring: assess the match-specific conditions, football "
-    "mechanisms and uncertainty. Record it in structured_findings.weather with the same "
-    "status as the weather coverage entry: venue; local kickoff with its UTC offset and "
-    "IANA timezone; the issue time if stated, else null; retrieved_at (optional, "
-    "unverified); a target period that includes "
-    "kickoff and the forecast's scope; reported conditions; measurements; forecast "
-    "uncertainty; and the football implications (an inference with no predetermined "
-    "direction). Weather is optional and qualitative: investigate it in depth only when it "
-    "could materially affect the match; wind in km/h, m/s or mph as published. "
-    "Ordinary conditions need no adjustment. A forecast issued after the "
-    "research time is context only; an unknown issue time keeps a weather effect Small. "
-    "Searched without a reliable forecast: insufficient_evidence with a note, "
-    "no evidence and no measurements; not searched: not_investigated with a note."
+    "Weather (optional, materiality-driven): no dedicated weather search, weather "
+    "section, forecast measurements or kickoff-hour forecast is required, and ordinary "
+    "conditions need no mention. Investigate weather only when credible information "
+    "indicates conditions that could materially affect this match (for example extreme "
+    "heat or cold, severe wind, heavy snow or rain, or a credible concern about the "
+    "pitch). Then discuss it under Match Conditions & Motivation and record it in the "
+    "venue_pitch coverage entry. Record a forecast or report as an evidence item: "
+    "claim_type weather; categories including conditions; team both (or the affected "
+    "side); event_date the local match date; relevance_note stating the match location, "
+    "the kickoff and the forecast period; the forecaster's issue or publication time as "
+    "published_at when it is stated; the conditions, any figures as published and their "
+    "uncertainty in the claim (weather figures are not statistics). Mechanisms have no "
+    "predetermined direction or size, and the teams may be affected differently or not "
+    "materially. A weather effect follows the same evidence, materiality and "
+    "double-counting rules as any other effect: a forecast issued after the research "
+    "time is context only, and an unknown issue time keeps a weather effect Small."
 )
 
 # CP9.5-F1 (P9-CP95F-F0): structured findings and typed statistics, every state.
 STRUCTURED_FINDINGS_GUIDANCE = (
-    "Structured findings (mandatory): record player profiles, matchups, weather, coverage "
+    "Structured findings (mandatory): record player profiles, matchups, coverage "
     "and insights in structured_findings. They are descriptive discussion material: they "
     "never set an estimated-goal value or add a category, and they cite evidence ids "
     "instead of copying sources. Give each finding and statistic a short unique id (P1, "
@@ -390,7 +374,7 @@ STATISTICS_GUIDANCE = (
     "evidence id, period and data date, for the right player, team and competition. "
     "Include one only when a consulted source reports it; omit rather than estimate. A "
     "derived figure names its operation and the reported statistics it uses (in the same "
-    "profile, insight or weather object) and is recomputed. provider_xg and provider_xa "
+    "profile or insight) and is recomputed. provider_xg and provider_xa "
     "are a statistics provider's shot-based figures, not Diski 9 estimated goals. Never "
     "record odds, prices, result probabilities, fair odds, expected value, edge, estimated "
     "goals or adjustments as statistics. Allowed in every state; a cited source makes a "
@@ -444,8 +428,9 @@ def coverage_guidance(state: str) -> str:
         + ". affects lists the sides whose scoring a finding concerns (default: the "
         "entry's own side; both for fixture items). A team entry cites evidence about that "
         "team and, for a comparative assessment, may also cite correctly attributed "
-        "opponent evidence. In uncertainty, say whether availability, "
-        "line-ups, weather and key players were covered for both teams, and list any "
+        "opponent evidence. venue_pitch covers the venue, the pitch and any material "
+        "weather. In uncertainty, say whether availability, "
+        "line-ups and key players were covered for both teams, and list any "
         "checklist item not investigated and why (for example, the search budget ran out). "
         "Never claim coverage you did not undertake: coverage is self-reported, it is "
         "checked against the sources actually consulted, and complete coverage does not "
@@ -478,9 +463,9 @@ def final_check(state: str) -> str:
     return (
         "Before returning, check: the correct fixture and venue; both teams covered in "
         "every category; current availability and line-up status; key players; schedules; "
-        "tactics and matchups; weather; competition context; the internal context; "
+        "tactics and matchups; competition context; the internal context; "
         "evidence dates against the cutoff and kickoff; nothing counted twice; structured "
-        "findings complete, cited and consistent with the coverage and weather status; "
+        "findings complete, cited and consistent with the coverage; "
         f"limitations disclosed; the {rules}; no market content; the output format. Never "
         "say a check was done if it was not."
     )
@@ -551,7 +536,7 @@ TENDENCY_NOTE = (
     "often lowers scoring, or that motivation adjustments should stay modest) are "
     "illustrative tendencies, not predetermined scoring directions or adjustment "
     "magnitudes. The research-specific instructions, which require a match-specific "
-    "assessment of weather conditions, football mechanisms and uncertainty, take "
+    "assessment of any material conditions, football mechanisms and uncertainty, take "
     "precedence: judge each match on its evidence."
 )
 
@@ -671,8 +656,8 @@ def methodology_text(state: str) -> str:
     """The complete research instructions for a State A, B or C baseline.
 
     Shared protocol first (scope, sequence, search plan, categories with the expanded
-    checklist, key players, matchups, weather), then the state's analytical rules, then
-    the shared evidence, timing, freshness, untrusted-content, stored-data and coverage
+    checklist, key players, matchups, optional weather), then the state's analytical rules,
+    then the shared evidence, timing, freshness, untrusted-content, stored-data and coverage
     rules and the final self-check. State B carries both the fresh and the historical
     baseline sections (the input's baseline_freshness says which applies); State C
     carries no numerical limits, bands or incorporation guidance."""

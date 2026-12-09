@@ -26,19 +26,24 @@ from .c2a_capacity_profiles import PROFILES, build
 SCHEMA_SHA256 = {
     # P9-C2A-R7-CONTRACT: partially_reflected added to the incorporation enum
     # P9-C2A-R8-UNITS: miles_per_hour added to the statistic units
-    "A": "8239fd370aedbba7003803c48bfd483fd17253ab3e90eb8f73736cee7a7c6af6",
-    "B": "e66efc53f6a5b59b45c02f1f75bec647d8632f7e670cdd830434d049339a8dd8",
-    "C": "8e9ef18267683305c8eaa34b0568bde130012291cb404ec12a4c04d82dded82c",
+    # P9-C2A-WEATHER: findings /2 (no weather section, weather coverage item or weather
+    # statistics)
+    "A": "b9a30948fcf0f1c61cc02ad1936064f066d22fc55a1f57da89fd7dd11ad98c53",
+    "B": "8e789d0396e0fd6d6832a4e9d4802d0d7b2741c574e13931b82fb741bca2a94f",
+    "C": "3f2fc9da857dfca3dafc51d935a92a537783cc3b3e3af02eff3584d37171ce8c",
 }
 METHODOLOGY_SHA256 = {
     # P9-C2A-R7-CONTRACT: weather times, comparative coverage, partial incorporation
     # P9-C2A-R8-UNITS: optional, qualitative weather; wind units
-    "A": "466aa32b710a3704c1c40394895320a85584c5d2e8987c6c83d0a44bbb162d5c",
-    "B": "143487be7bc611cea35005d8f5085f98b77ece33c6ef0f20d89eb9e82660663a",
-    "C": "2a81cfd6f250d8b57ee0e8975fbf1b21c6d53a85d400aea8a23c32da776ccdbc",
+    # P9-C2A-WEATHER: optional, materiality-driven weather within Match Conditions
+    "A": "b460fc5438a7b297f314e7b4989c3d78f6390c96e54082f21adc87c99f8bbf26",
+    "B": "193b52a02f0d242be3ba53cc68546aad99ea2670bf06b48f106e9b345247d978",
+    "C": "8c4818f96f98018edb15b84b5e7f10ca89e18772f9794851466a27513e240312",
 }
 # measured in the capacity assessment (strict-schema shape, compact JSON)
-MEASURED_CHARS = {"A1": 28_951, "A2": 39_616, "A3": 49_689}
+# P9-C2A-WEATHER: re-measured without the structured weather section (was 28,951 /
+# 39,616 / 49,689)
+MEASURED_CHARS = {"A1": 26_704, "A2": 37_381, "A3": 47_454}
 
 
 def strict_shape(obj, sch):
@@ -81,7 +86,7 @@ def test_profiles_validate_with_full_depth(name):
     assert [c["key"] for c in raw["categories"]] == [
         "context", "squad", "fitness", "tactics", "conditions"]  # fmt: skip
     assert [(c["factor"], c["side"]) for c in sf["coverage"]] == list(MANDATORY_COVERAGE)
-    assert len(sf["coverage"]) == 17 and sf["weather"]["measurements"]
+    assert len(sf["coverage"]) == 16 and "weather" not in sf
     assert all(e["sources"] for e in raw["evidence"])
     size = len(json.dumps(raw, ensure_ascii=False, separators=(",", ":")))
     assert size == MEASURED_CHARS[name]

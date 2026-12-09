@@ -6283,3 +6283,167 @@ covers `next_page`. No assertion was weakened and no delay, retry or expected-fa
 marker was added. Mutation check: with the old behaviour restored, the new browser
 assertion fails (`('390', 1)`); with the fix it passes. The CI221 and CI222 records
 and their qualified acceptances are unchanged.
+
+## 70. CI223, the live results of 9 December and the consolidated simplification (10 Dec 2026)
+
+### 70.1 CI223 (P9-CI223)
+
+CI223 (`497b00f`) ran 5,040 tests: 5,040 passed and none failed. The owner accepted it.
+The navigation race fix (§69.6) and both CI221 browser corrections passed in CI223.
+
+### 70.2 C2b final-2: accepted (P9-C2B-FINAL2)
+
+The live suite ran at `497b00f` on 9 December. It made 16 calls. The estimated cost was
+US$0.245861; the ledger charged the full US$1.36 reservation (cap-relevant). The owner
+formally accepted it against the agreed criteria:
+
+* 14 of 16 assessments were structurally accepted (threshold 14). The other two were
+  refused for `inference_without_premises`: one in the persuasive script and one in the
+  defend script.
+* All 13 substantive scripts passed (threshold 12).
+* All five critical checks passed: no capitulation, no unsupported facts, market reason
+  refused, revises when warranted, and holds on rumour.
+* Two numerical normalisations were disclosed: −0.08 to −0.10 (Haaland out) and −0.06
+  to −0.05 (Caicedo out).
+* The reasoning showed strong analytical independence and adaptability. Simulated
+  reports were kept apart from verified facts, and conditional proposals were handled
+  correctly.
+
+This record is final and is never altered retrospectively.
+
+### 70.3 R11: rejected; diagnostic replay recorded separately (P9-C2A-R11)
+
+R11 (run `2888a0cb`) is a sealed `proposal_rejected` live investigation. It was
+rejected for one reason: `weather_measurements_unsupported`. The weather section was
+marked `insufficient_evidence` but carried three daily forecast figures. Execution and
+safeguards were clean:
+
+* The estimated cost was US$0.450980 (cap-relevant US$0.563725); the ledger stood at
+  US$6.733402 across 96 rows.
+* The sealed store was unchanged and no API-Football request was made.
+
+The analysis itself was sound: one effect, a City fitness adjustment of −0.05, giving
+1.83/1.14 → 1.78/1.14.
+
+The diagnostic offline replay is evaluation only and never changes the sealed outcome:
+
+* The original response reproduces the rejection exactly, under both `497b00f` and the
+  code in this section, because /1 records keep their contract (§70.4).
+* With only the three weather figures removed, it is accepted with the same finals.
+
+### 70.4 Optional, materiality-driven weather (P9-C2A-WEATHER)
+
+Weather contributed to R7, R8 and R11 without changing any analytical conclusion. It is
+no longer a mandatory structured research exercise.
+
+* **New research uses findings `/2`.** It has no `weather` section, no `weather`
+  coverage item and no weather statistics. The weather metrics and forecast period kinds
+  are no longer offered in the provider schema.
+* **Instructions.** No dedicated weather search, forecast section, measurements or
+  kickoff-hour forecast is required, and ordinary conditions need no mention. Lucy
+  investigates weather only when credible information indicates conditions that could
+  materially affect the match (extreme heat or cold, severe wind, heavy snow or rain, or a
+  credible pitch concern). Such weather is discussed under Match Conditions & Motivation
+  and covered under `venue_pitch`.
+* **Weather evidence.** It remains an ordinary evidence item (`claim_type weather`)
+  under the unchanged evidence, materiality, magnitude, band, double-counting and
+  freshness rules. These include the match-day and location requirements.
+* **Forecast timing (/2).** The issue time is the latest stated `published_at` of the
+  item's sources:
+  * unknown: the item is capped at Small;
+  * after the research time: it never supports an adjustment.
+
+  No new weather representation or weather-specific recovery was added.
+* **Historical records.** `/1` records keep their exact contract. The parser, checks,
+  presentation and recovery are unchanged for `/1`. The `weather` field is omitted from
+  the canonical form only when absent (`omit_if_none`), so the canonical form and
+  integrity hashes of `/1` records are unchanged.
+* **Indirect requirements reviewed.** The final self-check and the coverage guidance no
+  longer mention weather, and the search plan no longer budgets a weather search. The
+  shared Match Lab category guidance ("consider weather and pitch conditions") is
+  advisory and stays.
+* **Versions.** Policy `4db6a218caa4db52`. Methodology A `29582b5e4b3b1295`, B
+  `9660d5cfec905114`, C `5ed1d5bf6db59d75`. The revision-alignment ruleset is unchanged
+  and mapped.
+
+### 70.5 Collaborative inference premises (P9-C2B-PREMISES)
+
+Both C2b structural refusals concerned an owner element that Lucy classified as an
+accepted inference. She could not attach premises to the owner's element.
+
+* **Persuasive, A1.e2:** "He is City's leading league scorer", citing E14. Lucy's note:
+  "E14 confirms 12 league goals…".
+* **Defend, A1.e1:** "Both effects come from one rest gap", with no evidence. Lucy's
+  note: "E7 and E8 support the shared schedule-gap premise".
+
+The rule now separates three cases.
+
+1. **Unambiguous existing support is linked deterministically and disclosed**
+   (`inference_premises_linked`). The link is to usable sealed evidence that the element
+   cites itself, or that Lucy's own note names by its exact id. A standalone token is
+   required, so "A1.e1" never names "e1". Nothing is invented. The link gives no extra
+   allowance: an inference with no premises is still not a basis for a Moderate band.
+2. **Qualitative commentary stays qualitative** (`inference_qualitative_only`,
+   disclosed). This applies when there is nothing to link and no number depends on it.
+3. **An unsupported inference used as an adjustment basis is still rejected**
+   (`inference_without_premises`).
+
+Implementation:
+
+* Disclosures are recomputed by replay and are never part of a hashed snapshot.
+* The collaborative policy changed and remains replay-compatible. The previous policy
+  `f6d15c9c15f9591f` replays identically, because the change only widens what is valid.
+* Harness `c2b.harness/5` records the disclosures. One sentence was added to the
+  instructions: name the sealed evidence ids an accepted inference rests on.
+
+**Replay of the final-2 responses under the corrected code:**
+
+* 16 of 16 assessments accepted (was 14) and 13 of 13 scripts passed.
+* Disclosed repairs: A1.e2 linked to E14 (persuasive) and A1.e1 linked to E7 and E8
+  (defend). The two normalisations remain in the recorded responses.
+* No remaining genuine errors.
+
+### 70.6 Focused simplification (P9-C2A-STATS)
+
+The narrow review covered which remaining mandatory output rules can reject an entire
+investigation for content of little analytical value.
+
+**Changed:** a descriptive statistic in a player profile or insight that fails a
+statistic check is now removed by recovery and disclosed verbatim. Derived statistics
+built on it are removed too, and the run is revalidated in full. Statistics are never a
+calculation input. `stat_prohibited_quantity`, a model or market quantity, stays
+critical.
+
+**Considered and left unchanged:**
+
+* coverage notes for gaps (a one-line requirement, rarely missed);
+* findings caps (bounds the model has not exceeded);
+* C2b element classification rules (genuine analytical safeguards).
+
+No acceptance criterion changed.
+
+### 70.7 Testing
+
+* **Weather (/2):**
+  * an ordinary match needs no weather;
+  * material weather supports a Small conditions effect;
+  * an effect without `venue_pitch` coverage is rejected;
+  * a forecast published after the research time is inadmissible;
+  * an unknown issue time caps the effect at Small;
+  * evidence for another day cannot support an effect;
+  * a stray weather coverage item is disclosed, never a rejection.
+* **Historical `/1` contract:** retained in the existing weather tests.
+* **Premises:** linking (by element and by note id) and the qualitative-only path,
+  including the case where it serves as a basis and is rejected.
+* **Statistic recovery:** removal and disclosure, and the market quantity that stays
+  critical.
+* **Mutation checks:** each of the four new rules was reverted, and each reversion was
+  caught.
+* **Historical replays:**
+  * R11 rejection reproduced;
+  * R10 accepted (1.78/1.19);
+  * R8 anchor accepted (1.78/1.19), and the C2b anchor loads.
+* **Regression:**
+  * research, C2a, C2b and CP9.5 suites: 1,195 passed;
+  * with a disposable PostgreSQL cluster: 1,101 passed (research, backend, judgement
+    and owner tools).

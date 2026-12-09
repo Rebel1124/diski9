@@ -28,7 +28,9 @@ from diski9.research_eval import structured_examples as X
 
 
 def _case(mutate=None, *, live=True):
-    raw, ctx, _ = X.case("A")
+    # the R7 weather contract is the /1 findings contract, kept for /1 records
+    # (P9-C2A-WEATHER); the /2 weather rules are tested in test_c2a_weather_optional.py
+    raw, ctx, _ = X.case("A", v1=True)
     if mutate:
         mutate(raw)
     observed = None
@@ -385,8 +387,8 @@ def test_mph_alias_applies_only_to_metrics_that_list_mph():
 def test_weather_is_optional_and_qualitative_in_the_instructions():
     from diski9.match_research import methodology
 
-    for s in ("A", "B", "C"):
+    for s in ("A", "B", "C"):  # P9-C2A-WEATHER: optional and materiality-driven
         text = methodology.methodology_text(s)
-        assert "mandatory weather check" not in text
-        assert "Weather is optional and qualitative" in text
-        assert "wind in km/h, m/s or mph as published" in text
+        assert "mandatory weather check" not in text and "Weather (mandatory)" not in text
+        assert "Weather (optional, materiality-driven)" in text
+        assert "any figures as published" in text

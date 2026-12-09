@@ -30,12 +30,15 @@ F1_POLICY = "014415ac9f495137"  # F1 refinement: revision departures flagged
 CP95E_POLICY = "fb4f1e694e935760"
 R7_METHODOLOGY = {"A": "52bee7278ccf100f", "B": "dea88f3c221cada1", "C": "eed08d23d970b813"}
 R7_POLICY = "81ec885a49576778"  # C2a R7 refinement + R8 wind units (P9-C2A-R8-UNITS)
+# P9-C2A-WEATHER (optional weather, findings /2) and P9-C2A-STATS (statistic recovery)
+WEATHER_METHODOLOGY = {"A": "29582b5e4b3b1295", "B": "9660d5cfec905114", "C": "5ed1d5bf6db59d75"}
+WEATHER_POLICY = "4db6a218caa4db52"
 A = b.context(b.baseline_a())
 C = b.context(b.baseline_c())
 
 
-def out(name="A", mutate=None):
-    raw, ctx, _ = X.case(name)
+def out(name="A", mutate=None, *, v1=False):
+    raw, ctx, _ = X.case(name, v1=v1)
     if mutate:
         mutate(raw)
     return validate(raw, ctx)
@@ -74,9 +77,9 @@ def test_both_teams_profiled_with_statistics_matchups_weather_and_insights(name)
     assert {p["team"] for p in f["players"]} == {"home", "away"}
     assert any(s["derivation"] == "derived" for p in f["players"] for s in p["stats"])
     assert {m["inference"] for m in f["matchups"]} == {True, False}
-    assert f["weather"]["measurements"] and f["insights"]
+    assert "weather" not in f and f["insights"]  # P9-C2A-WEATHER: findings /2
     keys = [(c["factor"], c["side"]) for c in f["coverage"]]
-    assert sorted(keys) == sorted(MANDATORY_COVERAGE) and len(keys) == 17
+    assert sorted(keys) == sorted(MANDATORY_COVERAGE) and len(keys) == 16
 
 
 def test_findings_never_change_the_calculation():
@@ -364,6 +367,7 @@ def test_derived_operations_and_units():
 
 
 # ======================================================================== weather
+# The /1 weather contract (P9-C2A-WEATHER keeps it for /1 records: replay and review)
 def test_searched_but_unavailable_forecast_needs_no_evidence():
     def m(raw):
         w = sf(raw)["weather"]
@@ -374,7 +378,7 @@ def test_searched_but_unavailable_forecast_needs_no_evidence():
         c = cov(raw, "weather", "fixture")
         c.update(status="insufficient_evidence", evidence_ids=[], note="no forecast yet")
 
-    assert out("A", m).kind == "proposal_accepted"
+    assert out("A", m, v1=True).kind == "proposal_accepted"
 
 
 @pytest.mark.parametrize("status", ["insufficient_evidence", "not_applicable", "not_investigated"])
@@ -383,7 +387,7 @@ def test_uninvestigated_weather_cannot_carry_measurements(status):
         sf(raw)["weather"].update(status=status, note="n")
         cov(raw, "weather", "fixture").update(status=status, evidence_ids=[], note="n")
 
-    assert "weather_measurements_unsupported" in codes(out("A", m))
+    assert "weather_measurements_unsupported" in codes(out("A", m, v1=True))
 
 
 def test_investigated_weather_needs_weather_evidence():
@@ -392,20 +396,20 @@ def test_investigated_weather_needs_weather_evidence():
         sf(raw)["weather"]["measurements"] = []
         cov(raw, "weather", "fixture")["evidence_ids"] = []
 
-    assert "weather_without_evidence" in codes(out("A", m))
+    assert "weather_without_evidence" in codes(out("A", m, v1=True))
 
     def wrong_kind(raw):
         sf(raw)["weather"]["evidence_ids"] = ["e1"]
         sf(raw)["weather"]["measurements"] = []
 
-    assert "weather_evidence_mismatch" in codes(out("A", wrong_kind))
+    assert "weather_evidence_mismatch" in codes(out("A", wrong_kind, v1=True))
 
 
 def test_weather_status_must_match_its_coverage_entry():
     def m(raw):
         cov(raw, "weather", "fixture")["status"] = "investigated_material"
 
-    assert "weather_coverage_mismatch" in codes(out("A", m))
+    assert "weather_coverage_mismatch" in codes(out("A", m, v1=True))
 
 
 @pytest.mark.parametrize(
@@ -423,7 +427,7 @@ def test_weather_venue_time_and_completeness(field, value, code):
     def m(raw):
         sf(raw)["weather"][field] = value
 
-    assert code in codes(out("A", m))
+    assert code in codes(out("A", m, v1=True))
 
 
 def test_forecast_target_must_include_kickoff():
@@ -432,7 +436,7 @@ def test_forecast_target_must_include_kickoff():
         t["start"] = (b.KICKOFF + timedelta(hours=1)).isoformat()
         t["end"] = (b.KICKOFF + timedelta(hours=2)).isoformat()
 
-    assert "weather_target_mismatch" in codes(out("A", m))
+    assert "weather_target_mismatch" in codes(out("A", m, v1=True))
 
 
 def test_daily_forecast_is_distinguished_and_accepted():
@@ -443,28 +447,28 @@ def test_daily_forecast_is_distinguished_and_accepted():
                                 "end": (b.KICKOFF + timedelta(hours=9)).isoformat()}  # fmt: skip
         w["forecast_scope"] = "city"
 
-    assert out("A", m).kind == "proposal_accepted"
+    assert out("A", m, v1=True).kind == "proposal_accepted"
 
 
 def test_forecast_issued_after_retrieval_is_rejected():
     def m(raw):
         sf(raw)["weather"]["forecast_issued_at"] = b.ago(0.1)
 
-    assert "weather_times_inconsistent" in codes(out("A", m))
+    assert "weather_times_inconsistent" in codes(out("A", m, v1=True))
 
 
 def test_weather_measurement_needs_weather_evidence():
     def m(raw):
         sf(raw)["weather"]["measurements"][0]["evidence_ids"] = ["e1"]
 
-    assert "stat_evidence_mismatch" in codes(out("A", m))
+    assert "stat_evidence_mismatch" in codes(out("A", m, v1=True))
 
 
 def test_weather_measurements_out_of_range():
     def m(raw):
         sf(raw)["weather"]["measurements"][1]["value"] = "140"
 
-    assert "stat_out_of_range" in codes(out("A", m))
+    assert "stat_out_of_range" in codes(out("A", m, v1=True))
 
 
 # ======================================================================= coverage
@@ -962,7 +966,7 @@ def test_schema_and_parser_share_the_findings_fields():
     p = f["properties"]
     assert set(p["players"]["items"]["properties"]) == set(fd.PROFILE_FIELDS)
     assert set(p["matchups"]["items"]["properties"]) == set(fd.MATCHUP_FIELDS)
-    assert set(p["weather"]["properties"]) == set(fd.WEATHER_FIELDS)
+    assert "weather" not in p  # P9-C2A-WEATHER: no structured weather section in /2
     assert set(p["insights"]["items"]["properties"]) == set(fd.INSIGHT_FIELDS)
     assert set(p["coverage"]["items"]["properties"]) == set(fd.COVERAGE_FIELDS)
     stat = p["players"]["items"]["properties"]["stats"]["items"]
@@ -972,11 +976,12 @@ def test_schema_and_parser_share_the_findings_fields():
 
 # ======================================================================= versions
 def test_versions_are_pinned():
-    # P9-C2A-R7-CONTRACT: the R7 refinement changed the policy and the methodology text
-    assert {s: lifecycle.methodology_version(s) for s in STATES} == R7_METHODOLOGY
-    assert policy.POLICY_VERSION == R7_POLICY
-    assert policy.POLICY_VERSION not in (CP95E_POLICY, F1_POLICY)
-    assert all(lifecycle.methodology_version(s) != F1_METHODOLOGY[s] for s in STATES)
+    # P9-C2A-WEATHER: optional weather changed the policy and the methodology text
+    assert {s: lifecycle.methodology_version(s) for s in STATES} == WEATHER_METHODOLOGY
+    assert policy.POLICY_VERSION == WEATHER_POLICY
+    assert policy.POLICY_VERSION not in (CP95E_POLICY, F1_POLICY, R7_POLICY)
+    assert all(lifecycle.methodology_version(s) not in (F1_METHODOLOGY[s], R7_METHODOLOGY[s])
+               for s in STATES)  # fmt: skip
 
 
 def test_policy_version_depends_on_the_findings_rules(monkeypatch):
@@ -1004,7 +1009,7 @@ def test_methodology_carries_findings_and_statistics_guidance(state):
     assert methodology.STATISTICS_GUIDANCE in t
     assert "not Diski 9 estimated goals" in t
     assert "omit rather than estimate" in t
-    assert "structured_findings.weather" in t and "structured_findings.coverage" in t
+    assert "structured_findings.weather" not in t and "structured_findings.coverage" in t
 
 
 def test_state_c_methodology_has_no_numerical_or_incorporation_guidance():
@@ -1104,7 +1109,7 @@ def test_evidence_about_both_teams_or_neither_team_is_accepted_where_appropriate
 
 
 def test_shared_weather_and_fixture_conditions_use_fixture_entries():
-    raw, ctx, _ = X.case("C")
+    raw, ctx, _ = X.case("C", v1=True)  # the /1 weather coverage item
     assert cov(raw, "weather", "fixture")["evidence_ids"] == ["w1"]
     assert next(e for e in raw["evidence"] if e["id"] == "w1")["team"] == "both"
     assert validate(raw, ctx).kind == "qualitative_accepted"
