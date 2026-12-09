@@ -1,5 +1,5 @@
 #!/bin/zsh
-# C2a R11 confirmation investigation: streamlined owner procedure (pinned to 0673ecf, the CI222 commit).
+# C2a R11 confirmation investigation: streamlined owner procedure (pinned to 497b00f, the CI223 commit).
 # Usage:  zsh c2a_r11.sh preflight   |   zsh c2a_r11.sh run
 # preflight: local checks, one dashboard input block, the read-only runner preflight with the live
 #            provider reconciliation. No paid call.
@@ -8,7 +8,7 @@
 # Financial gates read the ledger at run time (P9-C2-RECONCILE): no earlier run's figures are pinned.
 emulate zsh; setopt no_err_exit pipefail; unsetopt allexport
 MODE="${1:-}"; case "$MODE" in preflight|run) ;; *) echo "usage: zsh c2a_r11.sh preflight|run"; exit 2;; esac
-HEAD_SHA="0673ecfbfd1477f14356319b367708bef0d0adf5"; CODE_SHA="0673ecfbfd1477f14356319b367708bef0d0adf5"  # CI222
+HEAD_SHA="497b00f3a115d9fd1089476e3b0f463b2076f109"; CODE_SHA="497b00f3a115d9fd1089476e3b0f463b2076f109"  # CI223
 FP="sha256:31d28f44efae"; LEDGER="pg:7709758415108948006/diski9_phase9"
 FIXTURE=1557515; CONFIRM="Manchester City v Chelsea"
 STAMP="1.1|1557515|1.83|1.14"; BFP="bfp1:199fe627ff66f920aa255df80b1fac0e3f8bea97e715a37cbb44ac1409a05811"
@@ -37,7 +37,7 @@ cd "$WT" && [ "$(git rev-parse --show-toplevel)" = "$(pwd -P)" ] || stop "worktr
 [ "$(git rev-parse --abbrev-ref HEAD)" = "feature/phase-9-lucy" ] || stop "branch"
 [ "$(git rev-parse HEAD)" = "$HEAD_SHA" ] || stop "HEAD is not $HEAD_SHA (run: git pull --ff-only)"
 [ ! -e .env ] && [ ! -L .env ] || stop ".env present in the worktree"
-git diff --quiet "$CODE_SHA" HEAD -- src tests pyproject.toml uv.lock || stop "code differs from the CI222 commit $CODE_SHA"
+git diff --quiet "$CODE_SHA" HEAD -- src tests pyproject.toml uv.lock || stop "code differs from the CI223 commit $CODE_SHA"
 echo "CODE-OK $(git log --oneline -1)"
 
 # 2. files and the sealed football store (values never shown; nothing refreshed)

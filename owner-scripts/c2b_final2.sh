@@ -1,12 +1,12 @@
 #!/bin/zsh
-# C2b FINAL-2 paid suite (corrected implementation): streamlined owner procedure (pinned to 0673ecf, the CI222 commit).
+# C2b FINAL-2 paid suite (corrected implementation): streamlined owner procedure (pinned to 497b00f, the CI223 commit).
 # Usage:  zsh c2b_final.sh preflight   |   zsh c2b_final.sh run
 # preflight: local checks, one dashboard input block, the read-only runner preflight. No paid call.
 # run:       the same, then the authorisation phrase, then the single suite run (16 assessments,
 #            at most US$1.36 reserved), then the post-run dashboard reading. One report folder.
 emulate zsh; setopt no_err_exit pipefail; unsetopt allexport
 MODE="${1:-}"; case "$MODE" in preflight|run) ;; *) echo "usage: zsh c2b_final.sh preflight|run"; exit 2;; esac
-HEAD_SHA="0673ecfbfd1477f14356319b367708bef0d0adf5"; CODE_SHA="0673ecfbfd1477f14356319b367708bef0d0adf5"  # CI222
+HEAD_SHA="497b00f3a115d9fd1089476e3b0f463b2076f109"; CODE_SHA="497b00f3a115d9fd1089476e3b0f463b2076f109"  # CI223
 R8_SHA="5e6f72b0c9be54c2cd1ef5f9787567102cabcf730c144a59168e57cfba8bb540"
 FP="sha256:31d28f44efae"; LEDGER="pg:7709758415108948006/diski9_phase9"
 EV="$HOME/Diski9-Phase9-eval"; WT="$HOME/Desktop/diski9-p9"
@@ -29,7 +29,7 @@ cd "$WT" && [ "$(git rev-parse --show-toplevel)" = "$(pwd -P)" ] || stop "worktr
 [ "$(git rev-parse --abbrev-ref HEAD)" = "feature/phase-9-lucy" ] || stop "branch"
 [ "$(git rev-parse HEAD)" = "$HEAD_SHA" ] || stop "HEAD is not $HEAD_SHA (run: git pull --ff-only)"
 [ ! -e .env ] && [ ! -L .env ] || stop ".env present in the worktree"
-git diff --quiet "$CODE_SHA" HEAD -- src tests pyproject.toml uv.lock || stop "code differs from the CI222 commit $CODE_SHA"
+git diff --quiet "$CODE_SHA" HEAD -- src tests pyproject.toml uv.lock || stop "code differs from the CI223 commit $CODE_SHA"
 echo "CODE-OK $(git log --oneline -1)"
 
 # 2. files (values never shown)
