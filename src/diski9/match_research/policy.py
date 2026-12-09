@@ -228,8 +228,8 @@ FINDINGS_CAPS = {
 
 STAT_UNITS = (
     "count", "minutes", "per_90", "percent", "ratio", "points", "position",
-    "degrees_celsius", "km_per_hour", "metres_per_second", "millimetres", "hectopascals",
-    "other_unit",
+    "degrees_celsius", "km_per_hour", "metres_per_second", "miles_per_hour", "millimetres",
+    "hectopascals", "other_unit",
 )  # fmt: skip
 
 # metric -> (family, units, (low, high), integer). Ranges are plausibility bounds, not
@@ -257,8 +257,18 @@ STAT_METRICS = {
     "pass_completion": ("football", ("percent",), (0, 100), False),
     "temperature": ("weather", ("degrees_celsius",), (-40, 55), False),
     "feels_like_temperature": ("weather", ("degrees_celsius",), (-50, 60), False),
-    "wind_speed": ("weather", ("km_per_hour", "metres_per_second"), (0, 200), False),
-    "wind_gust": ("weather", ("km_per_hour", "metres_per_second"), (0, 250), False),
+    "wind_speed": (
+        "weather",
+        ("km_per_hour", "metres_per_second", "miles_per_hour"),
+        (0, 200),
+        False,
+    ),
+    "wind_gust": (
+        "weather",
+        ("km_per_hour", "metres_per_second", "miles_per_hour"),
+        (0, 250),
+        False,
+    ),
     "humidity": ("weather", ("percent",), (0, 100), False),
     "precipitation_probability": ("weather", ("percent",), (0, 100), False),
     "precipitation_amount": ("weather", ("millimetres",), (0, 500), False),
@@ -266,6 +276,11 @@ STAT_METRICS = {
     "other": ("other", STAT_UNITS, (-1000000, 1000000), False),
 }
 STAT_PER_90_MAX = 20  # plausibility bound for any per-90 rate
+# P9-C2A-R8-UNITS: a source-faithful other_unit label that names a listed unit is read as that
+# unit for validation only (the measurement and its label are kept exactly as reported)
+STAT_UNIT_LABEL_ALIASES = {
+    "miles_per_hour": ("mph", "miles per hour", "mi/h", "miles/hour"),
+}
 STAT_PERIOD_KINDS = (
     "season", "competition_season", "last_n_matches", "last_n_days", "career",
     "date_range", "forecast_at_kickoff", "forecast_window",
@@ -320,6 +335,7 @@ C2A_R7_RULES = {
     "comparative_coverage": "a team coverage entry may also cite correctly attributed "
     "opponent evidence (comparative assessment, informational flag) provided at least one "
     "cited usable item concerns its own side",
+    "wind_units": "wind in km/h, m/s or mph; other_unit labelled mph is read as miles_per_hour",
     "partial_incorporation": "partially_reflected needs a basis naming the captured and the "
     "incremental aspects; capped at Small; only the incremental aspect supports an effect; "
     "no date-contradiction flag",
@@ -359,6 +375,7 @@ def _version() -> str:
             # CP9.5-C2a R7 refinement: weather timing, comparative coverage and partial
             # incorporation change validation behaviour
             "c2a_r7": C2A_R7_RULES,
+            "unit_aliases": STAT_UNIT_LABEL_ALIASES,
         },
         sort_keys=True,
     )

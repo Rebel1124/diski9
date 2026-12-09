@@ -25,15 +25,17 @@ from .c2a_capacity_profiles import PROFILES, build
 # bbd785a values (CP9.5-C2a capacity assessment); any change is a representation change
 SCHEMA_SHA256 = {
     # P9-C2A-R7-CONTRACT: partially_reflected added to the incorporation enum
-    "A": "f7880479f082fdbe88d6bda5465d0e1cc10f0adcf0d7f24e1d58cf640f874289",
-    "B": "c3168fb7c3f136f3a842dcff1b1656f1a43d0cb715aa1dd28c521a0c05edbcf5",
-    "C": "edb70c21ec6d39ca7fc6bbb6610b19acb256fd53b6c8b4ebc24675d629dba914",
+    # P9-C2A-R8-UNITS: miles_per_hour added to the statistic units
+    "A": "8239fd370aedbba7003803c48bfd483fd17253ab3e90eb8f73736cee7a7c6af6",
+    "B": "e66efc53f6a5b59b45c02f1f75bec647d8632f7e670cdd830434d049339a8dd8",
+    "C": "8e9ef18267683305c8eaa34b0568bde130012291cb404ec12a4c04d82dded82c",
 }
 METHODOLOGY_SHA256 = {
     # P9-C2A-R7-CONTRACT: weather times, comparative coverage, partial incorporation
-    "A": "34fca91c958552cfcb6f8f31fc60ca5fc371ea455d988fadc6f26f1c18432d46",
-    "B": "93f1b0ca93cbd2fc05fd0957370991afdd3c8bbca657b606c91d677508ba106a",
-    "C": "5c0632f51bae531e5b533abd907f18eb8cf71e333f92127af76543a5268de685",
+    # P9-C2A-R8-UNITS: optional, qualitative weather; wind units
+    "A": "466aa32b710a3704c1c40394895320a85584c5d2e8987c6c83d0a44bbb162d5c",
+    "B": "143487be7bc611cea35005d8f5085f98b77ece33c6ef0f20d89eb9e82660663a",
+    "C": "2a81cfd6f250d8b57ee0e8975fbf1b21c6d53a85d400aea8a23c32da776ccdbc",
 }
 # measured in the capacity assessment (strict-schema shape, compact JSON)
 MEASURED_CHARS = {"A1": 28_951, "A2": 39_616, "A3": 49_689}

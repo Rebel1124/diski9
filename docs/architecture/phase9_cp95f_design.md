@@ -5943,3 +5943,64 @@ away 0.2359; replayed home 0.5121, draw 0.2330, away 0.2549 (over 2.5 unchanged 
 total is unchanged). No market information; nothing applied to Your View. Replay tests the
 validator against real output, not the corrected prompts; C2a acceptance also requires one
 successful live investigation under the corrected prompts and validator.
+
+## 66. C2a R8 live investigation, wind-unit correction and C2a acceptance basis (9 Dec 2026)
+
+### 66.1 R8 result
+
+One authorised paid investigation (R8) ran on fixture 1557515 under Candidate D at `cfe2cdd`
+(CI217, 4,935 passed) using the simplified procedure (single preflight, one dashboard input block,
+one run command):
+
+| Item | Value |
+|---|---|
+| Run / record hash | `9cf7f9ee-4b72-409e-a4de-2f959f86b836` / `7ab16b2b79ef107bd179aac3c0b2a9d074df6d49d1e709c8f990dd12b4983558` |
+| Execution | completed in 212.8 s, not truncated; input 83,839, output 13,563 (reasoning 1,972), 9 searches; all bindings consistent |
+| Cost | estimate US$0.393308; cap-relevant US$0.491635; ledger 0.806847 → 1.298482 |
+| Provider (immediate) | month-to-date US$3.58 → US$3.67 (+0.09; credit −0.40): provisionally reconciled, the remainder still posting |
+| Outcome | sealed proposal **rejected**: `stat_unit_mismatch` ×2 only |
+| Proposal | fitness City −0.05, Chelsea +0.05 (one rest/preparation event, once per side), 1.78 / 1.19 from 1.83 / 1.14; identical judgement to R7 |
+
+The R7 corrections behaved as designed: no weather timing rejection, comparative coverage flagged
+informationally, and E8 (Chelsea 3–0 Liverpool) classified `partially_reflected` ("the result is
+included; the preparation gap … is not").
+
+### 66.2 Wind-unit correction (P9-C2A-R8-UNITS)
+
+Lucy recorded the Met Office wind exactly as published (3 mph; gusts 13 mph) as `other_unit` with
+`unit_label: "mph"`, an option the strict schema offers, but the wind unit table allowed only km/h
+and m/s, so a descriptive measurement that supported no adjustment rejected the investigation (a
+contract gap of the same class as the R7 weather defect). Correction (policy `81ec885a49576778`;
+methodology A `52bee7278ccf100f`, B `dea88f3c221cada1`, C `eed08d23d970b813`):
+
+- `miles_per_hour` added to the statistic units and to `wind_speed` / `wind_gust`;
+- `other_unit` whose label is an alias of a listed unit (`mph`, `miles per hour`, `mi/h`,
+  `miles/hour`; `STAT_UNIT_LABEL_ALIASES`) is validated as that unit; the sealed measurement keeps
+  its reported value, unit and label unchanged; unknown units (for example knots) are still rejected,
+  and the alias applies only to metrics that list the unit;
+- instructions: weather is an optional, qualitative consideration, investigated in depth only when
+  it could materially affect the match; wind in km/h, m/s or mph as published (the coverage entry
+  and honest-gap rules are unchanged; no broader validator change).
+
+### 66.3 Offline replay (production validator)
+
+Report SHA-256 `5e6f72b0c9be54c2cd1ef5f9787567102cabcf730c144a59168e57cfba8bb540`; the proposal is
+unchanged and the sealed record keeps its rejected status.
+
+| Validator | Outcome |
+|---|---|
+| `cfe2cdd` (sealed policy `7120690edd8b702e`) | `proposal_rejected`, **reproduces the sealed outcome exactly** |
+| Corrected (policy `81ec885a49576778`) | **`proposal_accepted`**, no reasons; informational flags: comparative ×2, E17 credibility note |
+
+Mathematics: 1.83 − 0.05 = 1.78; 1.14 + 0.05 = 1.19; total unchanged. Review-only Goal Model
+probabilities: baseline home 0.5351 / draw 0.2289 / away 0.2359 → replayed 0.5121 / 0.2330 / 0.2549
+(over 2.5 unchanged at 0.5701). R7 also replays as accepted under the corrected validator.
+
+### 66.4 C2a acceptance basis (P9-C2A-ACCEPT-BASIS)
+
+Owner-approved amendment: C2a may close on the genuine R8 live investigation (technical execution,
+safeguards, research quality and mathematical consistency demonstrated) together with a successful
+deterministic offline replay of the unchanged R8 proposal after the justified validator correction;
+no further paid live investigation is required. The financial reconciliation of R7 and R8 remains
+provisional and is carried forward to the next routine pre-run provider check (drift bound: the
+remaining buffers 0.099925 and 0.401635); no additional routine manual checks.

@@ -28,8 +28,8 @@ STATES = ("A", "B", "C")
 F1_METHODOLOGY = {"A": "42b35db55a9fe8d5", "B": "8b0809bf159480a6", "C": "65787850ec37e927"}
 F1_POLICY = "014415ac9f495137"  # F1 refinement: revision departures flagged
 CP95E_POLICY = "fb4f1e694e935760"
-R7_METHODOLOGY = {"A": "b4c4eab9b178464a", "B": "8fe2945821b54c84", "C": "bb624a4f6cd3a7cf"}
-R7_POLICY = "7120690edd8b702e"  # C2a R7 refinement (P9-C2A-R7-CONTRACT)
+R7_METHODOLOGY = {"A": "52bee7278ccf100f", "B": "dea88f3c221cada1", "C": "eed08d23d970b813"}
+R7_POLICY = "81ec885a49576778"  # C2a R7 refinement + R8 wind units (P9-C2A-R8-UNITS)
 A = b.context(b.baseline_a())
 C = b.context(b.baseline_c())
 

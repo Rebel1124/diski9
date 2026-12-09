@@ -514,6 +514,18 @@ def _usable(ids, infos) -> list:
     return [infos[r] for r in ids if r in infos and not infos[r].excluded]
 
 
+def _effective_unit(s: Stat, units) -> str:
+    """The unit a statistic is validated in (P9-C2A-R8-UNITS): other_unit whose label names a
+    listed unit alias (for example "mph") counts as that unit. The sealed measurement keeps
+    its reported unit and label unchanged."""
+    if s.unit == "other_unit" and s.unit_label:
+        label = " ".join(s.unit_label.strip().lower().split())
+        for unit, aliases in policy.STAT_UNIT_LABEL_ALIASES.items():
+            if unit in units and label in aliases:
+                return unit
+    return s.unit
+
+
 def _check_stat(ck, s: Stat, where, *, container, team, infos, ctx) -> None:
     family, units, (lo, hi), integer = policy.STAT_METRICS[s.metric]
     as_of_day = ctx.as_of.date()
@@ -533,7 +545,7 @@ def _check_stat(ck, s: Stat, where, *, container, team, infos, ctx) -> None:
         if s.scope not in expected:
             ck.no("stat_scope_mismatch", where,
                   f"scope {s.scope} does not fit a {container} statistic")  # fmt: skip
-    if s.unit not in units:
+    if _effective_unit(s, units) not in units:
         ck.no("stat_unit_mismatch", where, f"{s.metric} is measured in {', '.join(units)}")
     v = s.number
     if s.unit == "per_90":

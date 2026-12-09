@@ -81,7 +81,9 @@ def test_both_teams_and_mandatory_checks_are_explicit():
     inv = methodology.INVESTIGATION_GUIDANCE
     assert "mandatory web checks for both teams" in inv
     assert "expected or confirmed line-ups (say which" in inv
-    assert "current availability and weather always need an active web check" in inv
+    # P9-C2A-R8-UNITS: weather became an optional, qualitative check
+    assert "current availability always needs an active web check" in inv
+    assert "optional, qualitative weather check" in inv
     assert "no item needs a search of its own" in inv
     assert "both teams covered in every category" in methodology.final_check("A")
     plan = methodology.SEARCH_PLAN_GUIDANCE

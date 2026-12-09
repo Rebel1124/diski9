@@ -349,3 +349,44 @@ def test_replay_reports_rejections_without_suppressing_them(tmp_path):
         res["reasons"]
     )
     assert res["probabilities"] is None
+
+
+# ------------------------------------------------- R8 wind units (P9-C2A-R8-UNITS)
+def _wind(raw, unit, label, value="13", metric="wind_gust"):
+    m = copy.deepcopy(_w(raw)["measurements"][0])
+    m.update(id="W.wind", metric=metric, value=value, unit=unit, unit_label=label)
+    _w(raw)["measurements"].append(m)
+
+
+def test_wind_as_published_in_mph_is_accepted_in_both_representations():
+    for unit, label in (
+        ("miles_per_hour", None),
+        ("other_unit", "mph"),
+        ("other_unit", "Miles per hour"),
+    ):
+        o, raw, _ = _case(lambda r, u=unit, lab=label: _wind(r, u, lab))
+        assert o.kind == "proposal_accepted", (unit, label, o.reasons)
+        # the measurement keeps its reported unit and label
+        m = next(x for x in o.proposal.structured_findings.weather.measurements if x.id == "W.wind")
+        assert (m.unit, m.unit_label) == (unit, label)
+
+
+def test_unknown_or_unlabelled_wind_units_are_still_rejected():
+    for unit, label in (("other_unit", "knots"), ("count", None), ("other_unit", "mph per hour")):
+        o, _, _ = _case(lambda r, u=unit, lab=label: _wind(r, u, lab))
+        assert "stat_unit_mismatch" in o.codes(), (unit, label)
+
+
+def test_mph_alias_applies_only_to_metrics_that_list_mph():
+    o, _, _ = _case(lambda r: _wind(r, "other_unit", "mph", value="7", metric="temperature"))
+    assert "stat_unit_mismatch" in o.codes()
+
+
+def test_weather_is_optional_and_qualitative_in_the_instructions():
+    from diski9.match_research import methodology
+
+    for s in ("A", "B", "C"):
+        text = methodology.methodology_text(s)
+        assert "mandatory weather check" not in text
+        assert "Weather is optional and qualitative" in text
+        assert "wind in km/h, m/s or mph as published" in text
