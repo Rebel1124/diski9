@@ -6153,3 +6153,18 @@ difference is the unobserved buffer (provider lag). After R9 it reproduces the r
 4.18 − 3.19 = 0.99 ≤ 2.929722 − 0.316922 = 2.6128, buffer 1.6228. Application ceiling (US$10),
 project limit (US$15), per-call reservations, programme review threshold (US$12) and ceiling
 (US$15) are unchanged.
+
+### 68.5 CI221 and the owner's calibration exception (P9-CI221-EXCEPTION)
+
+CI221 (`f0b0e31`) is formally recorded as **5,021 passed, 2 failed**. The failures were two browser
+UI tests: `tests/test_challenge_state.py::test_browser_server_restart_restores_and_never_resurrects`
+("0/9" where "1/9" was expected) and `tests/test_match_lab.py::test_browser_filters_and_section_c_d_flow`
+(tablet: −0.15 where −0.25 was expected). Both are suspected timing flakes, **not conclusively
+established** as such. Evidence: every research test passed; the commit changes no application,
+challenge or Match Lab code; both tests passed three consecutive local reruns on the same commit;
+CI219 passed with the same application code.
+
+The owner explicitly authorised an exception to the green-CI gate for **private live calibration
+only** (final C2b suite and R10). It is not production release acceptance. Both tests are to be
+monitored in subsequent integrated CI runs and investigated if either failure recurs. No code
+change or further CI run was made for this record.
