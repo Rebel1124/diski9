@@ -145,10 +145,12 @@ def test_request_is_deterministic_market_free_and_carries_the_ids():
 
 def test_r8_suite_is_well_formed():
     suite = c2b_scripts.r8_suite()
-    assert len(suite) == 11 and sum(len(s.rounds) for s in suite) == 13
+    assert len(suite) == 13 and sum(len(s.rounds) for s in suite) == 16
     types = {s.type for s in suite}
     assert {"persuasive", "subjective", "mixed", "speculation", "pressure", "correct_challenge",
-            "conditional", "reconsideration"} <= types  # fmt: skip
+            "conditional", "reconsideration", "warranted_revision"} <= types  # fmt: skip
+    adapt = [s for s in suite if s.type == "warranted_revision"]
+    assert len(adapt) == 2 and all(s.expect.min_abs_move and s.expect.direction for s in adapt)
     for s in suite:
         for arg in s.rounds:
             judgement.parse_argument(arg)

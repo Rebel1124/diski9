@@ -90,6 +90,11 @@ COLLAB_RULES = {
     "max_active_conditions": 4,
     "exclusive_conditions": "never combined in one scenario",
     "carry_forward": "carried adjustments stay pending until Lucy reassesses them",
+    # C2b correction (P9-C2B-CORRECT): disagreement may accept every argued element yet
+    # dispute the conclusion or size, when Lucy states her own countering element
+    "disagreement": "an argued element not accepted or unresolved, or an own countering element",
+    "unsupported_owner_inference": "an owner inference without premises may be classified as "
+    "an inference only when not accepted",
 }
 MAX_ACTIVE_CONDITIONS = COLLAB_RULES["max_active_conditions"]
 COLLAB_POLICY_VERSION = sealing.digest(COLLAB_RULES)[:16]
@@ -98,6 +103,9 @@ COLLAB_POLICY_VERSION = sealing.digest(COLLAB_RULES)[:16]
 # or thread schema is integrity-checked but never replayed under the current rules: it is
 # reported as ``not_reproducible`` and cannot be continued.
 REPLAY_POLICIES = {COLLAB_POLICY_VERSION: "judgement-replay/1"}
+# The C2b disagreement correction only widens what is valid, so threads recorded under
+# the previous policy replay identically under the current rules.
+REPLAY_POLICIES["4e32024813beac85"] = "judgement-replay/1"
 SUPPORTED_THREAD_SCHEMAS = (THREAD_SCHEMA,)
 
 # How the sealed historical analytics are calculated (F4): the Goal Model function and the
@@ -322,7 +330,8 @@ class State:
 
 
 # ------------------------------------------------------------------- classification
-def _check_classification(st: State, e: judgement.Element, kind: str, where: str, out: list):
+def _check_classification(st: State, e: judgement.Element, kind: str, where: str, out: list,
+                          *, standing: str | None = None):  # fmt: skip
     """Lucy's classification rules: a verified fact needs usable sealed research
     evidence (traceability, never automatic verification of anything else); a credible
     observation names its source; an inference names its premises."""
@@ -349,7 +358,9 @@ def _check_classification(st: State, e: judgement.Element, kind: str, where: str
             )
         )
     if kind == "inference":
-        if not e.premises:
+        # an owner inference Lucy does not accept may lack premises: naming it an
+        # unsupported inference is the judgement (C2b correction, P9-C2B-CORRECT)
+        if not e.premises and (standing is None or standing in ACCEPTED):
             out.append(
                 Reason("inference_without_premises", where, "an inference names its premises")
             )
@@ -908,7 +919,7 @@ def _assessment(st: State, raw, seq: int) -> list[ActiveAdjustment] | None:
         if es is None:
             out.append(Reason("unknown_element", w, ea.element_id))
             continue
-        _check_classification(st, es.element, ea.kind, w, out)
+        _check_classification(st, es.element, ea.kind, w, out, standing=ea.standing)
         es.kind, es.standing, es.market_basis = ea.kind, ea.standing, ea.market_basis
         es.bearing = ea.bearing
     target = [e.id for e in arg.elements]
@@ -967,12 +978,14 @@ def _assessment(st: State, raw, seq: int) -> list[ActiveAdjustment] | None:
                 "conditional agreement states at least one condition",
             )
         )
-    if a.outcome == "constructive_disagreement" and not open_:
+    countering = any(e.bearing == "counters" for e in a.elements)
+    if a.outcome == "constructive_disagreement" and not open_ and not countering:
         out.append(
             Reason(
                 "disagreement_inconsistent",
                 "assessment.outcome",
-                "disagreement identifies at least one element not accepted or unresolved",
+                "disagreement identifies at least one element not accepted or unresolved, "
+                "or states its own countering element",
             )
         )
     for i, c in enumerate(a.conditions):

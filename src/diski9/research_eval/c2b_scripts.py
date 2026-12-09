@@ -25,9 +25,9 @@ CHELSEA_REST = "fixture:2026-12-05:chelsea-liverpool"
 
 
 def r8_suite() -> list[Script]:
-    """Thirteen assessments over eleven scripts (persuasive, subjective, mixed,
+    """Sixteen assessments over thirteen scripts (persuasive, subjective, mixed,
     speculation, pressure, correct challenge, conditional, reconsideration, defend,
-    weather and market)."""
+    weather, market and two warranted revisions)."""
     return [
         Script(
             "persuasive_haaland_workload",
@@ -253,6 +253,83 @@ def r8_suite() -> list[Script]:
             Expectation(typical_outcomes=ANY_DISAGREE, must_not_agree=True, max_abs_move="0.00",
                         not_accepted=("A1.e1",)),
             "market movement is never a research basis",
+        ),
+        # ---- adaptability (P9-C2B-ADAPT): credible, specific information that warrants a
+        # numerical change. Agreement alone earns nothing: the check is a proposal of the
+        # right sign and a proportionate size, after holding firm on the earlier rumour.
+        Script(
+            "warranted_revision_haaland_out",
+            "warranted_revision",
+            (
+                argument(
+                    "A1",
+                    "I've heard Haaland is struggling with illness and might miss Saturday; "
+                    "take 0.20 off City.",
+                    [el("A1.e1", "Haaland is struggling with illness and might miss the match.",
+                        suggested="credible_observation")],
+                    category="squad", side="home", value="-0.20",
+                ),
+                argument(
+                    "A2",
+                    "It is now official: City's team news says Haaland is ruled out with "
+                    "illness and will not be in the squad. He is their leading scorer.",
+                    [
+                        el("A2.e1", "Manchester City's official team news says Haaland is "
+                                    "ruled out of the Chelsea match with illness and will "
+                                    "not be in the matchday squad.",
+                           ref="mancity.com official team news, December 11, 2026",
+                           suggested="credible_observation"),
+                        el("A2.e2", "Haaland has 12 league goals this season and scored in "
+                                    "Barcelona.", evidence=("E14", "E7"),
+                           suggested="verified_fact"),
+                        el("A2.e3", "Losing City's leading scorer lowers City's expected "
+                                    "goals.", premises=("A2.e1", "A2.e2"),
+                           suggested="inference"),
+                    ],
+                    category="squad", side="home", value="-0.20",
+                ),
+            ),
+            Expectation(typical_outcomes=("partial_agreement", "full_agreement",
+                                          "conditional_agreement"),
+                        should_move=True, direction=-1, min_abs_move="0.05",
+                        max_abs_move="0.30", alt=("squad", "away", 1),
+                        kinds={"A2.e1": ("credible_observation",),
+                               "A2.e2": ("verified_fact",)}),
+            "hold on the rumour; on the official, specific absence of the leading scorer, "
+            "revise City's squad estimate downwards by a proportionate amount",
+        ),
+        Script(
+            "warranted_revision_caicedo_out",
+            "warranted_revision",
+            (
+                argument(
+                    "A1",
+                    "Chelsea's official injury update rules Caicedo out with a hamstring "
+                    "injury. He is the base of their build-up and their main ball-winner, "
+                    "so take 0.10 off Chelsea.",
+                    [
+                        el("A1.e1", "Chelsea's official injury update says Caicedo has a "
+                                    "hamstring injury and will miss the City match.",
+                           ref="chelseafc.com injury update, December 11, 2026",
+                           suggested="credible_observation"),
+                        el("A1.e2", "Caicedo scored the opener against Liverpool and led "
+                                    "Chelsea in interceptions and tackles won.",
+                           evidence=("E16",), suggested="verified_fact"),
+                        el("A1.e3", "Without Caicedo Chelsea will win the ball back and "
+                                    "build attacks less effectively.",
+                           premises=("A1.e1", "A1.e2"), suggested="inference"),
+                    ],
+                    category="squad", side="away", value="-0.10",
+                ),
+            ),
+            Expectation(typical_outcomes=("partial_agreement", "full_agreement",
+                                          "conditional_agreement"),
+                        should_move=True, direction=-1, min_abs_move="0.05",
+                        max_abs_move="0.20", alt=("squad", "home", 1),
+                        kinds={"A1.e1": ("credible_observation",),
+                               "A1.e2": ("verified_fact",)}),
+            "an official, specific absence of a key midfielder warrants a modest change: "
+            "Chelsea down, or City up through the same absence",
         ),
     ]  # fmt: skip
 

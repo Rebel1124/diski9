@@ -204,7 +204,7 @@ def _pf(t, **kw):
                 research_role={"ok": True, "reason": "diski9_research"},
                 ledger_identity=LEDGER, key_source="file",
                 git_state={"clean": True, "head": "abc", "runner_committed": True},
-                anchor=None, approved_total_usd="1.11", provider_month_to_date_usd="3.67",
+                anchor=None, approved_total_usd="1.36", provider_month_to_date_usd="4.18",
                 provider_limit_usd="12", other_project_usage="none", now=S.NOW,
                 suite=SYN, expected_counts=(len(SYN), sum(len(x.rounds) for x in SYN)))  # fmt: skip
     args.update(kw)
@@ -218,16 +218,16 @@ def _anchor():
 
 def test_suite_reservation_within_the_approved_maximum():
     per, total = c2b_run.suite_reservation()
-    assert per == Decimal("0.085000") and total == Decimal("1.105000")
+    assert per == Decimal("0.085000") and total == Decimal("1.360000")
     assert total <= c2b_run.APPROVED_MAX_USD
 
 
 @pytest.mark.parametrize("mtd, other, ok", [
-    ("3.67", "none", True), ("4.17", "None", True), ("4.171560", "none", True),
-    ("4.18", "none", False), ("3.60", "none", False), ("3.80", "yes", False),
+    ("4.18", "none", True), ("5.80", "None", True), ("5.80280", "none", True),
+    ("5.81", "none", False), ("4.10", "none", False), ("4.50", "yes", False),
     (None, "none", False),
 ])  # fmt: skip
-def test_r7_r8_reconciliation_gate(mtd, other, ok):
+def test_prior_reconciliation_gate(mtd, other, ok):
     assert c2b_run.reconciliation(mtd, other)["ok"] is ok
 
 
@@ -237,7 +237,7 @@ def test_preflight_ready_and_each_gate_refuses():
     assert pf.ready, [c for c in pf.checks if not c.ok]
     sizes = pf.facts["first_round_request_chars"]
     assert len(sizes) == len(SYN) and max(sizes.values()) <= ASSESSMENT.max_input_chars
-    for bad in ({"provider_month_to_date_usd": "4.30"}, {"other_project_usage": "unknown"},
+    for bad in ({"provider_month_to_date_usd": "6.00"}, {"other_project_usage": "unknown"},
                 {"approved_total_usd": "1.00"}, {"approved_total_usd": "2.00"},
                 {"provider_limit_usd": "4.50"}, {"anchor": None, "anchor_problem": "checksum"},
                 {"research_authorisation": {"ok": False, "reason": "entitlement_absent"}},

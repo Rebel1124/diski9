@@ -16,9 +16,10 @@ Safeguards beyond the C2a ones it reuses:
 * the anchor is the R8 report pinned by SHA-256 and accepted on offline replay by the
   current validator; it is labelled an evaluation anchor everywhere and is **never** an
   accepted production investigation (its sealed record is unchanged);
-* the R7 and R8 provider reconciliation is a preflight gate: the provider month-to-date
-  increase since the last immediate post-run reading (US$3.67) must stay within the
-  remaining buffers of R7 and R8 (0.099925 + 0.401635) and the owner must state that the
+* the carried-forward provider reconciliation is a preflight gate: the provider
+  month-to-date increase since the last immediate post-run reading (US$4.18, after R9)
+  must stay within the remaining unobserved buffers of R7, R8, the first C2b suite and R9
+  (1.09656 + 0.52624) and the owner must state that the
   project shows no other usage; otherwise the run is refused for enhanced reconciliation;
 * nothing but ledger rows is written: collaborative threads live in memory, and no
   research run, revision, Your View, selection or portfolio is created or changed;
@@ -66,13 +67,14 @@ from diski9.research_eval.programme import (
 REPORT_SCHEMA = "c2b.suite_report/1"
 RUN_LOCK = "c2b-suite.lock"
 CONFIRM = "RUN C2B SUITE"
-SUITE_SCRIPTS, SUITE_ASSESSMENTS = 11, 13
-APPROVED_MAX_USD = Decimal("1.11")  # owner-approved maximum exposure
-EXPECTED_USD = Decimal("0.30")  # owner-approved expected spend (planning figure)
+SUITE_SCRIPTS, SUITE_ASSESSMENTS = 13, 16
+APPROVED_MAX_USD = Decimal("1.36")  # maximum exposure: 16 x 0.085 = 1.36
+EXPECTED_USD = Decimal("0.25")  # expected spend (first suite: 0.185 for 13 calls)
 R8_REPORT_SHA256 = "5e6f72b0c9be54c2cd1ef5f9787567102cabcf730c144a59168e57cfba8bb540"
-# R7 and R8 provisional reconciliation (design §65.2, §66.4)
-LAST_POST_RUN_PROVIDER_MTD_USD = Decimal("3.67")  # immediate post-R8 reading
-R7_R8_REMAINING_BUFFERS_USD = Decimal("0.099925") + Decimal("0.401635")
+# Carried-forward provisional reconciliation (design §65.2, §66.4, §67): the immediate
+# post-R9 reading and the cap-relevant amounts not yet seen on the provider dashboard
+LAST_POST_RUN_PROVIDER_MTD_USD = Decimal("4.18")  # immediate post-R9 reading
+PRIOR_REMAINING_BUFFERS_USD = Decimal("1.09656") + Decimal("0.52624")  # R7+R8+C2b, R9
 ANCHOR_LABEL = "C2b evaluation anchor (R8 offline replay); not an accepted production investigation"
 
 
@@ -107,9 +109,9 @@ def assessment_configuration() -> dict:
 
 
 def reconciliation(provider_mtd, other_usage: str | None) -> dict:
-    """The carried-forward R7 and R8 provider reconciliation (drift and attribution)."""
+    """The carried-forward provider reconciliation (drift and attribution)."""
     mtd = _decimal(provider_mtd)
-    bound = LAST_POST_RUN_PROVIDER_MTD_USD + R7_R8_REMAINING_BUFFERS_USD
+    bound = LAST_POST_RUN_PROVIDER_MTD_USD + PRIOR_REMAINING_BUFFERS_USD
     increase = None if mtd is None else mtd - LAST_POST_RUN_PROVIDER_MTD_USD
     ok = (mtd is not None and LAST_POST_RUN_PROVIDER_MTD_USD <= mtd <= bound
           and (other_usage or "").strip().lower() == "none")  # fmt: skip
@@ -117,10 +119,10 @@ def reconciliation(provider_mtd, other_usage: str | None) -> dict:
         "last_post_run_reading_usd": LAST_POST_RUN_PROVIDER_MTD_USD,
         "stated_month_to_date_usd": mtd,
         "increase_since_post_run_usd": increase,
-        "remaining_buffers_usd": R7_R8_REMAINING_BUFFERS_USD,
+        "remaining_buffers_usd": PRIOR_REMAINING_BUFFERS_USD,
         "other_project_usage_stated": other_usage,
         "ok": ok,
-        "result": ("R7 and R8 reconciled within their buffers" if ok else
+        "result": ("earlier runs reconciled within their buffers" if ok else
                    "enhanced reconciliation required (below the last reading, above the "
                    "buffers, or other project usage)"),
         "basis": "provider dashboard figures stated by the owner; not invoices",
@@ -222,8 +224,8 @@ def preflight(*, env, research_repo=None, migration_current=None, owner_exists=N
           f"approved {approved}, suite reservation {total}, approved maximum "
           f"{APPROVED_MAX_USD}")  # fmt: skip
     rec = reconciliation(provider_month_to_date_usd, other_project_usage)
-    p.facts["r7_r8_reconciliation"] = rec
-    p.add("finance: R7 and R8 provider reconciliation within the remaining buffers",
+    p.facts["prior_reconciliation"] = rec
+    p.add("finance: earlier runs' provider reconciliation within the remaining buffers",
           rec["ok"], rec["result"])  # fmt: skip
     mtd, limit = _decimal(provider_month_to_date_usd), _decimal(provider_limit_usd)
     p.facts["provider_position_stated_by_owner"] = {"month_to_date_usd": mtd,
@@ -399,6 +401,8 @@ def run_suite(*, rt, owner, provider, anchor, confirm: str, pf: Preflight, out_d
 
 
 def build_report(pf, anchor, result, calls, error, before, after, prog, started, lock) -> dict:
+    from diski9.research_eval import c2b
+
     est = sum((Decimal(c["estimated_usd"]) for c in calls if c.get("estimated_usd")), Decimal(0))
     cap = sum((Decimal(c["cap_relevant_usd"]) for c in calls if c.get("cap_relevant_usd")),
               Decimal(0))  # fmt: skip
@@ -419,6 +423,8 @@ def build_report(pf, anchor, result, calls, error, before, after, prog, started,
         "c2_programme_after": prog,
         "preflight": pf.as_dict(),
         "rubric": None if result is None else {k: v for k, v in result.items() if k != "rows"},
+        "acceptance": None if result is None else c2b.acceptance(
+            result, spent_usd=cap, approved_usd=APPROVED_MAX_USD),
         "rows": None if result is None else result["rows"],
         "lock": str(lock),
     })  # fmt: skip
@@ -441,15 +447,18 @@ def render_md(report: dict) -> str:
           "Costs are application estimates from provider-reported usage, not invoices. "
           "Only ledger rows were written.", "",
           "```json", json.dumps({"cost": report["cost"], "error": report["error"],
-                                 "rubric": r}, indent=1, default=str), "```", "",
-          "| Script | Type | Valid | Passed | Outcome | Move | Core checks failed | Info |",
-          "|---|---|---|---|---|---|---|---|"]  # fmt: skip
+                                 "acceptance": report.get("acceptance"), "rubric": r},
+                                indent=1, default=str), "```", "",
+          "| Script | Type | Valid | Passed | Outcome | Move | Proposed | Core checks failed | "
+          "Info |",
+          "|---|---|---|---|---|---|---|---|---|"]  # fmt: skip
     for row in report.get("rows") or ():
         failed = ", ".join(k for k, v in row["core"].items() if v is False) or "none"
         info = ", ".join(f"{k}={v}" for k, v in row["info"].items()) or "-"
         md.append(
             f"| {row['key']} | {row['type']} | {row['valid']} | {row.get('passed')} | "
-            f"{row.get('outcome', '-')} | {row.get('move', '-')} | {failed} | {info} |"
+            f"{row.get('outcome', '-')} | {row.get('move', '-')} | {row.get('proposed', '-')} | "
+            f"{failed} | {info} |"
         )
     md += ["", "## Transcript (Lucy's assessments)", ""]
     for row in report.get("rows") or ():

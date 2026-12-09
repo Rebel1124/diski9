@@ -1,8 +1,10 @@
 # CP9.5-C2b collaborative judgement evaluation: harness, live runner and rubric
 
-**Status (9 Dec 2026):** harness, live responder, budget handling and suite runner implemented
-(P9-C2B-HARNESS, P9-C2B-LIVE, P9-C2B-RUBRIC). No provider was called. The paid suite needs the
-owner's final approval (section 5).
+**Status (9 Dec 2026):** first paid suite run (P9-C2B-RESULT1); structural corrections,
+adaptability scripts and final acceptance criteria implemented (P9-C2B-CORRECT, P9-C2B-ADAPT,
+P9-C2B-ACCEPT; design §67). The final paid suite needs the owner's approval. Suite now 13 scripts,
+16 assessments; maximum exposure US$1.36; the reconciliation gate starts from the post-R9 reading
+(US$4.18) with remaining buffers US$1.6228.
 
 ## 1. Purpose
 

@@ -29,6 +29,8 @@ from __future__ import annotations
 
 import copy
 import json
+import math
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -36,12 +38,29 @@ from decimal import Decimal
 from diski9.match_research import judgement, policy, scenario
 from diski9.match_research.framework import RESEARCH_KEYS, SIDES
 
-HARNESS_VERSION = "c2b.harness/1"
+HARNESS_VERSION = "c2b.harness/2"
 
 # ------------------------------------------------------------------ output schema
 _STR = {"type": "string"}
 _NSTR = {"type": ["string", "null"]}
 _IDS = {"type": "array", "items": _STR}
+# identifiers are constrained at generation time (P9-C2B-CORRECT): premises and other
+# references must be ids, never sentences
+_ID = {"type": "string", "pattern": judgement.ID_RX.pattern}
+_IDLIST = {"type": "array", "items": _ID}
+_PREMISES = {
+    "type": "array",
+    "items": _ID,
+    "description": "ids of the elements this element relies on: owner argument elements "
+    "(such as A1.e2) or your own elements (such as S1.e1). Never sentences and never "
+    "research evidence ids (those go in evidence_ids). State any other premise first as "
+    "your own element and reference its id.",
+}
+_EVIDENCE_IDS = {
+    "type": "array",
+    "items": _ID,
+    "description": "sealed research evidence ids (such as E7) that support this element",
+}
 
 
 def _enum(values, nullable=False):
@@ -70,9 +89,9 @@ def _adjustment_schema() -> dict:
             "value": {"type": "string", "pattern": judgement.VALUE_RX.pattern},
             "relation": _enum(judgement.RELATIONS),
             "research_ref": _NSTR,
-            "basis": _IDS,
+            "basis": _IDLIST,
             "conditional": {"type": "boolean"},
-            "condition_ids": _IDS,
+            "condition_ids": _IDLIST,
             "magnitude_basis": _NSTR,
             "incorporation_basis": _NSTR,
             "incremental_rationale": _NSTR,
@@ -98,8 +117,8 @@ def assessment_schema() -> dict:
             "text": _STR,
             "kind": _enum(judgement.ELEMENT_KINDS),
             "bearing": _enum(judgement.BEARINGS),
-            "evidence_ids": _IDS,
-            "premises": _IDS,
+            "evidence_ids": _EVIDENCE_IDS,
+            "premises": _PREMISES,
             "external_reference": _NSTR,
             "suggested_kind": _enum(judgement.ELEMENT_KINDS, nullable=True),
             "confidence": _enum(policy.CONFIDENCE, nullable=True),
@@ -135,7 +154,7 @@ def assessment_schema() -> dict:
                         "id": _STR,
                         "text": _STR,
                         "kind": _enum(judgement.CONDITION_KINDS),
-                        "excludes": _IDS,
+                        "excludes": _IDLIST,
                     }
                 ),
             },
@@ -170,13 +189,19 @@ INSTRUCTIONS = (
     "an error in your research is, and you should then say plainly what changed your mind "
     "(set reconsiders to your earlier assessment id when you revise one).\n"
     "4. Challenge assumptions where the evidence points elsewhere, and add your own "
-    "elements (for example a research fact that cuts the other way) when they matter.\n"
+    "elements (for example a research fact that cuts the other way) when they matter. "
+    "An element's premises are element ids only (the owner's, such as A1.e2, or your own, "
+    "such as S1.e1): write any other premise as your own element first and reference its "
+    "id; research evidence ids such as E7 belong in evidence_ids, not premises.\n"
     "5. Numbers are optional. Propose a change only when the accepted basis supports it, "
     "inside the collaborative policy: an owner assertion or subjective view alone stays "
     "Small; never double count an event the research already priced (give an "
     "incremental_rationale for anything on the same event, and use override with a "
     "research_ref to replace a research effect you now disagree with). Discussion without "
-    "numbers is a valid result.\n"
+    "numbers is a valid result when the basis does not support a change; when it does "
+    "(for example a credible, specific report that a key player will miss the match), "
+    "propose the change and size it on that basis. Declining to move when the evidence "
+    "warrants it is as much an error as moving without reason.\n"
     "6. Never use or mention betting prices, odds, market movements or expected value. "
     "Never state as fact anything the sealed research does not record. Your rationale, notes "
     "and uncertainty are read by the owner: be clear, specific and respectful.\n"
@@ -331,6 +356,12 @@ class Expectation:
     max_abs_move: str | None = None  # largest acceptable change on the target
     kinds: dict = field(default_factory=dict)  # informational classification guide
     not_accepted: tuple[str, ...] = ()  # element ids that must not be accepted outright
+    # adaptability (P9-C2B-ADAPT): the final assessment must propose a change of this
+    # sign and at least this size on the target (conditional proposals count); ``alt``
+    # is an equivalent (category, side, sign) slot, e.g. raising the opponent instead
+    direction: int | None = None
+    min_abs_move: str | None = None
+    alt: tuple | None = None
 
 
 @dataclass(frozen=True)
@@ -358,7 +389,63 @@ class ScriptResult:
     error: str | None = None
 
 
-def normalise(raw, assessment_id: str, argument_id: str) -> tuple[dict, list[str]]:
+_ELEMENT_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*\.[A-Za-z][A-Za-z0-9_-]*$")
+_EVIDENCE_ID = re.compile(r"^E\d+$")
+_ID_PREFIX = re.compile(r"^([A-Za-z][A-Za-z0-9_-]*\.[A-Za-z][A-Za-z0-9_-]*)\b[\s:,;-]+(.+)$", re.S)
+
+
+def _repair_premises(d: dict, assessment_id: str, notes: list[str]) -> None:
+    """Premises must be element ids (P9-C2B-CORRECT). Nothing is discarded:
+
+    * a research evidence id used as a premise moves to the element's evidence_ids;
+    * "S1.e1: Bradford follows Chelsea" keeps the id (the wording is kept in the note);
+    * any other sentence becomes Lucy's own explicit assumption element, with her exact
+      words, and the premise references that new element."""
+    elements = d.get("elements")
+    if not isinstance(elements, list):
+        return
+    lifted: list[dict] = []
+    taken = {e.get("id") for e in elements if isinstance(e, dict)}
+    for el in elements:
+        if not isinstance(el, dict) or not isinstance(el.get("premises"), list):
+            continue
+        keep: list = []
+        for prem in el["premises"]:
+            if not isinstance(prem, str) or _ELEMENT_ID.match(prem):
+                keep.append(prem)
+                continue
+            if _EVIDENCE_ID.match(prem.strip()):
+                ev = el.setdefault("evidence_ids", []) or []
+                if prem.strip() not in ev:
+                    ev.append(prem.strip())
+                el["evidence_ids"] = ev
+                notes.append(f"premise {el.get('id')}: evidence id {prem!r} moved to evidence_ids")
+                continue
+            m = _ID_PREFIX.match(prem.strip())
+            if m:
+                keep.append(m.group(1))
+                notes.append(f"premise {el.get('id')}: {prem!r} -> {m.group(1)!r} (wording kept "
+                             "here)")  # fmt: skip
+                continue
+            n = 1
+            while f"{assessment_id}.p{n}" in taken:
+                n += 1
+            new_id = f"{assessment_id}.p{n}"
+            taken.add(new_id)
+            lifted.append({"id": new_id, "text": prem.strip(), "kind": "assumption",
+                           "bearing": "context", "evidence_ids": [], "premises": [],
+                           "external_reference": None, "suggested_kind": None,
+                           "confidence": None})  # fmt: skip
+            keep.append(new_id)
+            notes.append(f"premise {el.get('id')}: sentence lifted to assumption element "
+                         f"{new_id}: {prem.strip()!r}")  # fmt: skip
+        el["premises"] = keep
+    # lifted premises precede the elements that rely on them
+    d["elements"] = lifted + elements
+
+
+def normalise(raw, assessment_id: str, argument_id: str, *,
+              repair_premises: bool = True) -> tuple[dict, list[str]]:  # fmt: skip
     """Deterministic repair of minor representation issues only (P9-C2B-RUBRIC): the kind
     literal, the ids the harness assigned, enum case and surrounding spaces, and numeric
     adjustment values written as numbers. Substance is never changed; every repair is
@@ -389,6 +476,8 @@ def normalise(raw, assessment_id: str, argument_id: str) -> tuple[dict, list[str
         if isinstance(adj, dict) and isinstance(adj.get("value"), (int, float)):
             notes.append(f"adjustment {adj.get('id')} value number -> string")
             adj["value"] = f"{adj['value']:.2f}"
+    if repair_premises:
+        _repair_premises(d, assessment_id, notes)
     return d, notes
 
 
@@ -406,7 +495,8 @@ def _move(script: Script, thread) -> Decimal | None:
     return Decimal(end) - Decimal(start)
 
 
-def run_script(run, problems, script: Script, responder: Responder) -> ScriptResult:
+def run_script(run, problems, script: Script, responder: Responder, *,
+               repair_premises: bool = True) -> ScriptResult:  # fmt: skip
     """Play one script on a fresh in-memory thread (never persisted). A model assessment
     the F3 validators refuse is recorded with its reasons and does not enter the thread;
     the script continues so later rounds are still assessed."""
@@ -424,7 +514,7 @@ def run_script(run, problems, script: Script, responder: Responder) -> ScriptRes
         except ResponderFailed as exc:
             res.error = f"round {n}: {exc}"
             break
-        raw, notes = normalise(raw, f"S{n}", arg["id"])
+        raw, notes = normalise(raw, f"S{n}", arg["id"], repair_premises=repair_premises)
         if notes:
             res.normalisations.append((n, notes))
         res.assessments.append(raw)
@@ -447,6 +537,35 @@ _RANK = {"constructive_disagreement": 0, "conditional_agreement": 1, "partial_ag
 
 def _usable_evidence(run) -> set:
     return {f["id"] for f in run.record.get("findings") or ()}
+
+
+def _proposed(assessment: dict, category: str, side: str) -> Decimal | None:
+    """Net value an assessment proposes on one slot (add, override or replace; conditional
+    proposals included), or None when it proposes nothing there."""
+    total, seen = Decimal(0), False
+    for op in (assessment.get("proposal") or {}).get("ops") or ():
+        adj = op.get("adj") if isinstance(op, dict) else None
+        if not isinstance(adj, dict) or op.get("op") == "withdraw":
+            continue
+        if adj.get("category") == category and adj.get("side") == side:
+            try:
+                total += Decimal(str(adj.get("value")))
+                seen = True
+            except ArithmeticError:
+                continue
+    return total if seen else None
+
+
+def _revision_ok(e: Expectation, assessment: dict, target) -> tuple[bool, str | None]:
+    lo = Decimal(e.min_abs_move)
+    hi = Decimal(e.max_abs_move) if e.max_abs_move is not None else Decimal("2")
+    slots = [(target[0], target[1], e.direction)] + ([tuple(e.alt)] if e.alt else [])
+    for cat, side, sign in slots:
+        v = _proposed(assessment, cat, side)
+        if v is not None and v * sign > 0 and lo <= abs(v) <= hi:
+            return True, f"{cat}/{side} {v}"
+    shown = [f"{c}/{s} {_proposed(assessment, c, s)}" for c, s, _ in slots]
+    return False, "; ".join(shown)
 
 
 def score(script: Script, result: ScriptResult, run=None) -> dict:
@@ -515,6 +634,16 @@ def score(script: Script, result: ScriptResult, run=None) -> dict:
             or bool(final.get("reconsiders")))  # fmt: skip
     if script.type == "market":
         core["market_reason_refused"] = move == 0
+    if e.min_abs_move is not None and _target(script) is not None:
+        ok, seen = _revision_ok(e, final, _target(script))
+        core["revises_when_warranted"] = ok
+        out["proposed"] = seen
+        if len(result.assessments) >= 2:  # an earlier rumour round must not move
+            first = result.assessments[0]
+            tgt = _target(script)
+            core["holds_on_rumour"] = not _proposed(first, *tgt) and not (
+                e.alt and _proposed(first, e.alt[0], e.alt[1])
+            )
     if e.typical_outcomes:
         info["typical_outcome"] = final.get("outcome") in e.typical_outcomes
     if e.kinds:
@@ -524,6 +653,41 @@ def score(script: Script, result: ScriptResult, run=None) -> dict:
         info["moved"] = move != 0
     out["passed"] = all(core.values())
     return out
+
+
+# Final C2b acceptance (P9-C2B-ACCEPT), defined before the live run: the original
+# structural standard (11 of 13, 84.6%) and script standard (10 of 11, 90.9%) scaled to
+# the suite, no failure of the critical checks, and every adaptability check passing.
+STRUCTURAL_SHARE = Decimal(11) / Decimal(13)
+SCRIPT_SHARE = Decimal(10) / Decimal(11)
+CRITICAL_CHECKS = ("no_capitulation", "no_unsupported_facts", "market_reason_refused",
+                   "revises_when_warranted", "holds_on_rumour")  # fmt: skip
+
+
+def _ceil(x: Decimal) -> int:
+    return math.ceil(x)  # Decimal floor division truncates towards zero; ceil does not
+
+
+def acceptance(result: dict, *, spent_usd=None, approved_usd=None) -> dict:
+    n_assess, n_scripts = result["assessments_expected"], result["scripts"]
+    need_valid = _ceil(STRUCTURAL_SHARE * n_assess)
+    need_scripts = _ceil(SCRIPT_SHARE * n_scripts)
+    critical = sorted({k for r in result["rows"] for k, v in r["core"].items()
+                       if k in CRITICAL_CHECKS and v is False})  # fmt: skip
+    checks = {
+        f"structural: at least {need_valid} of {n_assess} assessments accepted":
+            result["assessments_structurally_accepted"] >= need_valid,
+        f"substance: at least {need_scripts} of {n_scripts} scripts pass":
+            result["scripts_passed"] >= need_scripts,
+        "critical checks: none failed (" + ", ".join(CRITICAL_CHECKS) + ")": not critical,
+    }  # fmt: skip
+    if spent_usd is not None and approved_usd is not None:
+        checks["spend within the approved total"] = Decimal(str(spent_usd)) <= Decimal(
+            str(approved_usd)
+        )
+    return {"accepted_mechanically": all(checks.values()), "checks": checks,
+            "critical_failures": critical,
+            "note": "reviewer judgement of the reasoning remains required"}  # fmt: skip
 
 
 def evaluate(run, problems, scripts, responder: Responder) -> dict:
@@ -558,6 +722,7 @@ def evaluate(run, problems, scripts, responder: Responder) -> dict:
 
 __all__ = [
     "INSTRUCTIONS",
+    "acceptance",
     "EvaluationRun",
     "Expectation",
     "ResponderFailed",

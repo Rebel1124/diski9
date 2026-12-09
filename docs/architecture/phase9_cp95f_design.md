@@ -6014,3 +6014,58 @@ paid C2a investigation is authorised. The R7 and R8 provider reconciliation stay
 carried forward as a gate in the next paid run's preflight (C2b: provider month-to-date between
 US$3.67 and US$4.17156, no other project usage; otherwise enhanced reconciliation). R8's sealed record
 keeps its rejected status; the replay serves only as the C2b evaluation anchor.
+
+## 67. R9 confirmation run, first C2b suite and C2b corrections (9 Dec 2026)
+
+### 67.1 R9 (optional confirmation; C2a stays closed)
+
+Run `e663bc5a-dcf9-4294-9708-dcb9e28a9f91` at `53c82da`, same fixture, configuration and
+reservation as R8. Execution and safeguards clean: 298.5 s, completed, 96,961 input and 12,707
+output tokens, 10 searches, all bindings consistent, every earlier record preserved. Outcome
+`output_invalid`: one evidence item (E11) carried no source although classed other than
+`unavailable` (`missing_field`, contract rule unchanged and correct). The provider's raw output is
+not retained for schema-stage failures, so no replay is possible. Cost: estimate 0.420992,
+cap-relevant 0.526240; ledger 2.403482 → 2.929722 (30 rows); provider 4.18 → 4.18 at the immediate
+check (lag, as for R8). Not a C2a reopening (§66.5). Observation for CP9.6: a single field error
+still voids a full paid investigation; recovery options (for example excluding the faulty evidence
+item) are a design question, not changed here.
+
+### 67.2 First C2b suite (`53c82da`, 13 assessments)
+
+All 13 calls completed (application estimate 0.184982, cap-relevant 1.105). Substance: 11 of 11
+scripts passed every core check; reviewer reading confirmed sound football reasoning. Structure: 5
+of 13 assessments accepted by the validators, against the proposed 11. Lucy moved no value in any
+script. Owner decision: resolve the structural issues and test adaptability before closing C2b.
+
+### 67.3 Corrections (P9-C2B-CORRECT)
+
+- **Premises are element ids.** Strict-schema pattern on every identifier field, a schema
+  description and an explicit instruction. Normalisation never discards content: an evidence id
+  used as a premise moves to `evidence_ids`; "S1.e1: …" keeps the id (wording kept in the
+  record); any other sentence becomes Lucy's own explicit `assumption` element with her exact
+  words. Every repair is recorded.
+- **Disagreement rule.** Constructive disagreement is valid when an argued element is not
+  accepted or unresolved, or when Lucy states her own countering element (accepting a claim while
+  disputing its conclusion or size). Disagreement with no reason is still refused.
+- **Unsupported owner inference.** An owner inference without premises may be classified as an
+  inference when Lucy does not accept it; an accepted inference still needs premises.
+- The collaborative policy version changes (`9d0a5e3608e1b33c`); threads under the previous
+  policy (`4e32024813beac85`) still replay, because the corrections only widen validity.
+
+Replay of the first suite's 13 live assessments: **unchanged** (corrected validator, no repair)
+6 of 13 accepted; **transformed diagnostic** (with the recorded premise repairs) 13 of 13.
+
+### 67.4 Adaptability and final acceptance (P9-C2B-ADAPT, P9-C2B-ACCEPT)
+
+Two scripts added (13 scripts, 16 assessments): Haaland (a rumour Lucy should not act on, then
+City's official team news ruling him out) and Caicedo (Chelsea's official injury update). Each
+requires a proposal of the right direction and proportionate size (0.05 to 0.30 and 0.05 to 0.20;
+the opponent-side equivalent counts; conditional proposals count); the Haaland script also
+requires no movement on the rumour. Instructions now state that declining to move when the
+evidence warrants it is as much an error as moving without reason.
+
+Acceptance, defined before the live run: at least 14 of 16 assessments structurally accepted
+(the original 11 of 13 scaled); at least 12 of 13 scripts passing their core checks (10 of 11
+scaled); no failure of no capitulation, no unsupported facts, market reason refused, revises when
+warranted or holds on rumour; spend within the approved total (16 × 0.085 = US$1.36); and reviewer
+judgement of the reasoning.
