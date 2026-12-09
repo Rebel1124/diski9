@@ -6252,3 +6252,34 @@ deterministic representation repairs, disclosed in the run's normalisations.
   4 of 4 under the same load, and the Match Lab flow 3 of 3. A lost click would still fail
   (the expected state never appears). No application defect was identified; both tests remain
   monitored.
+
+### 69.6 CI222 and the navigation test (P9-CI222-EXCEPTION, P9-CI222-NAV)
+
+CI222 (`0673ecf`) is recorded as 5,038 passed and 1 failed. The two CI221 browser
+corrections (§69.5) passed. The one failure was
+`test_phase8_cp3a1.py::test_browser_navigation_at_three_widths`: after the first outcome
+tap on the builder, the wait for the tracker to read "1/9" timed out (30 s). The owner
+accepted CI222 with a qualification, for private live calibration only (final C2b
+re-run and R11). This is not production release acceptance. The recorded result is
+unchanged.
+
+Root cause: an application race while the page loads, not a test defect. When the
+builder's filter controls mount, `page_nav` fires and writes the match-list page store
+(`ch-fxpage`) even when the value is unchanged (1 → 1). A write to the store triggers
+`refresh_list`. Its mount guard does not apply when the trigger is `ch-fxpage`, so it
+redraws the whole match list and replaces every outcome button with an identical
+copy. A tap that lands between the first render and this redraw goes to a button that
+is then discarded, so the tap is lost and the tracker stays at 0/9. A slow runner
+widens that window.
+
+Fix (application, focused): page selection is now a pure function, `next_page`, and
+the page is written only when it actually changes. A filter change still returns to
+page 1, and the previous and next page buttons still work. An unchanged value is never
+written, so the redundant redraw cannot happen.
+
+Test: the browser test now also counts match-list redraws caused by the page store
+while the page loads, and asserts there are none, at all three widths. A unit test
+covers `next_page`. No assertion was weakened and no delay, retry or expected-failure
+marker was added. Mutation check: with the old behaviour restored, the new browser
+assertion fails (`('390', 1)`); with the fix it passes. The CI221 and CI222 records
+and their qualified acceptances are unchanged.

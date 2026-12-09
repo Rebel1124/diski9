@@ -429,6 +429,22 @@ def clicked_id(triggered) -> dict | None:
         return None
 
 
+def next_page(current, trig, triggered):
+    """The match-list page after a pager click or a filter change, or ``no_update`` when
+    it would not change. Writing an unchanged page re-triggered ``refresh_list``, which
+    replaced every outcome button with an identical copy: when the builder mounted (its
+    filters fire on mount) that redraw landed just as the participant could tap, and a
+    tap in that moment was lost (CI222, ``test_browser_navigation_at_three_widths``)."""
+    page = current or 1
+    if isinstance(trig, dict) and trig.get("t") == "fxpg":
+        if not (triggered or [{}])[0].get("value"):
+            return no_update
+        new = max(1, page + (1 if trig["d"] == "next" else -1))
+    else:
+        new = 1  # a filter changed: back to the first page
+    return no_update if new == page else new
+
+
 def store_sync(service, state):
     """The reconciled state to write back, or ``no_update``. An empty store is never
     written: a value not yet hydrated from sessionStorage must not overwrite one that
@@ -918,13 +934,7 @@ def register(app, data, service: ChallengeService) -> None:
         prevent_initial_call=True,
     )
     def page_nav(_clicks, *rest):
-        page = rest[-1] or 1
-        trig = ctx.triggered_id
-        if isinstance(trig, dict) and trig.get("t") == "fxpg":
-            if not ctx.triggered[0].get("value"):
-                return no_update
-            return max(1, page + (1 if trig["d"] == "next" else -1))
-        return 1  # a filter changed: back to the first page
+        return next_page(rest[-1], ctx.triggered_id, ctx.triggered)
 
     # ------------------------------------------------- Home (R4: no toggle)
     @app.callback(

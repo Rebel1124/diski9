@@ -192,6 +192,13 @@ const fs = require('fs');
     const overflow = () => p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     const active = () => p.locator('.nav-link.on').allInnerTexts();
     const shot = async (name) => { if (SHOTS) await p.screenshot({ path: `${SHOTS}/cp3a1_${name}_${w}.png`, fullPage: false }); };
+    // CI222: a match-list redraw caused by the page store while the builder mounts
+    // replaced every outcome button and could swallow a tap; there must be none
+    let fxRedraws = 0;
+    p.on('request', q => { if (!q.url().includes('_dash-update-component')) return;
+      try { const body = JSON.parse(q.postData() || '{}');
+        if (String(body.output).includes('"t":"fixtures"')
+            && (body.changedPropIds || []).includes('ch-fxpage.data')) fxRedraws++; } catch (e) {} });
     // Portfolio Build is the home page; the Match Lab stays hidden there
     await p.goto(BASE);  // CP3A-2: no challenge in the test data, Research only starts ON
     await p.waitForSelector('.pb-compete');  // R4: Home's two cards (no toggle)
@@ -207,6 +214,7 @@ const fs = require('fs');
     await picks.first().waitFor();
     await picks.nth(0).click(); await p.waitForFunction(() => (document.querySelector('.ch-total') || {}).innerText === '1/9');  // the pick applied (CI #178)
     r.totalBefore = await p.locator('.ch-total').first().innerText();
+    r.fxRedraws = fxRedraws;
     // the Match Lab tab (client-side navigation)
     await p.locator('#site-nav-links .nav-link', { hasText: 'Match Lab' }).click();
     await p.waitForURL(/\/lab$/);
@@ -292,7 +300,22 @@ def test_browser_navigation_at_three_widths(data):  # noqa: F811
         assert r["labActive"] == ["Match Lab"] and r["learnActive"] == ["Training Ground"], w
         assert r["navFit"] == {"oneLine": True, "inside": True}, (w, r["navFit"])
         assert r["totalBefore"] == r["totalAfter"] and r["totalBefore"].startswith("1"), w
+        assert r["fxRedraws"] == 0, (w, r["fxRedraws"])  # no tap-swallowing redraw (CI222)
         assert r["legacyUrl"] == "/" and r["legacyActive"] == ["Home"], w
         assert r["deepLink"] == f"/lab?fixture={EPL_FIX}" and r["deepLinkActive"] == ["Match Lab"]
         assert r["linkOpened"] == "/lab", w  # the in-app link reached the Match Lab callback
         assert r["overflowHome"] == r["overflowLab"] == r["overflowLearn"] == 0, (w, r)
+
+
+def test_unchanged_page_is_never_written():
+    """CI222: writing an unchanged match-list page re-rendered every outcome button just as
+    the builder mounted, and a tap made in that moment was lost. Only a real change of
+    page is written."""
+    assert cb.next_page(1, {"t": "f-league", "i": 0}, [{"value": None}]) is no_update
+    assert cb.next_page(None, {"t": "f-date", "i": 0}, [{"value": "x"}]) is no_update
+    assert cb.next_page(3, {"t": "f-market", "i": 0}, [{"value": "1X2"}]) == 1
+    nxt, prev = {"t": "fxpg", "d": "next"}, {"t": "fxpg", "d": "prev"}
+    assert cb.next_page(1, nxt, [{"value": 1}]) == 2
+    assert cb.next_page(2, prev, [{"value": 1}]) == 1
+    assert cb.next_page(1, prev, [{"value": 1}]) is no_update  # already the first page
+    assert cb.next_page(2, nxt, [{"value": 0}]) is no_update  # mounted, not clicked
