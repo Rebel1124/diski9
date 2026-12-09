@@ -71,6 +71,8 @@ class Outcome:
     # grounding of the provider call (production research only)
     exposure: dict | None = None
     grounding: dict | None = None
+    # P9-C2A-RELIABILITY: the recovery record (recovered or refused), sealed when present
+    recovery: dict | None = None
 
     @property
     def actionable(self) -> bool:
@@ -450,6 +452,41 @@ def _band_check(
 
 # ------------------------------------------------------------------------- the pipeline
 def validate(
+    raw,
+    ctx: ResearchContext,
+    *,
+    grounding: Grounding | None = None,
+    observed=None,
+    freshness_at: datetime | None = None,
+    findings_mode: str = "required",
+    findings_reference=None,
+    recover: bool = False,
+) -> Outcome:
+    """Validate research output (see ``_validate``). ``recover`` (P9-C2A-RELIABILITY),
+    fixed by trusted code and used for new research only: when the output is invalid or
+    rejected solely because of individually invalid evidence and its dependent content,
+    ``recovery.attempt`` excludes that evidence, removes or downgrades what depended on
+    it, recalculates the values and accepts the result only if the full validator accepts
+    it. Revisions never recover."""
+    kw = dict(grounding=grounding, observed=observed, freshness_at=freshness_at,
+              findings_mode=findings_mode, findings_reference=findings_reference)  # fmt: skip
+    out = _validate(raw, ctx, **kw)
+    if (
+        not recover
+        or findings_mode != "required"
+        or out.kind
+        not in (
+            "output_invalid",
+            "proposal_rejected",
+        )
+    ):
+        return out
+    from . import recovery
+
+    return recovery.attempt(raw, out, lambda r: _validate(r, ctx, **kw))
+
+
+def _validate(
     raw,
     ctx: ResearchContext,
     *,

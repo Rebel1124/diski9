@@ -6069,3 +6069,87 @@ Acceptance, defined before the live run: at least 14 of 16 assessments structura
 scaled); no failure of no capitulation, no unsupported facts, market reason refused, revises when
 warranted or holds on rumour; spend within the approved total (16 × 0.085 = US$1.36); and reviewer
 judgement of the reasoning.
+
+## 68. C2a reliability refinement, simulated C2b evidence and live reconciliation (9 Dec 2026)
+
+A later refinement, approved by the owner after the R9 assessment. The historical C2a closure
+(§66.5, P9-C2A-CLOSED) and every sealed R5 to R9 record stay unchanged.
+
+### 68.1 Recovery of individually invalid evidence (P9-C2A-RELIABILITY)
+
+`match_research/recovery.py`, enabled only for new research (`validate(..., recover=True)` from
+`ResearchService.complete`); revisions never recover, and every other caller is unchanged.
+
+| Tier | Examples | Handling |
+|---|---|---|
+| Critical | structure outside evidence items, duplicate ids, missing categories or structured findings, grounding, research after kickoff, baseline mismatch, market exposure, arithmetic, limits, steps, zero reasons, directions, representation codes (R7 weather timing, R8 units) | rejected as before; recovery never runs |
+| Invalid evidence item | a parse error inside one item (R9: no source), a dangling reference, an item the validator excluded | excluded; a parse-invalid item is removed with its verbatim content kept in the repair history; nothing invented or promoted |
+| Dependent content | citations, effects, coverage, statistics, profiles, matchups, insights, narrative | citation dropped only when the remaining evidence carries the effect (below), otherwise the effect is removed and the category value recalculated; coverage relying only on excluded evidence downgraded to `insufficient_evidence`; findings relying only on it removed (cascading through premises and derivations); weather relying only on it downgraded with its measurements removed; narrative sentences naming it replaced by a visible recovery marker (a summary that relies on it entirely refuses recovery) |
+| Non-material | as now | validator flags |
+
+**Effect support.** An effect keeps a dropped citation's place only when the remaining evidence
+supports its direction, magnitude and reasoning, not merely a count or band: its own reasoning
+fields never name the dropped item; when the dropped item tied the effect to its side, a remaining
+item does too (comparative effects stay comparative); and the strongest remaining item is at least
+as strong as the strongest dropped one (class, tier, impact confidence). The full validator then
+checks bands, event groups and coverage alignment at the unchanged value. Otherwise the effect is
+removed.
+
+**Full revalidation.** The repaired proposal passes through the unchanged validator (up to three
+rounds, for consequences revealed by an earlier repair). Only an accepted result is used: outcome
+`proposal_accepted` (or `qualitative_accepted`) with a `recovered_output` flag and a sealed
+`recovery` record: original outcome and reason codes, the original output's SHA-256 and size,
+every repair with the removed content (market-related text replaced by a digest), the materiality
+figures and parameters, and the recovered output's digest. A refused attempt keeps the original
+outcome and seals a `refused` recovery record with the reason.
+
+**Materiality** (initial, configurable calibration parameters; not methodology): at most 2 effects
+removed and at most 25 % of the evidence items excluded or un-cited by recovery.
+
+**What recovery would have done for R7, R8 and R9.** R7 (`weather_after_research_time`,
+`coverage_wrong_team`) and R8 (`stat_unit_mismatch`) failed on critical-tier codes: recovery alone
+would not have rescued them; the validator corrections did. R9 (`evidence.E11.sources` missing) is
+recoverable by classification; whether the recovered proposal would have passed cannot be
+established, because the response was not retained.
+
+### 68.2 Original responses and diagnostics
+
+Three distinct records: the **original response** (operator-local only), the **recovered
+proposal** (the sealed `proposal`) and the **repair history** (the sealed `recovery` record).
+
+* An invalid run seals `invalid_output_diagnostic`: non-actionable, the output's SHA-256 and size,
+  never its content. No raw response is stored in the database.
+* The C2a runner keeps the provider output in memory and, only when the run is not accepted
+  cleanly (invalid, rejected or recovered), writes `c2a-fixture<id>.original-response.json` beside
+  the report: 0600, created once (never overwritten), capped at 200 KB, labelled a private
+  diagnostic that is not research, with its digest checked against the sealed one. It lives only
+  in the owner's evaluation directory and is deleted once reviewed.
+
+### 68.3 Simulated C2b evidence (P9-C2B-SIMULATED)
+
+Every owner report outside the sealed research (Kovačić briefing, Haaland and Bouaddi rest,
+Haaland rumour and absence, Caicedo injury) is labelled "Evaluation scenario (simulated owner
+report, not an actual football fact)" in the argument and its reference. The C2b instructions
+(harness `c2b.harness/3`) tell Lucy to assess such a report as if true for the exercise, never to
+record it as a verified fact, that a conditional proposal on it is acceptable, and that the
+owner's suggested value is not a target. A simulated report may be classified as a credible or an
+owner observation. Acceptance criteria (P9-C2B-ACCEPT) are unchanged. The suite preflight label
+now reads 16 × 0.085.
+
+### 68.4 Live provider reconciliation (P9-C2-RECONCILE)
+
+The hard-coded post-R9 reading (US$4.18) and remaining buffers are replaced by one rule over live
+readings (`research_eval/programme.live_reconciliation`), used by the C2b preflight and, when the
+owner states other project usage, by the C2a preflight (`--other-project-usage none`):
+
+provider month-to-date − 3.19 ≤ programme cap-relevant ledger total − 0.316922
+
+against the single simultaneous pre-R7 baseline pair. It also refuses: a missing or malformed
+reading; a provider (UTC) or ledger (Johannesburg) month other than December 2026 (a new month needs
+a new baseline pair by reviewed commit); a ledger scope other than the programme since its fixed
+start; a ledger identity other than the expected one (when given); an open investigation; stated
+other project usage; and a reading below the baseline (or the previous reading, when given). The
+difference is the unobserved buffer (provider lag). After R9 it reproduces the recorded position:
+4.18 − 3.19 = 0.99 ≤ 2.929722 − 0.316922 = 2.6128, buffer 1.6228. Application ceiling (US$10),
+project limit (US$15), per-call reservations, programme review threshold (US$12) and ceiling
+(US$15) are unchanged.

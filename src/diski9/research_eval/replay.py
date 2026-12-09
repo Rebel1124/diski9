@@ -59,8 +59,9 @@ def sealed_outcome(report: dict) -> dict:
     }
 
 
-def replay(report: dict) -> dict:
-    """Validate the sealed proposal again with the importable validator."""
+def replay(report: dict, *, recover: bool = False) -> dict:
+    """Validate the sealed proposal again with the importable validator. ``recover``
+    applies the new-research recovery step (P9-C2A-RELIABILITY) as live research would."""
     from diski9.backend.repositories.match_research import _baseline
     from diski9.match_research import calculation, policy
     from diski9.match_research.contracts import ResearchContext
@@ -83,9 +84,16 @@ def replay(report: dict) -> dict:
     observed = ObservedTiming(t(timing["provider_request_started_at"]),
                               t(timing["provider_response_received_at"]))  # fmt: skip
     raw = rec.get("proposal") or rec["rejected_proposal_diagnostic"]["proposal"]
-    out = validate(raw, ctx, grounding=Grounding.from_record(rec["grounding"]), observed=observed)
+    out = validate(
+        raw,
+        ctx,
+        grounding=Grounding.from_record(rec["grounding"]),
+        observed=observed,
+        recover=recover,
+    )
     result = {
         "kind": out.kind,
+        "recovery": out.recovery,
         "reasons": _pairs(out.reasons),
         "flags": _pairs(out.flags),
         "excluded": _pairs(out.excluded),

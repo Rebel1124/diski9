@@ -2,9 +2,9 @@
 
 **Status (9 Dec 2026):** first paid suite run (P9-C2B-RESULT1); structural corrections,
 adaptability scripts and final acceptance criteria implemented (P9-C2B-CORRECT, P9-C2B-ADAPT,
-P9-C2B-ACCEPT; design §67). The final paid suite needs the owner's approval. Suite now 13 scripts,
-16 assessments; maximum exposure US$1.36; the reconciliation gate starts from the post-R9 reading
-(US$4.18) with remaining buffers US$1.6228.
+P9-C2B-ACCEPT; design §67); simulated evidence labelled (P9-C2B-SIMULATED) and the live provider
+reconciliation in place (P9-C2-RECONCILE; design §68). The final paid suite needs the owner's
+approval. Suite 13 scripts, 16 assessments; maximum exposure US$1.36.
 
 ## 1. Purpose
 
@@ -97,7 +97,9 @@ characters in, 6,000 tokens out) is US$0.072, inside the pre-charge, so no exces
 A running stop refuses to start a call when the amount already used plus one reservation would
 exceed the approved total.
 
-**Preflight gates** (all must pass; none calls a provider or writes):
+**Preflight gates** (all must pass; none calls a provider or writes). As run for the first suite;
+for the final suite the reconciliation gate is the live rule of design §68.4 and the amounts are
+16 × 0.085 = US$1.36:
 - code clean, runner committed; authoritative ledger (not test), migration ≥ app_0013;
 - owner exists and is authorised now (`lucy.research`, owner role); research role
   `diski9_research`; ledger identity read from the research transaction;

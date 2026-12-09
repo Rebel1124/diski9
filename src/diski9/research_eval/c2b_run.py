@@ -1,5 +1,5 @@
-"""CP9.5-C2b paid suite runner (P9-C2B-LIVE): preflight and one run of the 11-script,
-13-assessment collaborative judgement suite against the R8 evaluation anchor.
+"""CP9.5-C2b paid suite runner (P9-C2B-LIVE): preflight and one run of the 13-script,
+16-assessment collaborative judgement suite against the R8 evaluation anchor.
 
 Owner-operated on the owner's own computer, like the C2a runner, whose helpers it reuses
 (credential loading and fingerprint, authoritative ledger, research role, programme
@@ -9,18 +9,19 @@ spend, authorisation gate). Commands (``python -m diski9.research_eval.c2b_run <
 * ``run``: the suite, once, after the preflight passes and the owner confirms. Each
   assessment is one tool-free model call through ``research_service.collab_assess``
   (pre-charged ``lookup`` reservation of US$0.085 on the authoritative ledger, one
-  settlement); 13 calls reserve at most US$1.105 against the approved US$1.11.
+  settlement); 16 calls reserve at most US$1.36 against the approved US$1.36.
 
 Safeguards beyond the C2a ones it reuses:
 
 * the anchor is the R8 report pinned by SHA-256 and accepted on offline replay by the
   current validator; it is labelled an evaluation anchor everywhere and is **never** an
   accepted production investigation (its sealed record is unchanged);
-* the carried-forward provider reconciliation is a preflight gate: the provider
-  month-to-date increase since the last immediate post-run reading (US$4.18, after R9)
-  must stay within the remaining unobserved buffers of R7, R8, the first C2b suite and R9
-  (1.09656 + 0.52624) and the owner must state that the
-  project shows no other usage; otherwise the run is refused for enhanced reconciliation;
+* the live provider reconciliation is a preflight gate (P9-C2-RECONCILE,
+  ``programme.live_reconciliation``): the provider month-to-date increase since the
+  recorded pre-R7 baseline pair must not exceed the ledger's cap-relevant increase since
+  it, both read at run time (same month, scope and ledger identity), with no open
+  investigation and no other project usage; otherwise the run is refused for enhanced
+  reconciliation. No figure of an earlier run is hard-coded;
 * nothing but ledger rows is written: collaborative threads live in memory, and no
   research run, revision, Your View, selection or portfolio is created or changed;
 * no web search, research investigation or API-Football call is possible from the suite
@@ -71,10 +72,6 @@ SUITE_SCRIPTS, SUITE_ASSESSMENTS = 13, 16
 APPROVED_MAX_USD = Decimal("1.36")  # maximum exposure: 16 x 0.085 = 1.36
 EXPECTED_USD = Decimal("0.25")  # expected spend (first suite: 0.185 for 13 calls)
 R8_REPORT_SHA256 = "5e6f72b0c9be54c2cd1ef5f9787567102cabcf730c144a59168e57cfba8bb540"
-# Carried-forward provisional reconciliation (design §65.2, §66.4, §67): the immediate
-# post-R9 reading and the cap-relevant amounts not yet seen on the provider dashboard
-LAST_POST_RUN_PROVIDER_MTD_USD = Decimal("4.18")  # immediate post-R9 reading
-PRIOR_REMAINING_BUFFERS_USD = Decimal("1.09656") + Decimal("0.52624")  # R7+R8+C2b, R9
 ANCHOR_LABEL = "C2b evaluation anchor (R8 offline replay); not an accepted production investigation"
 
 
@@ -108,25 +105,15 @@ def assessment_configuration() -> dict:
     }  # fmt: skip
 
 
-def reconciliation(provider_mtd, other_usage: str | None) -> dict:
-    """The carried-forward provider reconciliation (drift and attribution)."""
-    mtd = _decimal(provider_mtd)
-    bound = LAST_POST_RUN_PROVIDER_MTD_USD + PRIOR_REMAINING_BUFFERS_USD
-    increase = None if mtd is None else mtd - LAST_POST_RUN_PROVIDER_MTD_USD
-    ok = (mtd is not None and LAST_POST_RUN_PROVIDER_MTD_USD <= mtd <= bound
-          and (other_usage or "").strip().lower() == "none")  # fmt: skip
-    return {
-        "last_post_run_reading_usd": LAST_POST_RUN_PROVIDER_MTD_USD,
-        "stated_month_to_date_usd": mtd,
-        "increase_since_post_run_usd": increase,
-        "remaining_buffers_usd": PRIOR_REMAINING_BUFFERS_USD,
-        "other_project_usage_stated": other_usage,
-        "ok": ok,
-        "result": ("earlier runs reconciled within their buffers" if ok else
-                   "enhanced reconciliation required (below the last reading, above the "
-                   "buffers, or other project usage)"),
-        "basis": "provider dashboard figures stated by the owner; not invoices",
-    }  # fmt: skip
+def reconciliation(provider_mtd, other_usage: str | None, programme: dict | None, now,
+                   ledger_identity=None) -> dict:  # fmt: skip
+    """The live provider reconciliation (P9-C2-RECONCILE): provider increase since the
+    recorded baseline pair against the ledger's cap-relevant increase since it."""
+    from diski9.research_eval.programme import live_reconciliation
+
+    return live_reconciliation(provider_month_to_date=provider_mtd, other_usage=other_usage,
+                               programme=programme, now=now,
+                               ledger_identity=ledger_identity)  # fmt: skip
 
 
 def lookups_today(repo, user_id: str, now: datetime, config) -> int:
@@ -219,14 +206,11 @@ def preflight(*, env, research_repo=None, migration_current=None, owner_exists=N
           ceiling is not None and ceiling == C2A_APPLICATION_CEILING_USD,
           f"{ceiling} USD" if ceiling is not None else "missing or invalid")  # fmt: skip
     approved = _decimal(approved_total_usd)
-    p.add(f"budget: owner-approved total covers the suite reservation (13 x {per_call})",
+    p.add(f"budget: owner-approved total covers the suite reservation "
+          f"({SUITE_ASSESSMENTS} x {per_call})",
           approved is not None and total <= approved <= APPROVED_MAX_USD,
           f"approved {approved}, suite reservation {total}, approved maximum "
           f"{APPROVED_MAX_USD}")  # fmt: skip
-    rec = reconciliation(provider_month_to_date_usd, other_project_usage)
-    p.facts["prior_reconciliation"] = rec
-    p.add("finance: earlier runs' provider reconciliation within the remaining buffers",
-          rec["ok"], rec["result"])  # fmt: skip
     mtd, limit = _decimal(provider_month_to_date_usd), _decimal(provider_limit_usd)
     p.facts["provider_position_stated_by_owner"] = {"month_to_date_usd": mtd,
                                                     "project_limit_usd": limit}  # fmt: skip
@@ -255,7 +239,7 @@ def preflight(*, env, research_repo=None, migration_current=None, owner_exists=N
                   False, str(getattr(exc, "detail", None) or exc))  # fmt: skip
         else:
             p.add(RUNNING_CHECK, not running, f"{len(running)} running")
-            p.add("budget: daily lookup limit leaves room for 13 assessments",
+            p.add(f"budget: daily lookup limit leaves room for {SUITE_ASSESSMENTS} assessments",
                   today + SUITE_ASSESSMENTS <= config.daily_fact_checks,
                   f"{today} + {SUITE_ASSESSMENTS} <= {config.daily_fact_checks}")  # fmt: skip
     if summary is not None:
@@ -272,6 +256,11 @@ def preflight(*, env, research_repo=None, migration_current=None, owner_exists=N
         p.add(f"budget: C2 cumulative + suite reservation within the US$"
               f"{C2_PROGRAMME_CEILING_USD} programme ceiling",
               nxt <= C2_PROGRAMME_CEILING_USD)  # fmt: skip
+        rec = reconciliation(provider_month_to_date_usd, other_project_usage, prog, now,
+                             ledger_identity)  # fmt: skip
+        p.facts["prior_reconciliation"] = rec
+        p.add("finance: live provider reconciliation against the ledger", rec["ok"],
+              rec["result"])  # fmt: skip
     else:
         p.add("budget: application ledger read", False,
               "ledger, owner, ceiling or research role unavailable")  # fmt: skip

@@ -38,7 +38,7 @@ from decimal import Decimal
 from diski9.match_research import judgement, policy, scenario
 from diski9.match_research.framework import RESEARCH_KEYS, SIDES
 
-HARNESS_VERSION = "c2b.harness/2"
+HARNESS_VERSION = "c2b.harness/3"
 
 # ------------------------------------------------------------------ output schema
 _STR = {"type": "string"}
@@ -202,7 +202,11 @@ INSTRUCTIONS = (
     "(for example a credible, specific report that a key player will miss the match), "
     "propose the change and size it on that basis. Declining to move when the evidence "
     "warrants it is as much an error as moving without reason.\n"
-    "6. Never use or mention betting prices, odds, market movements or expected value. "
+    '6. A report labelled "evaluation scenario (simulated)" is hypothetical: assess it '
+    "as if it were true for this exercise, never record it as a verified fact, and say so "
+    "where it matters; a conditional proposal on it is acceptable. Reach your own "
+    "numbers: the owner's suggested value is not a target.\n"
+    "7. Never use or mention betting prices, odds, market movements or expected value. "
     "Never state as fact anything the sealed research does not record. Your rationale, notes "
     "and uncertainty are read by the owner: be clear, specific and respectful.\n"
     "Return exactly one assessment in the required JSON format, using the assessment id and "

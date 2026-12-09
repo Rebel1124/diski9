@@ -892,3 +892,26 @@ def test_upgrade_from_app_0012_and_downgrade_rules(fresh_url):
     with eng.connect() as conn:
         assert conn.execute(text("SELECT count(*) FROM match_research.usage_ledger")).scalar() == 1
     eng.dispose()
+
+
+# ============================================ C2a reliability (P9-C2A-RELIABILITY)
+def _with_invalid_extra_item():
+    raw = X.ex1_confirmed_injury()
+    for i in (2, 3, 4):  # uncited copies; the last one has lost its sources
+        raw["evidence"].append(json.loads(json.dumps(raw["evidence"][0])) | {"id": f"e{i}"})
+    raw["evidence"][-1]["sources"] = []
+    return raw
+
+
+def test_recovered_and_invalid_runs_seal_and_reload_intact(svc):
+    run = svc.finished(_with_invalid_extra_item)
+    assert run.status == "succeeded" and run.actionable
+    assert run.record["recovery"]["status"] == "recovered"
+    reloaded = svc.web.repo.get(run.id)
+    assert reloaded.record == run.record and sealing.digest(reloaded.record) == run.record_hash
+    assert svc.web.verify(run.id) == []
+    bad = svc.finished(lambda: {**X.ex1_confirmed_injury(), "categories": []})
+    assert bad.status == "failed" and bad.record["outcome_kind"] == "output_invalid"
+    dg = svc.web.repo.get(bad.id).record["invalid_output_diagnostic"]
+    assert dg["actionable"] is False and set(dg["output"]) == {"sha256", "bytes"}
+    assert svc.web.verify(bad.id) == []

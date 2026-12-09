@@ -8,6 +8,7 @@ from __future__ import annotations
 import copy
 import json
 import uuid
+from datetime import UTC
 from decimal import Decimal
 
 import pytest
@@ -222,13 +223,75 @@ def test_suite_reservation_within_the_approved_maximum():
     assert total <= c2b_run.APPROVED_MAX_USD
 
 
-@pytest.mark.parametrize("mtd, other, ok", [
-    ("4.18", "none", True), ("5.80", "None", True), ("5.80280", "none", True),
-    ("5.81", "none", False), ("4.10", "none", False), ("4.50", "yes", False),
-    (None, "none", False),
+@pytest.fixture(autouse=True)
+def _reconciliation_baseline(monkeypatch):
+    """The synthetic ledger starts empty in the test clock's month: a baseline pair of
+    (provider 4.18, ledger 0) in that month keeps the live rule meaningful offline."""
+    from diski9.research_eval import programme
+
+    monkeypatch.setattr(programme, "RECONCILIATION_BASELINE", {
+        "month": S.NOW.astimezone(UTC).strftime("%Y-%m"),
+        "provider_month_to_date_usd": Decimal("4.18"),
+        "ledger_cumulative_usd": Decimal("0"),
+        "recorded": "test"})  # fmt: skip
+
+
+def _prog(settled="0", open_count=0):
+    from diski9.research_eval.programme import C2_PROGRAMME_START
+
+    return {"settled_cap_relevant_usd": Decimal(settled), "programme_start": C2_PROGRAMME_START,
+            "open_reservations": {"count": open_count}}  # fmt: skip
+
+
+@pytest.mark.parametrize("mtd, other, settled, ok", [
+    ("4.18", "none", "0", True), ("4.68", "None", "0.5", True), ("4.50", "none", "0.5", True),
+    ("4.69", "none", "0.5", False),  # unexplained provider expenditure
+    ("4.10", "none", "0.5", False),  # below the baseline reading
+    ("4.50", "yes", "0.5", False),  # other usage
+    (None, "none", "0", False), ("abc", "none", "0", False),
 ])  # fmt: skip
-def test_prior_reconciliation_gate(mtd, other, ok):
-    assert c2b_run.reconciliation(mtd, other)["ok"] is ok
+def test_live_reconciliation_gate(mtd, other, settled, ok):
+    assert c2b_run.reconciliation(mtd, other, _prog(settled), S.NOW)["ok"] is ok
+
+
+def test_live_reconciliation_refuses_month_boundary_open_runs_identity_and_scope():
+    from datetime import timedelta
+
+    from diski9.research_eval.programme import live_reconciliation
+
+    base = dict(provider_month_to_date="4.18", other_usage="none", programme=_prog(), now=S.NOW)
+    assert live_reconciliation(**base)["ok"]
+    assert not live_reconciliation(**(base | {"now": S.NOW + timedelta(days=40)}))["ok"]
+    assert not live_reconciliation(**(base | {"programme": _prog(open_count=1)}))["ok"]
+    assert not live_reconciliation(**(base | {"programme": None}))["ok"]
+    assert not live_reconciliation(
+        **(base | {"ledger_identity": "pg:1/x", "expected_ledger_identity": "pg:2/x"})
+    )["ok"]
+    bad_scope = _prog() | {"programme_start": S.NOW}
+    assert not live_reconciliation(**(base | {"programme": bad_scope}))["ok"]
+    assert not live_reconciliation(**(base | {"previous_month_to_date": "4.50"}))["ok"]
+    r = live_reconciliation(**(base | {"provider_month_to_date": "4.20",
+                                       "programme": _prog("0.5")}))  # fmt: skip
+    assert r["ok"] and r["unobserved_buffer_usd"] == Decimal("0.48")
+
+
+def test_recorded_baseline_reproduces_the_post_r9_position():
+    """The real baseline pair: after R9 the ledger shows 2.929722 and the dashboard 4.18;
+    the rule passes with a 1.6228 unobserved buffer (R7 + R8 + C2b + R9), as recorded."""
+    from datetime import datetime
+
+    from diski9.research_eval import programme
+
+    real = {"month": "2026-12", "provider_month_to_date_usd": Decimal("3.19"),
+            "ledger_cumulative_usd": Decimal("0.316922"), "recorded": "x"}  # fmt: skip
+    r = programme.live_reconciliation(
+        provider_month_to_date="4.18",
+        other_usage="none",
+        programme=_prog("2.929722"),
+        now=datetime(2026, 12, 9, 15, 0, tzinfo=UTC),
+        baseline=real,
+    )
+    assert r["ok"] and r["unobserved_buffer_usd"] == Decimal("1.622800")
 
 
 def test_preflight_ready_and_each_gate_refuses():

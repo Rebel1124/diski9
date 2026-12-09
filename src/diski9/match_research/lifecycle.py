@@ -88,7 +88,9 @@ SEALED_FIELDS = (
 )
 # Optional sealed fields (CP9.5-B, D-5B-5): present only on runs that recorded them,
 # covered by the digest when present; legacy records keep their exact shape.
-OPTIONAL_SEALED_FIELDS = ("grounding", "market_exposure")
+# P9-C2A-RELIABILITY: ``recovery`` (recovered or refused recovery, with every repair) and
+# ``invalid_output_diagnostic`` (digest and size of an invalid output; never its content)
+OPTIONAL_SEALED_FIELDS = ("grounding", "market_exposure", "recovery", "invalid_output_diagnostic")
 TIMING_FIELDS = ("requested_at", "completed_at", "elapsed_s")
 OPTIONAL_TIMING_FIELDS = (
     "provider_request_started_at",
@@ -124,6 +126,15 @@ def record_shape_problems(record: dict) -> list[str]:
         me = record["market_exposure"]
         if not isinstance(me, dict) or me.get("schema") != "match_research.market_exposure/1":
             problems.append("sealed market exposure metadata is malformed")
+    if "recovery" in record:
+        rc = record["recovery"]
+        if (not isinstance(rc, dict) or rc.get("schema") != "match_research.recovery/1"
+                or rc.get("status") not in ("recovered", "refused")):  # fmt: skip
+            problems.append("sealed recovery record is malformed")
+    if "invalid_output_diagnostic" in record:
+        dg = record["invalid_output_diagnostic"]
+        if not isinstance(dg, dict) or dg.get("actionable") is not False or "content" in dg:
+            problems.append("sealed invalid-output diagnostic is malformed")
     return problems
 
 
@@ -629,7 +640,9 @@ class ResearchService:
         grounding = result.grounding
         if grounding is None and require_grounding:
             grounding = Grounding.unavailable()
-        outcome = validate(result.output, run.context, grounding=grounding, observed=result.timing)
+        outcome = validate(
+            result.output, run.context, grounding=grounding, observed=result.timing, recover=True
+        )
         status = {
             "proposal_accepted": "succeeded",
             "qualitative_accepted": "succeeded",
@@ -637,7 +650,17 @@ class ResearchService:
             "output_invalid": "failed",
         }[outcome.kind]
         failure = None
+        diagnostic = None
         if outcome.kind == "output_invalid":
+            # private, non-actionable: identifies the original response without storing it
+            from .recovery import output_digest
+
+            diagnostic = {
+                "actionable": False,
+                "output": output_digest(result.output),
+                "retention": "content not stored; an operator-local copy exists only where "
+                "an evaluation runner wrote one",
+            }
             failure = {
                 "stage": "validating",
                 "reason": "schema",
@@ -646,7 +669,7 @@ class ResearchService:
             }
         return self._finish(
             run, status, outcome, completed_at, result.usage, failure,
-            observed=result.timing, settlement=settlement,
+            observed=result.timing, settlement=settlement, diagnostic=diagnostic,
         )  # fmt: skip
 
     def fail(
@@ -695,16 +718,18 @@ class ResearchService:
 
     def _finish(
         self, run, status, outcome, completed_at, usage, failure, *, observed=None,
-        settlement=None,
+        settlement=None, diagnostic=None,
     ) -> Run:  # fmt: skip
-        self._seal(run, status, outcome, completed_at, usage, failure, observed=observed)
+        self._seal(run, status, outcome, completed_at, usage, failure, observed=observed,
+                   diagnostic=diagnostic)  # fmt: skip
         if settlement is None:
             self.repo.update(run)
         else:
             self.repo.finish_with_settlement(run, settlement, at=completed_at)
         return self.repo.get(run.id)
 
-    def _seal(self, run, status, outcome, completed_at, usage, failure, *, observed=None):
+    def _seal(self, run, status, outcome, completed_at, usage, failure, *, observed=None,
+              diagnostic=None):  # fmt: skip
         b = run.context.baseline
         record = {
             "schema": RUN_SCHEMA,
@@ -773,6 +798,10 @@ class ResearchService:
             record["grounding"] = outcome.grounding
         if outcome.exposure is not None:
             record["market_exposure"] = outcome.exposure
+        if outcome.recovery is not None:
+            record["recovery"] = outcome.recovery
+        if diagnostic is not None:
+            record["invalid_output_diagnostic"] = diagnostic
         record = sealing.plain(record)
         assert tuple(k for k in record if k not in OPTIONAL_SEALED_FIELDS) == SEALED_FIELDS
         assert not record_shape_problems(record), record_shape_problems(record)

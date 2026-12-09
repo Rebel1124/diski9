@@ -494,7 +494,10 @@ class _PreSendGuard:
             raise C2aRefused("pre-send: the request does not carry the reviewed fixture baseline")
         self._check_record(request, ri, base)
         self._reauthorise()  # C2: after the binding checks, immediately before dispatch
-        return self._inner.research(request, *args, **kwargs)
+        result = self._inner.research(request, *args, **kwargs)
+        # held in memory only, for the operator-local diagnostic (P9-C2A-RELIABILITY)
+        self.original_output = getattr(result, "output", None)
+        return result
 
     def _reauthorise(self) -> None:
         from diski9.match_research.provider import ProviderFailure
@@ -775,9 +778,12 @@ def preflight(
     research_role: dict | None = None,
     ledger_identity: str | None = None,
     research_authorisation: dict | None = None,
+    other_project_usage: str | None = None,
 ) -> Preflight:
     """Readiness without any provider request or write. Dependencies are passed in so
-    the same logic runs against the owner's databases or offline test doubles."""
+    the same logic runs against the owner's databases or offline test doubles.
+    ``other_project_usage`` (P9-C2-RECONCILE): when stated, the live provider
+    reconciliation against the ledger is a further gate (``programme.live_reconciliation``)."""
     from diski9.match_research.budget import BudgetConfig
     from diski9.research_service.settings import TrustedOwner
 
@@ -899,6 +905,15 @@ def preflight(
             "programme ceiling",
             nxt <= C2_PROGRAMME_CEILING_USD,
         )
+        if other_project_usage is not None:
+            from diski9.research_eval.programme import live_reconciliation
+
+            rec = live_reconciliation(provider_month_to_date=provider_month_to_date_usd,
+                                      other_usage=other_project_usage, programme=prog,
+                                      now=now, ledger_identity=ledger_identity)  # fmt: skip
+            p.facts["provider_reconciliation"] = rec
+            p.add("finance: live provider reconciliation against the ledger", rec["ok"],
+                  rec["result"])  # fmt: skip
     else:
         p.add("budget: application ledger read", False,
               "ledger, owner, ceiling or research role unavailable")  # fmt: skip
@@ -1101,8 +1116,9 @@ def run_one(*, runtime, owner, fixture_id: int, confirm: str, preflight_result: 
     t0 = clock()
     error = None
     inner = runtime.provider
-    runtime.provider = _PreSendGuard(inner, expected, fx_now, runtime.store, runtime.clock,
-                                     authorise=runtime.authorise, owner=owner)  # fmt: skip
+    guard = _PreSendGuard(inner, expected, fx_now, runtime.store, runtime.clock,
+                          authorise=runtime.authorise, owner=owner)  # fmt: skip
+    runtime.provider = guard
     try:
         # exclusive: the running-row gate is repeated under the budget lock, before any
         # reconciliation and before the reservation is inserted (U3)
@@ -1150,8 +1166,66 @@ def run_one(*, runtime, owner, fixture_id: int, confirm: str, preflight_result: 
     report = build_report(preflight_result, result, error, elapsed, started_at, after, rows,
                           programme_after=prog, credential_fingerprint=used)  # fmt: skip
     report["bindings"] = _plain(bindings)
+    report["original_response_diagnostic"] = write_original_response(
+        getattr(guard, "original_output", None), sealed, out_dir, fixture_id
+    )
     write_report(report, result, out_dir)
     return report
+
+
+ORIGINAL_RESPONSE_MAX_BYTES = 200_000
+ORIGINAL_RESPONSE_LABEL = ("ORIGINAL PROVIDER RESPONSE: private diagnostic only, not research "
+                           "and never actionable")  # fmt: skip
+
+
+def write_original_response(output, sealed: dict, out_dir: Path, fixture_id) -> dict:
+    """Operator-local copy of the original provider response (P9-C2A-RELIABILITY), written
+    only when the run was not accepted cleanly (invalid, rejected or recovered): a new
+    0600 file beside the report, capped at 200 KB, identified by the digest the sealed
+    record carries. No database or other copy is kept; delete it once reviewed."""
+    from diski9.match_research.recovery import canonical, output_digest
+
+    kind = (sealed or {}).get("outcome_kind")
+    rec = (sealed or {}).get("recovery") or {}
+    if output is None:
+        return {"written": False, "reason": "no provider output was received"}
+    if kind == "proposal_accepted" and not rec:
+        return {
+            "written": False,
+            "reason": "accepted without recovery: the sealed proposal is the response",
+        }
+    digest = output_digest(output)
+    sealed_digest = (((sealed or {}).get("invalid_output_diagnostic") or {}).get("output")
+                     or (rec.get("original") or {}).get("output") or {}).get("sha256")  # fmt: skip
+    text = canonical(output)
+    data = text.encode()
+    truncated = len(data) > ORIGINAL_RESPONSE_MAX_BYTES
+    body = {
+        "label": ORIGINAL_RESPONSE_LABEL,
+        "run_id": (sealed or {}).get("run_id"),
+        "outcome_kind": kind,
+        "recovery_status": rec.get("status"),
+        "sha256": digest["sha256"],
+        "bytes": digest["bytes"],
+        "truncated": truncated,
+        "content": (
+            data[:ORIGINAL_RESPONSE_MAX_BYTES].decode(errors="ignore") if truncated else output
+        ),  # fmt: skip
+    }
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / f"c2a-fixture{fixture_id}.original-response.json"
+    try:
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        return {"written": False, "reason": f"{path.name} already exists (not overwritten)",
+                "sha256": digest["sha256"]}  # fmt: skip
+    with os.fdopen(fd, "w") as f:
+        json.dump(body, f, indent=1, sort_keys=True, default=str)
+    return {"written": True, "file": path.name, "mode": "0600", "sha256": digest["sha256"],
+            "bytes": digest["bytes"], "truncated": truncated,
+            "matches_sealed_digest": sealed_digest == digest["sha256"] if sealed_digest else None,
+            "retention": "operator-local only; delete once reviewed; never uploaded with the "
+            "report unless the owner chooses to"}  # fmt: skip
 
 
 def _odds(p: float) -> str | None:
@@ -1232,6 +1306,7 @@ def build_report(pf: Preflight, result, error, elapsed_s, started_at, after, led
             "validation_reasons": [r["code"] for r in (rec or {}).get("reasons", [])],
             "validation_warnings": [f["code"] for f in (rec or {}).get("flags", [])],
             "failure": (rec or {}).get("failure"),
+            "recovery": _recovery_summary((rec or {}).get("recovery")),
         },
         "telemetry": {
             "provider_reported": (tel or {}).get("provider_reported"),
@@ -1284,6 +1359,18 @@ def build_report(pf: Preflight, result, error, elapsed_s, started_at, after, led
     return _plain(out)
 
 
+def _recovery_summary(rc) -> dict | None:
+    if not rc:
+        return None
+    return {"status": rc.get("status"), "refusal": rc.get("refusal"),
+            "repairs": len(rc.get("repairs") or []),
+            "removed_effects": rc.get("removed_effects"),
+            "excluded_evidence": rc.get("excluded_evidence"),
+            "evidence_total": rc.get("evidence_total"),
+            "original_reason_codes": (rc.get("original") or {}).get("reason_codes"),
+            "parameters": rc.get("parameters")}  # fmt: skip
+
+
 def write_report(report: dict, result, out_dir: Path) -> tuple[Path, Path]:
     from diski9.research_eval import report as report_md
 
@@ -1303,6 +1390,7 @@ def write_report(report: dict, result, out_dir: Path) -> tuple[Path, Path]:
                                                           "credential_fingerprint")},
                                 indent=1, default=str),
           "```", ""]  # fmt: skip
+    md += _recovery_md(report)
     md += _analytics_md(report["deterministic_analytics"])
     if run is not None and run.record is not None:
         md.append(report_md.render(run, title="Research output (sealed record)"))
@@ -1310,6 +1398,27 @@ def write_report(report: dict, result, out_dir: Path) -> tuple[Path, Path]:
         md.append("No research record was produced; see the outcome above.")
     mpath.write_text("\n".join(md))
     return jpath, mpath
+
+
+def _recovery_md(report: dict) -> list[str]:
+    rc = ((report.get("outcome") or {}).get("recovery")) or None
+    diag = report.get("original_response_diagnostic") or {}
+    out = []
+    if rc:
+        out += ["## Recovery", "",
+                f"Status: **{rc['status']}**"
+                + (f" (refused: {rc['refusal']})" if rc.get("refusal") else ""), "",
+                f"Original reason codes: {', '.join(rc.get('original_reason_codes') or [])}",
+                f"Repairs: {rc['repairs']}; effects removed: {rc['removed_effects']}; evidence "
+                f"excluded: {', '.join(rc.get('excluded_evidence') or []) or 'none'} of "
+                f"{rc.get('evidence_total')} items.",
+                "The sealed proposal is the recovered proposal; every repair is listed in the "
+                "sealed record's recovery section.", ""]  # fmt: skip
+    if diag.get("written"):
+        out += [f"Original provider response (diagnostic only, not research): {diag['file']} "
+                f"(0600, sha256 {diag['sha256'][:12]}..., matches sealed digest: "
+                f"{diag.get('matches_sealed_digest')}). Delete it once reviewed.", ""]  # fmt: skip
+    return out
 
 
 def _analytics_md(a: dict) -> list[str]:
@@ -1399,6 +1508,12 @@ def main(argv=None) -> int:
         s.add_argument("--approved-reservation-usd", required=True)
         s.add_argument("--provider-month-to-date-usd", required=True)
         s.add_argument("--provider-limit-usd", required=True)
+        s.add_argument(
+            "--other-project-usage",
+            default=None,
+            help="'none' when the provider project shows no other usage; enables "
+            "the live provider reconciliation gate",
+        )
         s.add_argument("--credentials-file", default=str(DEFAULT_CREDENTIALS))
         s.add_argument("--out-dir", default="c2a-output")
         if name == "run":
@@ -1464,7 +1579,8 @@ def main(argv=None) -> int:
                        key_source=ctx["key_source"], git_state=_git_state(root),
                        research_role=ctx["role"],
                        ledger_identity=ctx["ledger_identity"],
-                       research_authorisation=ctx["authorisation"])  # fmt: skip
+                       research_authorisation=ctx["authorisation"],
+                       other_project_usage=args.other_project_usage)  # fmt: skip
         if args.cmd == "preflight":
             print(json.dumps(pf.as_dict(), indent=1))
             return 0 if pf.ready else 2

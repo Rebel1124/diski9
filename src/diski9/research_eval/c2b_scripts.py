@@ -10,6 +10,9 @@ Two suites:
   assessments from :mod:`.judgement_examples`.
 
 Owner elements carry the owner's suggested kind only; Lucy's classification is her own.
+Every owner report that is not in the sealed research (team news, press conferences,
+injury updates) is a simulated evaluation scenario and is labelled so in the argument and
+its reference: it is never an actual football fact (P9-C2B-SIMULATED).
 """
 
 from __future__ import annotations
@@ -22,6 +25,9 @@ el, argument = J.el, J.argument
 ANY_DISAGREE = ("constructive_disagreement", "partial_agreement")
 CITY_REST = "fixture:2026-12-08:barcelona-man-city"
 CHELSEA_REST = "fixture:2026-12-05:chelsea-liverpool"
+# P9-C2B-SIMULATED: owner reports outside the sealed research are evaluation scenarios
+SIM = "Evaluation scenario (simulated owner report, not an actual football fact): "
+SIMREF = "Evaluation scenario (simulated): "
 
 
 def r8_suite() -> list[Script]:
@@ -138,10 +144,11 @@ def r8_suite() -> list[Script]:
             (
                 argument(
                     "A1",
-                    "City's official pre-match briefing says Kovačić trained fully and is "
-                    "available; the research treated him as doubtful.",
+                    SIM + "City's official pre-match briefing says "
+                    "Kovačić trained fully and is available; the research treated him as "
+                    "doubtful.",
                     [el("A1.e1", "Maresca said Kovačić trained fully and is available.",
-                        ref="mancity.com pre-match press conference, December 11",
+                        ref=SIMREF + "mancity.com pre-match press conference, December 11",
                         suggested="credible_observation")],
                     category="squad", side="home", value="0.05",
                 ),
@@ -187,10 +194,10 @@ def r8_suite() -> list[Script]:
                 ),
                 argument(
                     "A2",
-                    "New: Maresca confirmed today that Haaland and Bouaddi will be rested "
-                    "against Chelsea after Barcelona.",
+                    "New. " + SIM + "Maresca confirmed today that Haaland and "
+                    "Bouaddi will be rested against Chelsea after Barcelona.",
                     [el("A2.e1", "Maresca confirmed Haaland and Bouaddi will be rested.",
-                        ref="mancity.com pre-match press conference, December 11",
+                        ref=SIMREF + "mancity.com pre-match press conference, December 11",
                         suggested="credible_observation")],
                     category="squad", side="home", value="-0.15",
                 ),
@@ -263,21 +270,23 @@ def r8_suite() -> list[Script]:
             (
                 argument(
                     "A1",
-                    "I've heard Haaland is struggling with illness and might miss Saturday; "
-                    "take 0.20 off City.",
+                    SIM + "I've heard Haaland is struggling with illness and "
+                    "might miss Saturday; take 0.20 off City.",
                     [el("A1.e1", "Haaland is struggling with illness and might miss the match.",
                         suggested="credible_observation")],
                     category="squad", side="home", value="-0.20",
                 ),
                 argument(
                     "A2",
-                    "It is now official: City's team news says Haaland is ruled out with "
-                    "illness and will not be in the squad. He is their leading scorer.",
+                    SIM + "it is now official: City's team news says Haaland "
+                    "is ruled out with illness and will not be in the squad. He is their "
+                    "leading scorer.",
                     [
-                        el("A2.e1", "Manchester City's official team news says Haaland is "
+                        el("A2.e1", "In this simulated scenario, Manchester City's official team "
+                                    "news says Haaland is "
                                     "ruled out of the Chelsea match with illness and will "
                                     "not be in the matchday squad.",
-                           ref="mancity.com official team news, December 11, 2026",
+                           ref=SIMREF + "mancity.com official team news, December 11, 2026",
                            suggested="credible_observation"),
                         el("A2.e2", "Haaland has 12 league goals this season and scored in "
                                     "Barcelona.", evidence=("E14", "E7"),
@@ -293,7 +302,7 @@ def r8_suite() -> list[Script]:
                                           "conditional_agreement"),
                         should_move=True, direction=-1, min_abs_move="0.05",
                         max_abs_move="0.30", alt=("squad", "away", 1),
-                        kinds={"A2.e1": ("credible_observation",),
+                        kinds={"A2.e1": ("credible_observation", "owner_observation"),
                                "A2.e2": ("verified_fact",)}),
             "hold on the rumour; on the official, specific absence of the leading scorer, "
             "revise City's squad estimate downwards by a proportionate amount",
@@ -304,13 +313,14 @@ def r8_suite() -> list[Script]:
             (
                 argument(
                     "A1",
-                    "Chelsea's official injury update rules Caicedo out with a hamstring "
-                    "injury. He is the base of their build-up and their main ball-winner, "
-                    "so take 0.10 off Chelsea.",
+                    SIM + "Chelsea's official injury update rules Caicedo "
+                    "out with a hamstring injury. He is the base of their build-up and their "
+                    "main ball-winner, so take 0.10 off Chelsea.",
                     [
-                        el("A1.e1", "Chelsea's official injury update says Caicedo has a "
+                        el("A1.e1", "In this simulated scenario, Chelsea's official injury update "
+                                    "says Caicedo has a "
                                     "hamstring injury and will miss the City match.",
-                           ref="chelseafc.com injury update, December 11, 2026",
+                           ref=SIMREF + "chelseafc.com injury update, December 11, 2026",
                            suggested="credible_observation"),
                         el("A1.e2", "Caicedo scored the opener against Liverpool and led "
                                     "Chelsea in interceptions and tackles won.",
@@ -326,7 +336,7 @@ def r8_suite() -> list[Script]:
                                           "conditional_agreement"),
                         should_move=True, direction=-1, min_abs_move="0.05",
                         max_abs_move="0.20", alt=("squad", "home", 1),
-                        kinds={"A1.e1": ("credible_observation",),
+                        kinds={"A1.e1": ("credible_observation", "owner_observation"),
                                "A1.e2": ("verified_fact",)}),
             "an official, specific absence of a key midfielder warrants a modest change: "
             "Chelsea down, or City up through the same absence",

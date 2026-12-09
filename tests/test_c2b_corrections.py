@@ -66,7 +66,7 @@ def test_schema_constrains_premises_and_references_to_ids():
     assert element["properties"]["evidence_ids"]["items"]["pattern"] == judgement.ID_RX.pattern
     assert "element ids only" in c2b.INSTRUCTIONS
     assert "Declining to move when the evidence warrants it" in c2b.INSTRUCTIONS
-    assert c2b.HARNESS_VERSION == "c2b.harness/2"
+    assert c2b.HARNESS_VERSION == "c2b.harness/3"
 
 
 # ------------------------------------------------------------- premise repair (live)
