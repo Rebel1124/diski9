@@ -1,11 +1,9 @@
 {
-  "generated_at": "2026-12-08T07:16:29.577945+00:00",
-  "qualifying_pools": 1,
+  "generated_at": "2026-12-09T07:16:07.077607+00:00",
+  "qualifying_pools": 2,
   "target": "6 to 8 qualifying pools",
   "capture_target_reached": false,
-  "open_rounds": [
-    "2026-W49"
-  ],
+  "open_rounds": [],
   "incomplete_rounds": [],
   "collection_finished": false,
   "rounds": [
@@ -35,8 +33,8 @@
       "round": "2026-W49",
       "capture_status": "complete",
       "timeliness": "on_time",
-      "state": "open",
-      "qualifying": false,
+      "state": "closed",
+      "qualifying": true,
       "opens": true,
       "eligible_fixtures": 69,
       "eligible_leagues": 8,
@@ -47,14 +45,12 @@
       },
       "leagues_without_eligible_fixtures": [],
       "observed_void_codes": {},
-      "pending_fixtures": [
-        1600391
-      ],
+      "pending_fixtures": [],
       "capture_errors": {},
       "incomplete_reason": null
     }
   ],
   "missing_weeks": [],
-  "api_requests_recorded": 149,
+  "api_requests_recorded": 150,
   "observed_vs_simulated": "All void counts above are observed provider results. Simulated cancellation scenarios are produced separately by the D-29 validation report and are never mixed into these figures."
 }
