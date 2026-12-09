@@ -6004,3 +6004,13 @@ deterministic offline replay of the unchanged R8 proposal after the justified va
 no further paid live investigation is required. The financial reconciliation of R7 and R8 remains
 provisional and is carried forward to the next routine pre-run provider check (drift bound: the
 remaining buffers 0.099925 and 0.401635); no additional routine manual checks.
+
+### 66.5 C2a closure (P9-C2A-CLOSED)
+
+CI218 (run 48287470184, commit `e2fe6184`) passed on 9 Dec 2026: 4,939 tests, no failures. With the
+R8 live investigation and the deterministic production-validator replay of the unchanged R8 proposal
+(accepted, no reasons), the amended acceptance basis (§66.4) is met and **C2a is closed**. No further
+paid C2a investigation is authorised. The R7 and R8 provider reconciliation stays provisional and is
+carried forward as a gate in the next paid run's preflight (C2b: provider month-to-date between
+US$3.67 and US$4.17156, no other project usage; otherwise enhanced reconciliation). R8's sealed record
+keeps its rejected status; the replay serves only as the C2b evaluation anchor.
