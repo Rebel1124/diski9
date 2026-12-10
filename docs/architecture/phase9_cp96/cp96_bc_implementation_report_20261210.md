@@ -305,3 +305,36 @@ selection; the highlight moves via a small clientside callback. Tests:
 selection-highlight browser test still passes. 301 passed across the Home, Match Lab, layout,
 context, guidance, CP3A, R4 and CP9.6 suites. The local preview instructions now set `EV`
 explicitly.
+
+## 12. Owner review after local testing: simplification (commit f08e1b3)
+
+Authorised immediate changes (owner sections 2 and 3), presentation only:
+
+- **Removed from the Match Lab page:** both movement tables and the whole Technical details
+  section. The ratings service, history decomposition, exact Tempo effects, provenance and
+  their tests are unchanged and remain available to Lucy.
+- **Tempo help:** "{Team}'s Tempo suggests a slightly/moderately/clearly higher/lower-scoring
+  match environment. This is already reflected in the model's estimated goals." Neutral: "a
+  typical scoring environment". Uses only the service's existing direction and magnitude
+  bands; no percentages; no improvement or deterioration wording (tested).
+- **Average goals per match** (replaces "League scoring environment" and "Scoring across
+  leagues", merged into one section): "Based on actual league results this season", every
+  domestic league with this league highlighted, home and away rates, a labelled 2.5 line and
+  a note that these are completed-match averages, not the model's estimate, and that the 2.5
+  line does not by itself make Over 2.5 likely.
+- **Layout:** the scatter fills the space beside the history charts on desktop (unused space
+  tested below 90 px); shorter on phones; team labels no longer clipped at the chart edge; the
+  phone Power/Tempo switch resizes the newly shown chart. History hover: team, opponent, date,
+  score and result, score and rank.
+- **Freshness:** "results up to {date}" under the scatter.
+- **Training Ground:** the Brookvale v Ashford worked example and the links to it removed;
+  "the C3 Barcelona example" replaced by plain football language; the Ashford illustration
+  no longer shows raw ratings or the team/league split. Example data and the exact
+  reconciliation test (`test_worked_example_intermediate_values_match_production_exactly`)
+  kept.
+
+Tests: 205 passed (CP9.6 UI and browser, Training Ground, ratings, app, Match Lab, layout,
+context, Home row navigation). Screenshots: `docs/screenshots/cp96_refine2/`.
+
+Broader layout proposal (owner section 4, not implemented):
+`cp96_matchlab_ia_proposal_20261210.md` with wireframes in `wireframes/`.

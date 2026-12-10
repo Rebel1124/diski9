@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Match Lab Wireframes</title>
+<style>
+:root{--bg:#0d1117;--surface:#161b22;--s2:#1b232d;--border:#2a3441;--text:#e6edf3;--muted:#8b98a5;
+--accent:#2dd4bf;--home:#60a5fa;--away:#e5ae52;--info:#7cc4ff;--warn:#3a3020;--pos:#4ade80;--neg:#f87171}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+.nav{display:flex;gap:18px;align-items:center;padding:12px 20px;border-bottom:1px solid var(--border);font-size:13px;color:var(--muted);overflow:hidden;white-space:nowrap}
+.nav b{color:#e5ae52}.nav .on{color:#e5ae52;background:#2a2416;padding:5px 10px;border-radius:8px}
+.page{max-width:1240px;margin:0 auto;padding:14px 20px 40px}
+.wf-label{display:inline-block;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#0d1117;background:#e5ae52;padding:2px 8px;border-radius:4px;margin-bottom:8px}
+.back{display:inline-block;border:1px solid var(--border);border-radius:999px;padding:3px 10px;font-size:12px;color:var(--accent)}
+h1{font-size:22px;margin:10px 0 2px}.meta{color:var(--muted);font-size:13px}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.chip{font-size:11.5px;border:1px solid var(--border);border-radius:999px;padding:2px 9px;color:var(--muted)}
+.seg{display:inline-flex;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:3px;gap:2px}
+.seg span{padding:5px 12px;border-radius:7px;font-size:13px;color:var(--muted)}.seg .on{background:var(--s2);color:var(--text);font-weight:600}
+.sticky{position:sticky;top:0;z-index:5;background:var(--bg);padding:8px 0 0;margin-top:8px}
+.strip{display:flex;align-items:center;gap:18px;flex-wrap:wrap;background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:10px 14px}
+.strip .k{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.strip .v{font-size:18px;font-weight:700;font-variant-numeric:tabular-nums}
+.strip .you{color:var(--accent)}
+.tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:10px 0 14px}
+.tab{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:8px 12px;color:var(--muted);cursor:pointer}
+.tab b{display:block;color:var(--text);font-size:14px}.tab small{font-size:12px}
+.tab.on{border-color:var(--accent);box-shadow:inset 0 -3px 0 var(--accent)}.tab.on b{color:var(--accent)}
+.panel{display:none}.panel.on{display:block}
+.card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:14px 16px;margin-bottom:12px}
+.card h3{margin:0 0 8px;font-size:15px;display:flex;align-items:center;gap:8px}
+.i{display:inline-flex;width:17px;height:17px;border:1px solid var(--muted);border-radius:50%;font-size:11px;align-items:center;justify-content:center;color:var(--muted);font-style:italic;font-family:Georgia,serif}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.g-main{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:12px;align-items:start}
+.tile{background:var(--s2);border-radius:10px;padding:10px 12px}
+.tile .n{font-size:26px;font-weight:700}.home{border-top:3px solid var(--home)}.away{border-top:3px solid var(--away)}
+.home .t{color:var(--home);font-weight:700}.away .t{color:var(--away);font-weight:700}
+.bar{display:flex;align-items:center;gap:10px;margin:5px 0}.bar span:first-child{width:70px;color:var(--muted)}
+.bar .b{flex:1;height:8px;background:var(--s2);border-radius:4px;overflow:hidden}.bar .b i{display:block;height:8px;background:var(--accent)}
+.bar strong{width:52px;text-align:right}
+.muted{color:var(--muted)}.small{font-size:12px}
+.story{background:#16263a;border-radius:10px;padding:10px 14px}
+.kicker{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--info)}
+.chart{background:var(--s2);border-radius:10px;height:230px;position:relative;overflow:hidden}
+.chart.tall{height:300px}
+.chart svg{position:absolute;inset:0;width:100%;height:100%}
+.pm{display:flex;gap:16px}.pm div{flex:1}.pm .lbl{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}.pm .sc{font-size:22px;font-weight:700}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+th,td{padding:7px 8px;border-bottom:1px solid var(--border);text-align:left;font-size:13px}th{color:var(--muted);font-weight:600}
+td.num,th.num{text-align:right}
+.pos{color:var(--pos)}.neg{color:var(--neg)}
+.form span{display:inline-block;width:20px;height:20px;border-radius:4px;text-align:center;font-size:11px;line-height:20px;font-weight:700;margin-right:3px;color:#0d1117}
+.W{background:#4ade80}.D{background:#94a3b8}.L{background:#f87171}
+.step{display:inline-flex;align-items:center;border:1px solid var(--border);border-radius:8px;overflow:hidden}
+.step b{width:28px;text-align:center;color:var(--muted);background:var(--s2);line-height:30px}
+.step input{width:62px;background:var(--bg);border:0;color:var(--text);text-align:center;font:inherit;height:30px}
+.step.set input{color:var(--accent);font-weight:700}
+.adj td{vertical-align:middle}.adj td:first-child{width:46%}
+.lim{font-size:11px;color:var(--muted)}
+.btn{display:inline-block;border:1px solid var(--border);border-radius:8px;padding:6px 12px;font-size:13px}
+.btn.primary{background:var(--accent);color:#0d1117;border-color:var(--accent);font-weight:700}
+.btn.off{opacity:.5}
+.note{background:var(--warn);border-radius:10px;padding:9px 12px;font-size:13px}
+.lucy{border:1px dashed #6b7785}
+.next{display:flex;justify-content:flex-end;margin-top:4px}.next a{color:var(--accent);text-decoration:none;font-size:13px}
+.disc{background:var(--s2);border-radius:8px;padding:10px 14px;display:flex;justify-content:space-between}
+.envrow{display:flex;align-items:center;gap:10px;font-size:13px;margin:4px 0}.envrow span:first-child{width:120px}.envrow .b{flex:1;height:10px;background:var(--s2);border-radius:5px;position:relative}
+.envrow .b i{display:block;height:10px;border-radius:5px;background:var(--accent)}.envrow .b u{position:absolute;left:62.5%;top:-3px;width:2px;height:16px;background:var(--text)}
+.envrow.this span{color:var(--accent);font-weight:700}
+.anno{font-size:11.5px;color:#e5ae52;margin:2px 0 8px}
+.short{display:none}
+@media (max-width:760px){
+  .page{padding:10px 12px 30px}.grid2,.grid3,.g-main{grid-template-columns:1fr}
+  .tabs{gap:4px}.tab{padding:7px 4px;text-align:center}.tab small{display:none}.tab b{font-size:13px}
+  .strip{gap:10px}.strip .v{font-size:16px}.hide-m{display:none}.short{display:inline}.long{display:none}
+  .adj td:first-child{width:auto}.step input{width:46px}.step b{width:22px}
+  .adj .lim,.tab .num{display:none}.adj td,.adj th{padding:6px 4px}.tab b{font-size:12.5px}
+  .keep2{grid-template-columns:1fr 1fr !important}.lim-m{display:block !important}
+  .nav{gap:12px;padding:10px 12px}
+  .chart.tall{height:260px}
+}
+</style>
+</head>
+<body>
+<div class="nav"><b>Diski 9</b><span>Home</span><span class="on">Match Lab</span><span>My Challenge</span><span>Training Ground</span><span class="hide-m">Leaderboard</span></div>
+<div class="page">
+  <span class="wf-label" id="wf-title">Wireframe</span>
+  <div><span class="back">← Back to Home</span></div>
+  <h1>Liverpool v Chelsea</h1>
+  <div class="meta">EPL · Wed 18 Nov, 14:00 SAST</div>
+  <div class="chips"><span class="chip">Latest available data</span><span class="chip">Model 15 Nov 14:00</span><span class="chip">Odds 16 Nov 02:00</span><span class="chip hide-m">Research only: does not affect your portfolio</span></div>
+  <div class="seg"><span class="on"><span class="long">Match Result (1X2)</span><span class="short">1X2</span></span><span><span class="long">Both Teams to Score</span><span class="short">BTTS</span></span><span><span class="long">Over/Under 2.5</span><span class="short">O/U 2.5</span></span></div>
+
+  <div class="sticky">
+    <div class="strip">
+      <div><div class="k">Estimated goals</div><div class="v">1.32 – 0.94</div></div>
+      <div><div class="k">Your view</div><div class="v you" id="yv">1.32 – 0.94</div></div>
+      <div><div class="k">Home · Draw · Away</div><div class="v" id="probs">45.4 · 28.0 · 26.6%</div></div>
+      <div class="hide-m muted small" id="strip-note">No adjustments yet</div>
+    </div>
+    <div class="tabs">
+      <div class="tab" data-t="identify"><b><span class="num">1 </span>Identify</b><small>Understand the matchup</small></div>
+      <div class="tab" data-t="investigate"><b><span class="num">2 </span><span class="long">Investigate</span><span class="short">Research</span></b><small>Research the football</small></div>
+      <div class="tab" data-t="evaluate"><b><span class="num">3 </span>Evaluate</b><small>Form your own view</small></div>
+      <div class="tab" data-t="decide"><b><span class="num">4 </span>Decide</b><small>Compare with the market</small></div>
+    </div>
+  </div>
+
+  <!-- ============================== IDENTIFY -->
+  <section class="panel" id="identify">
+    <div class="g-main">
+      <div class="card">
+        <h3>Model estimate <span class="i">i</span></h3>
+        <div class="grid2">
+          <div class="tile home"><div class="t">Liverpool</div><div class="n">1.32</div><div class="muted small">estimated goals</div></div>
+          <div class="tile away"><div class="t">Chelsea</div><div class="n">0.94</div><div class="muted small">estimated goals</div></div>
+        </div>
+        <div style="margin-top:10px">
+          <div class="bar"><span>Home win</span><span class="b"><i style="width:45.4%"></i></span><strong>45.4%</strong></div>
+          <div class="bar"><span>Draw</span><span class="b"><i style="width:28%"></i></span><strong>28.0%</strong></div>
+          <div class="bar"><span>Away win</span><span class="b"><i style="width:26.6%"></i></span><strong>26.6%</strong></div>
+        </div>
+        <div class="muted small">From this season's league goals, the opponent and the venue. Not adjusted for team news.</div>
+      </div>
+      <div class="card">
+        <h3>Power &amp; Tempo <span class="i">i</span> <span class="muted small" style="margin-left:auto;font-weight:400">50 = league average</span></h3>
+        <div class="grid2">
+          <div class="tile home"><div class="t">Liverpool</div><div class="pm"><div><div class="lbl">Power</div><div class="sc">61.2</div><div class="small muted">3rd · above avg</div></div><div><div class="lbl">Tempo</div><div class="sc">54.0</div><div class="small muted">Slightly higher-scoring</div></div></div></div>
+          <div class="tile away"><div class="t">Chelsea</div><div class="pm"><div><div class="lbl">Power</div><div class="sc">55.8</div><div class="small muted">6th · above avg</div></div><div><div class="lbl">Tempo</div><div class="sc">47.1</div><div class="small muted">Neutral</div></div></div></div>
+        </div>
+        <div class="story" style="margin-top:10px"><div class="kicker">How they compare</div>Liverpool have the stronger underlying scoring strength, and home advantage adds to that. The overall Tempo influence is negligible; a fairly typical scoring environment.</div>
+      </div>
+    </div>
+    <div class="grid2">
+      <div class="card"><h3>League Power &amp; Tempo <span class="i">i</span></h3><div class="chart tall"><svg viewBox="0 0 400 300" preserveAspectRatio="none"><line x1="200" y1="10" x2="200" y2="290" stroke="#6b7785" stroke-dasharray="4"/><line x1="10" y1="150" x2="390" y2="150" stroke="#6b7785" stroke-dasharray="4"/><g fill="#5b6675"><circle cx="90" cy="220" r="5"/><circle cx="150" cy="190" r="5"/><circle cx="250" cy="120" r="5"/><circle cx="300" cy="200" r="5"/><circle cx="120" cy="90" r="5"/><circle cx="330" cy="70" r="5"/><circle cx="60" cy="250" r="5"/><circle cx="270" cy="240" r="5"/></g><circle cx="235" cy="80" r="8" fill="#60a5fa"/><circle cx="170" cy="115" r="8" fill="#e5ae52"/></svg></div><div class="muted small">Premier League · 20 rated teams · results up to 15 Nov</div></div>
+      <div class="card"><h3>Last five matches <span class="muted small" style="margin-left:auto;font-weight:400">● Liverpool ● Chelsea</span></h3><div class="chart tall"><svg viewBox="0 0 400 300" preserveAspectRatio="none"><line x1="10" y1="150" x2="390" y2="150" stroke="#6b7785" stroke-dasharray="4"/><polyline fill="none" stroke="#60a5fa" stroke-width="3" points="30,110 115,95 200,100 285,85 370,80"/><polyline fill="none" stroke="#e5ae52" stroke-width="3" points="30,140 115,125 200,130 285,118 370,115"/></svg></div><div class="muted small">Power / Tempo switch on phones. Hover or tap a point: match and result.</div></div>
+    </div>
+    <div class="grid2">
+      <div class="card"><h3>Average goals per match</h3><div class="muted small" style="margin-bottom:6px">Based on actual league results this season, not this match's estimate.</div>
+        <div class="envrow this"><span>Premier League</span><span class="b"><i style="width:70%"></i><u></u></span><span>2.80</span></div>
+        <div class="envrow"><span>Championship</span><span class="b"><i style="width:63%"></i><u></u></span><span>2.52</span></div>
+        <div class="envrow"><span>PSL</span><span class="b"><i style="width:55%"></i><u></u></span><span>2.21</span></div>
+        <div class="muted small">Line = 2.5 goals (reference only)</div></div>
+      <div class="card"><h3>League table by Power &amp; Tempo</h3>
+        <table><tr><th>Team</th><th class="num">Power</th><th class="num">Tempo</th></tr><tr><td>Arsenal</td><td class="num">66.0</td><td class="num">45.2</td></tr><tr><td style="color:var(--home);font-weight:700">Liverpool</td><td class="num">61.2</td><td class="num">54.0</td></tr><tr><td>Man City</td><td class="num">60.4</td><td class="num">58.8</td></tr></table>
+        <div class="disc" style="margin-top:8px"><span>Show all 20 teams</span><span class="muted">+</span></div></div>
+    </div>
+    <div class="next"><a>Next: Investigate the football →</a></div>
+  </section>
+
+  <!-- ============================== INVESTIGATE -->
+  <section class="panel" id="investigate">
+    <div class="note" style="margin-bottom:12px">Form, positions and head-to-head add context, but some of it is already in the model. Avoid counting it twice.</div>
+    <div class="grid3">
+      <div class="card"><h3>Recent form <span class="i">i</span></h3>
+        <div class="tile home" style="margin-bottom:8px"><div class="t">Liverpool</div><div class="form"><span class="W">W</span><span class="W">W</span><span class="D">D</span><span class="L">L</span><span class="W">W</span></div><div class="small muted">Form Score 68 · 9 goals for, 4 against</div></div>
+        <div class="tile away"><div class="t">Chelsea</div><div class="form"><span class="D">D</span><span class="W">W</span><span class="L">L</span><span class="D">D</span><span class="W">W</span></div><div class="small muted">Form Score 55 · 6 goals for, 5 against</div></div></div>
+      <div class="card"><h3>League positions</h3>
+        <table><tr><th>#</th><th>Team</th><th class="num">Pts</th><th class="num">GD</th></tr><tr><td>2</td><td style="color:var(--home);font-weight:700">Liverpool</td><td class="num">24</td><td class="num">+11</td></tr><tr><td>3</td><td>Man City</td><td class="num">23</td><td class="num">+12</td></tr><tr><td>6</td><td style="color:var(--away);font-weight:700">Chelsea</td><td class="num">19</td><td class="num">+5</td></tr></table></div>
+      <div class="card"><h3>Head-to-head <span class="muted small" style="font-weight:400">last 5</span></h3>
+        <table><tr><td class="muted">May 26</td><td>Chelsea 1–1 Liverpool</td></tr><tr><td class="muted">Jan 26</td><td>Liverpool 2–0 Chelsea</td></tr><tr><td class="muted">Oct 25</td><td>Chelsea 3–2 Liverpool</td></tr><tr><td class="muted">Apr 25</td><td>Liverpool 1–1 Chelsea</td></tr></table></div>
+    </div>
+    <div class="card lucy">
+      <h3>Research this match with Lucy <span class="chip">Owner · future CP9.6-D</span></h3>
+      <div class="muted">Team news, injuries, motivation and conditions, with sources. Lucy's findings are suggestions: you decide what, if anything, to adjust in Evaluate.</div>
+      <div style="margin-top:8px"><span class="btn off">Start research</span> <span class="muted small">Shown only to entitled users; hidden for everyone else.</span></div>
+    </div>
+    <div class="next"><a>Next: Form your own view →</a></div>
+  </section>
+
+  <!-- ============================== EVALUATE -->
+  <section class="panel" id="evaluate">
+    <div class="g-main">
+      <div class="card">
+        <h3>Your adjustments <span class="muted small" style="font-weight:400">goals per team · steps of 0.05</span></h3>
+        <table class="adj">
+          <tr><th>Category</th><th><span class="long">Liverpool</span><span class="short" style="color:var(--home)">LIV</span></th><th><span class="long">Chelsea</span><span class="short" style="color:var(--away)">CHE</span></th></tr>
+          <tr><td>Match context <span class="i">i</span><div class="lim">form, positions, head-to-head · ±1.00</div></td><td><span class="step"><b>−</b><input value="0.00"><b>+</b></span></td><td><span class="step"><b>−</b><input value="0.00"><b>+</b></span></td></tr>
+          <tr><td>Squad &amp; Availability <span class="i">i</span><div class="lim">±2.00</div></td><td><span class="step set"><b>−</b><input value="+0.15"><b>+</b></span></td><td><span class="step"><b>−</b><input value="0.00"><b>+</b></span></td></tr>
+          <tr><td>Fitness &amp; Scheduling <span class="i">i</span><div class="lim">±2.00</div></td><td><span class="step"><b>−</b><input value="0.00"><b>+</b></span></td><td><span class="step"><b>−</b><input value="0.00"><b>+</b></span></td></tr>
+          <tr><td>Tactics &amp; Management <span class="i">i</span><div class="lim">±2.00</div></td><td><span class="step"><b>−</b><input value="0.00"><b>+</b></span></td><td><span class="step"><b>−</b><input value="0.00"><b>+</b></span></td></tr>
+          <tr><td>Match Conditions &amp; Motivation <span class="i">i</span><div class="lim">±2.00</div></td><td><span class="step"><b>−</b><input value="0.00"><b>+</b></span></td><td><span class="step"><b>−</b><input value="0.00"><b>+</b></span></td></tr>
+          <tr><td><b><span class="long">Your estimated goals</span><span class="short">Your goals</span></b><div class="lim">type a number to set it directly (manual adjustment)</div></td><td><span class="step set"><b>−</b><input value="1.47"><b>+</b></span></td><td><span class="step"><b>−</b><input value="0.94"><b>+</b></span></td></tr>
+        </table>
+        <div class="lim lim-m" style="display:none;margin-top:6px">Match context ±1.00 · other categories ±2.00 · tap ⓘ for what each covers</div>
+        <div style="margin-top:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span class="btn">Reset to model</span><span class="muted small">Adjust only for what the model hasn't captured. Leave 0.00 when unsure.</span></div>
+      </div>
+      <div class="card">
+        <h3>Your view</h3>
+        <div class="grid2 keep2" style="margin-bottom:10px">
+          <div class="tile home"><div class="t">Liverpool</div><div class="n" style="color:var(--accent)">1.47</div><div class="small muted">model 1.32 · +0.15</div></div>
+          <div class="tile away"><div class="t">Chelsea</div><div class="n">0.94</div><div class="small muted">model 0.94</div></div>
+        </div>
+        <table>
+          <tr><th>Outcome</th><th class="num">Model</th><th class="num">Yours</th><th class="num">Change</th></tr>
+          <tr><td>Home win</td><td class="num">45.4%</td><td class="num"><b>49.2%</b></td><td class="num pos">+3.8</td></tr>
+          <tr><td>Draw</td><td class="num">28.0%</td><td class="num">26.6%</td><td class="num neg">−1.4</td></tr>
+          <tr><td>Away win</td><td class="num">26.6%</td><td class="num">24.2%</td><td class="num neg">−2.4</td></tr>
+          <tr><td>BTTS Yes</td><td class="num">48.1%</td><td class="num">50.3%</td><td class="num pos">+2.2</td></tr>
+          <tr><td>Over 2.5</td><td class="num">41.0%</td><td class="num">44.6%</td><td class="num pos">+3.6</td></tr>
+        </table>
+        <div class="muted small" style="margin-top:6px">Updates as you type. Saved for this match.</div>
+      </div>
+    </div>
+    <div class="next"><a>Next: Compare with the market →</a></div>
+  </section>
+
+  <!-- ============================== DECIDE -->
+  <section class="panel" id="decide">
+    <div class="card">
+      <h3>Your view against the market <span class="i">i</span> <span class="muted small" style="margin-left:auto;font-weight:400">Match Result</span></h3>
+      <table>
+        <tr><th>Outcome</th><th class="num hide-m">Model</th><th class="num">Yours</th><th class="num">Market</th><th class="num">Odds</th><th class="num hide-m">Your edge</th><th class="num">Your EV</th></tr>
+        <tr><td>Home win</td><td class="num hide-m">45.4%</td><td class="num"><b>49.2%</b></td><td class="num">46.1%</td><td class="num">2.10</td><td class="num pos hide-m">+3.1 pp</td><td class="num pos">+3.3%</td></tr>
+        <tr><td>Draw</td><td class="num hide-m">28.0%</td><td class="num">26.6%</td><td class="num">28.5%</td><td class="num">3.40</td><td class="num neg hide-m">−1.9 pp</td><td class="num neg">−9.6%</td></tr>
+        <tr><td>Away win</td><td class="num hide-m">26.6%</td><td class="num">24.2%</td><td class="num">25.5%</td><td class="num">3.80</td><td class="num neg hide-m">−1.3 pp</td><td class="num neg">−8.0%</td></tr>
+      </table>
+      <div class="muted small" style="margin-top:6px">Market = bookmaker prices with the margin removed (3 bookmaker groups, margin 3.3%, seen 13 h ago). Odds are references, not offers.</div>
+    </div>
+    <div class="grid2">
+      <div class="card"><h3>What this means</h3>Your view gives Home win a positive estimated EV at 2.10. That is potential value <b>only if your probability is right</b>. The model alone shows Home win slightly below the market.
+        <div class="note" style="margin-top:10px">Making no selection is always a valid decision.</div></div>
+      <div class="card"><h3>Weekly Challenge</h3><div class="muted small" style="margin-bottom:8px">Shown when this match is in the open challenge.</div><span class="btn primary">Add Home win to portfolio</span> <span class="btn">Not this match</span>
+        <div class="muted small" style="margin-top:8px">Learn: edge, EV and break-even in Training Ground →</div></div>
+    </div>
+  </section>
+</div>
+<script>
+const params = new URLSearchParams(location.search);
+const t = params.get('tab') || 'identify';
+const names = {identify:'Identify', investigate:'Investigate', evaluate:'Evaluate', decide:'Decide'};
+function show(k){document.querySelectorAll('.panel').forEach(p=>p.classList.toggle('on',p.id===k));
+  document.querySelectorAll('.tab').forEach(x=>x.classList.toggle('on',x.dataset.t===k));
+  document.getElementById('wf-title').textContent='Wireframe · '+names[k]+' · illustrative numbers';
+  const adj = k==='evaluate'||k==='decide';
+  document.getElementById('yv').textContent = adj ? '1.47 – 0.94' : '1.32 – 0.94';
+  document.getElementById('probs').textContent = adj ? '49.2 · 26.6 · 24.2%' : '45.4 · 28.0 · 26.6%';
+  document.getElementById('strip-note').textContent = adj ? 'Adjusted by you · Reset' : 'No adjustments yet';}
+document.querySelectorAll('.tab').forEach(x=>x.addEventListener('click',()=>show(x.dataset.t)));
+show(t);
+</script>
+</body>
+</html>
