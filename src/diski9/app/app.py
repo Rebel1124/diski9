@@ -881,6 +881,7 @@ def register_callbacks(app: Dash, data: ScreenerData, service=None) -> None:
         adj = stored_adjustment(lab, lc.key, r)
         notice = adjustment_notice(lab, lc.key, r)
         body, ref = split_detail(render_detail(r, ov, official, market, data, adj, notice))
+        body = with_power_tempo(body, data, r)  # CP9.6-B: after the analysis card
         rendered = {"key": lc.key, "rev": revision(lab)}
         return body, ref, new_lab, keep, want, toggle, show, rendered
 
@@ -1205,13 +1206,21 @@ def split_detail(detail):
     kids = getattr(detail, "children", None)
     if not isinstance(kids, list) or len(kids) < 3:
         return detail, None
-    kids = [k for k in kids if k is not None]
-    # CP9.6-B: the Power & Tempo card belongs with the analysis, before the selection panel
-    n = 3 if len(kids) > 3 and getattr(kids[2], "id", None) == power_tempo.CARD_ID else 2
     return (
-        html.Div(kids[:n], className=detail.className),
-        html.Div(kids[n:], className=f"{detail.className} detail-ref"),
+        html.Div(kids[:2], className=detail.className),
+        html.Div(kids[2:], className=f"{detail.className} detail-ref"),
     )
+
+
+def with_power_tempo(body, data, r):
+    """CP9.6-B: the Power & Tempo card goes directly after the "Match analysis" card, so
+    it stays with the analysis (before the Weekly Challenge panel and the bookmaker card).
+    ``render_detail`` is unchanged; ratings never block the Match Lab."""
+    kids = getattr(body, "children", None)
+    card = power_tempo.section(getattr(data, "engine", None), r, data.clock())
+    if card is None or not isinstance(kids, list):
+        return body
+    return html.Div([*kids, card], className=body.className)
 
 
 def research_dates(data) -> tuple[str, str, datetime]:

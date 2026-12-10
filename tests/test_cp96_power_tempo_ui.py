@@ -228,18 +228,30 @@ def test_history_figure_follows_the_service_points(vm_a):
             assert list(tr.y) == want
 
 
-def test_split_detail_keeps_the_card_with_the_analysis(vm_a):
-    from diski9.app.app import split_detail
+def test_card_follows_the_analysis_card_before_the_selection_panel(world):
+    from diski9.app.app import split_detail, with_power_tempo
 
-    card = pt.card(vm_a)
-    detail = html.Div([html.Div("head"), html.Section("lab"), card, html.Div("bookmaker"),
+    eng, payloads = world
+
+    class Data:
+        engine = eng
+
+        @staticmethod
+        def clock():
+            return S.NOW
+
+    detail = html.Div([html.Div("head"), html.Section("lab"), html.Div("bookmaker"),
                        html.P("note")], className="detail")  # fmt: skip
     body, ref = split_detail(detail)
-    assert card in body.children and card not in ref.children
-    plain = html.Div([html.Div("h"), html.Section("lab"), html.Div("b"), html.P("n")],
-                     className="detail")  # fmt: skip
-    body, ref = split_detail(plain)
-    assert len(body.children) == 2 and len(ref.children) == 2
+    body = with_power_tempo(body, Data, payloads[S.FIX_A])
+    assert [getattr(k, "id", None) for k in body.children][-1] == pt.CARD_ID
+    assert len(body.children) == 3 and text_of(ref.children[0]) == "bookmaker"
+    # no engine: Match Lab unchanged
+    Data.engine = None
+    assert (
+        with_power_tempo(split_detail(detail)[0], Data, payloads[S.FIX_A]).children[-1].children
+        == "lab"
+    )
 
 
 # ------------------------------------------------------------------ Training Ground
