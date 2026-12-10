@@ -17,12 +17,12 @@ P9-PT-C3A-ID and P9-PT-C3A-POISSON reconciled there.
 
 ## C3-A detailed design (10 Dec 2026)
 
-[CP9.5-C3-A detailed design](c3a_detailed_design_20261210.md) — **proposed for owner acceptance**
-(design and documentation only, under the owner's C3-A authorisation). It adds detail to the
+[CP9.5-C3-A detailed design](c3a_detailed_design_20261210.md) — **accepted by the owner on
+10 Dec 2026** with the refinements in its §0.1 (design and documentation only). It adds detail to the
 accepted architecture without reopening it: data contracts and field names, the O4 descriptor
 thresholds with evidence, worked examples, the Match Lab view-model contract (implemented in
 CP9.6), Lucy integration, tests, live-validation scope and refreshed estimates. Owner decisions
-P1–P6 are in its §15. C3-B and later steps need separate authorisation.
+P1–P6 are recorded in its §15. C3-B is authorised; C3-C and later steps need separate authorisation.
 
 ## Authoritative records (byte-for-byte copies)
 

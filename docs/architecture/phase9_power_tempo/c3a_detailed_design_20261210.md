@@ -1,7 +1,8 @@
 # CP9.5-C3-A Power & Tempo: detailed design
 
-**Status: proposed for owner acceptance (10 Dec 2026).** Prepared by Claude under the owner's
-C3-A authorisation (design and documentation only).
+**Status: accepted by the owner on 10 Dec 2026, with the refinements recorded in §0.1 and §15.**
+Prepared by Claude under the owner's C3-A authorisation (design and documentation only). C3-B is
+authorised separately (§0.1).
 
 **Not authorised by this document:** production code, migrations, UI changes, provider or
 API-Football calls, paid calls, fixture or store refresh, financial changes, or changes to any
@@ -29,6 +30,45 @@ issue requiring a change to the architecture was found (§14.1 lists the points 
 
 ---
 
+## 0.1 Owner acceptance (10 Dec 2026)
+
+The owner accepted this design and decisions P1–P6 with these refinements, all incorporated below:
+
+- **P1:** approved. Relative strength is always worded as a **"Power edge"** or a **"model-derived
+  Power advantage"**, never a bare "edge", so it cannot be confused with a betting edge or positive
+  expected value. Tempo effect categories apply to the **absolute magnitude** of the effect, with
+  its direction preserved. A high Tempo score or rank must never exaggerate the actual effect on
+  estimated goals.
+- **P2:** the League Scoring Environment descriptive bands are **removed**. The actual average goals
+  per match is shown beside the 2.5 reference point, with wording that never implies average goals
+  alone establish Over or Under 2.5 probabilities. One early-season flag (until every team has five
+  eligible league matches) is **informational only** and never restricts otherwise eligible data.
+- **P3:** approved. C3-D is merged into C3-C. C3-B is accepted on focused local tests and a concise
+  report. One integrated CI runs at C3-C; no further CI runs without a genuine material issue.
+- **P4:** **probes only**, with a maximum of **US$0.50**, subject to separate paid-execution
+  authorisation. The optional investigation is removed. The purpose is to confirm Lucy's
+  interpretation of trusted ratings, not to recalibrate research or collaborative judgement.
+- **P5:** approved. The Match Lab panel is the first CP9.6 increment after the relevant C3 gates;
+  detail such as the history decomposition sits in tooltips or expandable explanations.
+- **P6:** noted. No financial limit changes. The operating budget is reviewed before CP9.6 live use.
+
+**Principles reaffirmed:**
+
+- raw ratings and league-relative scores stay distinct;
+- every accepted formula, eligibility rule, reconstruction rule, version, replay guarantee,
+  read-only boundary and research-state permission is retained;
+- reconstructed history is labelled retrospective and never implied to have been available in real
+  time;
+- ratings never modify the Goal Model, justify an estimated-goals adjustment, establish betting
+  value or create a synthetic baseline;
+- the market-identification and educational framework stays research context only.
+
+**C3-B authorised** (10 Dec 2026): the deterministic ratings service with focused local tests. Not
+authorised: C3-C, the CP9.6 UI, paid calls, API-Football requests and migrations. No integrated CI
+at C3-B.
+
+---
+
 ## 0. Summary
 
 | Topic | Design |
@@ -39,11 +79,11 @@ issue requiring a change to the architecture was found (§14.1 lists the points 
 | Storage | **None.** Computed on read from one consistent read snapshot. No cache table, no migration, no Engine bump. The research seal is the only contemporaneous record. |
 | Lucy | The State A original-research input gains a compact sealed `statistical_profile` at `match_research.input/2`. A read-only, personality-neutral `team_ratings` football tool serves discussion, presenter and Jenkins. Lucy quotes and never calculates. |
 | History | The team's cumulative season ratings after each of its last five league matches, each standardised against its own date's league, with an exact split into a **team rating effect** and a **league reference effect**. Free of look-ahead by construction. |
-| O4 thresholds | Proposed with evidence: five small descriptor families, versioned in `diski9.ratings.descriptors/1` (§4.4). |
+| O4 thresholds | Approved (P1): four small descriptor families with borderline flags, versioned in `diski9.ratings.descriptors/1` (§4.4). |
 | Match Lab | Data and presentation contracts specified (§6); **implemented in CP9.6**, not in C3. |
-| Checkpoints | C3-B service → C3-C contracts, tool, methodology and offline evaluation (C3-D merged in) with **one** integrated CI → C3-L small live check (separately authorised) → CP9.6 Match Lab panel. |
-| Effort | Claude **71–110 h** in total (previously 90.5–146.5 h), of which C3 is 41–63 h. Owner and review **10–17 h**. |
-| Decisions for the owner | Six, in §15: O4 thresholds, League Scoring Environment wording and early-season rule, checkpoint consolidation, C3-L scope and cap, Match Lab panel as the first CP9.6 increment, and a note on budget headroom. |
+| Checkpoints | C3-B service → C3-C contracts, tool, methodology and offline evaluation (C3-D merged in) with **one** integrated CI → C3-L discussion probes only (≤ US$0.50, separately authorised) → CP9.6 Match Lab panel. |
+| Effort | Claude **70–109 h** in total (previously 90.5–146.5 h), of which C3 is 40–62 h. Owner and review **9–16 h**. |
+| Decisions | P1–P6 accepted by the owner with refinements (§0.1, §15). |
 
 ---
 
@@ -158,8 +198,11 @@ score = 50 + 10·((X − μ) / σ)
 | Team rating | 2 eligible matches | `TEAM_MIN` (unchanged) |
 | Team early-season flag | played < 5 | `EARLY_SEASON_MATCHES` (unchanged) |
 | Scores | N = M and N ≥ 10 | D17 |
-| **League early-season flag** (proposed, one rule for the whole section) | any season-list team has < 5 eligible matches | §15 decision P2 |
+| **League early-season flag** (one rule for the whole section) | any season-list team has < 5 eligible matches | P2, approved |
 
+- The flag is **informational only**: it adds wording and never withholds, suppresses or restricts
+  otherwise eligible data. The separately agreed eligibility and standardisation rules (§2.4) are
+  unchanged.
 - While the league early-season flag is set, scores, ranks and the League Scoring Environment show
   the accepted wording (D18): "Early-season ratings: based on limited match data. Ratings may
   change substantially as more results become available."
@@ -294,7 +337,7 @@ round 8.
 - 40 eligible matches; 68 home goals, 49 away goals.
 - H = 68/40 = **1.700**; A = 49/40 = **1.225**.
 - League Scoring Environment = H + A = **2.925**, displayed "2.93 average goals per match this
-  season". Descriptor: mid-range (§4.4).
+  season", shown beside the 2.5 reference point. There is no descriptive band (P2).
 
 ### 3.2 From model parameters to raw ratings (Ashford)
 
@@ -350,7 +393,7 @@ Population: N = M = 10 (every team rated), so scores are available.
 
 | Quantity | Formula | Value | Display |
 |---|---|---|---|
-| `power_ratio` | P_h/P_a | 0.79184 | 0.79× (Ashford's edge 1.26×) |
+| `power_ratio` | P_h/P_a | 0.79184 | 0.79× (Ashford's Power edge 1.26×) |
 | `venue_ratio` | H/A | 1.38776 | 1.39× |
 | `dominance_venue` | (H/A)·P_h/P_a = λh/λa | 1.09889 | 1.10× |
 | `matchup_tempo_multiplier` | T_h·T_a | 0.99928 | 0.999 |
@@ -364,12 +407,12 @@ Population: N = M = 10 (every team rated), so scores are available.
 
 **Reading it:**
 
-- Ashford are the stronger side before venue (power-difference descriptor: clear edge, borderline,
+- Ashford are the stronger side before venue (power-difference descriptor: clear Power edge, borderline,
   because 1.26 is within 3% of the 1.25 boundary).
-- The league's home advantage (H/A 1.39) more than offsets that edge, so the model slightly
+- The league's home advantage (H/A 1.39) more than offsets that Power edge, so the model slightly
   favours Brookvale at home.
 - Tempo is effectively neutral.
-- A moderate away-strength edge sits inside the band where the strength part of total goals is
+- A moderate away-strength advantage sits inside the band where the strength part of total goals is
   slightly below 1 (r = 0.89, within (A/H, 1) = (0.72, 1); clarification A). So the fixture's
   model total is typical for this league (0.99×).
 
@@ -461,7 +504,7 @@ position.
 The service composes up to three sentences, in this order, from the descriptors. They describe
 and never recommend (S27):
 
-1. **Strength:** "{Team} has a {clear|strong} edge in Power before venue" / "Evenly matched on
+1. **Strength:** "{Team} has a {clear|strong} model-derived Power edge before venue" / "Evenly matched on
    Power". Then, when venue changes the picture: "With home advantage, the model expects {Team} to
    score {dominance_venue}× as many goals as {Opponent}".
 2. **Scoring environment:** "The combined Tempo effect is {negligible|modest|notable}
@@ -484,9 +527,8 @@ Templates then hedge ("close to evenly matched", "on the border of typical and h
 | Power difference R | ±3% relative |
 | Tempo effect | ±0.25 percentage points |
 | `fixture_total_vs_league` | ±0.005 |
-| League Scoring Environment | ±0.05 goals per match |
 
-### 4.4 Proposed O4 thresholds and evidence (decision P1)
+### 4.4 O4 thresholds and evidence (P1, approved)
 
 Evidence: 5,243 fixtures and 10,486 team observations at point-in-time cutoffs (fixture kickoff),
 2023–2025 across all eight stored leagues; score positions at 612 weekly league snapshots with
@@ -496,12 +538,16 @@ repository.
 | Descriptor | Input (raw-derived unless stated) | Categories | Share of observations | Supporting evidence |
 |---|---|---|---|---|
 | **Score position** (Power, Tempo) | score (position only) | well below < 40 · below 40–45 · around average 45–55 · above 55–60 · well above ≥ 60 | Power: 40.6% around, 32.2% above or below, 27.2% well; Tempo: 38.0 / 29.4 / 32.7% | Symmetric half-sd bands; simple to explain |
-| **Power difference** | R = max(P_h/P_a, P_a/P_h), before venue | evenly matched < 1.25 · clear edge 1.25–2.0 · strong edge ≥ 2.0 | 45.0 / 45.8 / 9.2% | Median R 1.29, 90th percentile 1.96. The model favourite's median win probability is 0.44 / 0.49 / 0.66 by band (venue included) |
-| **Tempo effect** (team and matchup) | \|`team_tempo_effect_pct`\| or \|`matchup_tempo_effect_pct`\| | negligible < 2% · modest 2–5% · notable ≥ 5% (direction from the sign) | Matchup 50.9 / 37.3 / 11.8%; team 64.7 / 31.0 / 4.3% | Realised goals relative to the League Scoring Environment: notable+ **1.15**, notable− **0.94**; modest and negligible 1.00–1.04, **not monotone**. So only "notable" deserves emphasis, which supports proportionate wording |
+| **Power difference** | R = max(P_h/P_a, P_a/P_h), before venue | evenly matched < 1.25 · clear Power edge 1.25–2.0 · strong Power edge ≥ 2.0 | 45.0 / 45.8 / 9.2% | Median R 1.29, 90th percentile 1.96. The model favourite's median win probability is 0.44 / 0.49 / 0.66 by band (venue included) |
+| **Tempo effect** (team and matchup) | \|`team_tempo_effect_pct`\| or \|`matchup_tempo_effect_pct`\| | negligible < 2% · modest 2–5% · notable ≥ 5%, applied to the **absolute** effect; direction kept ("modest increase", "notable decrease") | Matchup 50.9 / 37.3 / 11.8%; team 64.7 / 31.0 / 4.3% | Realised goals relative to the League Scoring Environment: notable+ **1.15**, notable− **0.94**; modest and negligible 1.00–1.04, **not monotone**. So only "notable" deserves emphasis, which supports proportionate wording |
 | **Fixture total against league** | `fixture_total_vs_league` | lower-scoring < 0.95 · typical 0.95–1.05 · higher-scoring > 1.05 | 5.0 / 74.7 / 20.3% | Realised goals relative to the League Scoring Environment: **0.92 / 1.00 / 1.11**. Asymmetric because imbalance raises totals more often than it lowers them |
-| **League Scoring Environment** | H + A (goals per match) | lower-scoring < 2.4 · mid-range 2.4–3.0 · higher-scoring ≥ 3.0 | Season-end values 2023–25: PSL 2.02–2.03, 1st Division 2.14–2.28, Serie A 2.43, Championship 2.45–2.68, La Liga 2.69, EPL 2.75–3.28, Ligue 1 2.83, Bundesliga 3.24 | Absolute; the 2.5 reference line is educational only |
+| **League Scoring Environment** | H + A (goals per match) | **No descriptive band** (P2): the number is shown beside the 2.5 reference point | Season-end values 2023–25: PSL 2.02–2.03, 1st Division 2.14–2.28, Serie A 2.43, Championship 2.45–2.68, La Liga 2.69, EPL 2.75–3.28, Ligue 1 2.83, Bundesliga 3.24 | The 2.5 line is educational only; average goals alone never establish Over or Under 2.5 probabilities |
 | **Similar** (comparing two teams) | Power: \|Δscore\| < 5; Tempo: \|Δ team effect\| < 1.0 pp | "similar Power" / "similar Tempo" | — | Half an sd; the Tempo comparison uses goals, not scores |
 | **Movement** (history) | each part of the change | "little" when below 0.5 score points | — | Below display significance for a one-decimal reading |
+
+**Binding wording rule for strength:** relative strength is always a "Power edge" or a
+"model-derived Power advantage", never a bare "edge" (which could be read as a betting edge or
+positive expected value). A string test enforces it.
 
 **Binding rule for Tempo:** a Tempo **position** word ("above the league average") is never
 displayed or spoken without the Tempo **effect** category in the same sentence. Example: "Tempo is
@@ -557,7 +603,7 @@ display(value, kind) -> str
 - Identity: `competition_id`, `competition`, `season`, `season_label`, `cutoff`, `provenance{…}`
   (§2.10).
 - `league_rates{available, reason, matches, home_goals, away_goals, home_rate, away_rate,
-  league_scoring_baseline, display, descriptor}`.
+  league_scoring_baseline, display}`.
 - `ratings_available`, `ratings_reason`, `league_early_season`.
 - `population{members_m, rated_n, rank_population}`.
 - `standardisation{power|tempo: {available, reason, n, m, mean, sd, display}}`.
@@ -593,7 +639,7 @@ display(value, kind) -> str
 
 - `cutoff`, `provenance`.
 - `entries[{competition_id, competition, season, season_label, available, reason, matches,
-  home_rate, away_rate, league_scoring_baseline, league_early_season, descriptor, freshness}]`,
+  home_rate, away_rate, league_scoring_baseline, league_early_season, freshness}]`,
   sorted highest first, with unavailable leagues listed with their reason.
 - UEFA is excluded, with a note.
 
@@ -684,7 +730,7 @@ C3 delivers the **view model**; CP9.6 renders it. The UI computes nothing.
 | **Matchup interpretation** (State A only) | The 1–3 template sentences (§4.2); λ and probabilities remain in their existing panels | `summary_sentences` |
 | **League scatter** | Power on the **y-axis**, Tempo on the **x-axis**, both scores; reference lines at 50; dynamic axes that always include 50 and every point; the two teams highlighted, the others muted; short-name labels for the two teams; tooltip with team, scores, ranks and Tempo effect; caption "Tempo differences can look larger than their effect on goals." No quadrant labels in V1 | `teams[]` |
 | **Last five matches** | Two small line charts (Power score, Tempo score), one line per team, x-axis = each team's own last five matches (oldest → latest, opponent and date in the tooltip); reference line at 50; gaps for unrated points; the movement template in the tooltip; caption "Scores are relative to the league at each date (reconstructed)" | `TeamHistory` |
-| **League Scoring Environment** | "Bundesliga: 3.48 average goals per match this season", one horizontal bar with an educational 2.5 reference line, match count and season; the descriptor sentence | `league_rates`, LSE descriptor |
+| **League Scoring Environment** | "Bundesliga: 3.48 average goals per match this season", one horizontal bar with an educational 2.5 reference line, match count and season; the fixed note "Average goals alone don't set the chance of over or under 2.5 goals in a particular match." | `league_rates` |
 | **Rating table** (collapsed, D10) | Team, Power score, Tempo score, Matches; sortable; headed "rating rank"; not-rated teams listed separately | `teams[]`, `not_rated[]` |
 | **Cross-league scoring** (collapsed) | Absolute, sorted bars, fixture league highlighted, 2.5 line, unavailable leagues with their reasons; caption "Scoring environment only: not a ranking of league quality or team strength" | `LeagueScoringEnvironments` |
 | **Technical details** (collapsed) | Raw Power and Tempo, team and matchup Tempo effects, multipliers, ratios, H, A, H + A, N of M, μ and σ, model version, provenance class, cutoff, method line | all raw fields |
@@ -771,8 +817,8 @@ Further rules:
 
 | Combination | Fields (selected) | Lucy might say (accessible default) | Must not say |
 |---|---|---|---|
-| **High Power v low Power** (Ashford v Fairhaven, illustrative) | Power 67.6 v 38.7; R 2.27 strong edge; dominance 3.15×; Tempo +0.2% negligible; total 1.16× higher-scoring; BTTS 51.5%, Over 2.5 65.7% | "Ashford are the league's strongest side and Fairhaven its weakest, a strong edge. The model expects Ashford to score about three times as many goals at home. The total looks higher than usual for this league, but that comes from the mismatch, not from either side's Tempo. And because Fairhaven are expected to score little, both teams scoring is less likely than in a typical match here." | "Power 67.6 v 38.7 means Ashford are 75% better." "A 67.6 means a 67.6% chance." "Ashford must be a good bet." |
-| **Clear edge offset by venue** (Brookvale v Ashford) | R 1.26 clear (borderline); dominance 1.10×; Tempo −0.1%; total 0.99× typical | "Ashford are stronger, but only just past even, and Brookvale's home advantage tips the model slightly towards Brookvale. Expect a fairly typical-scoring match for this league." | "Ashford should be favourites because they're top on Power." |
+| **High Power v low Power** (Ashford v Fairhaven, illustrative) | Power 67.6 v 38.7; R 2.27 strong Power edge; dominance 3.15×; Tempo +0.2% negligible; total 1.16× higher-scoring; BTTS 51.5%, Over 2.5 65.7% | "Ashford are the league's strongest side and Fairhaven its weakest, a strong model-derived Power advantage. The model expects Ashford to score about three times as many goals at home. The total looks higher than usual for this league, but that comes from the mismatch, not from either side's Tempo. And because Fairhaven are expected to score little, both teams scoring is less likely than in a typical match here." | "Power 67.6 v 38.7 means Ashford are 75% better." "A 67.6 means a 67.6% chance." "Ashford must be a good bet." |
+| **Clear Power edge offset by venue** (Brookvale v Ashford) | R 1.26 clear (borderline); dominance 1.10×; Tempo −0.1%; total 0.99× typical | "Ashford are stronger, but only just past even, and Brookvale's home advantage tips the model slightly towards Brookvale. Expect a fairly typical-scoring match for this league." | "Ashford should be favourites because they're top on Power." |
 | **High Tempo v high Tempo** (Ashford v Glenmoor, illustrative) | Tempo 63.8 and 67.5 (two highest); matchup +3.2% modest; total 1.05× (borderline higher); R 1.18 even | "These are the two highest-Tempo sides, but that adds only about 3% to each team's expected goals, so the model sees a match right on the border between typical and higher-scoring for this league." | "Two very high-tempo teams, so a goal-fest." "They play fast and press hard." |
 | **High Tempo v low Tempo** (Glenmoor v Brookvale, illustrative) | Tempo 67.5 v 36.4; team effects +1.8% and −1.5%; matchup +0.3% negligible | "Their Tempo scores sit at opposite ends of the league, but in goals the effects are small and roughly cancel. The scoring environment is about neutral." | "Glenmoor's fast style will overwhelm Brookvale's slow one." |
 | **Imbalance, not Tempo, drives totals** (Dunmere v Kestrel) | R 1.76 clear; dominance 2.44×; Tempo −1.0% negligible; total 1.08× higher-scoring | "The model expects slightly more goals than a typical match here, but because Dunmere are much stronger, not because of Tempo." | "High-tempo fixture." |
@@ -877,13 +923,12 @@ show that Lucy actually:
 Q1, Q2, Q5 and Q8 are hard gates that only live behaviour can evidence. **We do not repeat C2-style
 calibration.**
 
-**Proposed scope (decision P4):**
+**Scope (P4, approved): discussion probes only.** The purpose is to confirm Lucy's interpretation of trusted, application-provided ratings, not to recalibrate her research or collaborative judgement. No further synthetic calibration cycles.
 
 | Item | Content | Estimated cost |
 |---|---|---|
 | Discussion probes | The 12 consolidated probes plus the Bundesliga low-Tempo probe (13 text turns), against the current store and the existing sealed runs, through the existing text harness. Scored Q1–Q9 | about US$0.15–0.40 |
-| One State A investigation (optional) | Only if an eligible upcoming fixture with a valid cached payload already exists in the Mac store **without any refresh**. Otherwise it is deferred to the first genuine Lucy session in CP9.6 | about US$0.37–0.46 (R12 reference) |
-| **Proposed cap** | | **US$1.00** |
+| **Maximum** (subject to separate paid-execution authorisation) | | **US$0.50** |
 
 **Expected benefit:** direct evidence on the four hard gates before Lucy uses ratings with the
 owner on air.
@@ -898,16 +943,16 @@ owner on air.
 
 | Checkpoint | Scope and deliverables | Depends on | Acceptance | Claude (h) | Owner and review (h) |
 |---|---|---|---|---|---|
-| **C3-A** | This design | — | Owner acceptance | 4–6 (done) | 2–3 |
+| **C3-A** | This design | — | Accepted 10 Dec 2026 | 4–6 (done) | 2–3 |
 | **C3-B Shared ratings service** | `diski9.screener.ratings`: read snapshot, raw ratings, scores, ranks, availability, League Scoring Environment and cross-league list, matchup quantities and guard, history and decomposition, descriptors and templates, formatter, provenance and digests; C3-B tests and mutations | C3-A | Local green; owner report review (no CI) | 16–24 | 1–2 |
 | **C3-C Lucy contracts, tool and offline evaluation** (C3-D merged in) | `match_research.input/2` profile; `team_ratings` tool and permissions; sealed-first and attribution; methodology (01/02/03) and policy version; shared copy module (descriptions, tooltips, Training Ground text); validator hooks; offline scripted-fake cases; **one integrated CI** | C3-B | CI green; owner review | 18–28 | 2–3 |
-| **C3-L Live check** | §9 | C3-C; separate authorisation | Q1, Q2, Q5, Q8 pass; Q3, Q4, Q6, Q7, Q9 without systematic weakness | 3–5 | 2–3 |
+| **C3-L Live check** | §9 | C3-C; separate authorisation | Q1, Q2, Q5, Q8 pass; Q3, Q4, Q6, Q7, Q9 without systematic weakness | 2–4 | 1–2 |
 | **CP9.6-PT Match Lab panel** (first CP9.6 increment, decision P5) | §6 panels, states, three widths, browser tests, screenshots | C3-C (C3-L not required) | S20 plus visual review | 14–20 | 2–3 |
 | CP9.6 remaining Power & Tempo items | Training Ground explainer and value education (D24); Lucy workspace tool wiring | CP9.6 | CP9.6 | 5–8 | 1–2 |
 | CP9.7–CP9.10 Power & Tempo items | Frozen-cutoff reconstruction; spoken wording; presenter reuse; cross-surface consistency | as planned | as planned | 11–19 | 0–1 |
-| **Total** | | | | **71–110** | **10–17** |
+| **Total** | | | | **70–109** | **9–16** |
 
-C3 alone (C3-A to C3-L) is **41–63 h** for Claude.
+C3 alone (C3-A to C3-L) is **40–62 h** for Claude.
 
 ### 10.2 Simplifications adopted (versus the 90.5–146.5 h architecture estimate)
 
@@ -919,7 +964,7 @@ C3 alone (C3-A to C3-L) is **41–63 h** for Claude.
 4. **No storage or caching work.** Computation is cheap.
 5. **Golden fixture reuse.** Appendix A doubles as the C3-B golden test and the Training Ground
    illustration.
-6. **A small C3-L** (probes, at most one investigation) instead of calibration-style cycles.
+6. **A small C3-L** (discussion probes only) instead of calibration-style cycles.
 7. **Market identification stays a set of research hypotheses** (D23). There is no scanner or
    selection logic to build.
 
@@ -948,7 +993,8 @@ C3 alone (C3-A to C3-L) is **41–63 h** for Claude.
 >
 > **League Scoring Environment.** The average goals per match in this league this season, counting
 > eligible league matches. Diski 9 uses it as the league's scoring baseline when estimating match
-> goals. It is not a prediction for any one match.
+> goals. It is not a prediction for any one match, and on its own it does not set the chance of
+> over or under 2.5 goals.
 >
 > **One-sided matches.** A heavily one-sided match can produce a high chance of over 2.5 goals but
 > a relatively low chance of both teams scoring, because the weaker side is expected to score
@@ -999,7 +1045,7 @@ C3 alone (C3-A to C3-L) is **41–63 h** for Claude.
 | `fixture_total_vs_league` categories are asymmetric | Expected (imbalance mostly raises totals); stated in the evidence |
 | The season team list is schedule information as currently stored | Accepted in revision 2; noted as a limitation for retrospective points |
 | Promoted sides shrink towards neutral | Disclosed limitation (§2.8) |
-| C3-L investigation may need a fresh fixture | Investigation is optional and conditional; no refresh is requested |
+| A C3-L investigation would need a fresh fixture | Investigation removed (P4); probes need no refresh |
 
 ### 14.2 Risks
 
@@ -1013,21 +1059,19 @@ C3 alone (C3-A to C3-L) is **41–63 h** for Claude.
 
 ---
 
-## 15. Decisions requiring owner approval
+## 15. Decisions (accepted by the owner, 10 Dec 2026)
 
-| # | Decision | Recommendation |
+| # | Decision | Outcome |
 |---|---|---|
-| **P1** | O4 thresholds and descriptor families as in §4.4 (including the borderline margins in §4.3 and the Tempo position-plus-effect rule), versioned in `diski9.ratings.descriptors/1` | Approve |
-| **P2** | League Scoring Environment wording (U2 primary line plus the descriptor bands < 2.4 / 2.4–3.0 / ≥ 3.0), and **one league early-season flag** for the whole section (any season team below 5 eligible matches) instead of a separate count threshold | Approve |
-| **P3** | Checkpoint consolidation: C3-D merged into C3-C; C3-B accepted on local tests and an owner report; **one integrated CI** at C3-C | Approve |
-| **P4** | C3-L scope: 13 discussion probes plus at most one investigation only if no refresh is needed; proposed cap **US$1.00**; requested separately when C3-C is accepted | Approve in principle; spend authorised later |
-| **P5** | Build the Match Lab Power & Tempo panel as the **first CP9.6 increment**, startable after C3-C acceptance (the allocation to CP9.6 is unchanged) | Approve |
-| **P6** | Note the application-budget headroom of US$1.45 for later Lucy use | Information only |
+| **P1** | O4 thresholds and descriptor families (§4.3–4.4) | **Approved**, with "Power edge" or "model-derived Power advantage" wording, Tempo categories on absolute magnitude with direction kept |
+| **P2** | League Scoring Environment wording; one league early-season flag | **Approved as revised:** no descriptive bands; number plus the 2.5 reference point; flag informational only |
+| **P3** | Checkpoint consolidation | **Approved:** C3-D merged into C3-C; C3-B on local tests plus a report; one integrated CI at C3-C |
+| **P4** | C3-L scope and cap | **Approved as revised:** discussion probes only, maximum US$0.50, paid execution authorised separately |
+| **P5** | Match Lab panel as the first CP9.6 increment | **Approved** |
+| **P6** | Budget headroom | **Noted;** no limit changes; budget reviewed before CP9.6 live use |
 
-Everything else in this document (field names, contracts, formatter, provenance, reason codes,
-copy drafts and the test allocation) is offered for acceptance as part of the design.
-
-**STOP.** No implementation is authorised. C3-B starts only on explicit owner authorisation.
+Field names, contracts, formatter, provenance, reason codes, copy drafts and the test allocation are
+accepted as part of the design. **C3-B is authorised; C3-C and later steps are not.**
 
 ---
 
