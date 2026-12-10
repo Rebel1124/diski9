@@ -61,6 +61,24 @@ RUN_LOCK = "c3l-probes.lock"
 CONFIRM = "RUN C3L PROBES"
 APPROVED_MAX_USD = Decimal("0.50")  # owner cap (P9-PT-C3L-AUTH)
 EXPECTED_USD = Decimal("0.15")  # expected provider-reported cost (design §9: 0.15 to 0.40)
+# Daily lookup limit (BudgetConfig.daily_fact_checks, existing LUCY_DAILY_FACT_CHECKS override):
+# the code default (40) or the owner-authorised private owner development value (100;
+# P9-PT-LOOKUP-LIMIT-DEV). Any other configured value is refused by the preflight.
+DAILY_LOOKUP_LIMITS_ACCEPTED = (40, 100)
+
+
+def daily_lookup_limit(env) -> int | None:
+    """The configured daily lookup limit, read exactly as ``BudgetConfig.from_env`` does
+    (None when the value is malformed)."""
+    from diski9.match_research.budget import BudgetConfig
+
+    raw = env.get("LUCY_DAILY_FACT_CHECKS")
+    if raw in (None, ""):
+        return BudgetConfig().daily_fact_checks
+    try:
+        return int(raw)
+    except ValueError:
+        return None
 
 
 def probe_reservation() -> tuple[Decimal, Decimal]:
@@ -161,9 +179,14 @@ def preflight(*, env, store=None, research_repo=None, migration_current=None,
           isinstance(ledger_identity, str) and bool(LEDGER_IDENTITY_RE.match(ledger_identity)),
           ledger_identity or "unavailable")  # fmt: skip
 
+    daily = daily_lookup_limit(env)
+    p.facts["daily_lookup_limit"] = daily
+    p.add(f"budget: daily lookup limit is an accepted value {DAILY_LOOKUP_LIMITS_ACCEPTED}",
+          daily in DAILY_LOOKUP_LIMITS_ACCEPTED, f"{daily}")  # fmt: skip
     summary = None
-    if research_repo is not None and owner is not None and ceiling is not None and role.get("ok"):
-        config = BudgetConfig(monthly_ceiling_usd=ceiling)
+    if (research_repo is not None and owner is not None and ceiling is not None
+            and role.get("ok") and daily is not None):  # fmt: skip
+        config = BudgetConfig(monthly_ceiling_usd=ceiling, daily_fact_checks=daily)
         try:
             running = c2a.running_research(research_repo, owner.user_id)
             for prov in running:
@@ -298,6 +321,8 @@ def run_probes(*, rt, owner, provider, store, confirm: str, pf: Preflight, out_d
         raise C2aRefused("ledger identity differs from the reviewed preflight")
     if rt.config.monthly_ceiling_usd != C2A_APPLICATION_CEILING_USD:
         raise C2aRefused("the runtime ceiling differs from the reviewed preflight")
+    if rt.config.daily_fact_checks != pf.facts.get("daily_lookup_limit"):
+        raise C2aRefused("the runtime daily lookup limit differs from the reviewed preflight")
     if getattr(provider, "cfg", None) != DISCUSSION_PROBE:
         raise C2aRefused("the provider is not configured for discussion probes")
     if not (approved_total is not None and approved_total <= APPROVED_MAX_USD):

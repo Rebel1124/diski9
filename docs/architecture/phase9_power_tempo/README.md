@@ -92,3 +92,5 @@ outputs) were local-store illustrations only and are not part of the repository.
 - **Deferred.** To C3-A: O4 thresholds, field names, early-season wording, identity details,
   educational content and refreshed effort estimates. To CP9.6: the final visual design. After
   CP9.6: O2 (UEFA domestic standing).
+
+**CP9.6 planning note (P9-OPS-LIMITS-REVIEW):** review Lucy's operational limits (private owner, development and calibration, future public Jenkins) before regular live use.

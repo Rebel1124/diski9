@@ -362,3 +362,59 @@ def test_run_refuses_an_assessment_configured_provider(store, tmp_path, probes13
     with pytest.raises(C2aRefused):
         _run(env, store, tmp_path, provider=wrong)
     assert env.client.responses.calls == []
+
+
+# ------------------------------------------------------------------ daily lookup limit
+def test_daily_limit_read_from_the_existing_override():
+    assert c3l_run.daily_lookup_limit({}) == 40  # code default unchanged (public, Jenkins)
+    assert c3l_run.daily_lookup_limit({"LUCY_DAILY_FACT_CHECKS": "100"}) == 100
+    assert c3l_run.daily_lookup_limit({"LUCY_DAILY_FACT_CHECKS": "x"}) is None
+    assert BudgetConfig().daily_fact_checks == 40
+
+
+def test_preflight_uses_the_configured_daily_limit(store, probes13, monkeypatch):
+    env = Env()
+    monkeypatch.setattr(c3l_run, "lookups_today", lambda *a, **k: 32)  # the 10 Dec position
+    monkeypatch.setattr(c3l, "PROBE_COUNT", 13)
+    e = _env_vars()
+    pf40 = _pf(env, store, env=e, probes=None, store=None)
+    check = next(c for c in pf40.checks if c.name.startswith("budget: daily lookup limit leaves"))
+    assert not check.ok and "32 + 13 <= 40" in check.detail
+    e = _env_vars() | {"LUCY_DAILY_FACT_CHECKS": "100"}
+    pf100 = _pf(env, store, env=e, probes=None, store=None)
+    check = next(c for c in pf100.checks if c.name.startswith("budget: daily lookup limit leaves"))
+    assert check.ok and "32 + 13 <= 100" in check.detail
+    assert pf100.facts["daily_lookup_limit"] == 100
+    for bad in ("250", "x", "0"):  # only the default or the authorised value
+        pf = _pf(env, store, env=_env_vars() | {"LUCY_DAILY_FACT_CHECKS": bad})
+        assert not pf.ready
+
+
+def test_enforcement_still_refuses_at_the_raised_limit():
+    from datetime import UTC, datetime
+
+    from diski9.match_research import budget
+
+    cfg = BudgetConfig(monthly_ceiling_usd=Decimal("10"), daily_fact_checks=100)
+    r = budget.Reservation("lookup", Decimal("0.03125"), Decimal("0.025"),
+                           datetime(2026, 12, 10, tzinfo=UTC), cfg, pricing.PRICING_VERSION,
+                           "openai", "m", {}, pricing.SAFETY_FACTOR)  # fmt: skip
+    budget.check(budget.BudgetState(fact_checks_today=99), r)
+    with pytest.raises(budget.BudgetRefused) as exc:
+        budget.check(budget.BudgetState(fact_checks_today=100), r)
+    assert exc.value.reason == "daily_limit"
+    with pytest.raises(budget.BudgetRefused) as exc:  # the ceiling still applies
+        budget.check(budget.BudgetState(month_cap_used=Decimal("9.99")), r)
+    assert exc.value.reason == "budget"
+    # the daily window still resets at local midnight (Africa/Johannesburg)
+    p = budget.periods(datetime(2026, 12, 10, 21, 59, tzinfo=UTC), cfg.timezone)
+    assert p.day_end == datetime(2026, 12, 10, 22, 0, tzinfo=UTC)
+
+
+def test_run_refuses_a_runtime_limit_other_than_the_preflight(store, tmp_path, probes13):
+    env = Env()
+    _scripted(env, 4)
+    env.rt.config = BudgetConfig(monthly_ceiling_usd=Decimal("10"), daily_fact_checks=100)
+    with pytest.raises(C2aRefused):
+        _run(env, store, tmp_path)  # preflight checked the default 40
+    assert env.client.responses.calls == [] and env.repo.ledger == []
