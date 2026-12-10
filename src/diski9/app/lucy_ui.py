@@ -38,6 +38,23 @@ CHIPS = (
     "Have they met before?",
     "When is kick-off?",
 )
+# the structured research areas Analyse Match will cover (CP9.6-E; the accepted methodology)
+RESEARCH_AREAS = (
+    "Squad & Availability",
+    "Fitness & Scheduling",
+    "Tactics & Management",
+    "Match Conditions & Motivation",
+    "Match Context",
+)
+ANALYSE_SOON = "Analyse Match is not available yet. It arrives in the next step (CP9.6-E)."
+TALK_SOON = (
+    "Talking to Lucy is coming in a later step. When it arrives you'll be able to switch "
+    "between typing and speaking about the same match, and this conversation will carry on."
+)
+DEMO_USAGE_NOTE = (
+    "Demonstration only: simulated usage in a temporary in-memory ledger. No provider is "
+    "called, nothing is spent and the live ledger is not touched."
+)
 USAGE_NOTE = (
     "Viewing existing football data and ratings does not incur AI charges. Conversations, "
     "web searches and new investigations use your AI allowance."
@@ -89,6 +106,37 @@ def visible() -> bool:
     except (NotAuthenticated, Forbidden):
         return False
     return bool(getattr(p, "onboarded", False))
+
+
+def local_kickoff(kickoff) -> str:
+    """Kick-off in the Match Lab's user-facing convention (local time and zone label, e.g.
+    'Sat 03 Oct, 16:00 SAST'); stored values stay UTC."""
+    from flask import current_app, has_app_context
+
+    data = current_app.config.get("DISKI9_DATA") if has_app_context() else None
+    if data is not None:
+        try:
+            return f"{data.local(str(kickoff))} {data.tz_label}"
+        except (TypeError, ValueError):
+            pass
+    from diski9.lucy.demo_model import local_kickoff as fallback
+
+    return fallback(kickoff)
+
+
+def allowance(svc) -> dict:
+    try:
+        return svc.allowance()
+    except LucyRefused:
+        return {"state": "ok", "message": ""}
+
+
+def status_bar(a: dict) -> list:
+    """The persistent allowance status (shown once, above the composer, instead of a
+    notice per attempt)."""
+    if a.get("state", "ok") == "ok":
+        return []
+    return [icon("info", "ic-sm"), html.Span(a["message"])]
 
 
 # ------------------------------------------------------------- components
@@ -144,7 +192,7 @@ def welcome(ctx_obj) -> html.Div:
     )
 
 
-def transcript(svc, w: str) -> list:
+def transcript(svc, w: str, blocked: bool = False) -> list:
     s = svc.open()
     c = svc.context(s)
     turns = s.thread().turns
@@ -159,6 +207,7 @@ def transcript(svc, w: str) -> list:
                         n_clicks=0,
                         className="lucy-chip",
                         type="button",
+                        disabled=blocked,
                     )
                     for i, t in enumerate(CHIPS)
                 ]
@@ -176,7 +225,7 @@ def context_chip(c) -> list:
     return [html.Span("Talking about", className="lucy-ctx-k"), html.B(c.label)]
 
 
-def composer(w: str) -> html.Div:
+def composer(w: str, blocked: bool = False) -> html.Div:
     return html.Div(
         [
             dcc.Input(
@@ -187,6 +236,7 @@ def composer(w: str) -> html.Div:
                 debounce=False,
                 autoComplete="off",
                 maxLength=2000,
+                disabled=blocked,
                 className="lucy-input",
             ),
             html.Button(
@@ -194,6 +244,7 @@ def composer(w: str) -> html.Div:
                 id={"type": "lucy-send", "w": w},
                 n_clicks=0,
                 type="button",
+                disabled=blocked,
                 className="lucy-send",
                 title="Send",
             ),
@@ -203,16 +254,73 @@ def composer(w: str) -> html.Div:
 
 
 def conversation(svc, w: str) -> list:
+    a = allowance(svc)
+    blocked = a.get("state", "ok") != "ok"
     return [
         html.Div(
-            transcript(svc, w),
+            transcript(svc, w, blocked),
             id={"type": "lucy-transcript", "w": w},
             className="lucy-transcript",
             role="log",
             **{"aria-live": "polite", "aria-label": "Conversation with Lucy"},
         ),
-        composer(w),
+        html.Div(
+            status_bar(a),
+            id={"type": "lucy-status", "w": w},
+            className="lucy-status",
+            role="status",
+        ),
+        composer(w, blocked),
     ]
+
+
+def mode_switch() -> html.Div:
+    """Chat | Talk. Chat works now; Talk is a placeholder (CP9.8: voice). Switching keeps
+    the same match, thread and research context: both modes show the one conversation."""
+    return html.Div(
+        [
+            html.Button(
+                [icon("message", "ic-sm"), "Chat"],
+                id={"type": "lucy-mode", "m": "chat"},
+                n_clicks=0,
+                type="button",
+                className="lucy-mode",
+                **{"aria-pressed": "true"},
+            ),
+            html.Button(
+                [icon("mic", "ic-sm"), "Talk", html.Span("Soon", className="lucy-soon")],
+                id={"type": "lucy-mode", "m": "talk"},
+                n_clicks=0,
+                type="button",
+                className="lucy-mode",
+                **{"aria-pressed": "false"},
+            ),
+        ],
+        className="lucy-modes",
+        role="group",
+        **{"aria-label": "Chat or talk to Lucy"},
+    )
+
+
+def talk_panel() -> html.Div:
+    """The voice-mode placeholder: a larger orb and what is coming. No microphone access,
+    no voice session, no speech recognition or synthesis."""
+    return html.Div(
+        [
+            orb("talk", "xl"),
+            html.H3("Talk to Lucy"),
+            html.P(TALK_SOON, className="muted small"),
+            html.Button(
+                "Continue in Chat",
+                id={"type": "lucy-mode", "m": "chat-back"},
+                n_clicks=0,
+                type="button",
+                className="ch-btn small",
+            ),
+        ],
+        className="lucy-talk",
+        **{"aria-label": "Talk mode (coming soon)"},
+    )
 
 
 def match_card(svc, c) -> list:
@@ -247,7 +355,7 @@ def match_card(svc, c) -> list:
         return kids
     kids.append(
         html.Div(
-            [html.Span(c.competition), " · ", html.Span(c.kickoff[:16] + " UTC")],
+            [html.Span(c.competition), " · ", html.Span(local_kickoff(c.kickoff))],
             className="muted small",
         )
     )
@@ -299,12 +407,63 @@ def match_card(svc, c) -> list:
             )
     kids.append(
         dcc.Link(
-            [icon("arrow-right", "ic-sm"), "Open in Match Lab"],
+            ["Open in Match Lab", icon("arrow-right", "ic-sm")],
             href=lab_href(c.fixture_id, RESEARCH),
-            className="lucy-link",
+            className="ch-lab-link lucy-open-lab",
         )
     )
     return kids
+
+
+def research_card(c) -> list:
+    """Analyse Match: placement only in CP9.6-D. CP9.6-E connects it to the existing
+    research service (reuse first, one confirmation for a new paid investigation,
+    findings, suggested estimated-goal adjustments and discussion). Nothing here starts
+    research or calls a provider."""
+    return [
+        html.Div(
+            ["Match research", html.Span("Coming next", className="lucy-soon")],
+            className="lucy-card-k",
+        ),
+        html.Button(
+            [icon("search", "ic-sm"), "Analyse Match"],
+            id={"type": "lucy-analyse", "w": WORKSPACE},
+            type="button",
+            disabled=True,
+            className="lucy-analyse",
+            title=ANALYSE_SOON,
+            **{"aria-describedby": "lucy-analyse-note"},
+        ),
+        html.P(
+            "Lucy will research this match across five areas, then talk you through her "
+            "findings, the evidence and any suggested changes to the estimated goals. "
+            + ("" if c is not None else "Choose a match first. ")
+            + "Not available yet.",
+            id="lucy-analyse-note",
+            className="muted small",
+        ),
+        html.Details(
+            [
+                html.Summary("What Lucy will research"),
+                html.Ul([html.Li(a) for a in RESEARCH_AREAS], className="lucy-areas"),
+            ],
+            className="lucy-details",
+        ),
+    ]
+
+
+def _data():
+    from flask import current_app, has_app_context
+
+    return current_app.config.get("DISKI9_DATA") if has_app_context() else None
+
+
+def reference_view(c, market: str = "1X2") -> list:
+    """The Match Reference below the workspace (re-rendered whole on every match change,
+    so no figure of the previous match can remain)."""
+    from .lucy_reference import reference
+
+    return reference(_data(), c.fixture_id if c else None, market)
 
 
 def recent_card(svc) -> list:
@@ -351,8 +510,13 @@ def usage_card(svc) -> list:
         ]
     ceiling, used = u["ceiling_usd"], u["used_usd"]
     pct = 0 if not ceiling else min(100.0, float(used / ceiling * 100))
+    demo = bool(getattr(svc, "demo", False))
     return [
-        html.Div("AI allowance this month", className="lucy-card-k"),
+        html.Div(
+            "Demonstration allowance (simulated)" if demo else "AI allowance this month",
+            className="lucy-card-k",
+        ),
+        html.Div(DEMO_USAGE_NOTE, className="lucy-sim") if demo else None,
         html.Div(
             [html.B(f"US${used:.2f}"), html.Span(f" of US${ceiling:.2f} used", className="muted")],
             className="lucy-use",
@@ -370,7 +534,10 @@ def usage_card(svc) -> list:
                 html.Div(
                     [
                         html.Div(
-                            [html.Span("Settled usage"), html.B(f"US${u['settled_usd']:.4f}")]
+                            [
+                                html.Span("Simulated settled usage" if demo else "Settled usage"),
+                                html.B(f"US${u['settled_usd']:.4f}"),
+                            ]
                         ),
                         html.Div(
                             [
@@ -380,7 +547,9 @@ def usage_card(svc) -> list:
                         ),
                         html.Div(
                             [
-                                html.Span("Estimated provider cost"),
+                                html.Span(
+                                    "Simulated provider cost" if demo else "Estimated provider cost"
+                                ),
                                 html.B(f"US${u['estimated_usd']:.4f}"),
                             ]
                         ),
@@ -446,12 +615,20 @@ def page() -> html.Div:
                     html.Section(
                         [
                             html.Div(
-                                context_chip(c),
-                                id={"type": "lucy-ctx", "w": WORKSPACE},
-                                className="lucy-ctx",
+                                [
+                                    html.Div(
+                                        context_chip(c),
+                                        id={"type": "lucy-ctx", "w": WORKSPACE},
+                                        className="lucy-ctx",
+                                    ),
+                                    mode_switch(),
+                                ],
+                                className="lucy-bar-top",
                             ),
                             *conversation(svc, WORKSPACE),
+                            talk_panel(),
                         ],
+                        id={"type": "lucy-convo", "w": WORKSPACE},
                         className="lucy-convo ml-card",
                         **{"aria-label": "Conversation"},
                     ),
@@ -461,6 +638,11 @@ def page() -> html.Div:
                                 match_card(svc, c),
                                 id={"type": "lucy-match", "w": WORKSPACE},
                                 className="ml-card lucy-card",
+                            ),
+                            html.Div(
+                                research_card(c),
+                                id={"type": "lucy-research", "w": WORKSPACE},
+                                className="ml-card lucy-card lucy-research",
                             ),
                             html.Div(
                                 recent_card(svc),
@@ -478,6 +660,12 @@ def page() -> html.Div:
                 ],
                 className="lucy-grid",
             ),
+            html.Section(
+                reference_view(c),
+                id={"type": "lucy-ref", "w": WORKSPACE},
+                className="lucy-ref",
+                **{"aria-label": "Match Reference"},
+            ),
         ],
         className="ch-page lucy-page",
     )
@@ -487,6 +675,7 @@ def stores() -> list:
     """Always in the shell (harmless when Lucy is not available)."""
     return [
         dcc.Store(id="lucy-dock-open", storage_type="session", data=False),
+        dcc.Store(id="lucy-mode-store", storage_type="session", data="chat"),
         dcc.Store(id="lucy-outbox", storage_type="memory"),
     ]
 
@@ -631,6 +820,11 @@ def _all(svc, fn, ids) -> list:
     return [fn(svc, i["w"]) for i in ids]
 
 
+def _orb_cls(w: str, state: str) -> str:
+    size = {WORKSPACE: "lg", "talk": "xl"}.get(w, "sm")
+    return f"lucy-orb {size} {state}"
+
+
 def register(app) -> None:
     app.clientside_callback(
         SEND_JS,
@@ -650,7 +844,8 @@ def register(app) -> None:
     # the orb thinks while a turn is in flight
     app.clientside_callback(
         """function(out, ids) {
-        return (ids || []).map(i => 'lucy-orb ' + (i.w === 'lw' ? 'lg' : 'sm') + ' thinking');
+        const size = (w) => (w === 'lw' ? 'lg' : (w === 'talk' ? 'xl' : 'sm'));
+        return (ids || []).map(i => 'lucy-orb ' + size(i.w) + ' thinking');
     }""",
         Output({"type": "lucy-orb", "w": ALL}, "className"),
         Input("lucy-outbox", "data"),
@@ -661,16 +856,20 @@ def register(app) -> None:
     @app.callback(
         Output({"type": "lucy-transcript", "w": ALL}, "children", allow_duplicate=True),
         Output({"type": "lucy-send", "w": ALL}, "disabled", allow_duplicate=True),
+        Output({"type": "lucy-input", "w": ALL}, "disabled"),
+        Output({"type": "lucy-status", "w": ALL}, "children"),
         Output({"type": "lucy-orb", "w": ALL}, "className", allow_duplicate=True),
         Output({"type": "lucy-usage", "w": ALL}, "children"),
         Input("lucy-outbox", "data"),
         State({"type": "lucy-transcript", "w": ALL}, "id"),
         State({"type": "lucy-send", "w": ALL}, "id"),
+        State({"type": "lucy-input", "w": ALL}, "id"),
+        State({"type": "lucy-status", "w": ALL}, "id"),
         State({"type": "lucy-orb", "w": ALL}, "id"),
         State({"type": "lucy-usage", "w": ALL}, "id"),
         prevent_initial_call=True,
     )
-    def lucy_turn(outbox, t_ids, s_ids, o_ids, u_ids):
+    def lucy_turn(outbox, t_ids, s_ids, i_ids, st_ids, o_ids, u_ids):
         svc = service()
         if not outbox or svc is None:
             raise PreventUpdate
@@ -678,10 +877,14 @@ def register(app) -> None:
             svc.send(None, outbox.get("text", ""))
         except LucyRefused:
             raise PreventUpdate from None
-        orb_cls = ["lucy-orb sm idle" if i["w"] != WORKSPACE else "lucy-orb lg idle" for i in o_ids]
+        a = allowance(svc)
+        blocked = a.get("state", "ok") != "ok"
+        orb_cls = [_orb_cls(i["w"], "idle") for i in o_ids]
         return (
-            _all(svc, transcript, t_ids),
-            [False] * len(s_ids),
+            [transcript(svc, i["w"], blocked) for i in t_ids],
+            [blocked] * len(s_ids),
+            [blocked] * len(i_ids),
+            [status_bar(a) for _ in st_ids],
             orb_cls,
             [usage_card(svc) for _ in u_ids],
         )
@@ -691,6 +894,8 @@ def register(app) -> None:
         Output({"type": "lucy-ctx", "w": ALL}, "children"),
         Output({"type": "lucy-match", "w": ALL}, "children"),
         Output({"type": "lucy-recent", "w": ALL}, "children"),
+        Output({"type": "lucy-research", "w": ALL}, "children"),
+        Output({"type": "lucy-ref", "w": ALL}, "children"),
         Output("lucy-dock-open", "data", allow_duplicate=True),
         Input({"type": "lucy-pick", "w": ALL}, "value"),
         Input({"type": "lucy-ask", "f": ALL}, "n_clicks"),
@@ -699,9 +904,11 @@ def register(app) -> None:
         State({"type": "lucy-ctx", "w": ALL}, "id"),
         State({"type": "lucy-match", "w": ALL}, "id"),
         State({"type": "lucy-recent", "w": ALL}, "id"),
+        State({"type": "lucy-research", "w": ALL}, "id"),
+        State({"type": "lucy-ref", "w": ALL}, "id"),
         prevent_initial_call=True,
     )
-    def lucy_context(picks, asks, resumes, t_ids, c_ids, m_ids, r_ids):
+    def lucy_context(picks, asks, resumes, t_ids, c_ids, m_ids, r_ids, rs_ids, ref_ids):
         """Set the match in context (picker, Ask Lucy, or an earlier match). Each match
         has its own thread: nothing of one match's conversation reaches another."""
         svc = service()
@@ -722,14 +929,66 @@ def register(app) -> None:
         except (LucyRefused, ContextError):
             raise PreventUpdate from None
         open_dock = True if trig["type"] == "lucy-ask" else no_update
+        blocked = allowance(svc).get("state", "ok") != "ok"
         return (
-            _all(svc, transcript, t_ids),
+            [transcript(svc, i["w"], blocked) for i in t_ids],
             [context_chip(c) for _ in c_ids],
             [match_card(svc, c) for _ in m_ids],
             [recent_card(svc) for _ in r_ids],
+            [research_card(c) for _ in rs_ids],
+            [reference_view(c) for _ in ref_ids],
             open_dock,
         )
 
+    @app.callback(
+        Output({"type": "lucy-ref-probs", "w": ALL}, "children"),
+        Input({"type": "lucy-ref-market", "w": ALL}, "value"),
+        prevent_initial_call=True,
+    )
+    def lucy_ref_market(values):
+        """The reference's market selector: the probabilities card of the match in
+        context only (stored data; no provider call)."""
+        svc = service()
+        if svc is None or not values:
+            raise PreventUpdate
+        try:
+            c = svc.context(svc.open())
+        except LucyRefused:
+            raise PreventUpdate from None
+        data = _data()
+        market = values[0] if values[0] in ("1X2", "BTTS", "OU25") else "1X2"
+        if c is None or data is None:
+            raise PreventUpdate
+        from .lucy_reference import _context, probabilities_block
+
+        r, ov, _ = _context(data, c.fixture_id)
+        if r is None:
+            raise PreventUpdate
+        return [probabilities_block(data, r, ov, market)]
+
+    # Chat | Talk: the choice persists for the browser session; both modes show the same
+    # conversation (Talk only replaces the composer with the voice placeholder)
+    app.clientside_callback(
+        """function(clicks, ids, mode, convos) {
+        const t = dash_clientside.callback_context.triggered_id;
+        let m = mode === 'talk' ? 'talk' : 'chat';
+        if (t && typeof t === 'object') {
+            const k = (ids || []).findIndex(i => i.m === t.m);
+            if (k >= 0 && (clicks || [])[k]) { m = t.m === 'talk' ? 'talk' : 'chat'; }
+        }
+        const cls = 'lucy-convo ml-card' + (m === 'talk' ? ' mode-talk' : '');
+        return [m, (convos || []).map(() => cls),
+                (ids || []).map(i => (i.m === 'chat-back' ? null
+                                      : String((i.m === 'talk') === (m === 'talk'))))];
+    }""",
+        Output("lucy-mode-store", "data"),
+        Output({"type": "lucy-convo", "w": ALL}, "className"),
+        Output({"type": "lucy-mode", "m": ALL}, "aria-pressed"),
+        Input({"type": "lucy-mode", "m": ALL}, "n_clicks"),
+        State({"type": "lucy-mode", "m": ALL}, "id"),
+        State("lucy-mode-store", "data"),
+        State({"type": "lucy-convo", "w": ALL}, "id"),
+    )
     app.clientside_callback(
         """function(fab, close, open) {
         const t = dash_clientside.callback_context.triggered_id;

@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
 
 from .model import FunctionCall, ModelStep, ScriptedModel
 
@@ -89,29 +91,114 @@ def _plan(text: str, tools: set, ctx: dict) -> list[tuple[str, dict]]:
     return [(n, a) for n, a in calls if n in tools]
 
 
+POWER_WORDS = ("power", "tempo", "rating", "strong", "stronger", "who's better")
+SAST = ZoneInfo("Africa/Johannesburg")  # the application's user-facing time zone
+
+
+def local_kickoff(kickoff: str) -> str:
+    """Kick-off in the application's user-facing convention (as the Match Lab shows it)."""
+    try:
+        dt = datetime.fromisoformat(str(kickoff).replace("Z", "+00:00"))
+    except ValueError:
+        return str(kickoff)
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    return dt.astimezone(SAST).strftime("%a %d %b, %H:%M") + " SAST"
+
+
+def _names(ctx: dict) -> tuple[str, str]:
+    m = ctx.get("match_in_context") or {}
+    return (m.get("home_team") or {}).get("name", "the home side"), (m.get("away_team") or {}).get(
+        "name", "the away side"
+    )
+
+
 def _ratings_reply(r: dict, ctx: dict) -> list[str]:
+    """Football meaning first: who is stronger, what the venue does, what to expect; one or
+    two of the application's figures; the detail is offered, not recited."""
     if r.get("status") != "ok":
         return [f"I couldn't get the ratings for this one: {r.get('message', 'not available')}."]
-    out = []
+    home, away = _names(ctx)
     mu = r.get("matchup") or {}
-    if r.get("numbers") and mu.get("summary_sentences"):
-        s = mu["summary_sentences"]
-        out.append(s[0])
-        if len(s) > 2:
-            out.append(s[2])
-    else:  # State C or words only: the qualitative descriptions
-        m = ctx.get("match_in_context") or {}
-        names = {m.get(k, {}).get("name") for k in ("home_team", "away_team")}
-        for team in (r.get("league") or {}).get("teams", []):
-            if team.get("team_name") in names:
-                out.append(
-                    f"{team['team_name']}: {team['power'].lower()}; {team['tempo'].lower()}."
-                )
-    if r.get("numbers") is False:
+    if r.get("numbers") and mu.get("available"):
+        v = mu.get("values") or {}
+        fav = {"home": home, "away": away}.get(mu.get("favoured_before_venue") or "")
+        diff = mu.get("power_difference")
+        if diff == "evenly_matched" or not fav:
+            fav = None
+            first = "There's not much between them on quality - they're evenly matched on Power."
+        elif "power_difference" in (mu.get("borderline") or []):
+            first = f"{fav} are the stronger side on Power, though not by a big margin."
+        else:
+            size = "a clear" if diff == "clear_power_edge" else "a big"
+            first = f"{fav} are the stronger side, with {size} edge on Power."
+        out = [first]
+        try:
+            lh, la = float(v["lambda_home"]), float(v["lambda_away"])
+        except (KeyError, TypeError, ValueError):
+            lh = la = None
+        if lh is not None:
+            lead = home if lh > la else away
+            goals = f"the model has {home} on {lh:.2f} goals and {away} on {la:.2f}"
+            if abs(lh - la) < 0.08:
+                out.append(f"Once home advantage is added it's very even: {goals}.")
+            elif fav and lead != fav:
+                out.append(f"But home advantage tips it back the other way: {goals}.")
+            elif not fav and abs(lh - la) >= 0.3:
+                out.append(f"Home advantage makes the difference: {goals}.")
+            else:
+                out.append(f"With the venue included, {goals}.")
+        tempo = mu.get("matchup_tempo_effect")
+        total = mu.get("fixture_total")
+        t_words = {
+            "negligible": "Tempo won't change much here",
+            "modest": "Tempo nudges the goals a little",
+            "notable": "Tempo makes a real difference to the goals here",
+        }.get(tempo)
+        g_words = {
+            "typical": "a fairly typical game for goals in this league",
+            "higher_scoring": "a higher-scoring game than usual for this league",
+            "lower_scoring": "a lower-scoring game than usual for this league",
+        }.get(total)
+        if t_words and g_words:
+            out.append(f"{t_words}, and it looks like {g_words}.")
+        out.append("Want me to unpack the Power and Tempo detail, or look at recent form?")
+        return out
+    # State C (words only): the qualitative descriptions, no figures
+    out = []
+    for team in (r.get("league") or {}).get("teams", []):
+        if team.get("team_name") in (home, away):
+            out.append(f"{team['team_name']}: {team['power'].lower()}; {team['tempo'].lower()}.")
+    if not out:
         out.append(
-            "For this match I'm keeping it to words - there's no model estimate to put numbers on."
+            f"I don't have a Power and Tempo description for {home} or {away} in the stored data."
         )
+    out.append(
+        "There's no model estimate for this match, so I'll describe the teams rather than "
+        "put numbers on them."
+    )
     return out
+
+
+def _unavailable_ratings(ctx: dict) -> str:
+    """Asked about Power and Tempo where the research state offers no ratings: say so,
+    plainly, and what can still be discussed (never invent ratings)."""
+    m = ctx.get("match_in_context") or {}
+    tools = set(ctx.get("tools_available") or [])
+    offered = (
+        ("team_matches", "recent form"),
+        ("head_to_head", "head-to-head"),
+        ("fixture_facts", "the fixture details"),
+        ("standings", "the league table"),
+    )
+    still = [w for t, w in offered if t in tools]
+    can = ", ".join(still[:-1]) + (" and " + still[-1] if len(still) > 1 else "".join(still))
+    return (
+        f"I can't give you a Power and Tempo comparison for {m.get('match', 'this match')}: "
+        "there's no model estimate or market starting point stored for it, so the ratings "
+        "aren't available and I won't guess them. "
+        + (f"I can still go through {can}. Shall I start with recent form?" if can else "")
+    ).strip()
 
 
 def _compose(text: str, outputs: list[tuple[str, dict]], ctx: dict) -> str:
@@ -152,7 +239,12 @@ def _compose(text: str, outputs: list[tuple[str, dict]], ctx: dict) -> str:
                 )
         elif name == "fixture_facts" and r.get("status") == "ok":
             d = r["data"]
-            parts.append(f"{d['home_team']} v {d['away_team']} kicks off {d['kickoff'][:16]} UTC.")
+            parts.append(
+                f"{d['home_team']} v {d['away_team']} kicks off {local_kickoff(d['kickoff'])}."
+            )
+    asked = {n for n, _ in outputs}
+    if _has(t, *POWER_WORDS) and "team_ratings" not in asked and m:
+        parts.append(_unavailable_ratings(ctx))
     if not parts:
         if not m:
             return (
@@ -164,14 +256,7 @@ def _compose(text: str, outputs: list[tuple[str, dict]], ctx: dict) -> str:
             f"Happy to talk about {m.get('match')}. Ask me about Power and Tempo, recent "
             "form, head-to-head or the fixture itself, and I'll check the data."
         )
-    asked = {n for n, _ in outputs}
-    if "team_ratings" in asked and "team_matches" not in asked:
-        parts.append(
-            "That's a screening view: worth a closer look isn't the same as "
-            "likely, and likely isn't the same as value. Want the recent form "
-            "next?"
-        )
-    elif "team_matches" in asked and "team_ratings" not in asked:
+    if "team_matches" in asked and "team_ratings" not in asked:
         parts.append(
             "Form is already part of the model's numbers, so I'd use it as "
             "context rather than a reason to change anything."

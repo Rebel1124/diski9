@@ -163,6 +163,67 @@ def test_ceiling_and_authorisation_refuse_before_any_model_call(store):
     assert res.reason == "not_authorised" and model2.calls == []
 
 
+def test_allowance_status_distinguishes_exhausted_from_insufficient(store):
+    """The persistent status: nothing left vs less than one turn's reservation; and a
+    refused attempt adds its notice once, not once per attempt."""
+    from diski9.lucy.service import ALLOWANCE_EXHAUSTED
+
+    ok = service(store, ScriptedModel([reply()]))
+    assert ok.allowance()["state"] == "ok" and ok.allowance()["needed_usd"] == Decimal("0.09")
+    low = service(store, ScriptedModel([]), config={"monthly_ceiling_usd": Decimal("0.05")})
+    a = low.allowance()
+    assert a["state"] == "insufficient" and "US$0.05" in a["message"] and "US$0.09" in a["message"]
+    s = low.open()
+    for _ in range(3):
+        _, res = low.send(s.session_id, "Hello")
+        assert res.reason == "budget"
+    notices = [t for t in s.thread().turns if t.role == "notice"]
+    assert len(notices) == 1 and notices[0].text == a["message"]
+    none = service(store, ScriptedModel([]), config={"monthly_ceiling_usd": Decimal("0")})
+    assert none.allowance() == {**none.allowance(), "state": "exhausted",
+                                "message": ALLOWANCE_EXHAUSTED}  # fmt: skip
+
+
+def test_demo_explains_unavailable_ratings_and_uses_sast(store):
+    """Asked about Power and Tempo where the research state offers no ratings, the demo
+    says so and names what remains; it never invents ratings. Kick-off is in SAST."""
+    from diski9.lucy.demo_model import demo_policy
+
+    ctx = {"match_in_context": {"match": "Venezia v Sassuolo", "research_state": "unavailable",
+                                "home_team": {"name": "Venezia", "team_id": 1},
+                                "away_team": {"name": "Sassuolo", "team_id": 2}},
+           "tools_available": ["team_matches", "head_to_head", "fixture_facts"]}  # fmt: skip
+    items = [
+        {"role": "developer", "content": "Application context (trusted): " + json.dumps(ctx)},
+        {"role": "user", "content": "Who's stronger on Power and Tempo?"},
+    ]
+    tools = [{"name": n} for n in ctx["tools_available"]]
+    step = demo_policy("", items, tools)  # no ratings tool: straight to the reply
+    assert not step.calls
+    t = step.text
+    assert "can't give you a Power and Tempo comparison for Venezia v Sassuolo" in t
+    assert "recent form, head-to-head and the fixture details" in t
+    assert "Ask me about Power and Tempo" not in t and not any(c.isdigit() for c in t)
+    svc = build_demo_service(store, clock)
+    s = svc.open()
+    svc.set_context(s.session_id, D.MAIN)
+    _, res = svc.send(s.session_id, "When is kick-off?")
+    assert "SAST" in res.reply and "UTC" not in res.reply
+
+
+def test_demo_usage_never_reaches_the_live_ledger(store, monkeypatch):
+    """The demonstration runs on its own in-memory ledger and synthetic authoriser, and
+    refuses to start in production."""
+    svc = build_demo_service(store, clock)
+    assert isinstance(svc.runtime.repo_for(TrustedOwner(demo_owner(D.NOW).user_id,
+                                                        established_by="server_session")),
+                      InMemoryRepository)  # fmt: skip
+    assert svc.demo is True
+    monkeypatch.setenv("DISKI9_ENV", "production")
+    with pytest.raises(RuntimeError):
+        build_demo_service(store, clock)
+
+
 def test_failures_are_settled_and_shown(store):
     repo = InMemoryRepository()
     svc = service(store, ScriptedModel([ModelFailure("provider_error:Timeout",
@@ -203,7 +264,9 @@ def test_demo_replies_use_application_figures(store):
     svc.set_context(s.session_id, D.MAIN)
     _, res = svc.send(s.session_id, "Who is stronger on Power?")
     assert res.status == "completed" and res.checked == ("team ratings",)
-    assert "Power edge" in res.reply and "-0.1%" in res.reply  # the service's own strings
+    # football meaning first, with the application's own figures (estimated goals)
+    assert res.reply.startswith("Ashford are the stronger side on Power")
+    assert "1.51" in res.reply and "1.38" in res.reply and "value" not in res.reply
     _, res = svc.send(s.session_id, "Is Ashford a banker?")
     assert "nothing here is a sure thing" in res.reply
     assert svc.usage()["used_usd"] > 0  # conversation is accounted against the ceiling

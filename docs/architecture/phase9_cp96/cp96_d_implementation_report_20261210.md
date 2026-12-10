@@ -123,3 +123,111 @@ ledger (accepted offline pattern) and refuses to start when `DISKI9_ENV=producti
 CP9.6-D used about 22 h of the accepted 20–30 h. Remaining CP9.6: E 12–18 h (plus about 2 h
 for owner tools in the registry), F 5–8 h; remaining Phase 9 otherwise unchanged
 (CP9.7 22–36 h, CP9.8 22–35 h, CP9.9 20–30 h, CP9.10 17–26 h, Power & Tempo items 11–19 h).
+
+## 7. Owner refinements (10 Dec 2026, within CP9.6-D; register P9-CP96-D-REFINE)
+
+| # | Refinement | Implementation |
+|---|---|---|
+| 1 | Visual identity: blue and gold | Lucy's tokens now reference the Training Ground level tokens (`--lucy: var(--tg-l2)` blue, `--lucy-gold: var(--tg-l3)` gold; the level tokens are defined once with the Training Ground levels). Lucy's messages blue-tinted, owner messages gold-tinted, blue-and-gold orb (idle breathing and thinking animations kept), send button, chips, dock, Ask Lucy and Analyse Match in the same palette. Semantic colours (warnings, EV, outcomes, research-state badges, Model/Market role tags) unchanged. |
+| 2 | Navigation icon | The Lucy-specific icon colour rule is removed: grey inactive, gold selected, shared hover and active background. |
+| 3 | Workspace alignment | Conversation card and side column share one grid row (stretch), the last side card grows, the transcript flexes and scrolls internally with the composer fixed at the card's bottom; no fixed heights. Stacks naturally below 960 px. Browser check: bottoms within 2 px at 1280 px. |
+| 4 | Analyse Match | A "Match research" card under the match card: prominent, disabled Analyse Match button ("Coming next"), the five research areas behind "What Lucy will research", and "Not available yet". No research engine, no provider call. |
+| 5 | Chat \| Talk | Selector in the conversation header; the choice persists for the browser session. Talk replaces the composer with a voice placeholder (large orb, explanation, "Continue in Chat") over the same conversation and match. No microphone access, LiveKit voice, STT or TTS (static check in the tests). |
+| 6 | Weekly history | Assessed only (section 8). The card stays "Earlier this session". |
+| 7 | Open in Match Lab | Compact outlined button (the Back to Home style), still built with `links.lab_href`. |
+| 8a | Unavailable research context | When ratings are not offered for the match's research state, the scripted reply says so plainly ("I can't give you a Power and Tempo comparison … I won't guess them") and lists what remains (form, head-to-head, fixture details). No ratings are invented; State A/B/C restrictions unchanged. |
+| 8b | Allowance | `LucyService.allowance()` distinguishes **exhausted** (nothing left this month) from **insufficient** (less than one turn's reservation, US$0.09). A persistent status sits above the composer; input, send and suggestions are disabled; conversations, data and the reference stay available. A refused attempt adds its notice once, never repeatedly. The ledger's reservation check remains the control. |
+| 8c | Demonstration usage | The allowance card reads "Demonstration allowance (simulated)" with a note that usage is simulated in a temporary in-memory ledger; the demo runtime is an `InMemoryRepository` and refuses to start in production (tested). |
+| 8d | Time zone | Fixture times use the Match Lab convention (`ScreenerData.local` + zone label, e.g. "Sat 03 Oct, 16:00 SAST"); the scripted kick-off reply too. Stored values stay UTC. |
+| 8e | Wording | Scripted Power and Tempo replies now lead with football meaning (who is stronger, what home advantage does, what to expect for goals), quote one pair of the application's estimated goals and offer the detail. The value disclaimer is no longer appended to a simple comparison. Persona and guidance untouched. |
+| + | Match Reference | Section 9. |
+
+## 8. Weekly conversation persistence: assessment and recommendation (not implemented)
+
+**What exists.** Sessions are in memory (one per owner, one thread per match, 12-hour idle
+expiry). Design record D-3 currently says *no transcripts stored*; research runs,
+revisions and the usage ledger are retained 13 months (`match_research` schema, app_0013/14).
+The authoritative week is `challenge.home.research_week`: Monday 00:00 SAST to the next
+Monday 00:00 SAST (exclusive), the same definition used by Home and the research list.
+
+**Recommendation (smallest appropriate approach).**
+
+- **Owner decision needed first:** amend D-3 from "no transcripts stored" to "Lucy text
+  conversations retained until the end of the research week, then deleted". Voice audio
+  stays unrecorded; spoken turns would be stored only as their text transcript (CP9.8).
+- **Storage:** one new table in the existing `match_research` schema (migration app_0015),
+  `conversation_turns`: `user_id`, `assistant`, `fixture_id`, `week_start` (the
+  `research_week` start, computed server-side), `seq`, `role` (owner/lucy/notice), `text`,
+  `checked`, `created_at` (database clock). Owner isolation by the schema's existing
+  `match_research.user_id` transaction setting and row policy pattern; the
+  `research_service` repository writes it, nothing else. No model outputs other than the
+  visible reply; no tool payloads.
+- **Reading:** `SessionStore` becomes a cache over the table: on open it loads only the
+  current week's threads for that owner and assistant; "Earlier this week" lists that
+  week's fixtures. Match isolation is unchanged (one thread per fixture; the model still
+  receives only the active thread's window).
+- **Weekly reset and deletion:** rows with `week_start` before the current week are
+  invisible immediately (query filter) and physically deleted by a small idempotent purge
+  step on the existing scheduler tick (and on open, as a backstop). The purge touches only
+  `conversation_turns`: sealed research, revisions, judgement threads, integrity records,
+  the usage ledger, Your View and portfolios are separate tables and are never deleted or
+  changed by it.
+- **Distinguishing retention:** conversations live one week (convenience); research and
+  ledger rows keep their 13-month integrity retention. A conversation may *refer* to a
+  research run by id, never copy or alter it.
+- **Implications:** a stored-transcript privacy statement for the owner (and later
+  Jenkins/public users, where a shorter or opt-in policy may be wanted); backups contain
+  up to a week of text; PostgreSQL required (demo/SQLite keeps memory-only); tests for
+  isolation, week boundary at Monday 00:00 SAST, purge scope and restart survival.
+- **Effort:** 8–12 h (migration and repository 3–4 h, session store and purge 2–3 h, UI
+  label and resume 1 h, tests including PostgreSQL integration 2–4 h). Best placed with
+  CP9.6-F, when the worker (which owns live sessions) is wired; it does not need
+  CP9.6-E.
+
+## 9. Match Reference dashboard
+
+A section below the workspace, re-rendered whole on every match change (picker, Ask Lucy,
+resume), so no figure of a previous match can remain. Module `diski9/app/lucy_reference.py`;
+no calculation of its own:
+
+| Card | Source (unchanged Match Lab services) |
+|---|---|
+| Estimated goals: Diski 9 model and market-implied, home/away/total, one-line gist | Goal Model payload via `lab_context.resolve` (research context, as a Match Lab research link); CP4R `ScreenerData.market_baseline` (fresh or historical fit, or its stated reason) |
+| Probabilities and odds, market selector (Match Result, BTTS, Over/Under 2.5) | `lab.market_value` → `odds.value.compare`: model (or market-implied fit in State B) probability, margin-removed market probability, observed consensus odds; `views.freshness_text` for observation times. No edge, EV or verdict. |
+| Power & Tempo: scores, ranks, interpretations, "How they compare" | `power_tempo.view_model` and its team cards and story |
+| Recent form: Diski Form Score and W/D/L | `views.form_tile`, `lab._recent_summary` |
+| Expanders: league positions, head-to-head, league Power & Tempo scatter, recent rating history | `views.positions_section`, `views.h2h_section`, `power_tempo` scatter and history blocks |
+
+The analytical context line (latest data, model calculation and odds observation times,
+SAST) is the Match Lab's `context_line`. Unavailable data shows a stated unavailable state
+(no model, no market fit with its reason, no prices). Viewing, expanding or switching
+reads stored data only (tested: no ledger usage; the module imports no provider, research
+or Lucy code). The figures are the Match Lab's, which the owner can see there anyway; what
+Lucy may consume remains her registry's State A/B/C decision. No visualisation needed
+deferral: all reuse existing components.
+
+**CP9.6-E requirement recorded (P9-CP96-D-REF):** extend the reference with Lucy's
+research-based view as a third, separately labelled column (original model, market,
+Lucy's research), showing proposed estimated-goal adjustments and which research result
+or approved revision is displayed; conditional scenarios separate from active
+recommendations; distinct from Your View; no automatic approval, application or Your View
+writes (CP9.7 boundaries unchanged).
+
+## 10. Refinement tests and estimates
+
+- Core: 20 tests (adds allowance states and single notice, unavailable-ratings reply and
+  SAST, demo ledger isolation and production refusal; demo wording assertion updated).
+- Interface: 13 tests (adds palette and nav-icon conventions, Analyse/Talk placeholders
+  with no voice APIs, SAST kick-off and Open in Match Lab, allowance status disabling the
+  composer, reference data consistency with the Match Lab sources, reference unavailable
+  states, no paid or provider calls). Browser journeys at 390/768/1280: Talk mode, card
+  alignment and internal scrolling, reference market selector, reference switching with
+  no stale figures, allowance status without repeated notices.
+- Effort for these refinements: about 7 h (Match Reference about 3 h of it). Remaining
+  estimates unchanged except the weekly persistence option (+8–12 h, if approved) and
+  CP9.6-E +1–2 h for the research column in the reference.
+- Regression after the refinements: Lucy core and interface, navigation, Challenge state
+  and interface, Match Lab stages, Match Lab and Power & Tempo interface: 162 passed;
+  A3 guidance (unit and browser), app, finance, Power & Tempo browser, detail layout and
+  CP3B-1: 103 passed. Lint and format clean. Screenshots refreshed in
+  `docs/screenshots/cp96d/` (new: `lucy_talk_*`, `lucy_reference_*`).

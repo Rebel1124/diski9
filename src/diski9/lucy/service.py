@@ -24,12 +24,13 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 
 from diski9.backend.auth.permissions import Forbidden, NotAuthenticated, require_feature
+from diski9.research_providers import pricing
 from diski9.research_service.investigate import usage_summary
 from diski9.research_service.settings import TrustedOwner
 
 from .assistant import LUCY, Assistant
 from .context import ContextError, MatchContext, resolve_context
-from .engine import TurnResult, owner_message, run_turn
+from .engine import TURN_RESERVATION, TurnResult, owner_message, run_turn
 from .model import is_offline
 from .sessions import Session, SessionStore, Turn
 
@@ -126,15 +127,14 @@ class LucyService:
             assistant=self.assistant,
         )
         if result.status == "refused" and result.reason not in ("empty_message",):
-            with s.lock:  # the owner sees why, in the conversation
-                s.thread().add(
-                    Turn(
-                        "notice",
-                        owner_message(result.reason),
-                        self.runtime.clock(),
-                        status="refused",
-                    )
-                )
+            text = owner_message(result.reason)
+            if result.reason == "budget":  # say which: used up, or too little for a turn
+                text = self.allowance()["message"] or text
+            with s.lock:  # the owner sees why, in the conversation - once, not per attempt
+                turns = s.thread().turns
+                last = turns[-1] if turns else None
+                if not (last and last.role == "notice" and last.text == text):
+                    s.thread().add(Turn("notice", text, self.runtime.clock(), status="refused"))
         return s, result
 
     # ------------------------------------------------------------------ usage
@@ -157,5 +157,37 @@ class LucyService:
             "month_start": u.get("month_start"),
         }
 
+    def allowance(self) -> dict:
+        """Whether another paid turn can be authorised under the monthly ceiling.
 
-__all__ = ["LucyRefused", "LucyService"]
+        ``state`` is ``ok``, ``exhausted`` (nothing left this month) or ``insufficient``
+        (something left, but less than one turn's reservation). Display and the composer
+        follow it; the ledger's own reservation check stays the control."""
+        _, needed = pricing.reservation_amounts(TURN_RESERVATION)
+        try:
+            remaining = self.usage()["remaining_usd"]
+        except LucyRefused:
+            raise
+        except Exception:  # noqa: BLE001 - unknown: let the ledger decide per turn
+            return {"state": "ok", "remaining_usd": None, "needed_usd": needed, "message": ""}
+        if remaining < Decimal("0.005"):  # nothing left to the cent
+            state, msg = "exhausted", ALLOWANCE_EXHAUSTED
+        elif remaining < needed:
+            state = "insufficient"
+            msg = ALLOWANCE_INSUFFICIENT.format(remaining=remaining, needed=needed)
+        else:
+            state, msg = "ok", ""
+        return {"state": state, "remaining_usd": remaining, "needed_usd": needed, "message": msg}
+
+
+ALLOWANCE_EXHAUSTED = (
+    "This month's AI allowance has been used up, so Lucy can't reply until it resets next "
+    "month. Your conversations, football data and ratings are still available."
+)
+ALLOWANCE_INSUFFICIENT = (
+    "The AI allowance left this month (US${remaining:.2f}) is less than one reply can need "
+    "(up to US${needed:.2f}), so Lucy can't reply for now. Your conversations, football data "
+    "and ratings are still available."
+)
+
+__all__ = ["ALLOWANCE_EXHAUSTED", "ALLOWANCE_INSUFFICIENT", "LucyRefused", "LucyService"]

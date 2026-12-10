@@ -89,6 +89,153 @@ def test_workspace_layout_and_usage_wording(env):
         assert len(log) == 1 and getattr(log[0], "aria-live") == "polite"
 
 
+def _by_type(tree, kind):
+    return _find(tree, lambda c: isinstance(getattr(c, "id", None), dict)
+                 and c.id.get("type") == kind)  # fmt: skip
+
+
+def test_identity_palette_and_navigation_icon_follow_the_conventions():
+    """Lucy's identity is the Training Ground's blue (Intermediate) and gold (Advanced)
+    tokens; the earlier violet is gone and the nav icon has no colour of its own."""
+    import pathlib
+
+    css = (pathlib.Path(lucy_ui.__file__).parent / "assets" / "style.css").read_text()
+    lucy = css[css.index("CP9.6-D: Lucy workspace"):]
+    assert "--lucy: var(--tg-l2)" in lucy and "--lucy-gold: var(--tg-l3)" in lucy
+    assert "--tg-l2: #60a5fa" in css and "--tg-l3: #f2b84b" in css
+    assert "#a78bfa" not in lucy and "167, 139, 250" not in lucy
+    assert ".nav-lucy .nav-ic" not in css  # grey, gold when selected: the shared rules
+
+
+def test_analyse_match_and_talk_are_placeholders_only(env):
+    """Analyse Match is placed and disabled (CP9.6-E); Talk is a visual placeholder with
+    no microphone, voice session, speech recognition or synthesis anywhere."""
+    import pathlib
+
+    app = _owner_app(env)
+    svc = app.server.config["DISKI9_LUCY"]
+    with app.server.test_request_context("/lucy"):
+        svc.set_context(None, D.MAIN)
+        page = lucy_ui.page()
+        btn = _by_type(page, "lucy-analyse")[0]
+        assert btn.disabled is True and "Analyse Match" in _text(btn)
+        t = _text(page)
+        assert all(a in t for a in lucy_ui.RESEARCH_AREAS) and "Not available yet" in t
+        modes = _by_type(page, "lucy-mode")
+        assert [m.id["m"] for m in modes] == ["chat", "talk", "chat-back"]
+        assert lucy_ui.TALK_SOON in t and "Earlier this session" in t  # not relabelled
+    root = pathlib.Path(lucy_ui.__file__).parent
+    code = "".join(p.read_text() for p in [*root.glob("assets/*.js"), root / "lucy_ui.py",
+                                           root / "lucy_reference.py"])  # fmt: skip
+    for api in ("getUserMedia", "mediaDevices", "SpeechRecognition", "speechSynthesis",
+                "livekit-client", "AudioContext"):  # fmt: skip
+        assert api not in code, api
+
+
+def test_kickoff_uses_the_match_lab_time_convention(env):
+    data, _ = env
+    app = _owner_app(env)
+    svc = app.server.config["DISKI9_LUCY"]
+    r, _, _ = data.detail(D.MAIN)
+    with app.server.test_request_context("/lucy"):
+        svc.set_context(None, D.MAIN)
+        card = _text(_by_type(lucy_ui.page(), "lucy-match")[0])
+        assert f"{data.local(r['fixture']['kickoff'])} SAST" in card and "UTC" not in card
+        assert "Open in Match Lab" in card
+
+
+def test_allowance_status_disables_paid_messages(env):
+    """When no further turn can be authorised the composer is disabled with one persistent
+    status (insufficient or exhausted); the demo allowance is labelled as simulated."""
+    data, store = env
+    svc = build_demo_service(store, lambda: D.NOW)
+    svc.runtime.config = dataclasses.replace(svc.runtime.config,
+                                             monthly_ceiling_usd=Decimal("0.05"))  # fmt: skip
+    app = create_app(data, lucy=svc)
+    with app.server.test_request_context("/lucy"):
+        svc.set_context(None, D.MAIN)
+        page = lucy_ui.page()
+        assert _by_type(page, "lucy-input")[0].disabled is True
+        assert _by_type(page, "lucy-send")[0].disabled is True
+        assert all(c.disabled for c in _by_type(page, "lucy-chip"))
+        status = _text(_by_type(page, "lucy-status")[0])
+        assert "less than one reply can need" in status
+        t = _text(page)
+        assert "Demonstration allowance (simulated)" in t and lucy_ui.DEMO_USAGE_NOTE in t
+    with _owner_app(env).server.test_request_context("/lucy"):
+        page = lucy_ui.page()
+        assert _by_type(page, "lucy-input")[0].disabled is False
+        assert _text(_by_type(page, "lucy-status")[0]) == ""
+
+
+def test_match_reference_uses_the_match_lab_sources(env):
+    """Every reference figure is the Match Lab's: the Goal Model payload, the CP4R market
+    baseline, ``compare`` (margin removed) and the observed consensus odds."""
+    from diski9.app.lab import market_value
+    from diski9.app.lucy_reference import reference
+
+    data, _ = env
+    r, ov, _ = data.detail(D.MAIN)
+    with _owner_app(env).server.test_request_context("/lucy"):
+        t = _text(reference(data, D.MAIN))
+    eg = r["goal_model"]["estimated_goals"]
+    assert f"{eg['home']:.2f}" in t and f"{eg['away']:.2f}" in t
+    assert f"{eg['home'] + eg['away']:.2f}" in t
+    mb = data.market_baseline(D.MAIN).payload()["estimated_goals"]
+    assert f"{mb['home']:.2f}" in t and f"{mb['away']:.2f}" in t
+    mv = market_value("1X2", ov, r["goal_model"]["probabilities"])
+    for o in mv.outcomes:
+        assert f"{o.probability * 100:.1f}%" in t and f"{o.market_probability * 100:.1f}%" in t
+        assert f"{float(o.odds):.2f}" in t
+    for words in ("Match Reference", "Estimated goals", "Probabilities and odds",
+                  "Power & Tempo", "Recent form", "League positions", "Head-to-head",
+                  "League Power and Tempo", "Recent Power and Tempo history",
+                  "margin included", "SAST"):  # fmt: skip
+        assert words in t, words
+    assert "Edge" not in t and " EV" not in t  # reference only: no value verdicts
+
+
+def test_match_reference_unavailable_states_never_invent_values(env):
+    from diski9.app.lucy_reference import probabilities_block, reference
+
+    data, _ = env
+    r, _, _ = data.detail(D.MAIN)
+    no_model = {**r, "goal_model": {"available": False, "message": "No model for this league."}}
+    with _owner_app(env).server.test_request_context("/lucy"):
+        t = _text(probabilities_block(data, no_model, None, "BTTS"))
+        assert "No model or market-implied estimate" in t
+        assert "No bookmaker prices stored for this market" in t and "%" not in t
+        assert "Choose a match" in _text(reference(data, None))
+        assert "unavailable" in _text(reference(data, 999999))
+
+
+def test_match_reference_makes_no_paid_or_provider_calls(env, monkeypatch):
+    """Rendering, switching and changing market read stored data only: no ledger row,
+    no provider client, no API-Football request."""
+    import ast
+    import pathlib
+
+    app = _owner_app(env)
+    svc = app.server.config["DISKI9_LUCY"]
+    owner = __import__("diski9.research_service.settings", fromlist=["TrustedOwner"])
+    repo = svc.runtime.repo_for(owner.TrustedOwner(demo_owner(D.NOW).user_id,
+                                                   established_by="server_session"))  # fmt: skip
+    before = len(repo.ledger_rows()) if hasattr(repo, "ledger_rows") else None
+    with app.server.test_request_context("/lucy"):
+        for fid in (D.MAIN, D.OTHER, D.MAIN):
+            svc.set_context(None, fid)
+            lucy_ui.page()
+    if before is not None:
+        assert len(repo.ledger_rows()) == before
+    assert svc.usage()["used_usd"] == 0
+    src = (pathlib.Path(lucy_ui.__file__).parent / "lucy_reference.py").read_text()
+    names = {n.module or "" for n in ast.walk(ast.parse(src)) if isinstance(n, ast.ImportFrom)}
+    names |= {a.name for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Import)
+              for a in n.names}  # fmt: skip
+    assert not any(x in m for m in names for x in ("api_football", "research_providers",
+                                                    "openai", "match_research", "lucy"))  # fmt: skip
+
+
 def test_ask_lucy_card_in_investigate_for_the_owner_only(env):
     from diski9.app.app import lucy_entry
 
@@ -126,6 +273,21 @@ const { chromium } = require('playwright');
     await p.getByText('Brookvale v Ashford · Premier League').last().click();
     await p.waitForFunction(() => document.querySelector('.lucy-page .lucy-ctx').innerText.includes('Brookvale v Ashford'));
     await p.waitForSelector('.lucy-page .lucy-chip');
+    await p.waitForFunction(() => (document.querySelector('.lucy-ref .ref-goals') || {}).innerText);
+    r.refFirst = await p.locator('.lucy-ref').innerText();
+    // the reference's market selector: Both Teams to Score
+    await p.locator('.lucy-ref .ref-markets label', { hasText: 'Both Teams to Score' }).click();
+    await p.waitForFunction(() => document.querySelector('.lucy-ref .ref-probs').innerText.includes('Yes'));
+    r.refBtts = await p.locator('.lucy-ref .ref-probs').innerText();
+    // Chat | Talk: Talk replaces the composer with the voice placeholder; same conversation
+    await p.locator('.lucy-mode', { hasText: 'Talk' }).click();
+    await p.waitForSelector('.lucy-convo.mode-talk .lucy-talk', { state: 'visible' });
+    r.talk = await p.evaluate(() => ({
+      composer: getComputedStyle(document.querySelector('.lucy-page .lucy-composer')).display,
+      pressed: document.querySelector('.lucy-mode[aria-pressed="true"]').innerText }));
+    await shot('talk');
+    await p.locator('.lucy-talk button', { hasText: 'Continue in Chat' }).click();
+    await p.waitForFunction(() => !document.querySelector('.lucy-convo.mode-talk'));
     // a suggestion chip: loading state (typing indicator, thinking orb, send disabled) then the reply
     await p.locator('.lucy-page .lucy-chip').first().click();
     await p.waitForSelector('.lucy-page .lucy-msg.typing');
@@ -144,13 +306,27 @@ const { chromium } = require('playwright');
     r.checked = await p.locator('.lucy-page .lucy-checked').count();
     r.usage = await p.locator('.lucy-page .lucy-use').innerText();
     r.overflow = { workspace: await overflow() };
+    r.align = await p.evaluate(() => {
+      const c = document.querySelector('.lucy-convo').getBoundingClientRect();
+      const s = document.querySelector('.lucy-side').getBoundingClientRect();
+      const t = document.querySelector('.lucy-page .lucy-transcript');
+      const comp = document.querySelector('.lucy-page .lucy-composer').getBoundingClientRect();
+      return { diff: Math.abs(c.bottom - s.bottom), stacked: s.top >= c.bottom - 1,
+               scrolls: t.scrollHeight >= t.clientHeight, composerIn: comp.bottom <= c.bottom + 1 }; });
     await shot('conversation');
+    await p.locator('.lucy-ref').scrollIntoViewIfNeeded();
+    await p.locator('.lucy-ref .ref-more summary', { hasText: 'Head-to-head' }).click();
+    await p.locator('.lucy-ref .ref-more summary', { hasText: 'League Power and Tempo' }).click();
+    await p.waitForTimeout(600);
+    if (SHOTS) await p.locator('.lucy-ref').screenshot({ path: `${SHOTS}/lucy_reference_${w}.png` });
     // switch match: a fresh thread, nothing of the first match
     await p.locator('.lucy-pick').click();
     await p.getByText('Glenmoor v Carrow · Premier League').last().click();
     await p.waitForFunction(() => document.querySelector('.lucy-page .lucy-ctx').innerText.includes('Glenmoor v Carrow'));
     await p.waitForTimeout(300);
     r.switched = await p.locator('.lucy-page .lucy-transcript').innerText();
+    await p.waitForFunction(() => document.querySelector('.lucy-ref').innerText.includes('Glenmoor'));
+    r.refSwitched = await p.locator('.lucy-ref').innerText();
     r.recent = await p.locator('.lucy-resume').allInnerTexts();
     await shot('switched');
     // resume the earlier match: its own conversation comes back
@@ -195,13 +371,13 @@ const { chromium } = require('playwright');
   for (const w of [390, 1280]) {
     const p = await (await b.newContext({ viewport: { width: w, height: 800 } })).newPage();
     const shot = async (name) => { if (SHOTS) await p.screenshot({ path: `${SHOTS}/lucy_${name}_${w}.png`, fullPage: false }); };
-    // allowance reached: the turn is refused before any model call and the owner sees why
+    // allowance: too little left for a reply - one persistent status, paid messages off
     await p.goto(BUDGET + 'lucy'); await p.waitForSelector('.lucy-page .lucy-transcript');
-    await p.locator('.lucy-page input.lucy-input, .lucy-page .lucy-input input').first().fill('Hello Lucy');
-    await p.keyboard.press('Enter');
-    await p.waitForSelector('.lucy-page .lucy-notice');
-    await p.waitForTimeout(200);
-    const budget = await p.locator('.lucy-page .lucy-notice').last().innerText();
+    await p.waitForSelector('.lucy-page .lucy-status:not(:empty)');
+    const budget = { status: await p.locator('.lucy-page .lucy-status').innerText(),
+      input: await p.locator('.lucy-page input.lucy-input, .lucy-page .lucy-input input').first().isDisabled(),
+      send: await p.locator('.lucy-page .lucy-send').isDisabled(),
+      notices: await p.locator('.lucy-page .lucy-notice').count() };
     await shot('error_allowance');
     // a guest: no Lucy tab, no dock, the page refuses
     await p.goto(GUEST + 'lucy'); await p.waitForSelector('.lucy-empty-state');
@@ -253,11 +429,24 @@ def test_browser_workspace_dock_and_switching(env):
         assert r["navLucy"] == 1, w
         assert r["loading"] == {"typing": True, "thinking": True, "disabled": True}, (w, r)
         t = r["transcript"]
-        assert "Power edge" in t and "L W W L W" in t and r["checked"] >= 2, (w, t)
+        assert "stronger side" in t and "L W W L W" in t and r["checked"] >= 2, (w, t)
         assert r["usage"].startswith("US$0.0") and "US$20.00" in r["usage"], (w, r["usage"])
-        assert "Power edge" not in r["switched"] and "Glenmoor v Carrow" in r["switched"], w
+        assert "stronger side" not in r["switched"] and "Glenmoor v Carrow" in r["switched"], w
+        # the reference follows the match: nothing of the first match remains
+        assert "Brookvale" in r["refFirst"] and "Estimated goals" in r["refFirst"], w
+        assert "Glenmoor" in r["refSwitched"] and "Brookvale" not in r["refSwitched"].split(
+            "Head-to-head")[0], w
+        assert "Yes" in r["refBtts"] and "No" in r["refBtts"], (w, r["refBtts"])
+        assert r["talk"] == {"composer": "none", "pressed": "Talk\nSoon"} or (
+            r["talk"]["composer"] == "none" and r["talk"]["pressed"].startswith("Talk")), r["talk"]
+        a = r["align"]
+        assert a["scrolls"] and a["composerIn"], (w, a)
+        if int(w) >= 1000:  # side by side: the bottoms align
+            assert a["diff"] <= 2, (w, a)
+        else:
+            assert a["stacked"], (w, a)
         assert any("Brookvale v Ashford" in x for x in r["recent"]), (w, r["recent"])
-        assert "Power edge" in r["resumed"] and "L W W L W" in r["resumed"], w
+        assert "stronger side" in r["resumed"] and "L W W L W" in r["resumed"], w
         assert r["fabVisible"] and "Glenmoor v Carrow" in r["dockCtx"], (w, r)
         assert "met" in r["dockReply"] or "earlier meetings" in r["dockReply"], (w, r["dockReply"])
         assert r["dockClosed"] and "Glenmoor" in r["dockAfterNav"], w
@@ -268,7 +457,7 @@ def test_browser_error_and_refusal_states(env):
     data, store = env
     budget_svc = build_demo_service(store, lambda: D.NOW)
     budget_svc.runtime.config = dataclasses.replace(budget_svc.runtime.config,
-                                                    monthly_ceiling_usd=Decimal("0.01"))  # fmt: skip
+                                                    monthly_ceiling_usd=Decimal("0.05"))  # fmt: skip
     b_srv, b_base = _serve(create_app(data, lucy=budget_svc))
     g_srv, g_base = _serve(create_app(data, lucy=build_demo_service(
         store, lambda: D.NOW, principal=lambda: GUEST)))  # fmt: skip
@@ -280,6 +469,8 @@ def test_browser_error_and_refusal_states(env):
         b_srv.shutdown()
         g_srv.shutdown()
     for w, r in out.items():
-        assert "allowance has been reached" in r["budget"], (w, r)
+        b = r["budget"]
+        assert "less than one reply can need" in b["status"] and b["input"] and b["send"], (w, b)
+        assert b["notices"] == 0, (w, b)
         assert lucy_ui.OWNER_ONLY in r["guest"]["text"], (w, r)
         assert r["guest"]["tab"] == 0 and r["guest"]["fab"] == 0, (w, r)
