@@ -97,8 +97,12 @@ def _research_goals(research: dict | None):
 
 
 def research_label(research: dict) -> str:
-    src = ("approved revision " + str(research.get("seq"))
-           if research.get("source") == "revision" else "original research")  # fmt: skip
+    """The research anchor in the same words as ``lucy.research.anchor_label`` (tested
+    equal; this module imports nothing from the Lucy package)."""
+    a = research.get("anchor") or {}
+    src = (
+        f"approved revision {a.get('seq')}" if a.get("kind") == "revision" else "original research"
+    )
     return f"Lucy's research ({src})"
 
 

@@ -145,7 +145,7 @@ class LucyService:
             model=self.model,
             store=self.store,
             assistant=self.assistant,
-            research=lambda fid: self._research_view(owner, fid),
+            research=lambda fid: self._with_discussion(p, owner, fid),
             owner_tools=tools,
         )
         if result.status == "refused" and result.reason not in ("empty_message",):
@@ -193,6 +193,9 @@ class LucyService:
         """The current findings for the match (latest sealed run of this owner), with the
         structured discussion on its current anchor when there is one."""
         p, owner = self._owner()
+        return self._with_discussion(p, owner, fixture_id)
+
+    def _with_discussion(self, p, owner, fixture_id) -> dict | None:
         v = self._research_view(owner, fixture_id)
         if v and v.get("available") and self.judge is not None:
             try:

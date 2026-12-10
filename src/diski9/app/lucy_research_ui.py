@@ -46,6 +46,34 @@ def _ago(minutes: float) -> str:
     return f"{minutes / 60:.1f} h ago"
 
 
+def _elapsed(seconds: float) -> str:
+    s = int(seconds)
+    return f"{s // 60}:{s % 60:02d}"
+
+
+def _dated(dt) -> str:
+    """A date (and SAST time) for evidence: when a source was published."""
+    return _local(dt)
+
+
+def age_line(v: dict, now) -> str:
+    """Research age (when Lucy sealed it) and evidence freshness (the newest source she
+    relied on), kept apart so an hour-old investigation of week-old news is not read as
+    fresh news."""
+    from diski9.lucy.research import anchor_label
+
+    parts = [anchor_label(v)]
+    sealed = v.get("sealed_at")
+    if sealed is not None:
+        mins = max(0.0, (now - sealed).total_seconds() / 60) if now else None
+        parts.append(f"researched {_ago(mins)}" if mins is not None and mins < 24 * 60
+                     else f"researched {_local(sealed)}")  # fmt: skip
+    newest = v.get("evidence_newest_at")
+    parts.append(f"newest evidence published {_dated(newest)}" if newest
+                 else "no dated evidence")  # fmt: skip
+    return " · ".join(parts)
+
+
 def _btn(label, kind, cls="ch-btn small", **kw):
     return html.Button(label, id={"type": kind, "w": WORKSPACE}, n_clicks=0, type="button",
                        className=cls, **kw)  # fmt: skip
@@ -87,7 +115,11 @@ def research_card(svc, c, *, mode: str | None = None, message: str | None = None
                     html.Div(
                         [
                             html.B("Lucy is researching this match"),
-                            html.Div(job.get("stage", "Working"), className="muted small"),
+                            html.Div(
+                                f"Running for {_elapsed(job.get('elapsed_s') or 0)} · "
+                                "usually a few minutes",
+                                className="muted small lucy-r-elapsed",
+                            ),
                         ]
                     ),
                 ],
@@ -466,11 +498,10 @@ def findings(svc, c, *, confirm: dict | None = None) -> list:
         return [html.H2("Lucy's research", className="ref-title"),
                 html.P(v.get("message", "Research unavailable."), className="muted")]  # fmt: skip
     numbers = v["state"] in ("A", "B") and bool(v.get("finals"))
-    source = (f"Approved revision {v['seq']}" if v.get("source") == "revision"
-              else "Original research")  # fmt: skip
     head = html.Div(
         [html.H2("Lucy's research", className="ref-title"),
-         html.Span(f"{source} · sealed {_local(v['sealed_at'])}", className="lucy-prov"),
+         html.Span(age_line(v, svc.runtime.clock()), className="lucy-prov",
+                   title=f"Sealed {_local(v['sealed_at'])}"),
          html.Span(NOT_APPLIED, className="lucy-prov muted")],
         className="ref-top",
     )  # fmt: skip

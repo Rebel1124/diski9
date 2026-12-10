@@ -117,7 +117,8 @@ def test_progress_and_cancellation(env):
     while repo.running_for(owner().user_id, "lucy", D.OTHER) is None and time.time() < deadline:
         time.sleep(0.02)
     pr = d.progress(owner(), D.OTHER)
-    assert pr["status"] == "running" and pr["stage"]
+    assert pr["status"] == "running" and "stage" not in pr  # plain indicator (CP9.6-F E)
+    assert pr["elapsed_s"] >= 0
     assert d.cancel(owner(), D.OTHER)
     deadline = time.time() + 10
     while d.progress(owner(), D.OTHER)["status"] == "running" and time.time() < deadline:

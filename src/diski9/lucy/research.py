@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from diski9.match_research import calculation
@@ -65,12 +65,28 @@ MECHANISMS = {
     "standings_context": "the league situation",
     "head_to_head": "head-to-head history",
 }
-STAGE_WORDS = (
-    (0, "Preparing the match data"),
-    (3, "Searching for team news"),
-    (10, "Checking sources and timing"),
-    (20, "Writing up the findings"),
-)
+
+
+def anchor_label(view: dict) -> str:
+    """The research a view rests on, in the same words everywhere (findings, Match
+    Reference, conversation): the original sealed research or an approved revision."""
+    a = view.get("anchor") or {}
+    if a.get("kind") == "revision":
+        return f"Approved revision {a.get('seq')}"
+    return "Original research"
+
+
+def _when(value) -> datetime | None:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+    if isinstance(value, str) and value:
+        try:
+            return _when(datetime.fromisoformat(value.replace("Z", "+00:00")))
+        except ValueError:
+            return None
+    return None
+
+
 MESSAGES = {
     "not_confirmed": "Please confirm before Lucy starts a new investigation.",
     "already_running": "Lucy is already researching this match.",
@@ -200,8 +216,10 @@ class ResearchDesk:
             return None
         elapsed = max(0.0, (self.rt.clock() - job.started_at).total_seconds())
         if not job.done:
-            words = [w for s, w in STAGE_WORDS if elapsed >= s][-1]
-            return {"status": "running", "stage": words, "elapsed_s": elapsed,
+            # The research worker reports no reliable stages to the workspace, so the
+            # interface shows a plain indicator (elapsed time and Stop) and never implies
+            # that particular areas have been checked (CP9.6-F requirement E).
+            return {"status": "running", "elapsed_s": elapsed,
                     "cancelling": job.token.cancelled}  # fmt: skip
         return {"status": self._outcome(job), "run_id": self._run_id(job), "elapsed_s": elapsed}
 
@@ -275,6 +293,9 @@ class ResearchDesk:
                     "rationale": c.get("rationale"),
                     "evidence": [e for e in ev if e],
                 })  # fmt: skip
+        published = [w for f in factors for e in f["evidence"]
+                     if (w := _when(e.get("published_at"))) is not None]  # fmt: skip
+        source = cur.get("source", "original")
         quiet = [AREAS[k] for k in ALL_KEYS
                  if not any(f["area"] == AREAS[k] for f in factors)]  # fmt: skip
         out = {
@@ -286,7 +307,19 @@ class ResearchDesk:
             "factors": factors,
             "nothing_material": quiet,
             "sealed_at": run.completed_at,
-            "source": cur.get("source", "original"),
+            # the research everything else rests on: one anchor for the findings, the
+            # discussion, the Match Reference and the conversation
+            "anchor": {
+                "run_id": run.id,
+                "kind": source,
+                "seq": cur.get("seq"),
+                "at": cur.get("at") or run.completed_at,
+            },  # fmt: skip
+            # research age (when Lucy sealed it) is not evidence freshness (when the
+            # newest source she relied on was published)
+            "evidence_newest_at": max(published) if published else None,
+            "evidence_oldest_at": min(published) if published else None,
+            "source": source,
             "seq": cur.get("seq"),
             "revisions": [
                 {

@@ -190,3 +190,91 @@ def test_assessment_transport_is_offline(env):
     assert isinstance(svc.judge.provider.client, DemoAssessmentClient)
     assert isinstance(svc.judge, JudgementDesk)
     _ = (timedelta, OpenAIResponsesProvider, ASSESSMENT)
+
+
+# ------------------------------------------- one research anchor everywhere (F-C/E)
+def _surfaces(svc, store, data):
+    from diski9.app.lucy_reference import reference
+
+    v = svc.research_view(D.MAIN)
+    c = resolve_context(store, D.MAIN)
+    panel = _text(findings(svc, c))
+    ref = _text(reference(data, D.MAIN, research=v))
+    tool = build_registry(store, c, research=lambda f: svc.research_view(f)).call(
+        "research_findings", {}
+    )
+    return v, panel, ref, tool
+
+
+def test_one_anchor_across_findings_reference_and_conversation(env):
+    data, store = env
+    svc, run_id = researched(store)
+    v, panel, ref, tool = _surfaces(svc, store, data)
+    assert v["anchor"] == {"run_id": run_id, "kind": "original", "seq": None,
+                           "at": v["anchor"]["at"]}  # fmt: skip
+    assert "Original research" in panel and "Lucy's research (original research)" in ref
+    assert tool["based_on"]["research"] == "Original research"
+    assert tool["based_on"]["run"] == run_id
+    assert tool["estimated_goals"]["home"]["after"] == "1.36"
+    assert set(tool["probabilities_1x2"]) == {"baseline", "research"}
+    assert tool["factors"][0]["why"] and tool["factors"][0]["evidence"][0]["publisher"]
+
+    svc.research_challenge(run_id, "You've underplayed it: his replacement has scored once "
+                           "all season.", target=TARGET, confirmed=True)  # fmt: skip
+    _, _, _, tool = _surfaces(svc, store, data)
+    assert tool["discussion"]["changes_in_discussion"][0]["relation"]  # discussion is shown
+    assert tool["based_on"]["research"] == "Original research"  # pending: anchor unchanged
+    assert tool["what_could_change_it"]["pending_revisions"]
+    svc.research_decide(run_id, svc.research_view(D.MAIN)["revisions"][0]["seq"], "approved")
+
+    v, panel, ref, tool = _surfaces(svc, store, data)
+    assert v["anchor"]["kind"] == "revision" and v["anchor"]["seq"] == 1
+    assert "Approved revision 1" in panel
+    assert "Lucy's research (approved revision 1)" in ref
+    assert tool["based_on"] == {**tool["based_on"], "research": "Approved revision 1",
+                                "revision": 1, "run": run_id}  # fmt: skip
+    assert tool["estimated_goals"]["home"]["after"] == "1.26"  # the same numbers everywhere
+    assert "1.26" in panel and "1.26" in ref
+    assert "discussion" not in tool  # the earlier discussion rested on superseded research
+
+
+def test_research_age_is_not_evidence_freshness(env):
+    data, store = env
+    svc, _ = researched(store)
+    v = svc.research_view(D.MAIN)
+    assert v["evidence_newest_at"] is not None and v["evidence_newest_at"] < v["sealed_at"]
+    panel = _text(findings(svc, resolve_context(store, D.MAIN)))
+    assert "researched just now" in panel or "researched 0 min" in panel
+    assert "newest evidence published" in panel
+
+
+def test_running_research_shows_a_plain_indicator(env):
+    from diski9.app.lucy_research_ui import research_card
+
+    _, store = env
+    svc = build_demo_service(store, ticking(lambda: D.NOW), research_delay_s=2.0)
+    svc.research_start(D.OTHER, confirmed=True)
+    try:
+        t = _text(research_card(svc, resolve_context(store, D.OTHER)))
+        assert "Lucy is researching this match" in t and "Running for 0:0" in t
+        assert "Stop research" in t
+        for words in ("Searching for team news", "Checking sources", "Writing up"):
+            assert words not in t  # never implies particular areas were checked
+    finally:
+        svc.research_cancel(D.OTHER)
+
+
+def test_disagreement_in_chat_points_to_the_formal_reassessment(env):
+    _, store = env
+    svc, run_id = researched(store)
+    s, _ = svc.set_context(None, D.MAIN)
+    s, result = svc.send(s.session_id, "I disagree, you've underplayed the injury.")
+    reply = s.thread(D.MAIN).turns[-1].text
+    assert "Discuss with Lucy" in reply and "approve or" in reply
+    assert "original research" in reply.lower()
+    v = svc.research_view(D.MAIN)
+    assert v["revisions"] == [] and v["discussion"] is None  # chat changed nothing
+    repo = svc.runtime.repo_for(owner())
+    activities = [r["units"].get("activity") for r in repo.ledger
+                  if r["operation"] == "lookup" and r["units"]["kind"] == "reservation"]  # fmt: skip
+    assert activities == ["conversation"]  # the chat turn only: no assessment from chat

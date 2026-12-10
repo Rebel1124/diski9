@@ -57,7 +57,14 @@ TURN_DEADLINE_S = 60.0
 # output. 0.072 estimated, 0.09 reserved; settled on reported usage under usage_v2.
 TURN_RESERVATION = {"openai_input": 24_000, "openai_output": 2_400}
 TOOL_RESULT_CHARS = 12_000  # one tool result in the model's input
-DROP_FIRST = ("history", "scoring_environments", "coverage", "notes")  # when too large
+DROP_FIRST = (
+    "history",
+    "scoring_environments",
+    "coverage",
+    "notes",
+    "nothing_material_in",
+    "discussion",
+)  # when too large
 
 
 @dataclass

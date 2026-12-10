@@ -155,30 +155,71 @@ def _research_view(view: dict | None, numbers: bool) -> dict:
                 "confirmation)."}  # fmt: skip
     if not view.get("available"):
         return {"status": "unavailable", "reason": view.get("reason", "unavailable")}
+    from .research import anchor_label
+
+    def when(v):
+        return v.isoformat() if hasattr(v, "isoformat") else v
+
+    pending = [r for r in view.get("revisions", []) if not r.get("decision")]
+    d = view.get("discussion") or None
     out = {
         "status": "ok",
+        # the explicit anchor: the same research the findings panel and the Match
+        # Reference show (original sealed research, or the latest approved revision)
+        "based_on": {"research": anchor_label(view), "run": view.get("run_id"),
+                     "revision": (view.get("anchor") or {}).get("seq"),
+                     "sealed_at": when(view.get("sealed_at"))},  # fmt: skip
         "provenance": "approved revision" if view.get("source") == "revision"
         else "original sealed research",
         "summary": view.get("summary"),
-        "uncertainty": view.get("uncertainty"),
-        "nothing_material_in": view.get("nothing_material"),
+        "evidence_newest_published_at": when(view.get("evidence_newest_at")),
         "factors": [
             {k: f[k] for k in ("area", "side", "mechanism", "direction")}
+            | {"why": f.get("rationale")}
             | ({"value": f["value"]} if numbers else {})
-            | {"evidence": [e.get("claim") for e in f.get("evidence", [])]}
+            | {"evidence": [{"claim": e.get("claim"), "publisher": e.get("publisher"),
+                             "published_at": e.get("published_at")}
+                            for e in f.get("evidence", [])]}  # fmt: skip
             for f in view.get("factors", [])
         ],
-        "pending_revisions": [r for r in view.get("revisions", []) if not r.get("decision")],
+        "nothing_material_in": view.get("nothing_material"),
+        "what_could_change_it": {
+            "uncertainty": view.get("uncertainty"),
+            "pending_revisions": pending,
+            "conditional_scenarios": len((d or {}).get("conditional") or []),
+        },
         "owner_agreed": view.get("agreed", False),
         "note": "Research is a proposal only: nothing has been applied to Your View, "
         "selections or portfolios, and only the owner can approve a revision or record "
-        "agreement.",
+        "agreement. If the owner disagrees with a research finding, suggest they challenge "
+        "it in Discuss with Lucy, where it can become a formal reassessment for them to "
+        "approve or decline.",
     }  # fmt: skip
+    if d:
+        out["discussion"] = {
+            "rounds": len(d.get("rounds") or []),
+            "last_outcome": next(
+                (
+                    r.get("outcome")
+                    for r in reversed(d.get("rounds") or [])
+                    if r.get("who") == "lucy"
+                ),
+                None,
+            ),  # fmt: skip
+            "changes_in_discussion": [
+                {k: a.get(k) for k in ("category", "side", "relation")}
+                | ({"value": a.get("value")} if numbers else {})
+                for a in d.get("active") or []
+            ],
+            "note": "Discussion changes are not research and are not applied anywhere.",
+        }
     if numbers and view.get("finals"):
         out["estimated_goals"] = {
             side: {"before": f["baseline"], "after": f["final"]}
             for side, f in view["finals"].items()
         }
+        if view.get("probabilities"):
+            out["probabilities_1x2"] = view["probabilities"]
     return out
 
 

@@ -85,7 +85,7 @@ def _plan(text: str, tools: set, ctx: dict) -> list[tuple[str, dict]]:
                     )
                 )
     if _has(t, "research", "finding", "discuss", "team news", "injur", "what did you find",
-            "news"):  # fmt: skip
+            "news", *DISAGREE):  # fmt: skip
         calls.append(("research_findings", {}))
     if _has(t, "table", "standing", "position", "league place"):
         calls.append(("standings", {"team_id": None}))
@@ -94,6 +94,8 @@ def _plan(text: str, tools: set, ctx: dict) -> list[tuple[str, dict]]:
     return [(n, a) for n, a in calls if n in tools]
 
 
+DISAGREE = ("disagree", "underplay", "overplay", "too much", "too little", "don't think",
+            "do not think", "you're wrong", "not convinced")  # fmt: skip
 POWER_WORDS = ("power", "tempo", "rating", "strong", "stronger", "who's better")
 SAST = ZoneInfo("Africa/Johannesburg")  # the application's user-facing time zone
 
@@ -183,13 +185,24 @@ def _ratings_reply(r: dict, ctx: dict) -> list[str]:
     return out
 
 
-def _research_reply(r: dict, ctx: dict) -> list[str]:
+def _research_reply(r: dict, ctx: dict, *, disagree: bool = False) -> list[str]:
     """Discuss the owner's research: the football first, then the change, then an
-    invitation to challenge it (agreement is the owner's own action)."""
+    invitation to challenge it (agreement is the owner's own action). When the owner
+    disagrees, point to the formal route rather than quietly changing anything."""
     if r.get("status") != "ok":
         return [
             "I haven't researched this match yet. If you'd like me to, use Analyse Match - "
             "it's a paid investigation, so I'll ask you to confirm first."
+        ]
+    based = (r.get("based_on") or {}).get("research", "my research")
+    if disagree:
+        return [
+            f"Fair challenge. What I said rests on {based.lower()}, and I won't change it "
+            "in passing.",
+            "Put your point in Discuss with Lucy under the findings: I'll reassess it "
+            "properly (a small paid check you confirm first). If your argument rests on "
+            "the research evidence, I can propose a formal revision for you to approve or "
+            "decline; otherwise it stays as part of our discussion.",
         ]
     out = [r.get("summary") or "Here's what my research found."]
     eg = r.get("estimated_goals")
@@ -202,7 +215,7 @@ def _research_reply(r: dict, ctx: dict) -> list[str]:
         ]
         if moved:
             out.append("That moves the estimated goals for " + " and ".join(moved) + ".")
-    pending = r.get("pending_revisions") or []
+    pending = (r.get("what_could_change_it") or {}).get("pending_revisions") or []
     if pending:
         out.append("There's a revision waiting for your decision in the research panel.")
     out.append(
@@ -270,7 +283,7 @@ def _compose(text: str, outputs: list[tuple[str, dict]], ctx: dict) -> str:
                     "I'd go by the ratings and recent results instead."
                 )
         elif name == "research_findings":
-            parts += _research_reply(r, ctx)
+            parts += _research_reply(r, ctx, disagree=_has(t, *DISAGREE))
         elif name == "fixture_facts" and r.get("status") == "ok":
             d = r["data"]
             parts.append(
