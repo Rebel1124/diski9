@@ -140,6 +140,13 @@ Applies to CP9.6 and later surfaces (decisions P9-C3M-COMMS, P9-C3M-LIMITS):
   read-only ratings and data tools make no paid call and use no allowance. The deployment
   selects the limits profile by trusted server configuration (`LUCY_LIMITS_PROFILE`).
 
+## 0.4 Closure (10 Dec 2026)
+
+C3 is formally closed (P9-PT-C3-CLOSED; `c3_closure_record_20261210.md`). Future copy refinement:
+describe Power as "underlying scoring strength according to our model" (Training Ground, Match
+Lab, presenter, next guidance revision). CP9.6 requirements are §0.2 and §0.3, plus the CP9.6
+list in the closure record.
+
 ## 0. Summary
 
 | Topic | Design |

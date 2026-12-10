@@ -175,3 +175,7 @@ integrated run for every outstanding C3 change since CI225:
   0.0587 × 1.1 + 0.10).
 
 **Recommendation:** formally close C3.
+
+## 9. Owner acceptance
+
+Accepted by the owner on 10 Dec 2026, with CI226 and the final live calibration. C3 is closed (P9-PT-C3-CLOSED; `c3_closure_record_20261210.md`).

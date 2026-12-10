@@ -97,3 +97,5 @@ outputs) were local-store illustrations only and are not part of the repository.
 
 - C3-L live discussion probes: [c3l_live_probes_report_20261210.md](c3l_live_probes_report_20261210.md) (passed, 10 Dec 2026)
 - C3-M communication, screening and limits review (proposal): [c3m_communication_and_limits_review_20261210.md](c3m_communication_and_limits_review_20261210.md)
+- C3-M implementation and final calibration: [c3m_implementation_report_20261210.md](c3m_implementation_report_20261210.md)
+- **C3 formal closure (10 Dec 2026): [c3_closure_record_20261210.md](c3_closure_record_20261210.md)**
