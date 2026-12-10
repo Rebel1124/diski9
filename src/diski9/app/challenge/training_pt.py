@@ -1,9 +1,10 @@
 """Training Ground topics 8-10: Power & Tempo (CP9.6-C).
 
-Three levels (owner, CP9.6-A acceptance and the calculation-transparency addition):
-Level 1 explains the idea in plain football terms; Level 2 ("How it's calculated")
-gives the exact formulas of the accepted methodology; Level 3 (topic 10) is a complete,
-static worked example from the hypothetical Example League, Brookvale v Ashford.
+Plain football language by default; an optional "How it's calculated" section gives the
+exact formulas of the accepted methodology. The complete Brookvale v Ashford worked
+example was removed from the user-facing page after the owner's local review (CP9.6-B/C
+refinement 3); its data (``screener.example_league``), reconciliation tests and the
+technical documentation remain for internal use.
 
 Every number comes from ``screener.example_league``, which runs the PRODUCTION Goal Model
 and ratings service on the example results. Nothing is computed or restated here; this
@@ -11,8 +12,6 @@ module only formats. Hypothetical educational data, clearly labelled.
 """
 
 from __future__ import annotations
-
-import re
 
 from dash import dcc, html
 
@@ -151,7 +150,7 @@ def topic_power() -> list:
             "How Power is calculated",
             _p(
                 "Power comes straight from the Goal Model's team strength. For each team, "
-                "using this season's league matches before the cutoff:"
+                "using the league matches played so far this season:"
             ),
             html.Ol(
                 [
@@ -243,7 +242,6 @@ def topic_power() -> list:
                 f"({w['model_info']['calibrated_on']}). They are taken as given, not "
                 "calculated from a league's results."
             ),
-            learn("Follow the complete worked example in topic 10", "tg-power-tempo"),
         ),
     ]
 
@@ -335,7 +333,6 @@ def topic_tempo() -> list:
                 f"(Power: {w['league']['standardisation']['power']['display']['sd']}), so a "
                 "one-point raw difference is worth almost ten score points."
             ),
-            learn("Follow the complete worked example in topic 10", "tg-power-tempo"),
         ),
     ]
 
@@ -421,16 +418,14 @@ def topic_together() -> list:
         _p(
             "Think of a runner who gets faster while the rest of the field speeds up even "
             "more: their time improved, but their place didn't. A team's own rating can rise "
-            "while its league-relative score falls, because the whole league moved. In the C3 "
-            "Barcelona example, the team's underlying strength improved while its Power score "
-            "declined, because the league spread out as the season matured."
+            "while its league-relative score falls, because the whole league moved. It happens "
+            "in real leagues too: a leading team can keep getting stronger while its Power "
+            "score dips, because the gaps between the other teams grow as the season settles."
         ),
         _p(
-            f"In our example, after the 4-1 win at Fairhaven Ashford's raw Power rose from "
-            f"{n(r5['raw_power'] - r5['change']['raw_power'], 1)} to {r5['display']['raw_power']}"
-            f", yet its score moved only {r5['change']['display']['power_score']} "
-            f"({r5['change']['display']['power_team_effect']} from its own rating, "
-            f"{r5['change']['display']['power_league_effect']} from the league moving)."
+            f"In our example league, Ashford won 4-1 at Fairhaven and their own rating rose, yet "
+            f"their Power score moved by only {r5['change']['display']['power_score']}, because "
+            "the rest of the league moved too."
         ),
         html.H4("A likely winner is not necessarily a good bet", className="tg-sub"),
         _p(
@@ -450,322 +445,7 @@ def topic_together() -> list:
             "Identify with Power and Tempo, investigate the football, evaluate prices with "
             "probabilities, then decide - and deciding not to bet is always an option."
         ),
-        worked_example_section(),
     ]
-
-
-# ------------------------------------------------------------------ the worked example
-def _results_list() -> html.Div:
-    return html.Div(
-        [
-            html.P(
-                [
-                    html.Strong(f"Round {i}: "),
-                    re.sub(r"(\d)-(\d)", "\\1\u2011\\2", line).replace("; ", " · "),
-                ],
-                className="small",
-            )
-            for i, line in enumerate(ex.ROUNDS, 1)
-        ],
-        className="tg-results",
-    )
-
-
-def worked_example_section() -> html.Details:
-    w = _w()
-    H, A = w["H"], w["A"]
-    lr = w["league_rates"]
-    hs, as_ = w["steps"][ex.HOME], w["steps"][ex.AWAY]
-    h, a = w["home"], w["away"]
-    m = w["matchup"]
-    std = w["league"]["standardisation"]
-    teams = sorted(w["league"]["teams"], key=lambda t: t["power_rank"])
-    p = w["probabilities"]
-    lh, la = w["lambda_home"], w["lambda_away"]
-    ph, pa = w["poisson_home"], w["poisson_away"]
-    s = w["steps"]
-    records = [
-        [
-            t,
-            str(s[t]["record"]["home_played"]),
-            str(s[t]["record"]["away_played"]),
-            str(s[t]["scored"]),
-            str(s[t]["conceded"]),
-        ]
-        for t in ex.NAMES
-    ]
-
-    def team_rows(keys):
-        return [[label, fn(hs), fn(as_)] for label, fn in keys]
-
-    steps = [
-        level(
-            "1. The football data",
-            _p(
-                f"The example league has 10 teams and {lr.current_matches} matches after 8 "
-                f"rounds. Round 9 brings {ex.HOME} (home) against {ex.AWAY} (away)."
-            ),
-            table(["Team", "Home played", "Away played", "Scored", "Conceded"], records),
-            level("All 40 results", _results_list(), cls="tg-level tg-level-3"),
-        ),
-        level(
-            "2. League scoring rates",
-            formula(
-                f"H = home goals ÷ matches = {lr.current_home_goals} ÷ "
-                f"{lr.current_matches} = {n(H)}",
-                f"A = away goals ÷ matches = {lr.current_away_goals} ÷ "
-                f"{lr.current_matches} = {n(A)}",
-                f"g = (H + A) ÷ 2 = {n(hs['g'], 4)}",
-                f"League scoring environment = H + A = {n(H + A)} goals per match",
-            ),
-            note(
-                "Fixed model parameters taken as given (Goal Model "
-                f"{gm.GOAL_MODEL_VERSION}): k_s = {n(hs['k_s'], 0)} for strength and "
-                f"k_t = {n(hs['k_t'], 0)} for Tempo, chosen by historical research, not "
-                "calculated from this league."
-            ),
-        ),
-        level(
-            "3. Each team's attack and defence",
-            table(
-                [" ", ex.HOME, ex.AWAY],
-                team_rows(
-                    [
-                        ("Scored / conceded", lambda x: f"{x['scored']} / {x['conceded']}"),
-                        ("E_for (expected scored)", lambda x: n(x["e_for"], 4)),
-                        ("E_against (expected conceded)", lambda x: n(x["e_against"], 4)),
-                        (
-                            "Attack, k = 12 (fixed parameter): (scored + 12g) ÷ (E_for + 12g)",
-                            lambda x: n(x["a_s"], 6),
-                        ),
-                        ("Defence, k = 12", lambda x: n(x["d_s"], 6)),
-                        ("Attack, k = 96 (fixed parameter)", lambda x: n(x["a_t"], 6)),
-                        ("Defence, k = 96", lambda x: n(x["d_t"], 6)),
-                    ]
-                ),
-            ),
-            note(
-                f"For {ex.AWAY}: 12g = {n(as_['kg_s'], 2)}, so attack = ({as_['scored']} + "
-                f"{n(as_['kg_s'], 2)}) ÷ ({n(as_['e_for'], 2)} + {n(as_['kg_s'], 2)}) = "
-                f"{n(as_['a_s'], 6)}."
-            ),
-        ),
-        level(
-            "4. Raw Power",
-            formula(
-                "S = √(attack_k12 ÷ defence_k12)        raw Power = 100 × S²",
-                f"{ex.HOME}: S = √({n(hs['a_s'], 6)} ÷ {n(hs['d_s'], 6)}) = "
-                f"{n(hs['strength'], 6)} → raw Power {n(hs['raw_power'], 2)}",
-                f"{ex.AWAY}: S = √({n(as_['a_s'], 6)} ÷ {n(as_['d_s'], 6)}) = "
-                f"{n(as_['strength'], 6)} → raw Power {n(as_['raw_power'], 2)}",
-            ),
-        ),
-        level(
-            "5. Raw Tempo",
-            formula(
-                "T = √(attack_k96 × defence_k96)        raw Tempo = 100 × T",
-                f"{ex.HOME}: T = √({n(hs['a_t'], 6)} × {n(hs['d_t'], 6)}) = "
-                f"{n(hs['tempo'], 6)} → raw Tempo {n(hs['raw_tempo'], 2)} "
-                f"(effect {hs['tempo_effect_pct']:+.2f}%)",
-                f"{ex.AWAY}: T = √({n(as_['a_t'], 6)} × {n(as_['d_t'], 6)}) = "
-                f"{n(as_['tempo'], 6)} → raw Tempo {n(as_['raw_tempo'], 2)} "
-                f"(effect {as_['tempo_effect_pct']:+.2f}%)",
-            ),
-        ),
-        level(
-            "6. League mean and standard deviation",
-            table(
-                ["Team", "Raw Power", "Raw Tempo"],
-                [[t["team_name"], n(t["raw_power"], 2), n(t["raw_tempo"], 2)] for t in teams],
-            ),
-            formula(
-                f"Power: mean = {n(std['power']['mean'], 4)}, SD = {n(std['power']['sd'], 4)}",
-                f"Tempo: mean = {n(std['tempo']['mean'], 4)}, SD = {n(std['tempo']['sd'], 4)}",
-            ),
-            note(
-                "The SD divides by the number of teams (10). The average raw Power is not "
-                "100: an average team in this league is not the same as a neutral team."
-            ),
-        ),
-        level(
-            "7. League-relative scores",
-            formula(
-                "score = 50 + 10 × (raw − mean) ÷ SD",
-                f"{ex.AWAY} Power = 50 + 10 × ({n(as_['raw_power'], 4)} − "
-                f"{n(std['power']['mean'], 4)}) ÷ {n(std['power']['sd'], 4)} = "
-                f"{a['display']['power_score']}",
-                f"{ex.HOME} Power = 50 + 10 × ({n(hs['raw_power'], 4)} − "
-                f"{n(std['power']['mean'], 4)}) ÷ {n(std['power']['sd'], 4)} = "
-                f"{h['display']['power_score']}",
-                f"{ex.AWAY} Tempo = {a['display']['tempo_score']}, {ex.HOME} Tempo = "
-                f"{h['display']['tempo_score']}",
-            ),
-        ),
-        level(
-            "8. Rankings",
-            table(
-                ["Team", "Power score", "Power rank", "Tempo score", "Tempo rank"],
-                [
-                    [
-                        t["team_name"],
-                        t["display"]["power_score"],
-                        t["display"]["power_rank"],
-                        t["display"]["tempo_score"],
-                        t["display"]["tempo_rank"],
-                    ]
-                    for t in teams
-                ],
-            ),
-            note(
-                "Ranks use the unrounded values, so two teams showing the same rounded "
-                "number can still be ranked apart."
-            ),
-        ),
-        level(
-            "9. The league chart",
-            scatter(),
-            note(
-                f"{ex.AWAY} sit top right: the most Power and a higher-scoring environment. "
-                f"{ex.HOME} are above average on Power but have the lowest Tempo."
-            ),
-        ),
-        level(
-            "10. The Power balance",
-            formula(
-                f"Power ratio = raw Power {ex.HOME} ÷ raw Power {ex.AWAY} = "
-                f"{n(hs['raw_power'], 2)} ÷ {n(as_['raw_power'], 2)} = {n(m['power_ratio'], 4)}",
-                f"so {ex.AWAY} are {n(1 / m['power_ratio'], 2)}× as strong before venue",
-            ),
-            _p(
-                "Because raw Power is 100 × S², this ratio equals (S_home ÷ S_away)²: how many "
-                "times as many goals one side would be expected to score as the other on "
-                "neutral ground, before Tempo (which affects both sides equally)."
-            ),
-        ),
-        level(
-            "11. The influence of venue",
-            formula(
-                f"Venue ratio = H ÷ A = {n(H)} ÷ {n(A)} = {n(m['venue_ratio'], 4)}",
-                f"With venue = venue ratio × Power ratio = {n(m['venue_ratio'], 4)} × "
-                f"{n(m['power_ratio'], 4)} = {n(m['dominance_venue'], 4)}",
-            ),
-            _p(
-                f"Home advantage more than offsets {ex.AWAY}'s Power edge: the model expects "
-                f"{ex.HOME} to score {m['display']['dominance_venue']} as many goals as "
-                f"{ex.AWAY}. Scoring balance is not the same as a win probability."
-            ),
-        ),
-        level(
-            "12. Tempo effects",
-            formula(
-                f"{ex.HOME}: {hs['tempo_effect_pct']:+.3f}%    {ex.AWAY}: "
-                f"{as_['tempo_effect_pct']:+.3f}%",
-                f"Combined multiplier = T_home × T_away = {n(hs['tempo'], 6)} × "
-                f"{n(as_['tempo'], 6)} = {n(m['matchup_tempo_multiplier'], 6)}",
-                f"Combined effect = {m['matchup_tempo_effect_pct']:+.3f}% for both teams",
-            ),
-            _p(
-                "The contrasting Tempos almost cancel out, so Tempo hardly changes this "
-                "match's goals."
-            ),
-        ),
-        level(
-            "13. Estimated goals",
-            formula(
-                "λ_home = H × (S_home ÷ S_away) × T_home × T_away",
-                "λ_away = A × (S_away ÷ S_home) × T_home × T_away",
-                f"λ_{ex.HOME} = {n(H)} × ({n(hs['strength'], 6)} ÷ {n(as_['strength'], 6)}) "
-                f"× {n(m['matchup_tempo_multiplier'], 6)} = {n(lh, 4)}",
-                f"λ_{ex.AWAY} = {n(A)} × ({n(as_['strength'], 6)} ÷ {n(hs['strength'], 6)}) "
-                f"× {n(m['matchup_tempo_multiplier'], 6)} = {n(la, 4)}",
-                f"Total {n(lh + la, 4)} against the league's {n(H + A, 3)}: "
-                f"{n(m['fixture_total_vs_league'], 3)}× (a typical match)",
-            ),
-            _p(
-                "This is exactly how Power, Tempo and venue enter the model, once. ",
-                learn("Topic 6 explains estimated goals", "tg-estimated-goals"),
-                ".",
-            ),
-        ),
-        level(
-            "14. Match probabilities",
-            _p(
-                "Each team's goals follow a Poisson distribution with its estimated goals; "
-                "combining every scoreline gives the market probabilities."
-            ),
-            note(
-                "The goals table stops at 5: higher scores carry the remaining probability, so "
-                "each row adds up to a little under 100%. The model uses every scoreline."
-            ),
-            table(
-                ["Goals", "0", "1", "2", "3", "4", "5"],
-                [[ex.HOME, *[pc(x) for x in ph]], [ex.AWAY, *[pc(x) for x in pa]]],
-            ),
-            table(
-                ["Market", "Model probability"],
-                [
-                    ["Home win", pc(p["home"])],
-                    ["Draw", pc(p["draw"])],
-                    ["Away win", pc(p["away"])],
-                    ["Both teams to score: yes", pc(p["btts_yes"])],
-                    ["Over 2.5 goals", pc(p["over"])],
-                    ["Under 2.5 goals", pc(p["under"])],
-                ],
-            ),
-            note(
-                f"Home, draw and away add up to exactly 100% at full precision; rounded to one "
-                f"decimal place they show {pc(p['home'])} + {pc(p['draw'])} + {pc(p['away'])} = "
-                f"{sum(round(100 * p[k], 1) for k in ('home', 'draw', 'away')):.1f}%, which is "
-                "rounding only."
-            ),
-            _p(learn("Topic 7 explains how goals become probabilities", "tg-probabilities"), "."),
-        ),
-        level(
-            "15. Interpreting the result",
-            _p(
-                f"{ex.AWAY} are the stronger side, but {ex.HOME}'s home advantage makes this an "
-                "evenly balanced match, and the contrasting Tempos cancel out, so the model "
-                "expects a typical scoring match for this league."
-            ),
-            _p(
-                f"Identify: with both teams expected to score more than once on average, "
-                f"Both Teams to Score (model {pc(p['btts_yes'])}) and the match result "
-                f"(model {pc(p['home'])} / {pc(p['draw'])} / {pc(p['away'])}) could be worth "
-                "investigating. Totals look less interesting here because the environment is "
-                "typical."
-            ),
-            _p(
-                "Next: investigate team news and context, then evaluate these probabilities "
-                "against the market's prices before deciding, which can include not betting."
-            ),
-        ),
-    ]
-    return html.Details(
-        [
-            html.Summary("Complete worked example: Brookvale v Ashford"),
-            html.Div(
-                [
-                    html.P(HYPOTHETICAL, className="tg-hypo"),
-                    _p(
-                        "Follow every step from the results to the probabilities. Each value is "
-                        "calculated at full precision by the same code that powers the Match "
-                        "Lab, and rounded only for display."
-                    ),
-                    note(
-                        "Intermediate values are shown to 4–6 decimal places. Recalculating a "
-                        "step from the rounded figures shown can differ in the last digit; "
-                        "the results shown come from the unrounded values. The only inputs "
-                        "not calculated from the results are the two fixed model parameters "
-                        "(k = 12 and k = 96), marked where they are used."
-                    ),
-                    *steps,
-                ],
-                className="section-body",
-            ),
-        ],
-        id="tg-worked-example",
-        className="more tg-more tg-worked",
-    )
 
 
 TOPICS = (
@@ -790,4 +470,4 @@ TOPICS = (
     ),
 )
 
-__all__ = ["TOPICS", "topic_power", "topic_tempo", "topic_together", "worked_example_section"]
+__all__ = ["TOPICS", "topic_power", "topic_tempo", "topic_together"]

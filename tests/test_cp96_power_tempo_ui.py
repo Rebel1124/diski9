@@ -2,8 +2,9 @@
 
 Focus (owner, CP9.6-A acceptance): correct use of the accepted ratings service (the UI
 computes nothing), accurate scores, ranks and wording, chart correctness, unavailable
-states, progressive disclosure, and the static worked example reconciling exactly with
-the production Goal Model and ratings service. Browser checks at three widths are in
+states, the simplified presentation (owner review: no technical detail, movement tables
+or worked example shown to users), and the example data reconciling exactly with the
+production Goal Model and ratings service (internal). Browser checks at three widths are in
 ``test_cp96_power_tempo_browser``.
 """
 
@@ -126,19 +127,26 @@ def test_card_shows_service_display_strings(vm_a):
     assert not any(b in txt.lower() for b in BANNED)
 
 
-def test_level_one_hides_raw_numbers_level_three_has_them(vm_a):
+def test_technical_detail_is_not_shown_to_users_but_kept_in_the_service(vm_a):
+    """Owner review 2.1/2.3: no Technical details section, movement tables, raw ratings,
+    standard deviations or ratios in the card; the view model (service) still has them."""
     card = pt.card(vm_a)
-    details = find(card, lambda n: isinstance(n, html.Details) and "pt-more" in
-                   (getattr(n, "className", "") or ""))  # fmt: skip
-    assert [text_of(d.children[0]) for d in details][-1] == "Technical details"
-    tech = text_of(details[-1])
-    default = text_of([c for c in card.children if c not in details and
-                       getattr(c, "className", "") != "pt-more-list"])  # fmt: skip
+    txt = text_of(card)
+    summaries = [text_of(d.children[0]) for d in find(card, lambda n: isinstance(n, html.Details)
+                 and "pt-more" in (getattr(n, "className", "") or ""))]  # fmt: skip
+    assert summaries == ["League table by Power and Tempo", "Average goals per match"]
+    assert "Technical details" not in txt and not find(card, lambda n: getattr(n, "id", None)
+                                                       == "pt-move")  # fmt: skip
+    std = vm_a["league"]["standardisation"]
+    hidden = [vm_a["matchup"]["display"]["power_ratio"], std["power"]["display"]["sd"],
+              "standard deviation", "Raw Power", "movement"]  # fmt: skip
     for team in (vm_a["home"], vm_a["away"]):
-        raw = team["display"]["raw_power"]
-        assert raw in tech and raw not in default  # raw ratings only in technical details
-    assert vm_a["matchup"]["display"]["power_ratio"] in tech
-    assert vm_a["matchup"]["display"]["power_ratio"] not in default
+        hidden += [team["display"]["raw_power"], team["display"]["team_tempo_effect_pct"]]
+        assert team["raw_power"] and team["display"]["team_tempo_effect_pct"]  # still available
+    for needle in hidden:
+        assert needle not in txt, needle
+    hist = vm_a["history"]["away"]["points"]
+    assert any(p.get("change") for p in hist)  # decomposition kept for Lucy and tests
 
 
 @pytest.mark.parametrize(
@@ -287,17 +295,16 @@ def test_worked_example_reconciles_with_production():
     assert math.fsum(scores) / len(scores) == pytest.approx(50, abs=1e-9)
 
 
-def test_worked_example_section_shows_every_step_and_the_given_parameters():
-    sec = training_pt.worked_example_section()
-    txt = text_of(sec)
-    titles = [text_of(d.children[0]) for d in find(sec, lambda n: isinstance(n, html.Details))]
-    for i in range(1, 16):
-        assert any(t.startswith(f"{i}. ") for t in titles), i
-    for needle in ("157.03", "67.6", "1.5117", "1.3756", "40.7%", "24.8%", "34.6%", "58.3%",
-                   "k_s = 12", "k_t = 96", "taken as given", "Hypothetical"):  # fmt: skip
-        assert needle in txt, needle
-    # static: no inputs, sliders or callbacks in the worked example
-    assert not find(sec, lambda n: type(n).__name__ in ("Input", "Slider", "RadioItems"))
+def test_worked_example_removed_from_training_ground():
+    """Owner review 3: no worked example, links to it or internal terms in topics 8-10;
+    the example data stays (test_worked_example_intermediate_values_match_production_exactly)."""
+    assert not hasattr(training_pt, "worked_example_section")
+    kids = [k for t in training_pt.TOPICS for k in t[3]()]
+    txt = text_of(kids)
+    assert not find(kids, lambda n: getattr(n, "id", None) == "tg-worked-example")
+    for needle in ("worked example", "Brookvale v Ashford", "Barcelona", "C3", "cutoff"):
+        assert needle not in txt, needle
+    assert ex.worked_example()["lambda_home"] > 0  # internal data retained
 
 
 def test_standard_deviation_only_in_expandable_detail():
@@ -311,41 +318,59 @@ def test_standard_deviation_only_in_expandable_detail():
 
 
 # ------------------------------------------------------------------ CP9.6-B/C refinements
-def test_tempo_help_describes_a_model_effect(vm_a):
-    h, a = vm_a["home"], vm_a["away"]  # Brookvale -1.5% (decrease), Ashford +1.4% (increase)
+def test_tempo_help_is_plain_language_from_the_existing_bands(vm_a):
+    """Owner review 2.2: no percentages; direction and size from the service's bands only;
+    Tempo is descriptive (never better or worse)."""
+    h, a = vm_a["home"], vm_a["away"]  # Brookvale decrease, Ashford increase (both negligible)
     assert pt.tempo_help_text(a, "Ashford") == (
-        "Ashford's Tempo increases the model's estimated goals for both teams by approximately "
-        "1.4%, compared with neutral Tempo, all else being equal. This is a very small effect "
-        "and is already included in the estimated goals."
+        "Ashford's Tempo suggests a slightly higher-scoring match environment. This is "
+        "already reflected in the model's estimated goals."
     )
     assert pt.tempo_help_text(h, "Brookvale").startswith(
-        "Brookvale's Tempo reduces the model's estimated goals for both teams by approximately 1.5%"
+        "Brookvale's Tempo suggests a slightly lower-scoring match environment."
     )
-    modest = {**a, "descriptors": {**a["descriptors"], "tempo_effect": rt.tempo_effect_descriptor(3.2)},
-              "display": {**a["display"], "team_tempo_effect_pct": "+3.2%"}}  # fmt: skip
-    assert "This is a modest effect" in pt.tempo_help_text(modest, "X")
-    assert "matches involving" not in text_of(pt.card(vm_a)).lower()  # no observed-goals wording
+    def with_effect(pct):
+        return {**a, "descriptors": {**a["descriptors"],
+                                     "tempo_effect": rt.tempo_effect_descriptor(pct)}}  # fmt: skip
+    assert "moderately higher-scoring" in pt.tempo_help_text(with_effect(3.2), "X")
+    assert "clearly lower-scoring" in pt.tempo_help_text(with_effect(-9.0), "X")
+    assert "typical scoring environment" in pt.tempo_help_text(with_effect(0.0), "X")
+    txt = text_of(pt.card(vm_a)).lower()
+    assert "%" not in txt.replace("50 = league average", "")
+    for word in ("improv", "deteriorat", "better", "worse"):
+        assert word not in txt, word
 
 
-def test_history_legend_and_power_tempo_movement_tables(vm_a):
+def test_history_legend_hover_and_axis_labels(vm_a):
     card = pt.card(vm_a)
     legend = find(card, lambda n: getattr(n, "className", "") == "pt-legend")
     assert legend and text_of(legend[0]).split() == [ex.HOME, ex.AWAY]
-    move = find(card, lambda n: getattr(n, "id", None) == "pt-move")[0]
-    kinds = [k.className for k in move.children]
-    assert kinds.count("pt-move-power") == 2 and kinds.count("pt-move-tempo") == 2
-    tempo_text = text_of([k for k in move.children if k.className == "pt-move-tempo"])
-    for side in ("home", "away"):  # every rated point's service Tempo strings are shown
-        for p in vm_a["history"][side]["points"]:
-            if p.get("status") == "rated":
-                assert p["display"]["tempo_score"] in tempo_text
-                if p.get("change"):
-                    assert p["change"]["movement"]["tempo"]["text"] in tempo_text
+    fig = pt.history_figure(vm_a, "power")
+    p = next(p for p in vm_a["history"]["away"]["points"] if p.get("status") == "rated")
+    tip = fig.data[1].hovertext[vm_a["history"]["away"]["points"].index(p)]
+    assert ex.AWAY in tip and p["opponent"] in tip and p["score"] in tip and p["result"] in tip
+    assert tip.count("<br>") == 1  # concise: match on one line, result and score on the next
     fig = pt.scatter_figure(vm_a)
     assert (
         "higher-scoring" in fig.layout.xaxis.title.text
         and "stronger" in fig.layout.yaxis.title.text
     )
+    assert fig.layout.height is None  # sized by CSS to balance the history charts
+
+
+def test_average_goals_section_is_actual_results(vm_a):
+    """Owner review 2.4: actual averages from completed matches, distinguished from model
+    estimates, with a labelled 2.5 reference line."""
+    sec = next(d for d in find(pt.card(vm_a), lambda n: isinstance(n, html.Details))
+               if text_of(d.children[0]) == "Average goals per match")  # fmt: skip
+    txt = text_of(sec)
+    lr = vm_a["league"]["league_rates"]
+    assert "Based on actual league results this season." in txt
+    assert "not the model's estimated goals" in txt and "2.5 goals" in txt
+    assert lr["display"]["home_rate"] in txt and lr["display"]["away_rate"] in txt
+    for e in vm_a["environments"]["entries"]:
+        if e["available"]:
+            assert e["display"]["league_scoring_baseline"] in txt
 
 
 def test_view_model_is_per_fixture_no_stale_reuse(world):
@@ -382,12 +407,6 @@ def test_worked_example_intermediate_values_match_production_exactly():
     p = w["probabilities"]
     assert p["home"] + p["draw"] + p["away"] == pytest.approx(1, abs=1e-12)
     assert w["poisson_home"] == gm.poisson_pmf(w["lambda_home"], 6)
-    # the displayed figures are the rounded production values
-    txt = text_of(training_pt.worked_example_section())
-    for value, places in ((w["steps"][ex.AWAY]["a_s"], 6), (w["steps"][ex.HOME]["strength"], 6),
-                          (w["lambda_home"], 4), (m["matchup_tempo_multiplier"], 6)):  # fmt: skip
-        assert f"{value:.{places}f}" in txt
-    assert "100.1%" in txt and "rounding only" in txt and "fixed parameter" in txt
 
 
 def test_training_precision_wording():

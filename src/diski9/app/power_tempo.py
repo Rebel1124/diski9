@@ -5,16 +5,19 @@ Every number and every descriptor comes from the accepted ratings service
 words and draws them (C3-A §6: "the UI computes nothing"). It never adjusts estimated
 goals and never implies that Power or Tempo should be applied again.
 
-Presentation follows the owner's progressive disclosure (CP9.6-A acceptance):
-Level 1 essentials by default, Level 2 short contextual help (native ``<details>``
-popovers: mouse, keyboard and touch), Level 3 technical detail in collapsed sections.
+Presentation follows the owner's progressive disclosure (CP9.6-A acceptance), simplified
+after the owner's local review (CP9.6-B/C refinement 2): essentials by default and short
+plain-language help (native ``<details>`` popovers: mouse, keyboard and touch). Technical
+detail (raw ratings, standard deviations, ratios, movement decomposition, exact Tempo
+percentages) is no longer shown to users; it stays in the ratings service, its tests and
+Lucy's tools.
 """
 
 from __future__ import annotations
 
 import threading
 from collections import OrderedDict
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any
 
 import plotly.graph_objects as go
@@ -34,9 +37,12 @@ LEARN_POWER, LEARN_TEMPO, LEARN_BOTH = "tg-power", "tg-tempo", "tg-power-tempo"
 CARD_ID = "pt-card"
 
 # Client-side toggles (no server round trip): the mobile history metric and the table sort.
-HISTORY_TOGGLE_JS = "function(v) { return 'pt-hist-grid show-' + (v || 'power'); }"
+# The chart that was hidden is resized once shown (Plotly sizes a hidden chart to zero).
+HISTORY_TOGGLE_JS = (
+    "function(v) { setTimeout(function () { window.dispatchEvent(new Event('resize')); }, 0);"
+    " return 'pt-hist-grid show-' + (v || 'power'); }"
+)
 TABLE_TOGGLE_JS = "function(v) { return 'pt-table-wrap sort-' + (v || 'power'); }"
-MOVE_TOGGLE_JS = "function(v) { return 'pt-move show-' + (v || 'power'); }"
 
 
 def register(app) -> None:
@@ -47,9 +53,6 @@ def register(app) -> None:
     )
     app.clientside_callback(
         TABLE_TOGGLE_JS, Output("pt-table", "className"), Input("pt-table-sort", "value")
-    )
-    app.clientside_callback(
-        MOVE_TOGGLE_JS, Output("pt-move", "className"), Input("pt-move-metric", "value")
     )
 
 
@@ -248,12 +251,16 @@ def matchup_story(m: dict, home: str, away: str, h: dict, a: dict) -> list[str]:
 
 
 # ======================================================================= charts
-def _base(fig: go.Figure, height: int) -> go.Figure:
+def _base(fig: go.Figure, height: int | None) -> go.Figure:
+    """``height=None``: the chart fills its container (sized in CSS per screen width)."""
+    if height is not None:
+        fig.update_layout(height=height)
+    else:
+        fig.update_layout(autosize=True)
     fig.update_layout(
         paper_bgcolor=BG,
         plot_bgcolor=BG,
         font={"color": TEXT, "size": 12},
-        height=height,
         margin={"l": 44, "r": 12, "t": 10, "b": 40},
         showlegend=False,
         hoverlabel={"bgcolor": "#0d1117", "bordercolor": GRID, "font": {"color": TEXT}},
@@ -312,6 +319,7 @@ def scatter_figure(vm: dict) -> go.Figure:
                 marker={"size": 15, "color": colour, "line": {"color": "#0d1117", "width": 2}},
                 text=[t["team_name"]],
                 textposition="top center",
+                cliponaxis=False,  # a team at the edge keeps its full name
                 textfont={"color": colour, "size": 13},
                 hovertext=[hover(t)],
                 hoverinfo="text",
@@ -320,7 +328,7 @@ def scatter_figure(vm: dict) -> go.Figure:
         )
     xs = [t["tempo_score"] for t in teams]
     ys = [t["power_score"] for t in teams]
-    _base(fig, 380)
+    _base(fig, None)  # CSS height: fills the space beside the history charts on desktop
     fig.update_xaxes(
         title={"text": "Tempo score (higher-scoring →)", "font": {"color": MUTED}}, range=_range(xs)
     )
@@ -357,8 +365,8 @@ def history_figure(vm: dict, metric: str) -> go.Figure:
                 else "not yet rated"
             )
             tips.append(
-                f"<b>{h.get('team_name')}</b> · {when}<br>{venue} {p['opponent']} "
-                f"{p['score']} ({p['result']})<br>{metric.title()} {line}"
+                f"<b>{h.get('team_name')}</b> {venue} {p['opponent']} · {when}"
+                f"<br>{p['score']} ({p['result']}) · {metric.title()} {line}"
             )
         fig.add_trace(
             go.Scatter(
@@ -373,7 +381,7 @@ def history_figure(vm: dict, metric: str) -> go.Figure:
                 name=h.get("team_name"),
             )
         )
-    _base(fig, 230)
+    _base(fig, 210)
     fig.update_xaxes(
         tickmode="array",
         tickvals=[1, 2, 3, 4, 5],
@@ -425,21 +433,21 @@ def _metric(label: str, team: dict, metric: str, extra=None) -> html.Div:
     )
 
 
-TEMPO_SIZE = {"negligible": "a very small", "modest": "a modest", "notable": "a noticeable"}
+TEMPO_SIZE = {"negligible": "slightly", "modest": "moderately", "notable": "clearly"}
 
 
 def tempo_help_text(team: dict, name: str) -> str:
-    """Level 2 wording for a team's Tempo: a model-derived effect on estimated goals (not
-    an observed goals statistic), from the service's effect, direction and magnitude band."""
+    """Plain-language help for a team's Tempo, from the service's existing direction and
+    magnitude band only (no new thresholds). Tempo is descriptive, never "better" or
+    "worse"; the exact effect stays internal (ratings service, Lucy)."""
     desc = team["descriptors"]["tempo_effect"]
+    tail = "This is already reflected in the model's estimated goals."
     if desc["direction"] == "none":
-        return f"{name}'s Tempo is neutral: it does not change the model's estimated goals."
-    eff = team["display"]["team_tempo_effect_pct"].lstrip("+-")
-    verb = "increases" if desc["direction"] == "increase" else "reduces"
+        return f"{name}'s Tempo suggests a typical scoring environment for this league. {tail}"
+    kind = "higher" if desc["direction"] == "increase" else "lower"
     return (
-        f"{name}'s Tempo {verb} the model's estimated goals for both teams by approximately "
-        f"{eff}, compared with neutral Tempo, all else being equal. This is "
-        f"{TEMPO_SIZE[desc['category']]} effect and is already included in the estimated goals."
+        f"{name}'s Tempo suggests a {TEMPO_SIZE[desc['category']]} {kind}-scoring match "
+        f"environment. {tail}"
     )
 
 
@@ -602,14 +610,18 @@ def _scatter_block(vm: dict) -> html.Div:
                 className="pt-chart-head",
             ),
             html.Div(
-                dcc.Graph(figure=scatter_figure(vm), config=GRAPH_CONFIG, className="pt-graph"),
+                dcc.Graph(
+                    figure=scatter_figure(vm),
+                    config=GRAPH_CONFIG,
+                    className="pt-graph pt-scatter-graph",
+                ),
                 role="img",
                 **{"aria-label": label},
             ),
             html.P(
                 f"{vm['league']['competition']} {vm['league']['season_label']} · "
-                f"{vm['league']['population']['rated_n']} rated teams · tap or hover a dot "
-                "for the team.",
+                f"{vm['league']['population']['rated_n']} rated teams · results up to "
+                f"{vm['league']['cutoff']:%d %b %Y} · tap or hover a dot for the team.",
                 className="muted small",
             ),
         ],
@@ -693,61 +705,46 @@ def _table_section(vm: dict) -> html.Details:
     )
 
 
-def _lse_section(vm: dict) -> html.Details:
-    lr = vm["league"]["league_rates"]
-    width = min(100.0, lr["league_scoring_baseline"] / 4.0 * 100)
-    return html.Details(
+def _bar(value: float) -> html.Div:
+    width = min(100.0, value / 4.0 * 100)
+    return html.Div(
         [
-            html.Summary(
-                f"League scoring environment: {lr['display']['league_scoring_baseline']} "
-                "average goals per match"
-            ),
-            html.Div(
-                [
-                    html.Div(className="pt-bar-fill", style={"width": f"{width:.1f}%"}),
-                    html.Div(className="pt-bar-ref", style={"left": "62.5%"}),
-                ],
-                className="pt-bar",
-                role="img",
-                **{
-                    "aria-label": f"{lr['display']['league_scoring_baseline']} goals per "
-                    "match; reference line at 2.5"
-                },
-            ),
-            html.P(
-                f"{vm['league']['competition']}, {vm['league']['season_label']}: "
-                f"{lr['matches']} eligible matches; home teams score "
-                f"{lr['display']['home_rate']} and away teams {lr['display']['away_rate']} "
-                "per match on average. The line marks 2.5 goals for reference."
-            ),
-            html.P(lr["note"], className="muted small"),
+            html.Div(className="pt-bar-fill", style={"width": f"{width:.1f}%"}),
+            html.Div(className="pt-bar-ref", style={"left": "62.5%"}),
         ],
-        className="pt-more",
+        className="pt-bar",
     )
 
 
-def _environments_section(vm: dict) -> html.Details:
+def _goals_section(vm: dict) -> html.Details:
+    """Average goals per completed eligible league match this season, from stored
+    results (the service's league scoring environments), for every domestic league with
+    this match's league highlighted. Actual results, not model estimates."""
     env = vm["environments"]
-    comp = vm["league"]["competition_id"]
-    rows = []
+    lg = vm["league"]
+    comp = lg["competition_id"]
+    rows = [
+        html.Div(
+            [
+                html.Span(className="pt-env-name"),
+                html.Div(
+                    html.Span("2.5 goals", className="pt-ref-label", style={"left": "62.5%"}),
+                    className="pt-ref-scale",
+                ),
+                html.Span(className="pt-env-value"),
+            ],
+            className="pt-env-row pt-env-scale",
+            **{"aria-hidden": "true"},
+        )
+    ]
     for e in env["entries"]:
         if e["available"]:
-            width = min(100.0, e["league_scoring_baseline"] / 4.0 * 100)
-            bar = html.Div(
-                [
-                    html.Div(className="pt-bar-fill", style={"width": f"{width:.1f}%"}),
-                    html.Div(className="pt-bar-ref", style={"left": "62.5%"}),
-                ],
-                className="pt-bar",
-            )
-            value = e["display"]["league_scoring_baseline"]
+            bar, value = _bar(e["league_scoring_baseline"]), e["display"]["league_scoring_baseline"]
         else:
-            bar, value = (
-                html.Span(
-                    rt.REASONS.get(e["reason"] or "", "Not available yet"), className="muted small"
-                ),
-                "–",
+            bar = html.Span(
+                rt.REASONS.get(e["reason"] or "", "Not available yet"), className="muted small"
             )
+            value = "–"
         rows.append(
             html.Div(
                 [
@@ -756,195 +753,31 @@ def _environments_section(vm: dict) -> html.Details:
                     html.Span(value, className="pt-env-value"),
                 ],
                 className="pt-env-row" + (" pt-env-this" if e["competition_id"] == comp else ""),
-            )
+            )  # fmt: skip
         )
-    return html.Details(
-        [
-            html.Summary("Scoring across leagues"),
-            html.Div(rows, className="pt-env"),
-            html.P(env["note"] + " " + env["excluded"], className="muted small"),
-        ],
-        className="pt-more",
-    )
-
-
-def _kv(label: str, value: str) -> html.Div:
-    return html.Div([html.Span(label, className="muted"), html.Span(value)], className="pt-kv")
-
-
-def _movement_rows(h: dict, metric: str) -> list:
-    """One row per history point: the service's score, rank, change split (team rating
-    against league movement) and movement template for ``metric`` (power or tempo)."""
-    out = []
-    for p in h.get("points", []):
-        when = datetime.fromisoformat(str(p["kickoff"])).strftime("%d %b")
-        venue = "v" if p["venue"] == "home" else "at"
-        match = html.Td(f"{venue} {p['opponent']} {p['score']}")
-        if p.get("status") != "rated":
-            out.append(
-                html.Tr(
-                    [html.Td(when), match, html.Td("not yet rated", colSpan=3, className="muted")]
-                )
-            )
-            continue
-        ch = p.get("change")
-        if ch:
-            cd = ch["display"]
-            change = (
-                f"{cd[f'{metric}_score']} (team {cd[f'{metric}_team_effect']}, "
-                f"league {cd[f'{metric}_league_effect']})"
-            )
-            text = ch["movement"][metric]["text"]
-        else:
-            change, text = "–", "First rated point"
-        d = p["display"]
-        out.append(
-            html.Tr(
-                [
-                    html.Td(when),
-                    match,
-                    html.Td(f"{d[f'{metric}_score']} ({d[f'{metric}_rank']})"),
-                    html.Td(change),
-                    html.Td(text),
-                ]
-            )
-        )
-    return out
-
-
-def _movement_table(hist: dict, metric: str) -> html.Div:
-    head = ["Date", "Match", metric.title(), "Change", "What happened"]
-    return html.Div(
-        [
-            html.Div(
-                f"How {hist.get('team_name')}'s {metric.title()} score moved", className="pt-kicker"
-            ),
-            html.Div(
-                html.Table(
-                    [
-                        html.Thead(html.Tr([html.Th(x) for x in head])),
-                        html.Tbody(_movement_rows(hist, metric)),
-                    ],
-                    className="pt-table",
-                ),
-                className="pt-table-wrap",
-            ),
-        ],
-        className=f"pt-move-{metric}",
-    )
-
-
-def _movement_section(vm: dict) -> html.Div:
-    """Power and Tempo movement tables behind one compact client-side switch."""
-    return html.Div(
-        [
-            dcc.RadioItems(
-                id="pt-move-metric",
-                options=[
-                    {"label": "Power movements", "value": "power"},
-                    {"label": "Tempo movements", "value": "tempo"},
-                ],
-                value="power",
-                inline=True,
-                className="pt-toggle pt-toggle-always",
-            ),
-            html.Div(
-                [
-                    _movement_table(vm["history"][side], metric)
-                    for metric in ("power", "tempo")
-                    for side in ("home", "away")
-                ],
-                id="pt-move",
-                className="pt-move show-power",
-            ),
-        ]
-    )
-
-
-def _technical_section(vm: dict) -> html.Details:
-    lg, h, a = vm["league"], vm["home"], vm["away"]
-    std = lg["standardisation"]
-    m = vm.get("matchup") or {}
     kids: list = [
-        html.Div(
-            [
-                _kv(
-                    f"Raw Power: {h['team_name']} / {a['team_name']}",
-                    f"{h['display']['raw_power']} / {a['display']['raw_power']}",
-                ),
-                _kv(
-                    f"Raw Tempo: {h['team_name']} / {a['team_name']}",
-                    f"{h['display']['raw_tempo']} / {a['display']['raw_tempo']}",
-                ),
-                _kv(
-                    "Team Tempo effects",
-                    f"{h['display']['team_tempo_effect_pct']} / "
-                    f"{a['display']['team_tempo_effect_pct']}",
-                ),
-                _kv(
-                    "League mean and standard deviation, Power",
-                    f"{std['power']['display']['mean']} / {std['power']['display']['sd']}",
-                ),
-                _kv(
-                    "League mean and standard deviation, Tempo",
-                    f"{std['tempo']['display']['mean']} / {std['tempo']['display']['sd']}",
-                ),
-            ],
-            className="pt-kv-grid",
-        ),
+        html.Summary("Average goals per match"),
+        html.P("Based on actual league results this season.", className="pt-goals-lead"),
+        html.Div(rows, className="pt-env"),
     ]
-    if m.get("available"):
-        md = m["display"]
-        kids.append(
-            html.Div(
-                [
-                    _kv("Power ratio before venue (home ÷ away)", md["power_ratio"]),
-                    _kv("Venue ratio (league home ÷ away scoring)", md["venue_ratio"]),
-                    _kv("Expected goals ratio with venue", md["dominance_venue"]),
-                    _kv("Combined Tempo effect", md["matchup_tempo_effect_pct"]),
-                    _kv("Model total against league average", md["fixture_total_vs_league"]),
-                    _kv(
-                        "Estimated goals (quoted, not recalculated)",
-                        f"{md['lambda_home']} – {md['lambda_away']}",
-                    ),
-                ],
-                className="pt-kv-grid",
-            )
-        )
+    lr = lg["league_rates"]
+    if lr["available"]:
         kids.append(
             html.P(
-                "The combined Tempo effect multiplies both teams' Tempo factors. When one is above "
-                "and the other below neutral they largely cancel out. It is already inside the "
-                "estimated goals.",
-                className="muted small",
+                f"{lg['competition']}: home teams score {lr['display']['home_rate']} and away "
+                f"teams {lr['display']['away_rate']} goals per match on average "
+                f"({lr['matches']} matches)."
             )
         )
-        kids.append(
-            html.Div(
-                [
-                    html.Div("Service summary", className="pt-kicker"),
-                    html.Ul([html.Li(s) for s in m["summary_sentences"]]),
-                ]
-            )
-        )
-    kids.append(_movement_section(vm))
     kids.append(
         html.P(
-            "A score can move because the team's own rating changed (team) or because the rest of "
-            "the league moved (league). Ranks and scores can move in opposite directions.",
+            "These are averages of completed matches, not the model's estimated goals for this "
+            "match. The 2.5 line is only a reference point: a league average above it does not "
+            "by itself make Over 2.5 goals likely in any one match. " + env["excluded"],
             className="muted small",
         )
     )
-    prov = lg["provenance"]
-    cutoff = lg["cutoff"].astimezone(UTC).strftime("%d %b %Y %H:%M UTC")
-    kids.append(
-        html.P(
-            f"Results before {cutoff} · Goal Model {prov['goal_model_version']} · "
-            f"{prov['class']} calculation · rating {prov['rating_id'][:12]}",
-            className="muted small",
-        )
-    )
-    return html.Details([html.Summary("Technical details"), *kids], className="pt-more")
+    return html.Details(kids, className="pt-more")
 
 
 # ---------------------------------------------------------------- the card
@@ -978,8 +811,7 @@ def card(vm: dict) -> html.Section:
     if vm["status"] == "scores_unavailable":
         kids += [
             html.P(vm["message"], className="pt-unavailable muted"),
-            _lse_section(vm),
-            _environments_section(vm),
+            _goals_section(vm),
         ]
         return html.Section(kids, className="card pt-card", id=CARD_ID)
     kids += [
@@ -989,12 +821,7 @@ def card(vm: dict) -> html.Section:
         _story(vm),
         html.Div([_scatter_block(vm), _history_block(vm)], className="pt-charts"),
         html.Div(
-            [
-                _lse_section(vm),
-                _table_section(vm),
-                _environments_section(vm),
-                _technical_section(vm),
-            ],
+            [_table_section(vm), _goals_section(vm)],
             className="pt-more-list",
         ),
     ]

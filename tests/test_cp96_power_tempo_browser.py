@@ -54,7 +54,19 @@ const { chromium } = require('playwright');
       await p.locator('#pt-history-metric label', { hasText: 'Tempo' }).click();
       await p.waitForFunction(() => document.getElementById('pt-history').className.includes('show-tempo'));
       r.afterToggle = [await vis('.pt-hist-power'), await vis('.pt-hist-tempo')];
+      await p.waitForTimeout(400);
+      r.tempoChartFits = await p.evaluate(() => {   // the shown chart is resized to its panel
+        const panel = document.querySelector('.pt-hist-tempo');
+        const svg = panel.querySelector('.main-svg');
+        return svg.getBoundingClientRect().width <= panel.getBoundingClientRect().width + 1;
+      });
     }
+    // unused space below the scatter (desktop: beside the taller history panel)
+    r.scatterGap = await p.evaluate(() => {
+      const panel = document.querySelector('.pt-charts > .pt-panel');
+      const used = [...panel.children].reduce((t, c) => t + c.getBoundingClientRect().height, 0);
+      return Math.round(panel.getBoundingClientRect().height - used);
+    });
     await shot('card', '#pt-card');
     // help: keyboard opens the popover (no hover needed)
     const help = p.locator('.pt-head details.info > summary');
@@ -76,10 +88,9 @@ const { chromium } = require('playwright');
     r.cards = await p.locator('details.tg-card').count();
     r.chips = await p.locator('.tg-chip').count();
     r.opened = await p.evaluate(() => [...document.querySelectorAll('details.tg-card')].filter(d => d.open).map(d => d.id));
-    await p.locator('#tg-worked-example > summary').click();
-    for (const s of await p.locator('#tg-worked-example details > summary').all()) await s.click();
+    for (const s of await p.locator('#tg-power-tempo details.tg-level > summary').all()) await s.click();
     await p.waitForTimeout(400);
-    r.steps = await p.locator('#tg-worked-example details.tg-level').count();
+    r.worked = await p.locator('#tg-worked-example').count();
     r.tgOverflow = await overflow();
     await shot('training_topic10', '#tg-power-tempo');
     out.widths[w] = r;
@@ -132,10 +143,12 @@ def test_card_and_training_ground_at_three_widths(data, vm_a):  # noqa: F811
         assert r["firstByTempo"] == "Glenmoor", (w, r)  # highest Tempo in the Example League
         assert r["cards"] == 10 and r["chips"] == 10, (w, r)
         assert r["opened"] == ["tg-power-tempo"], (w, r)
-        assert r["steps"] >= 15, (w, r)
+        assert r["worked"] == 0, (w, r)  # worked example removed (owner review 3)
+        assert r["scatterGap"] < 90, (w, r)  # scatter balances the history charts
         if w == "390":  # phone: one history chart at a time, switched by the toggle
             assert r["toggleVisible"] and not r["tempoChartVisible"], r
             assert r["afterToggle"] == [False, True], r
+            assert r["tempoChartFits"], r
         else:  # wider screens show both history charts and no toggle
             assert not r["toggleVisible"] and r["tempoChartVisible"], (w, r)
 
