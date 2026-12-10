@@ -35,7 +35,7 @@ WEATHER_METHODOLOGY = {"A": "29582b5e4b3b1295", "B": "9660d5cfec905114", "C": "5
 WEATHER_POLICY = "4db6a218caa4db52"
 # CP9.5-C3-C: State A ratings guidance (A only) and ratings never an adjustment basis
 C3_METHODOLOGY = {"A": "33af0cea3247ee40", "B": "9660d5cfec905114", "C": "5ed1d5bf6db59d75"}
-C3_POLICY = "3c1b25caaf8bfc49"
+C3_POLICY = "a7e3cd18947de2d6"  # C3-C review: narrowed ratings vocabulary
 A = b.context(b.baseline_a())
 C = b.context(b.baseline_c())
 

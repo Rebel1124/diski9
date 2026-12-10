@@ -15,8 +15,9 @@ Permissions (D22, O1), resolved here from the stored data, never from model argu
   (``research_context_unavailable``) - Match Lab shows ratings there, Lucy does not;
 * league/team mode (no fixture): ratings with the disclosure; never matchup quantities.
 
-``numbers_permitted=False`` is for the trusted caller (for example a State C
-conversation) and is never a model argument. Existing research runs are discussed from
+A trusted caller (for example a State C conversation) registers
+:func:`team_ratings_qualitative` instead of :func:`team_ratings`; the words-only choice is
+never a model-supplied argument. Existing research runs are discussed from
 their sealed profile first (:func:`sealed_ratings`); a recomputation is labelled
 ``reconstructed`` and differences are attributed by component (:func:`attribute`).
 
@@ -119,9 +120,31 @@ def team_ratings(
     team_id: int | None = None,
     include=DEFAULT_INCLUDE,
     post_match: bool = False,
-    numbers_permitted: bool = True,
 ) -> env.ToolResult:
     """Power & Tempo for a fixture or for a league (optionally one team)."""
+    return _team_ratings(store, fixture_id, competition_id, season, team_id, include,
+                         post_match, numbers_permitted=True)  # fmt: skip
+
+
+def team_ratings_qualitative(
+    store: FootballStore,
+    *,
+    fixture_id: int | None = None,
+    competition_id: int | None = None,
+    season: int | None = None,
+    team_id: int | None = None,
+    include=DEFAULT_INCLUDE,
+    post_match: bool = False,
+) -> env.ToolResult:
+    """The words-only variant, registered by a trusted caller instead of
+    :func:`team_ratings` (for example in a State C conversation, O1). The choice is
+    made by which function is registered, never by a model-supplied argument."""
+    return _team_ratings(store, fixture_id, competition_id, season, team_id, include,
+                         post_match, numbers_permitted=False)  # fmt: skip
+
+
+def _team_ratings(store, fixture_id, competition_id, season, team_id, include, post_match,
+                  *, numbers_permitted: bool) -> env.ToolResult:  # fmt: skip
     inc = tuple(include or ())
     if not inc or any(i not in INCLUDE for i in inc):
         return _bad("invalid_parameter", f"include must be drawn from {list(INCLUDE)}")
@@ -371,4 +394,10 @@ ATTRIBUTION_TEXT = {
 }
 
 
-__all__ = ["attribute", "reconstruct_at_seal", "sealed_ratings", "team_ratings"]
+__all__ = [
+    "attribute",
+    "reconstruct_at_seal",
+    "sealed_ratings",
+    "team_ratings",
+    "team_ratings_qualitative",
+]

@@ -1071,6 +1071,12 @@ def statistical_profile(league: dict, matchup_: dict, home_id: int, away_id: int
     }
 
 
+def unavailable_profile(reason: str) -> dict:
+    """A State A profile that carries only its reason (no numbers, no identity)."""
+    return {"contract": PROFILE_CONTRACT, "provenance": "current", "note": PROFILE_NOTE,
+            "available": False, "reason": reason}  # fmt: skip
+
+
 def profile_model_view(profile: dict) -> dict:
     """The profile as shown to the model: the sealed identity block removed."""
     return {k: v for k, v in profile.items() if k not in PROFILE_HIDDEN_KEYS}

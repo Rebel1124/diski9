@@ -403,10 +403,16 @@ def research_context(store: FootballStore, fixture_id: int) -> env.ToolResult:
         # §5.4, §7.1). B and C original research carry no ratings (D8, D9).
         profile = None
         if state == "A":
-            snap = ratings.read_snapshot(conn, comp, row.season)
-            league = ratings.league_ratings(snap, datetime.fromisoformat(payload["cutoff"]))
-            mu = ratings.matchup(league, row.home_team_id, row.away_team_id, payload)
-            profile = ratings.statistical_profile(league, mu, row.home_team_id, row.away_team_id)
+            try:
+                snap = ratings.read_snapshot(conn, comp, row.season)
+                cut = datetime.fromisoformat(payload["cutoff"])
+                league = ratings.league_ratings(snap, cut)
+                mu = ratings.matchup(league, row.home_team_id, row.away_team_id, payload)
+                profile = ratings.statistical_profile(
+                    league, mu, row.home_team_id, row.away_team_id
+                )
+            except Exception:  # noqa: BLE001 - ratings never block research (D22)
+                profile = ratings.unavailable_profile("ratings_unavailable")
 
         k = row.kickoff_utc
         span = timedelta(days=SCHEDULE_DAYS)

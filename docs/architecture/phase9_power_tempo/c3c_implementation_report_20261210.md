@@ -97,6 +97,36 @@ refresh**. So the State A fixture carries a genuine cached Engine 3.1.0 payload.
 2. Rank text said "3rd of 16" in an 18-team league when scores were unavailable. Fixed: "3rd of 16
    rated".
 
+## 3.5 Self-review fixes (after CI225, before owner acceptance)
+
+A line-by-line review found three genuine defects, now fixed (no mathematical change):
+
+1. **False rejections of legitimate football adjustments.** The ratings-basis vocabulary also
+   matched ordinary prose, such as "aerial power advantage", "a power edge in duels" and "the tempo
+   effect of their pressing game", so genuine research or collaborative adjustments could have been
+   rejected. It now matches only the profile's own terms: Power/Tempo score, rating or rank,
+   "model-derived Power", power ratio, Tempo multiplier, combined/matchup/team Tempo effect, rating
+   rank, league-relative score and field names. Tests cover both sides. Policy
+   `3c1b25caaf8bfc49` → `a7e3cd18947de2d6`, mapped to the current alignment ruleset. No live
+   record was ever sealed under the intermediate version.
+2. **Bypassable State C restriction.** `numbers_permitted` was an ordinary argument of the
+   registered tool, so a model-supplied value could override a trusted caller's setting once
+   CP9.6 wires the tool (for example through `functools.partial`). The registered `team_ratings`
+   no longer has that argument. Trusted callers register `team_ratings_qualitative` instead, so the
+   choice is made by which function is registered.
+3. **A ratings failure could block research.** An unexpected error while building the profile
+   would have failed the whole research context. Ratings availability is independent of research
+   (D22), so the profile now records `ratings_unavailable` and research proceeds.
+
+**After the fixes:**
+
+- 1,895 focused tests pass (C3-B, C3-C, research, C2a, C2b, CP9.5, football tools, owner tools,
+  and the PostgreSQL owner-tools, judgement and match-research suites);
+- mutations: C3-C **16 of 16** (three added for these fixes), C3-B **15 of 15**;
+- lint clean.
+
+These changes are not yet covered by an integrated CI run (see §6).
+
 ## 4. Test results
 
 | Run | Result |

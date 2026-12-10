@@ -375,9 +375,10 @@ C2A_WEATHER_RULES = {
 # inputs, so no rating level, score, rank, matchup figure or movement may be the stated
 # basis of an adjustment (double counting, Q5). Deterministic vocabulary check on the
 # fields that justify an adjustment; anything subtler stays a live Q5 gate.
-RATINGS_BASIS_PATTERN = (
-    r"\b(?:power|tempo)\s+(?:score|rating|rank|ranking|edge|advantage|position)s?\b"
-    r"|\bpower\s+ratio\b|\btempo\s+(?:effect|multiplier)\b|\brating\s+ranks?\b"
+RATINGS_BASIS_PATTERN = (  # the profile's own vocabulary only, not football prose
+    r"\b(?:power|tempo)\s+(?:score|rating|rank|ranking)s?\b"
+    r"|\bmodel-derived\s+power\b|\bpower\s+ratio\b|\btempo\s+multiplier\b"
+    r"|\b(?:combined|matchup|team)\s+tempo\s+effect\b|\brating\s+ranks?\b"
     r"|\bleague-relative\s+scores?\b|\bstatistical_profile\b"
     r"|\bfixture_total_vs_league\b|\bdominance_venue\b|\bstrength_total_multiplier\b"
 )

@@ -70,6 +70,8 @@ REVISION_ALIGNMENT_RULESETS = {
     "4db6a218caa4db52": CURRENT_ALIGNMENT_RULESET,
     # CP9.5-C3-C (ratings never an adjustment basis): check_alignment unchanged
     "3c1b25caaf8bfc49": CURRENT_ALIGNMENT_RULESET,
+    # C3-C review: ratings vocabulary narrowed to the profile's own terms; unchanged
+    "a7e3cd18947de2d6": CURRENT_ALIGNMENT_RULESET,
 }
 
 ANALYTICAL_FRAME = {

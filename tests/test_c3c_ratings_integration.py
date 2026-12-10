@@ -313,7 +313,13 @@ def test_tool_state_c_is_qualitative_only(store):
 
 
 def test_tool_numbers_permitted_false_is_qualitative(store):
-    r = rtool.team_ratings(store, fixture_id=S.FIX_A, numbers_permitted=False)
+    import inspect
+
+    # the words-only choice is never a model-settable argument
+    assert "numbers_permitted" not in inspect.signature(rtool.team_ratings).parameters
+    with pytest.raises(TypeError):
+        rtool.team_ratings(store, fixture_id=S.FIX_A, numbers_permitted=True)
+    r = rtool.team_ratings_qualitative(store, fixture_id=S.FIX_A)
     assert not set(_keys(r.model_view()["data"])) & RATING_NUMBER_KEYS
     assert r.data["matchup"]["reason"] == "numbers_not_permitted"
 
@@ -380,7 +386,7 @@ def _rated_effect(**kw):
 @pytest.mark.parametrize("field,text", [
     ("magnitude_basis", "Their Power score is far above the league average"),
     ("magnitude_basis", "the power ratio of 1.7 supports a larger effect"),
-    ("magnitude_basis", "Tempo effect of +3% for both teams"),
+    ("magnitude_basis", "combined Tempo effect of +3% for both teams"),
     ("incremental_justification", "their rating rank fell from 2nd to 6th"),
     ("magnitude_basis", "statistical_profile dominance_venue"),
 ])  # fmt: skip
@@ -455,3 +461,36 @@ def test_qualitative_view_pairs_tempo_position_with_effect_when_scores_exist():
     for t in lg["teams"]:
         q = rt.qualitative_team(t)
         assert " goals" in q["tempo"] and not re.search(r"\d", q["tempo"] + q["power"])
+
+
+@pytest.mark.parametrize("text", [
+    "Their aerial power advantage at set pieces",
+    "the striker adds a power edge in duels",
+    "the tempo effect of their pressing game",
+    "a high-tempo pressing position",
+    "physical power and pace on the counter",
+])  # fmt: skip
+def test_football_prose_is_not_mistaken_for_ratings(text):
+    assert not policy.cites_ratings(text)
+    out = run(_rated_effect(magnitude_basis=text), CTX_A)
+    assert "ratings_as_adjustment_basis" not in {r.code for r in out.reasons}
+
+
+@pytest.mark.parametrize("text", [
+    "Power score 67.6", "tempo rating", "power ranking", "model-derived Power edge",
+    "combined Tempo effect +3%", "matchup tempo effect", "team tempo effect",
+    "rating ranks", "league-relative scores",
+])  # fmt: skip
+def test_profile_vocabulary_is_recognised(text):
+    assert policy.cites_ratings(text)
+
+
+def test_ratings_failure_never_blocks_research(store, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("ratings bug")
+
+    monkeypatch.setattr(rt, "read_snapshot", boom)
+    r = research_context(store, S.FIX_A)
+    assert r.status == "ok" and r.data["state"] == "A"
+    p = r.data["research_input"]["statistical_profile"]
+    assert p == rt.unavailable_profile("ratings_unavailable")
