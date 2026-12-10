@@ -23,6 +23,8 @@ import hmac
 import json
 import os
 import time
+from datetime import timedelta
+from pathlib import Path
 
 SESSION_TTL_S = 600  # join window for a transport session (design record: about 10 min)
 
@@ -87,25 +89,57 @@ def register(server, get_service) -> None:
         except LucyRefused as exc:
             code = 401 if exc.reason == "not_signed_in" else 403
             return jsonify({"status": "refused", "reason": exc.reason}), code
-        transport = os.environ.get("LUCY_TRANSPORT", "local").strip().lower()
+        mode = "local" if svc.demo else transport()  # the demonstration is always local
         out = {
             "status": "ok",
             "session_id": s.session_id,
             "assistant": svc.assistant.key,
-            "transport": transport,
+            "transport": mode,
             "demo": bool(svc.demo),
         }
-        if transport == "livekit":
+        if mode == "livekit":
             try:
                 out["metadata"] = signed_metadata(s.user_id, s.session_id, svc.assistant.key)
                 out["token"] = livekit_token(s.user_id, out["metadata"])
+                out["url"] = livekit_url()
             except LucyUnavailable:
                 return jsonify({"status": "unavailable", "message": "Lucy is unavailable."}), 503
         return jsonify(out)
 
+    @server.get("/lucy/static/<name>")
+    def lucy_static(name):
+        """The live text client, only when the LiveKit transport is configured."""
+        from flask import abort, send_from_directory
+
+        if transport() != "livekit" or name not in STATIC_FILES:
+            abort(404)
+        resp = send_from_directory(STATIC_DIR, name, mimetype="text/javascript")
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        return resp
+
+
+STATIC_FILES = ("livekit-client.umd.js", "lucy_live.js")
+STATIC_DIR = str(Path(__file__).resolve().parents[1] / "app" / "lucy_static")
+
+
+def transport() -> str:
+    """``local`` (in-process offline turns) or ``livekit`` (the production worker)."""
+    return os.environ.get("LUCY_TRANSPORT", "local").strip().lower()
+
+
+def livekit_url() -> str:
+    url = os.environ.get("LIVEKIT_URL", "")
+    if not url.startswith("wss://"):
+        raise LucyUnavailable("LiveKit is not configured")
+    return url
+
 
 def livekit_token(user_id: str, metadata: str) -> str:
-    """A short-lived LiveKit join token (requires the optional ``livekit-api`` package)."""
+    """A short-lived LiveKit join token (requires the optional ``livekit-api`` package).
+
+    The token names the owner as the participant identity, lets the browser publish
+    data (text) only - no audio or video tracks - and dispatches the Lucy worker to the
+    room with the signed handoff metadata, which the worker verifies before it joins."""
     try:
         from livekit import api  # type: ignore[import-not-found]
     except ImportError:
@@ -113,13 +147,21 @@ def livekit_token(user_id: str, metadata: str) -> str:
     key, secret = os.environ.get("LIVEKIT_API_KEY"), os.environ.get("LIVEKIT_API_SECRET")
     if not key or not secret:
         raise LucyUnavailable("LiveKit is not configured")
+    from .worker import AGENT_NAME
+
     room = "lucy-" + base64.urlsafe_b64encode(os.urandom(9)).decode()
+    grants = api.VideoGrants(room_join=True, room=room, can_publish=False,
+                             can_publish_data=True)  # fmt: skip
+    dispatch = api.RoomConfiguration(
+        agents=[api.RoomAgentDispatch(agent_name=AGENT_NAME, metadata=metadata)]
+    )
     return (
         api.AccessToken(key, secret)
         .with_identity(user_id)
         .with_metadata(metadata)
-        .with_ttl(SESSION_TTL_S)
-        .with_grants(api.VideoGrants(room_join=True, room=room))
+        .with_ttl(timedelta(seconds=SESSION_TTL_S))
+        .with_grants(grants)
+        .with_room_config(dispatch)
         .to_jwt()
     )
 
@@ -128,7 +170,9 @@ __all__ = [
     "SESSION_TTL_S",
     "LucyUnavailable",
     "livekit_token",
+    "livekit_url",
     "register",
     "signed_metadata",
+    "transport",
     "verify_metadata",
 ]

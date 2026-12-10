@@ -1,0 +1,196 @@
+# CP9.6-F implementation report (offline) — 10 Dec 2026
+
+Branch `feature/phase-9-lucy`. Authorisation: CP9.6-F offline implementation (owner, 10 Dec
+2026, after P9-CP96-E-ACCEPT). **Stopped for owner review.** Nothing in this step made a
+paid provider call or an API-Football request, refreshed football data, ran integrated
+CI, activated voice, applied a migration to a shared database or touched a production
+competition database. CP9.7 not started.
+
+## 1. Summary
+
+| Deliverable | State | Where |
+|---|---|---|
+| A. Production worker, Responses conversation, LiveKit text transport, browser connection, signed handoff | Implemented and tested offline; live run not attempted | `lucy/worker.py`, `lucy/production.py`, `lucy/web.py`, `app/lucy_static/`, `app/lucy_ui.py`, `app/factory.py` |
+| B. Structured collaborative judgement (mandatory) | Implemented on the CP9.5 services | `lucy/collaboration.py`, `app/lucy_research_ui.py` (commit 347658f) |
+| C. Research-aware conversation on one explicit anchor | Implemented | `lucy/research.py`, `lucy/registry.py`, `app/lucy_reference.py` |
+| D. Weekly conversation history | Implemented (`app_0015`, not applied anywhere shared) | `migrations_app/versions/app_0015_lucy_conversations.py`, `lucy/history.py`, `backend/repositories/conversations.py`, `lucy/sessions.py` |
+| E. Progress and timestamps | Plain indicator; research age vs evidence freshness | `lucy/research.py`, `app/lucy_research_ui.py` |
+| F. Challenge-data tools on a controlled database | Verified on the disposable PostgreSQL cluster | `tests/backend/test_backend_lucy_owner_tools.py` |
+| G. Financial and privacy verification | Verified offline | `tests/test_cp96f_finance.py`, `tests/test_cp96f_worker.py` |
+| H. Accepted design kept | Blue/gold, simplified Match Reference; no removed card reintroduced; Match Lab untouched | — |
+
+Commits (all `[skip ci]`): 347658f (judgement), b451ae8 (weekly history, app_0015,
+agreement persistence), 7d3e1d1 (anchor, progress, freshness), and the F-A/F/G/docs
+commit that carries this report.
+
+## 2. What was built
+
+### A. Live text conversation (no voice)
+
+* **Signed handoff.** `POST /lucy/session` (owner entitlement checked server-side) mints
+  HMAC-signed metadata (`u`, `s`, `a`, 10-minute expiry) and a LiveKit join token whose
+  identity is the owner, which may publish **data only** (`canPublish: false`), and which
+  **dispatches the worker** (`diski9-lucy`) with the signed metadata. A pre-existing bug
+  (`with_ttl` given an integer) was found and fixed. The endpoint also returns the
+  LiveKit URL (only a `wss://` URL is accepted).
+* **Worker** (`python -m diski9.lucy.worker start`). Fails closed unless `LUCY_ENABLED=1`,
+  `LUCY_TRANSPORT=livekit` and the session secret are set and the research runtime's own
+  production checks pass (key, explicit US$20 ceiling, accepted model configuration,
+  authoritative entitlement authoriser). Text only: `AutoSubscribe.SUBSCRIBE_NONE`, no
+  tracks, no STT/TTS/VAD/AgentSession. It refuses a job whose metadata does not verify,
+  answers only the participant the handoff names, handles one turn at a time per room,
+  and replies on `lucy.reply`. Each job process builds its own handler (no database pool
+  or HTTP client crosses a fork).
+* **One turn engine.** `TextHandler` runs `engine.run_turn` with the accepted
+  `OpenAIConversationModel` (unchanged default model, `store=False`), the research view
+  with its discussion, the read-only Challenge-data tools (principal loaded from the
+  database), and the week's history. Entitlement is re-checked by the authoritative
+  authoriser at every reservation.
+* **Browser.** The vendored `livekit-client` 2.26.2 (the spike's pinned build; SHA-256
+  checked by a test) and `lucy_live.js` are served from `/lucy/static/` **only** when
+  `LUCY_TRANSPORT=livekit` (404 otherwise; not under `assets/`, so never loaded on other
+  pages or in the demonstration). The client never asks for the microphone or camera.
+  In live mode the workspace's Send goes to the worker; the reply (already in the week's
+  history) re-renders the conversation. The demonstration always stays local.
+* **Production wiring.** `lucy.production` builds the live pieces in one place; the app
+  factory attaches Lucy only when accounts exist and `LUCY_ENABLED=1`, and a
+  misconfiguration leaves Lucy unavailable (logged by type only) without stopping the
+  app. The web process keeps an inert offline model, so it can never call the
+  conversation provider itself.
+
+### B. Collaborative judgement
+
+As reported at commit 347658f: the owner's challenge is a recorded argument; the paid
+assessment (up to **US$0.09**, shown before dispatch, one explicit confirmation) runs
+through `collab_assess.assess_once` and the accepted F3 validation; research-evidence
+reassessments become **formal revisions** (validated like research) that only the owner
+approves or declines; owner-observation changes stay in the discussion; conditional
+scenarios are shown separately and never active; agreement is a separate owner action on
+the current snapshot; the sealed record is never rewritten. Chat cannot bypass any of
+this: a disagreement in conversation points to Discuss with Lucy and changes nothing.
+
+### C. One research anchor
+
+`view["anchor"]` (run, original or revision number) drives the findings header, the Match
+Reference label ("Lucy's research (approved revision 1)") and the `research_findings`
+tool's `based_on`. The tool now also returns *why* for each factor, dated evidence with
+publishers, *what could change it* (uncertainty, pending revisions, conditional
+scenarios), 1X2 probabilities (States A/B only) and a discussion summary. Tested: the
+same anchor and the same numbers on all three surfaces before and after an approved
+revision.
+
+### D. Weekly history (`app_0015`)
+
+`match_research.conversation_turns`: insert-only for the web role; row-level security by
+session user **and current research week** (database clock), so the previous week is
+unreadable from Monday 00:00 SAST even before cleanup; a trigger refuses writes to any
+other week or user and stamps `created_at` from the database; `purge_expired_conversations()`
+(SECURITY DEFINER) deletes only expired conversation turns; browser and research roles
+have no access; no audio column of any kind. Sessions load the week's threads, roll over
+at the boundary and persist every turn; the card is now **"Earlier this week"**. A turn in
+flight across the boundary lands whole in the new week. Recorded agreements stay in their
+existing `app_0014` storage and survive restarts.
+
+### E. Progress and timestamps
+
+Running research shows "Running for m:ss · usually a few minutes" and Stop — no stage
+wording, because the worker reports no reliable stages. Findings show the anchor, *when
+Lucy researched* ("researched 4 min ago") and, separately, *when the newest evidence was
+published*. The earlier "just now" vs sealed-time screenshot was consistent: the demo
+clock was frozen at the 18:00 SAST snapshot; the demonstration clock now ticks.
+
+## 3. Tests (all offline)
+
+| Suite | Result |
+|---|---|
+| `test_cp96f_history.py` (restart, owner/match isolation, boundary, cleanup, in-flight) | 8 passed |
+| `test_cp96f_judgement.py` (judgement, anchor, freshness, plain progress, chat disagreement, discussion browser journey ×3 widths) | 14 passed |
+| `test_cp96f_worker.py` (handoff, bridge, token, static route, production gating, live-mode browser journey ×3 widths) | 12 passed |
+| `test_cp96f_finance.py` (ceiling authority, full-journey reservation/settlement, pre-dispatch refusals, logs, no audio, Jenkins isolation) | 6 passed |
+| `backend/test_backend_conversations.py` (app_0015 on PostgreSQL: week function, restart, RLS isolation, insert-only, boundary, purge, DB clock, agreement restart) | 8 passed |
+| `backend/test_backend_lucy_owner_tools.py` (registry on PostgreSQL: isolation, unavailable data, State C, no writes) | 5 passed |
+| CP9.6-D/E regression, migrations, judgement backend, app | passing (see §8 for the combined run) |
+
+Disposable PostgreSQL only (`127.0.0.1:55432/diski9_test`). Note: two PostgreSQL test
+runs must not share the database at the same time (each resets the schema); one
+intermittent failure during this work came from running two at once.
+
+Screenshots: `docs/screenshots/cp96f/lucy_live_text_{390,768,1280}.png` (live-mode
+journey, worker stand-in) and `lucy_discuss_{confirm,assessed}_{390,768,1280}.png`
+(discussion: the US$0.09 confirmation, then Lucy's assessment with "What the discussion
+changes"), plus the CP9.6-E set.
+
+## 4. Migration requirements and owner-side steps
+
+`app_0015` is **not applied** to any evaluation or production database. Applying it
+needs your approval. When approved (evaluation database first):
+
+```bash
+diski9 app-db upgrade --revision app_0015
+```
+
+It adds one table, two functions, one trigger, one policy and grants for `diski9_app`
+only; downgrade drops them (conversation turns are disposable by design). For the live
+session you would also set, on the server and the worker host (values never in the
+repository): `LUCY_ENABLED=1`, `LUCY_TRANSPORT=livekit`, `LUCY_SESSION_SECRET` (≥32
+characters), `LIVEKIT_URL` (wss), `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, the existing
+research settings and `LUCY_MONTHLY_BUDGET_USD=20`; install the optional `livekit-agents`
+and `livekit-api` packages on the worker host; start the worker with
+`python -m diski9.lucy.worker start`. A daily `SELECT match_research.purge_expired_conversations()`
+(or the existing reconciler schedule) performs cleanup; access is already closed at the
+boundary without it.
+
+## 5. Limitations
+
+* The live LiveKit path (token → dispatch → worker → reply) is verified offline only:
+  the bridge, handler, token claims and browser wiring are tested, but no LiveKit server
+  was contacted. The live session is the first end-to-end run.
+* In live mode the web re-renders from the week's history after each reply; the
+  optimistic bubble may briefly differ from the stored text if the worker refused.
+* Two rooms open for the same owner at once share history but not in-memory turns until
+  the next reload (sequence numbers stay contiguous under an advisory lock).
+* State B and State C live fixtures may not exist in the evaluation data at session
+  time; the plan reports this rather than fabricating them.
+* The assessment is a conversation-activity lookup (accepted C3-M design), distinguished
+  from turns by its reservation (US$0.085 vs US$0.09).
+
+## 6. Integrated CI and controlled live owner session (proposal — not authorised)
+
+**Integrated CI:** one consolidated run on `feature/phase-9-lucy` after your review (full
+suite including PostgreSQL and browser jobs), no provider secrets.
+
+**Live session** (owner present, evaluation environment, `app_0015` applied with
+approval, hard stop at **US$3.00** reserved):
+
+| # | Step | Checks | Expected | Max reserved |
+|---|---|---|---|---|
+| 0 | Preflight: worker starts, `/lucy/session` token, worker joins, ledger baseline | fail-closed config, no audio track | US$0 | US$0 |
+| 1 | Conversation and tool selection (4 turns: favourite, ratings, form/H2H, table) | tools chosen, State A numbers, SAST | ~US$0.08 | US$0.36 |
+| 2 | Match switching and weekly recovery (2 turns, browser reload, worker restart, 1 turn) | per-match threads, history restored | ~US$0.06 | US$0.27 |
+| 3 | Analyse Match, then reuse | confirmation US$0.78, Stop, findings, reuse free | ~US$0.14–0.28 | US$0.78 |
+| 4 | Research-aware follow-up (2 turns) | anchor named, why/evidence, freshness | ~US$0.05 | US$0.18 |
+| 5 | Collaborative judgement (2 assessments: one research-evidence → approve revision; one observation → stays in discussion; decline path checked on the pending revision first) | US$0.09 shown, revision only on approval, sealed record intact | ~US$0.06 | US$0.17 |
+| 6 | Agreement persistence (agree, restart, reload) | agreement recorded once, survives restart | US$0 | US$0 |
+| 7 | Match Reference consistency | same anchor and numbers as findings and chat | US$0 | US$0 |
+| 8 | Challenge data (2 turns: selections, portfolio review) | own data only, read-only | ~US$0.05 | US$0.18 |
+| 9 | State restrictions (State B and C fixture, 1 turn each, if present) | numbers/words rules | ~US$0.03 | US$0.18 |
+| 10 | Finance and privacy (ledger reconciliation, logs, history table) | every reservation settled once | US$0 | US$0 |
+| | **Total** | | **~US$0.50–0.80** | **≤ US$2.12** (US$3 hard stop) |
+
+Estimates use the versioned pricing table (turn ~US$0.01–0.03, assessment ~US$0.03,
+investigation ~US$0.14–0.28 depending on searches). Missing State B/C fixtures are
+reported, not created.
+
+## 7. Remaining effort (estimate)
+
+* Owner review of this checkpoint and any refinements: 2–4 h.
+* Integrated CI run and fixes: 1–2 h.
+* Live session (with you): 1.5–2 h, plus 1–2 h for any live-only fixes.
+* CP9.6 close-out documentation: 1 h.
+
+## 8. Combined regression
+
+Run after all CP9.6-F work, alone on the disposable PostgreSQL cluster: lint clean;
+**275 passed** (all `test_cp96*` suites, `test_app`, and the backend conversations,
+Lucy owner-tools, judgement, migrations, upgrade-paths and owner-tools suites). The
+discussion browser journey was added afterwards and passed separately (3 widths).

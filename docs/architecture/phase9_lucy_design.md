@@ -190,7 +190,8 @@ The full wording is in [`phase9_decisions.md`](../product/phase9_decisions.md), 
   - The Flask pages (`/account`, `/auth/*`) end the live session.
   - Research runs persist, so results and presentation views survive a new session.
 - **One active session per user (D-7):** a new tab takes over and the old one is told.
-- **Stored conversation (D-3a, from CP9.6-F):** text turns kept for the current research week only, per owner and match; until then context lives only in the session.
+- **Stored conversation (D-3a, implemented CP9.6-F, `app_0015`):** text turns kept for the current research week only, per owner and match, in `match_research.conversation_turns` (insert-only web role; row-level security by session user and current week on the database clock, so a previous week is unreadable from Monday 00:00 SAST before cleanup; `purge_expired_conversations()` deletes only expired turns). Sessions load the week's threads, roll over at the boundary and persist every turn; a turn in flight across the boundary lands whole in the new week. The history card reads "Earlier this week". Not applied to any shared database without owner approval.
+- **Live text transport (CP9.6-F):** `POST /lucy/session` mints HMAC-signed handoff metadata and a LiveKit token (owner identity, data-only publishing, worker dispatch `diski9-lucy` carrying the signed metadata). The worker (`lucy.worker`, `lucy.production`) verifies the handoff, answers only the named participant, subscribes to nothing and publishes no track (text only; no STT/TTS), and runs the same turn engine, tools, research view and weekly history as the web. The browser client (`app/lucy_static/`, vendored livekit-client 2.26.2) is served only in live mode and never requests the microphone. The web process keeps an inert offline model; the demonstration always stays local.
 
 ## 5. Research sources and the API-Football prohibition (D-5)
 
@@ -472,7 +473,7 @@ Do not rely on vendor alerts alone. Verification status is given in section 14.4
 
 ## 11. Privacy, retention and licensing
 
-- **No audio recording** (no LiveKit egress). Text conversations are kept only for the current research week (D-3a, from CP9.6-F), then deleted; no other transcripts are stored.
+- **No audio recording** (no LiveKit egress; the CP9.6-F worker subscribes to no track and `app_0015` has no audio column). Text conversations are kept only for the current research week (D-3a, implemented CP9.6-F), then deleted; no other transcripts are stored. Conversation, research and discussion text never reaches the logs (tested).
 - The ledger keeps counts and estimated costs only. Research runs keep structured findings, citations and values.
 - **Retention:** research runs, revisions and the usage ledger are kept for **13 months** (D-3), then purged by a scheduled purge (implemented at CP9.2; job wiring is subject to the Phase 6 scheduler approvals).
 - **Licensing:**

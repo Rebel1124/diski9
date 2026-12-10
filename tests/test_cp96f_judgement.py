@@ -278,3 +278,67 @@ def test_disagreement_in_chat_points_to_the_formal_reassessment(env):
     activities = [r["units"].get("activity") for r in repo.ledger
                   if r["operation"] == "lookup" and r["units"]["kind"] == "reservation"]  # fmt: skip
     assert activities == ["conversation"]  # the chat turn only: no assessment from chat
+
+
+# ---------------------------------------------------------------- browser
+DISCUSS_BROWSER = r"""
+const { chromium } = require('playwright');
+(async () => {
+  const b = await chromium.launch();
+  const out = { errors: [], widths: {} };
+  for (const w of WIDTHS) {
+    const p = await (await b.newContext({ viewport: { width: w, height: 900 } })).newPage();
+    p.on('pageerror', e => out.errors.push(w + ': ' + e.message));
+    p.on('console', m => { if (m.type() === 'error') out.errors.push(w + ': ' + m.text()); });
+    const r = {};
+    const shot = async (name) => { if (SHOTS) { await p.locator('.lucy-j').scrollIntoViewIfNeeded(); await p.screenshot({ path: `${SHOTS}/lucy_discuss_${name}_${w}.png` }); } };
+    await p.goto(BASE + 'lucy'); await p.waitForSelector('.lucy-page .lucy-transcript');
+    await p.locator('.lucy-pick').click();
+    await p.getByText('Brookvale v Ashford · Premier League').last().click();
+    await p.locator('.lucy-research .lucy-analyse').click();
+    await p.locator('.lucy-r-confirm button', { hasText: 'Start research' }).click();
+    await p.waitForSelector('.lucy-findings .lucy-j', { timeout: 30000 });
+    await p.locator('.lucy-j textarea').fill("You've underplayed it: his replacement has scored once all season.");
+    await p.locator('.lucy-j button', { hasText: 'Ask Lucy to reassess' }).click();
+    await p.waitForSelector('.lucy-j .lucy-r-confirm');
+    r.confirm = await p.locator('.lucy-j').innerText();
+    await shot('confirm');
+    await p.locator('.lucy-j button.lucy-r-go').click();
+    try { await p.waitForSelector('.lucy-j .lucy-j-lucy', { timeout: 20000 }); }
+    catch (e) { out.errors.push(w + ' discussion: ' + (await p.locator('.lucy-findings').innerText()).slice(-600)); }
+    await p.waitForTimeout(300);
+    r.after = await p.locator('.lucy-findings').innerText();
+    await shot('assessed');
+    r.overflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    out.widths[w] = r;
+  }
+  console.log(JSON.stringify(out)); await b.close();
+})().catch(e => { console.error(e); process.exit(1); });
+"""
+
+
+def test_browser_discussion_journey(env):
+    import json
+    import os
+
+    from .test_cp96d_lucy_ui import _node, _serve
+
+    data, store = env
+    shots = os.environ.get("DISKI9_SHOTS", "")
+    widths = {}
+    for w in (390, 768, 1280):
+        svc = build_demo_service(store, ticking(lambda: D.NOW), delay_s=0.2,
+                                 research_delay_s=0.8)  # fmt: skip
+        srv, base = _serve(create_app(data, lucy=svc))
+        try:
+            out = _node(DISCUSS_BROWSER, f"const BASE = '{base}'; const WIDTHS = [{w}]; "
+                                         f"const SHOTS = {json.dumps(shots)};\n")  # fmt: skip
+        finally:
+            srv.shutdown()
+        assert out["errors"] == [], out["errors"]
+        widths.update(out["widths"])
+    for w, r in widths.items():
+        assert "US$0.09" in r["confirm"], (w, r["confirm"])
+        assert "Agrees" in r["after"] and "Your point" in r["after"], (w, r["after"])
+        assert "waiting" in r["after"].lower() or "approve" in r["after"].lower(), w
+        assert r["overflow"] <= 0, w

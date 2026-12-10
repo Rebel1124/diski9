@@ -1,25 +1,49 @@
-"""The Lucy worker's text handling (CP9.6-D; owner decision 1: one LiveKit runtime, Chat
-as an audio-off session, so Talk later is a mode switch).
+"""The Lucy worker: production text conversation over LiveKit (CP9.6-F; owner decision 1:
+one LiveKit runtime, Chat as an audio-off session, so Talk later is a mode switch).
 
-:class:`TextHandler` is the transport-independent piece the LiveKit agent calls for each
-text message: it verifies the session's signed metadata, establishes the owner
-server-side and runs one budgeted turn through the same core (``engine.run_turn``) the
-web demonstration uses. ``run()`` starts the LiveKit agent and needs the optional LiveKit
-packages; without them it raises :class:`~diski9.lucy.web.LucyUnavailable` and nothing
-else in Diski 9 is affected. The live wiring is exercised in CP9.6-F (separately
-authorised); here the handler is tested offline with scripted models.
+Text only. The worker never subscribes to audio, never publishes a track, and has no
+speech-to-text or text-to-speech: voice is not active (and audio is never recorded or
+stored, now or later).
+
+Pieces, each tested offline:
+
+* :class:`TextHandler` - one owner turn. It verifies the signed handoff metadata (minted
+  by ``POST /lucy/session`` after the server-side entitlement check), establishes the
+  owner server-side and runs one budgeted turn through the same core as the web
+  (``engine.run_turn``): the same tools, the research view on its explicit anchor with
+  the structured discussion, the read-only Challenge-data tools, and the week's history
+  (each turn persisted; restart recovery from the database). Entitlement is re-checked
+  by the authoritative authoriser on every paid call (the reservation).
+* :class:`TextBridge` - the room side: messages on ``lk.chat`` from the participant the
+  handoff names only, replies on ``lucy.reply`` as JSON, one turn at a time per room.
+* :func:`run` - the LiveKit agent (optional packages; ``LucyUnavailable`` without them).
+
+Nothing here starts on import; the live wiring runs only when an operator starts the
+worker with the production configuration (an owner-authorised live session).
 """
 
 from __future__ import annotations
 
+import asyncio
+import json
+import logging
+import os
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from diski9.research_service.settings import TrustedOwner
 
 from .assistant import LUCY, Assistant
-from .engine import TurnResult, run_turn
-from .sessions import SessionStore
+from .engine import TurnResult, owner_message, run_turn
+from .sessions import SessionStore, Turn
 from .web import LucyUnavailable, verify_metadata
+
+log = logging.getLogger(__name__)
+
+AGENT_NAME = "diski9-lucy"  # the dispatch name in the join token (web.livekit_token)
+CHAT_TOPIC = "lk.chat"  # owner -> Lucy
+REPLY_TOPIC = "lucy.reply"  # Lucy -> owner (JSON)
+MAX_TEXT = 2000
 
 
 @dataclass
@@ -29,8 +53,12 @@ class TextHandler:
     store: object
     assistant: Assistant = LUCY
     sessions: SessionStore = field(default_factory=SessionStore)
+    desk: object = None  # lucy.research.ResearchDesk (the research view); optional
+    judge: object = None  # lucy.collaboration.JudgementDesk (the discussion); optional
+    principal_for: Callable[[str], object] | None = None  # user id -> Principal
+    owner_tools_factory: Callable[[object], object] | None = None
 
-    def on_text(self, metadata: str, text: str, *, fixture_id: int | None = None) -> TurnResult:
+    def verify(self, metadata: str) -> dict | TurnResult:
         try:
             meta = verify_metadata(metadata)
         except LucyUnavailable:
@@ -39,11 +67,45 @@ class TextHandler:
             return TurnResult("refused", reason="not_authorised")
         if meta.get("a") != self.assistant.key:
             return TurnResult("refused", reason="not_authorised")
+        return meta
+
+    def _research(self, owner, principal):
+        if self.desk is None:
+            return None
+
+        def view(fid):
+            run = self.desk.latest_sealed(owner, fid)
+            if run is None:
+                return None
+            v = self.desk.view(owner, run.id)
+            if v.get("available") and self.judge is not None and principal is not None:
+                try:
+                    d = self.judge.view(principal, owner, v["run_id"])
+                except Exception:  # noqa: BLE001 - discussion unavailable: findings still shown
+                    d = None
+                v = {**v, "discussion": d, "agreed": bool(d and d.get("agreed_current"))}
+            return v
+
+        return view
+
+    def on_text(self, metadata: str, text: str, *, fixture_id: int | None = None) -> TurnResult:
+        meta = self.verify(metadata)
+        if isinstance(meta, TurnResult):
+            return meta
         owner = TrustedOwner(meta["u"], established_by="research_session")
+        principal = self.principal_for(owner.user_id) if self.principal_for else None
+        tools = None
+        if self.owner_tools_factory is not None and principal is not None:
+            try:
+                tools = self.owner_tools_factory(principal)
+            except Exception:  # noqa: BLE001 - refused or unavailable: tools left out
+                tools = None
         session = self.sessions.open(owner.user_id, self.assistant.key)
         if fixture_id is not None:
             session.active = int(fixture_id)
-        return run_turn(
+        fid = session.active
+        before = len(session.thread(fid).turns)
+        result = run_turn(
             self.runtime,
             owner,
             session,
@@ -51,15 +113,127 @@ class TextHandler:
             model=self.model,
             store=self.store,
             assistant=self.assistant,
+            research=self._research(owner, principal),
+            owner_tools=tools,
         )
+        if result.status == "refused" and result.reason not in ("empty_message",):
+            session.thread(fid).add(
+                Turn(
+                    "notice", owner_message(result.reason), self.runtime.clock(), status="refused"
+                )  # fmt: skip
+            )
+        try:  # the week's history; a failure never loses the reply
+            self.sessions.persist(session, fid, session.thread(fid).turns[before:])
+        except Exception:  # noqa: BLE001
+            log.warning("lucy worker: weekly history not saved for this turn", exc_info=True)
+        return result
 
 
-def run() -> None:  # pragma: no cover - needs the optional LiveKit packages and CP9.6-F
+def parse_message(payload: str) -> tuple[str, int | None]:
+    """A chat message: plain text, or JSON ``{"text": ..., "fixture_id": ...}`` (the match
+    in context is a hint resolved against stored fixtures, never an authority)."""
     try:
-        import livekit.agents  # type: ignore[import-not-found]  # noqa: F401
+        data = json.loads(payload)
+    except (TypeError, ValueError):
+        return str(payload or "")[:MAX_TEXT], None
+    if not isinstance(data, dict):
+        return str(payload)[:MAX_TEXT], None
+    fid = data.get("fixture_id")
+    ok = isinstance(fid, int) and not isinstance(fid, bool)
+    fid = fid if ok else (int(fid) if isinstance(fid, str) and fid.isdigit() else None)
+    return str(data.get("text") or "")[:MAX_TEXT], fid
+
+
+@dataclass
+class TextBridge:
+    """The room side of one text session. ``send(text, topic)`` publishes to the room
+    (``local_participant.send_text``); ``metadata`` is the signed handoff from the job."""
+
+    handler: TextHandler
+    metadata: str
+    send: Callable[[str, str], object]  # async (text, topic) -> None
+    _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    def owner_id(self) -> str | None:
+        meta = self.handler.verify(self.metadata)
+        return None if isinstance(meta, TurnResult) else meta["u"]
+
+    async def on_message(self, sender_identity: str, payload: str) -> dict:
+        owner = self.owner_id()
+        if owner is None or sender_identity != owner:
+            # only the participant the handoff names may talk to Lucy in this room
+            out = {"status": "refused", "reason": "not_authorised",
+                   "text": owner_message("not_authorised")}  # fmt: skip
+            await self.send(json.dumps(out), REPLY_TOPIC)
+            return out
+        text, fid = parse_message(payload)
+        async with self._lock:  # one turn at a time in a room
+            res = await asyncio.to_thread(self.handler.on_text, self.metadata, text,
+                                          fixture_id=fid)  # fmt: skip
+        out = {
+            "status": res.status,
+            "reason": res.reason,
+            "text": res.reply if res.status == "completed" else owner_message(res.reason),
+            "checked": list(res.checked or ()),
+            "fixture_id": fid,
+        }
+        await self.send(json.dumps(out, default=str), REPLY_TOPIC)
+        return out
+
+
+def run() -> None:  # pragma: no cover - needs the optional LiveKit packages and live config
+    """Start the text worker (``python -m diski9.lucy.worker start``). Refuses unless the
+    production configuration is present; never enables audio."""
+    try:
+        from livekit.agents import AgentServer, AutoSubscribe, JobContext, cli
     except ImportError:
         raise LucyUnavailable("the Lucy worker needs the optional LiveKit packages") from None
-    raise LucyUnavailable("the live text runtime is wired and verified in CP9.6-F")
+    from .production import require_enabled, worker_handler
+
+    require_enabled()  # fails closed without the production configuration
+    server = AgentServer()
+    cache: dict = {}
+
+    def handler_here() -> TextHandler:
+        # built inside each job process (LiveKit runs jobs in child processes), so no
+        # database pool or HTTP client crosses a fork
+        if os.getpid() not in cache:
+            cache[os.getpid()] = worker_handler()
+        return cache[os.getpid()]
+
+    @server.rtc_session(agent_name=AGENT_NAME)
+    async def entrypoint(ctx: JobContext) -> None:
+        metadata = ctx.job.metadata or ""
+        handler = handler_here()
+        if isinstance(handler.verify(metadata), TurnResult):
+            log.warning("lucy worker: refused a job without valid signed metadata")
+            return
+        await ctx.connect(auto_subscribe=AutoSubscribe.SUBSCRIBE_NONE)  # text only
+
+        async def send(text: str, topic: str) -> None:
+            await ctx.room.local_participant.send_text(text, topic=topic)
+
+        bridge = TextBridge(handler, metadata, send)
+
+        def on_stream(reader, participant_identity):
+            async def go():
+                await bridge.on_message(participant_identity, await reader.read_all())
+
+            asyncio.create_task(go())
+
+        ctx.room.register_text_stream_handler(CHAT_TOPIC, on_stream)
+
+    server.update_options(
+        ws_url=os.environ.get("LIVEKIT_URL"),
+        api_key=os.environ.get("LIVEKIT_API_KEY"),
+        api_secret=os.environ.get("LIVEKIT_API_SECRET"),
+    )
+    cli.run_app(server)
 
 
-__all__ = ["TextHandler", "run"]
+if __name__ == "__main__":  # pragma: no cover
+    run()
+
+
+__all__ = ["AGENT_NAME", "CHAT_TOPIC", "REPLY_TOPIC", "TextBridge", "TextHandler",
+           "parse_message", "run"]  # fmt: skip

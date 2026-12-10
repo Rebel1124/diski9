@@ -125,10 +125,13 @@ def test_analyse_match_and_talk_are_placeholders_only(env):
         assert [m.id["m"] for m in modes] == ["chat", "talk", "chat-back"]
         assert lucy_ui.TALK_SOON in t and "Earlier this week" in t  # CP9.6-F weekly history
     root = pathlib.Path(lucy_ui.__file__).parent
+    # CP9.6-F: the LiveKit *text* client is loaded in live mode (lucy_static/lucy_live.js);
+    # no voice API anywhere in the interface or the live client
     code = "".join(p.read_text() for p in [*root.glob("assets/*.js"), root / "lucy_ui.py",
-                                           root / "lucy_reference.py"])  # fmt: skip
+                                           root / "lucy_reference.py",
+                                           root / "lucy_static" / "lucy_live.js"])  # fmt: skip
     for api in ("getUserMedia", "mediaDevices", "SpeechRecognition", "speechSynthesis",
-                "livekit-client", "AudioContext"):  # fmt: skip
+                "setMicrophoneEnabled", "AudioContext"):  # fmt: skip
         assert api not in code, api
 
 

@@ -123,6 +123,15 @@ class SessionStore:
             threads[fid] = t
         s.threads, s.week_start = threads, wk
 
+    def reload(self, s: Session) -> None:
+        """Reload the week's threads from history (another process - the Lucy worker -
+        wrote turns). No-op without a store."""
+        if self.history is None:
+            return
+        with s.lock:
+            s.week_start = None
+            self._roll(s, self._clock())
+
     def persist(self, s: Session, fixture_id: int | None, turns) -> None:
         """Store new turns of a match thread in this week's history (no-op without one)."""
         if self.history is None or fixture_id is None or not turns:

@@ -42,4 +42,9 @@ def build_app(
         auth = AuthRuntime.create(make_app_engine(), settings)
     data = ScreenerData(engine if engine is not None else make_engine(None),
                         ttl_seconds=ttl_seconds, tz=tz)  # fmt: skip
-    return BuiltApp(app=create_app(data, auth=auth), accounts_enabled=auth is not None)
+    lucy = None
+    if auth is not None:  # CP9.6-F: owner-only Lucy, only when explicitly enabled
+        from diski9.lucy.production import maybe_web_service
+
+        lucy = maybe_web_service()
+    return BuiltApp(app=create_app(data, auth=auth, lucy=lucy), accounts_enabled=auth is not None)

@@ -221,7 +221,8 @@ def transcript(svc, w: str, blocked: bool = False) -> list:
 def context_chip(c) -> list:
     if c is None:
         return [html.Span("No match selected", className="lucy-ctx-none")]
-    return [html.Span("Talking about", className="lucy-ctx-k"), html.B(c.label)]
+    return [html.Span("Talking about", className="lucy-ctx-k"),
+            html.B(c.label, **{"data-lucy-fixture": str(c.fixture_id)})]  # fmt: skip
 
 
 def composer(w: str, blocked: bool = False) -> html.Div:
@@ -685,7 +686,23 @@ def stores() -> list:
         dcc.Store(id="lucy-dock-open", storage_type="session", data=False),
         dcc.Store(id="lucy-mode-store", storage_type="session", data="chat"),
         dcc.Store(id="lucy-outbox", storage_type="memory"),
+        # CP9.6-F live text: the transport (local unless the operator configured LiveKit
+        # for a real, non-demonstration service) and Lucy's replies from the worker
+        dcc.Store(id="lucy-live-cfg", storage_type="memory", data={"transport": live_mode()}),
+        dcc.Store(id="lucy-live-in", storage_type="memory"),
+        dcc.Store(id="lucy-live-loaded", storage_type="memory"),
     ]
+
+
+def live_mode() -> str:
+    """``livekit`` when turns run in the production worker; ``local`` otherwise (the
+    demonstration always runs locally)."""
+    from diski9.lucy.web import transport
+
+    svc = service()
+    if svc is None or getattr(svc, "demo", False):
+        return "local"
+    return transport()
 
 
 def dock() -> list:
@@ -853,6 +870,43 @@ def register(app) -> None:
         State({"type": "lucy-transcript", "w": ALL}, "children"),
         prevent_initial_call=True,
     )
+    # CP9.6-F: in live mode load the text client (served only when LiveKit is configured)
+    app.clientside_callback(
+        """function(cfg) {
+        if (!cfg || cfg.transport !== 'livekit' || window.diski9LucyLive) {
+            return dash_clientside.no_update;
+        }
+        const load = (src) => new Promise((ok, bad) => {
+            const el = document.createElement('script');
+            el.src = src; el.async = false; el.onload = ok; el.onerror = bad;
+            document.head.appendChild(el);
+        });
+        load('/lucy/static/livekit-client.umd.js').then(() => load('/lucy/static/lucy_live.js'));
+        return true;
+    }""",
+        Output("lucy-live-loaded", "data"),
+        Input("lucy-live-cfg", "data"),
+    )
+    # CP9.6-F: in live mode the message goes to the Lucy worker over LiveKit; the reply
+    # (already in the week's history, written by the worker) triggers a re-render
+    app.clientside_callback(
+        """function(out, cfg) {
+        if (!out || !cfg || cfg.transport !== 'livekit') { return dash_clientside.no_update; }
+        const live = window.diski9LucyLive;
+        const done = (m) => dash_clientside.set_props('lucy-live-in',
+            {data: Object.assign({at: Date.now()}, m || {})});
+        if (!live) { done({status: 'failed', text: 'Lucy is still connecting. Try again.'}); }
+        else {
+            live.send(out.text, live.fixture()).then(done)
+                .catch((e) => done({status: 'failed', text: String(e && e.message || e)}));
+        }
+        return dash_clientside.no_update;
+    }""",
+        Output("lucy-live-in", "data", allow_duplicate=True),
+        Input("lucy-outbox", "data"),
+        State("lucy-live-cfg", "data"),
+        prevent_initial_call=True,
+    )
     # the orb thinks while a turn is in flight
     app.clientside_callback(
         """function(out, ids) {
@@ -883,12 +937,49 @@ def register(app) -> None:
     )
     def lucy_turn(outbox, t_ids, s_ids, i_ids, st_ids, o_ids, u_ids):
         svc = service()
-        if not outbox or svc is None:
-            raise PreventUpdate
+        if not outbox or svc is None or live_mode() == "livekit":
+            raise PreventUpdate  # live mode: the worker answers (see lucy_live_reply)
         try:
             svc.send(None, outbox.get("text", ""))
         except LucyRefused:
             raise PreventUpdate from None
+        return _after_turn(svc, t_ids, s_ids, i_ids, st_ids, o_ids, u_ids)
+
+    @app.callback(
+        Output({"type": "lucy-transcript", "w": ALL}, "children", allow_duplicate=True),
+        Output({"type": "lucy-send", "w": ALL}, "disabled", allow_duplicate=True),
+        Output({"type": "lucy-input", "w": ALL}, "disabled", allow_duplicate=True),
+        Output({"type": "lucy-status", "w": ALL}, "children", allow_duplicate=True),
+        Output({"type": "lucy-orb", "w": ALL}, "className", allow_duplicate=True),
+        Output({"type": "lucy-usage", "w": ALL}, "children", allow_duplicate=True),
+        Input("lucy-live-in", "data"),
+        State({"type": "lucy-transcript", "w": ALL}, "id"),
+        State({"type": "lucy-send", "w": ALL}, "id"),
+        State({"type": "lucy-input", "w": ALL}, "id"),
+        State({"type": "lucy-status", "w": ALL}, "id"),
+        State({"type": "lucy-orb", "w": ALL}, "id"),
+        State({"type": "lucy-usage", "w": ALL}, "id"),
+        prevent_initial_call=True,
+    )
+    def lucy_live_reply(reply, t_ids, s_ids, i_ids, st_ids, o_ids, u_ids):
+        """Lucy's reply arrived from the worker: show the week's history (the worker has
+        persisted both turns), or say plainly that the live connection failed."""
+        svc = service()
+        if not reply or svc is None:
+            raise PreventUpdate
+        try:
+            s = svc.open()
+        except LucyRefused:
+            raise PreventUpdate from None
+        svc.sessions.reload(s)
+        out = _after_turn(svc, t_ids, s_ids, i_ids, st_ids, o_ids, u_ids)
+        if reply.get("status") == "failed" and not reply.get("reason"):
+            note = html.P(reply.get("text") or "Lucy is unavailable.", className="lucy-r-msg",
+                          role="status")  # fmt: skip
+            out = ([list(t) + [note] for t in out[0]], *out[1:])
+        return out
+
+    def _after_turn(svc, t_ids, s_ids, i_ids, st_ids, o_ids, u_ids):
         a = allowance(svc)
         blocked = a.get("state", "ok") != "ok"
         orb_cls = [_orb_cls(i["w"], "idle") for i in o_ids]
