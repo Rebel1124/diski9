@@ -1,5 +1,5 @@
 #!/bin/zsh
-# C3-L discussion probes (P9-PT-C3L-AUTH): streamlined owner procedure (pinned to 9c22519ac7c28095ffcfc0abce2d806f4c35398a).
+# C3-L discussion probes (P9-PT-C3L-AUTH): streamlined owner procedure (pinned to e4f75ab7b167ec7c90e36d1259f3c7cc0dfb798f).
 # Usage:  zsh c3l_probes.sh preflight
 #         zsh c3l_probes.sh run <plan digest from the reviewed preflight, e.g. c3lp:0123456789abcdef>
 # preflight: local checks, one dashboard input block, the read-only runner preflight (ledger, owner,
@@ -8,11 +8,12 @@
 # run:       the same, then the authorisation phrase, then the 13 probes once (at most US$0.40625
 #            reserved, owner cap US$0.50), then the post-run dashboard reading. One report folder.
 # No API-Football request, store refresh or research investigation is possible from this procedure.
+# Daily lookup limit 100 for this process only (owner decision P9-PT-LOOKUP-LIMIT-DEV); all financial limits unchanged.
 emulate zsh; setopt no_err_exit pipefail; unsetopt allexport
 MODE="${1:-}"; PLAN="${2:-}"
 case "$MODE" in preflight) ;; run) [[ "$PLAN" =~ '^c3lp:[0-9a-f]{16}$' ]] || { echo "usage: zsh c3l_probes.sh run c3lp:<16 hex>"; exit 2; } ;;
   *) echo "usage: zsh c3l_probes.sh preflight | run c3lp:<digest>"; exit 2;; esac
-HEAD_SHA="9c22519ac7c28095ffcfc0abce2d806f4c35398a"; CODE_SHA="9c22519ac7c28095ffcfc0abce2d806f4c35398a"
+HEAD_SHA="e4f75ab7b167ec7c90e36d1259f3c7cc0dfb798f"; CODE_SHA="e4f75ab7b167ec7c90e36d1259f3c7cc0dfb798f"
 FP="sha256:31d28f44efae"; LEDGER="pg:7709758415108948006/diski9_phase9"
 EV="$HOME/Diski9-Phase9-eval"; WT="$HOME/Desktop/diski9-p9"
 STORE="$EV/football/cycle-B/diski9-phase9-eval.sqlite"
@@ -67,7 +68,7 @@ runner() {  # $1 = preflight|run, further args passed through
     [ -n "$DISKI9_APP_DATABASE_URL" ] || exit 97
     DISKI9_DATABASE_URL="sqlite:///$STORE" DISKI9_API_FOOTBALL_BASE_URL="http""://127.0.0.1:9/" \
     DISKI9_API_FOOTBALL_REQUEST_BUDGET=0 DISKI9_API_FOOTBALL_MAX_RETRIES=0 \
-    LUCY_RESEARCH_ENABLED=1 LUCY_MONTHLY_BUDGET_USD=10 \
+    LUCY_RESEARCH_ENABLED=1 LUCY_MONTHLY_BUDGET_USD=10 LUCY_DAILY_FACT_CHECKS=100 \
     caffeinate -i -s uv run --no-sync python -m diski9.research_eval.c3l_run "$@" \
       --owner-user-id "$OWNER_ID" --approved-total-usd 0.50 \
       --provider-month-to-date-usd "$MTD" --provider-limit-usd "$LIMIT" \
