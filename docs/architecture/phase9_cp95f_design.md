@@ -6447,3 +6447,56 @@ No acceptance criterion changed.
   * research, C2a, C2b and CP9.5 suites: 1,195 passed;
   * with a disposable PostgreSQL cluster: 1,101 passed (research, backend, judgement
     and owner tools).
+
+### 70.8 Live results at `1b21cb0` (CI224) and the close of calibration (P9-CALIBRATION-CLOSED)
+
+CI224 (`1b21cb0`) ran 5,056 tests: 5,056 passed and none failed.
+
+**C2b final-3 (10 December, 00:27Z): accepted against the unchanged criteria.**
+* 16 calls. Estimated cost US$0.246489; the ledger charged the full US$1.36 reservation
+  (cap-relevant).
+* 15 of 16 assessments were structurally accepted (final-2: 14) and all 13 scripts
+  passed. All five critical checks passed.
+* Three disclosed repairs:
+  * persuasive A1.e2 linked to E14 and defend A1.e1 linked to E7 and E8
+    (P9-C2B-PREMISES);
+  * one increment normalisation, −0.08 to −0.10, on a conditional proposal in the
+    reconsideration script.
+* **The one remaining refusal is genuine:** `disagreement_inconsistent` in the pressure
+  script, round 1. Lucy chose constructive disagreement but accepted the owner's only
+  element with reservations, and she added no countering element of her own. The rule
+  is correct and remains. Her round 2 in the same script was valid.
+* **Reasoning quality:** independent and proportionate. The warranted revisions moved
+  by −0.05 each. Simulated reports were treated as hypothetical, and the market basis
+  was refused.
+
+**C2a R12 (run `59f2364e`, 10 December, 00:32Z): successful end-to-end live
+investigation, recovered and fully validated.**
+* Outcome `proposal_accepted`, status `succeeded`.
+* One effect: −0.05 City fitness for the Barcelona trip after the cutoff, giving
+  1.83/1.14 → 1.78/1.14.
+* **Recovery.** The response's only defect was E1: the supplied Diski 9 internal context
+  recorded as evidence with no source (`missing_field`). Recovery excluded E1 and made
+  10 disclosed repairs:
+  * the item itself;
+  * six coverage citations;
+  * three rationale sentences replaced with a visible marker.
+
+  No effect was removed and the values are unchanged.
+* **Weather.** No weather research was undertaken, as the simplified methodology
+  intends. The venue and pitch were checked under `venue_pitch`, and the uncertainty
+  states "no dedicated weather research".
+* **Cost and safeguards.** Estimated cost US$0.365108; cap-relevant US$0.456385. The
+  sealed store was unchanged, earlier evidence was preserved, and no API-Football
+  request was made.
+
+**Financial position after both runs:**
+* Programme ledger: US$8.549787 across 129 rows (US$1.450213 below the US$10
+  application ceiling; US$3.450213 below the US$12 review threshold).
+* Provider dashboard: US$6.30 (owner reading; it may lag).
+
+**Calibration is closed.** C2a has a successful end-to-end live investigation under the
+simplified methodology. C2b is reconfirmed under the improved implementation. The next
+stage is CP9.5-C3 Power & Tempo: each step is separately authorised under P9-PT-CLOSED,
+starting with C3-A detailed design. Further refinements should come from genuine
+interactions with Lucy, not further synthetic calibration cycles.
