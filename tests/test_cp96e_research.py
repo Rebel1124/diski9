@@ -215,11 +215,17 @@ def test_revision_is_pending_until_the_owner_decides(env):
 
 
 def test_only_the_owner_can_record_agreement(env):
+    """CP9.6-F: agreement is an owner-only round in the accepted collaboration service;
+    Lucy's actor can never record it."""
     _, store = env
-    d, rt = desk(store)
-    run_id = research_once(d)
-    assert not d.agreed(owner(), run_id)
-    assert d.agree(owner(), run_id) and d.agreed(owner(), run_id)
+    svc = build_demo_service(store, lambda: D.NOW)
+    svc.research_start(D.MAIN, confirmed=True)
+    svc.desk._jobs[(demo_owner().user_id, D.MAIN)].thread.join(10)
+    run_id = svc.research_view(D.MAIN)["run_id"]
+    assert not svc.research_view(D.MAIN)["agreed"]
+    svc.research_agree(run_id)
+    assert svc.research_view(D.MAIN)["agreed"]
+    rt = svc.runtime
     run = rt.repo_for(owner()).get(run_id)
     th = scenario.open_thread(run, [])
     snap = scenario.current_snapshot(th)["snapshot_hash"]

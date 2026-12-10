@@ -1,0 +1,396 @@
+"""Structured collaborative judgement in the Lucy workspace (CP9.6-F, mandatory).
+
+Connects the accepted CP9.5 engine to the workspace; it adds no judgement logic:
+
+* **Threads and rounds** go through ``backend.services.collaboration``: the owner's
+  handle (:class:`OwnerCollaboration`: open, argue, agree) and Lucy's handle
+  (:class:`AssistantCollaboration`: assess only). The actor is fixed by the handle, so
+  Lucy can never record an argument, an agreement or an approval. Storage is the
+  in-memory mirror offline and ``PostgresJudgementRepository`` (``app_0014``) in
+  production, so recorded agreements persist.
+* **Lucy's independent assessment** is one paid, tool-free call through
+  ``research_service.collab_assess.assess_once`` (reservation under the ledger lock,
+  authorisation before dispatch, settlement once) with the C2b request
+  (``research_eval.c2b.build_request``: sealed research, the thread so far, the owner's
+  argument; never market data). Her answer passes ``c2b.normalise`` (representation
+  only) and then the F3 validators inside ``scenario.append``; anything inconsistent is
+  refused and nothing changes.
+* **Formal revisions.** A reassessment that rests on research evidence (an override of
+  a research effect, or an addition whose basis cites research evidence) is offered as a
+  formal revision through ``ResearchService.propose_revision`` - validated exactly like
+  research - and becomes active only when the owner approves it. A change that rests on
+  the owner's own observation stays in the discussion (it can be agreed with, never
+  turned into research).
+* **Three distinct actions:** approving a revision (``decide_revision``), recording
+  agreement with the discussed scenario (an ``agreement`` round), and applying a view
+  to Your View (CP9.7; not here). Conditional scenarios are kept apart from the active
+  scenario. The original sealed research is never modified.
+
+The ordinary conversation has no tool that writes rounds, revisions or agreements: the
+only path is this desk, behind the owner's explicit actions.
+"""
+
+from __future__ import annotations
+
+import copy
+import threading
+import uuid
+from dataclasses import dataclass, field
+from decimal import Decimal
+
+from diski9.backend.services.collaboration import (
+    AssistantCollaboration,
+    CollaborationError,
+    InMemoryJudgementStore,
+    OwnerCollaboration,
+)
+from diski9.match_research import scenario as sc
+from diski9.match_research.lifecycle import ResearchService, RevisionRejected
+from diski9.research_eval import c2b
+from diski9.research_providers import pricing
+from diski9.research_service.collab_assess import assess_once
+from diski9.research_service.settings import TrustedOwner
+
+OUTCOME_WORDS = {
+    "full_agreement": "Agrees",
+    "partial_agreement": "Partly agrees",
+    "conditional_agreement": "Agrees, with conditions",
+    "constructive_disagreement": "Disagrees",
+}
+STANDING_WORDS = {
+    "accepted": "accepted",
+    "accepted_with_reservations": "accepted with reservations",
+    "challenged": "challenged",
+    "rejected": "not accepted",
+    "unverifiable": "couldn't be verified",
+}
+MESSAGES = {
+    "not_confirmed": "Please confirm before Lucy reassesses (it's a separate paid check).",
+    "empty": "Tell Lucy what you think she got wrong or missed.",
+    "too_long": "That's a bit long; please shorten it.",
+    "insufficient_allowance": "The AI allowance left this month can't cover a reassessment "
+    "(up to US${needed:.2f}).",
+    "busy": "Lucy is already reassessing this match.",
+    "no_research": "Lucy needs to research this match before you can challenge her view.",
+    "frozen": "This discussion was based on research that has since been revised. Start a "
+    "new discussion on the current view.",
+    "refused": "Lucy couldn't reassess just now. Nothing was changed.",
+    "rejected": "Lucy's reply didn't pass the research checks, so nothing was changed. You "
+    "can try putting your point another way.",
+}
+MAX_ARGUMENT_CHARS = 1500
+
+
+def assessment_reserved_usd() -> Decimal:
+    return pricing.reservation_amounts(pricing.ASSESSMENT_RESERVATION)[1]
+
+
+@dataclass
+class _Job:
+    thread: threading.Thread | None = None
+    result: dict = field(default_factory=dict)
+
+    @property
+    def done(self) -> bool:
+        return self.thread is not None and not self.thread.is_alive()
+
+
+class JudgementDesk:
+    """``store`` is a :class:`InMemoryJudgementStore` (offline) or a callable
+    ``(user_id, actor) -> repository`` (``PostgresJudgementRepository`` in production);
+    ``provider`` the tool-free ``ASSESSMENT`` provider (an offline transport in the
+    demonstration and tests; the live adapter only in the authorised runtime)."""
+
+    def __init__(self, runtime, provider, *, store=None, run_in_thread: bool = True):
+        self.rt = runtime
+        self.provider = provider
+        self._stores: dict[int, InMemoryJudgementStore] = {}
+        self._store = store
+        self.run_in_thread = run_in_thread
+        self._jobs: dict[tuple[str, str], _Job] = {}
+        self._lock = threading.Lock()
+
+    # ------------------------------------------------------------- handles
+    def _bind(self, owner: TrustedOwner, actor: str):
+        if callable(self._store) and not isinstance(self._store, InMemoryJudgementStore):
+            return self._store(owner.user_id, actor)
+        store = self._store
+        if store is None:  # one offline mirror per research repository
+            repo = self.rt.repo_for(owner)
+            store = self._stores.setdefault(id(repo), InMemoryJudgementStore(repo))
+        return store.bind(owner.user_id, actor)
+
+    def _handles(self, principal, owner):
+        svc = ResearchService(self.rt.repo_for(owner))
+        return (
+            svc,
+            OwnerCollaboration(principal, svc, self._bind(owner, "owner")),
+            AssistantCollaboration(principal, svc, self._bind(owner, "assistant")),
+        )
+
+    @staticmethod
+    def _anchor(run):
+        approved = [r.seq for r in run.revisions if r.decision == "approved"]
+        return max(approved) if approved else "original"
+
+    def thread(self, principal, owner, run_id: str, *, create: bool = False) -> dict | None:
+        """The active discussion on the run's current anchor (original research or the
+        latest approved revision), or None (created on request)."""
+        svc, own, _ = self._handles(principal, owner)
+        run = svc.repo.get(run_id)
+        anchor = self._anchor(run)
+        want = ("original", None) if anchor == "original" else ("revision", anchor)
+        for tid in reversed(own.threads_for_run(run_id)):
+            v = own.read(tid)
+            if (v["anchor"]["kind"], v["anchor"]["seq"]) == want and v["status"] == "active":
+                return v
+        if not create:
+            return None
+        return own.open_thread(run_id, anchor=anchor, idempotency_key=str(uuid.uuid4()))
+
+    # ------------------------------------------------------------ challenge
+    def challenge(
+        self,
+        principal,
+        owner,
+        run_id: str,
+        text: str,
+        *,
+        target: dict | None = None,
+        confirmed: bool,
+        remaining_usd=None,
+    ) -> str:
+        """The owner's challenge: record their argument, then Lucy's independent paid
+        assessment (after the owner's confirmation). Returns ``started`` or a reason."""
+        text = (text or "").strip()
+        if not confirmed:
+            return "not_confirmed"
+        if not text:
+            return "empty"
+        if len(text) > MAX_ARGUMENT_CHARS:
+            return "too_long"
+        if remaining_usd is not None and Decimal(str(remaining_usd)) < assessment_reserved_usd():
+            return "insufficient_allowance"
+        key = (owner.user_id, run_id)
+        with self._lock:
+            job = self._jobs.get(key)
+            if job is not None and not job.done:
+                return "busy"
+            job = _Job()
+            self._jobs[key] = job
+
+        def work():
+            job.result = self._round(principal, owner, run_id, text, target)
+
+        job.thread = threading.Thread(target=work, name="lucy-assess", daemon=True)
+        job.thread.start()
+        if not self.run_in_thread:
+            job.thread.join()
+        return "started"
+
+    def status(self, owner, run_id: str) -> dict | None:
+        job = self._jobs.get((owner.user_id, run_id))
+        if job is None:
+            return None
+        return {"running": True} if not job.done else {"running": False, **job.result}
+
+    def _round(self, principal, owner, run_id, text, target) -> dict:
+        try:
+            svc, own, asst = self._handles(principal, owner)
+            t = self.thread(principal, owner, run_id, create=True)
+            n = sum(1 for r in t["rounds"] if r["kind"] == "argument") + 1
+            arg = {
+                "kind": "argument",
+                "id": f"A{n}",
+                "target": target or {"general": True},
+                "claim_summary": text[:300],
+                "elements": [
+                    {
+                        "id": f"A{n}.e1",
+                        "text": text,
+                        "evidence_ids": [],
+                        "premises": [],
+                        "suggested_kind": "owner_observation",
+                    }
+                ],
+            }
+            t = own.argue(
+                t["thread_id"],
+                arg,
+                idempotency_key=str(uuid.uuid4()),
+                expected_parent=t["last_hash"],
+            )
+            st = own.repo.load(t["thread_id"]).thread
+            run = svc.repo.get(run_id)
+            request = c2b.build_request(run, st, arg, f"S{n}")
+            call = assess_once(self.rt, owner=owner, provider=self.provider, request=request)
+            if call.status != "completed":
+                return {"outcome": "refused", "reason": call.reason, "thread_id": t["thread_id"]}
+            content, _notes = c2b.normalise(call.output, f"S{n}", arg["id"])
+            try:
+                t = asst.assess(
+                    t["thread_id"],
+                    content,
+                    idempotency_key=str(uuid.uuid4()),
+                    expected_parent=t["last_hash"],
+                )
+            except (sc.JudgementRejected, CollaborationError):
+                return {"outcome": "rejected", "thread_id": t["thread_id"]}
+            revision = self._offer_revision(svc, run, own.repo.load(t["thread_id"]).thread, content)
+            return {
+                "outcome": "assessed",
+                "thread_id": t["thread_id"],
+                "revision": revision,
+                "charged_usd": call.cap_relevant_usd,
+            }
+        except CollaborationError as exc:
+            return {
+                "outcome": "frozen" if "superseded" in str(exc) else "refused",
+                "reason": str(exc),
+            }
+
+    # -------------------------------------------------- formal revision offer
+    def _offer_revision(self, svc, run, thread, assessment: dict) -> int | None:
+        """Propose a formal revision when Lucy's reassessment rests on research evidence
+        (validated like research); otherwise the change stays in the discussion."""
+        ops = (assessment.get("proposal") or {}).get("ops") or []
+        if not ops or run.outcome is None:
+            return None
+        evidence = {e["id"] for e in (run.record["proposal"].get("evidence") or [])}
+        lucy = {e["id"]: set(e.get("evidence_ids") or ()) for e in assessment.get("elements") or ()}
+        raw = copy.deepcopy(run.record["proposal"])
+        cats = {c["key"]: c for c in raw["categories"]}
+        changed = False
+        for op in ops:
+            adj = op.get("adj") or {}
+            if op.get("op") not in ("add", "replace", "override") or adj.get("conditional"):
+                continue  # conditional scenarios never become formal revisions
+            cited = set().union(*(lucy.get(b, set()) for b in adj.get("basis") or ())) & evidence
+            cat = cats.get(adj.get("category"))
+            if cat is None:
+                continue
+            if adj.get("relation") == "overrides_research_effect" and adj.get("research_ref"):
+                idx = int(adj["research_ref"].rsplit("[", 1)[1].rstrip("]"))
+                eff = cat["effects"][idx]
+                eff["value"] = adj["value"]
+                changed = True
+            elif cited:
+                cat["effects"].append(
+                    {
+                        "side": adj["side"],
+                        "value": adj["value"],
+                        "mechanism": adj["mechanism"],
+                        "evidence_ids": sorted(cited),
+                        "relation": "primary",
+                        "incremental_justification": adj.get("incremental_rationale")
+                        or "reassessed in discussion with the owner",
+                    }
+                )
+                changed = True
+            else:
+                continue
+            side = adj["side"]
+            total = sum(Decimal(str(e["value"])) for e in cat["effects"] if e["side"] == side)
+            cat[side] = f"{total:.2f}"
+            cat[f"direction_{side}"] = "none" if total == 0 else ("up" if total > 0 else "down")
+            cat[f"zero_reason_{side}"] = "insufficient_evidence" if total == 0 else None
+        if not changed:
+            return None
+        try:
+            rev = svc.propose_revision(
+                run.id,
+                raw,
+                reason=(assessment.get("rationale") or "Reassessed with the owner")[:1000],
+                proposed_by_kind="assistant",
+                proposed_by="lucy",
+                at=self.rt.clock(),
+            )
+        except (RevisionRejected, Exception):  # noqa: BLE001 - stays in the discussion
+            return None
+        return rev.seq
+
+    # ------------------------------------------------------------ agreement
+    def agree(self, principal, owner, run_id: str) -> dict:
+        """The owner's agreement with the discussed scenario (an owner-only round)."""
+        svc, own, _ = self._handles(principal, owner)
+        t = self.thread(principal, owner, run_id, create=True)
+        snap = sc.current_snapshot(own.repo.load(t["thread_id"]).thread)
+        return own.agree(
+            t["thread_id"],
+            {
+                "kind": "agreement",
+                "snapshot_hash": snap["snapshot_hash"],
+                "conditional": False,
+                "condition_ids": [],
+            },
+            idempotency_key=str(uuid.uuid4()),
+            expected_parent=t["last_hash"],
+        )
+
+    # ----------------------------------------------------------------- view
+    def view(self, principal, owner, run_id: str) -> dict | None:
+        """The discussion as the workspace shows it, football first."""
+        t = self.thread(principal, owner, run_id)
+        if t is None:
+            return None
+        _, own, _ = self._handles(principal, owner)
+        thread = own.repo.load(t["thread_id"]).thread
+        snap = sc.current_snapshot(thread)
+        rounds = []
+        for r in t["rounds"]:
+            c = r["content"]
+            if r["kind"] == "argument":
+                rounds.append({"who": "owner", "text": c["elements"][0]["text"]})
+            elif r["kind"] == "assessment":
+                rounds.append(
+                    {
+                        "who": "lucy",
+                        "outcome": OUTCOME_WORDS.get(c["outcome"], c["outcome"]),
+                        "rationale": c.get("rationale"),
+                        "uncertainty": c.get("uncertainty"),
+                        "standings": [
+                            STANDING_WORDS.get(e["standing"], e["standing"])
+                            for e in c.get("element_assessments") or ()
+                        ],
+                        "conditions": [x.get("text") for x in c.get("conditions") or ()],
+                    }
+                )
+        an = snap.get("analytics") or {}
+        conditional = [
+            {
+                "conditions": cs.get("condition_ids"),
+                "finals": cs.get("finals"),
+                "probabilities": (cs.get("analytics") or cs).get("probabilities"),
+            }
+            for cs in snap.get("condition_scenarios") or ()
+        ]
+        agreements = [r for r in t["rounds"] if r["kind"] == "agreement"]
+        agreed_current = any(
+            r["content"]["snapshot_hash"] == snap["snapshot_hash"] for r in agreements
+        )
+        return {
+            "thread_id": t["thread_id"],
+            "status": t["status"],
+            "anchor": t["anchor"],
+            "rounds": rounds,
+            "active": [
+                {
+                    k: a.get(k)
+                    for k in ("id", "category", "side", "value", "relation", "conditional")
+                }
+                for a in snap.get("active_layer") or ()
+            ],
+            "finals": snap.get("finals"),
+            "probabilities": ((an.get("scenario") or {}).get("probabilities")),
+            "conditional": conditional,
+            "agreed_current": agreed_current,
+            "agreements": len(agreements),
+        }
+
+
+__all__ = [
+    "MESSAGES",
+    "OUTCOME_WORDS",
+    "JudgementDesk",
+    "assessment_reserved_usd",
+]

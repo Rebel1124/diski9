@@ -2676,3 +2676,14 @@ details.tg-level { margin-top: 8px; }
   .ref-table th, .ref-table td { padding: 5px 4px; font-size: 12.5px; }
   .ref-table thead th { font-size: 11px; white-space: normal; }
 }
+/* CP9.6-F: Discuss with Lucy (structured collaborative judgement) */
+.lucy-j { display: flex; flex-direction: column; gap: 10px; }
+.lucy-j .lucy-msg { max-width: 100%; }
+.lucy-j-outcome { display: inline-block; font-size: 12px; font-weight: 650; color: var(--lucy); border: 1px solid var(--lucy-line);
+  border-radius: 999px; padding: 1px 8px; margin-bottom: 4px; }
+.lucy-j-cond { color: var(--lucy-gold); }
+.lucy-j-change { border: 1px solid var(--lucy-line); border-radius: 10px; padding: 10px 12px; background: var(--lucy-dim); }
+.lucy-j-text { width: 100%; min-height: 72px; box-sizing: border-box; background: var(--surface-2); color: var(--text);
+  border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; font: inherit; resize: vertical; }
+.lucy-j-text:focus { outline: none; border-color: var(--lucy); box-shadow: 0 0 0 2px var(--lucy-line); }
+.lucy-j-target { max-width: 420px; }

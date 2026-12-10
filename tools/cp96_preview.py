@@ -92,7 +92,9 @@ def main() -> None:
         from diski9.lucy.demo import build_demo_service
 
         store = FootballStore(f"sqlite:///{args.store.resolve()}", clock=lambda: now)
-        lucy = build_demo_service(store, clock=lambda: now, delay_s=0.8, research_delay_s=3.0)
+        from diski9.lucy.demo import ticking
+
+        lucy = build_demo_service(store, clock=ticking(lambda: now), delay_s=0.8, research_delay_s=3.0)
         print("Lucy demo: scripted replies, offline, no AI and no provider calls.")
     app = create_app(data, lucy=lucy)
     print(f"Clock pinned to {now.isoformat()} · http://127.0.0.1:{args.port}/")

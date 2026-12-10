@@ -17,23 +17,38 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 from diski9.backend.auth.permissions import Principal
 from diski9.match_research.budget import APPLICATION_CEILING_USD, LIMITS_PROFILES, BudgetConfig
 from diski9.match_research.lifecycle import InMemoryRepository
 from diski9.match_research.provider import FakeProvider
-from diski9.research_providers.openai_responses import INVESTIGATION, OpenAIResponsesProvider
+from diski9.research_providers.openai_responses import (
+    ASSESSMENT,
+    INVESTIGATION,
+    OpenAIResponsesProvider,
+)
 from diski9.research_providers.workers import ProviderWorkers
 from diski9.research_service.authorisation import SyntheticAuthoriser
 from diski9.research_service.settings import ResearchRuntime
 
+from .collaboration import JudgementDesk
 from .demo_model import demo_model
-from .demo_research import DemoResearchClient
+from .demo_research import DemoAssessmentClient, DemoResearchClient
 from .service import LucyService
 
 DEMO_OWNER_ID = "00000000-0000-4000-8000-00000000d009"
+
+
+def ticking(clock: Callable[[], datetime]) -> Callable[[], datetime]:
+    """A demonstration clock that starts at ``clock()`` and advances in real time, so
+    elapsed research time, "researched N minutes ago" and revisions that must follow the
+    sealed research behave as in production even over a frozen football snapshot."""
+    import time
+
+    start, t0 = clock(), time.monotonic()
+    return lambda: start + timedelta(seconds=time.monotonic() - t0)
 
 
 def demo_owner(now: datetime | None = None) -> Principal:
@@ -91,12 +106,16 @@ def build_demo_service(
     if os.environ.get("DISKI9_ENV", "").strip().lower() == "production":
         raise RuntimeError("the Lucy demonstration is never available in production")
     clock = clock or (lambda: datetime.now(UTC))
+    rt = demo_runtime(store, clock, research_delay_s=research_delay_s)
+    assessor = OpenAIResponsesProvider(DemoAssessmentClient(research_delay_s), ASSESSMENT,
+                                       clock=clock)  # fmt: skip
     return LucyService(
         store=store,
-        runtime=demo_runtime(store, clock, research_delay_s=research_delay_s),
+        runtime=rt,
         model=demo_model(delay_s),
         principal=principal or (lambda: demo_owner(clock())),
         demo=True,
+        judge=JudgementDesk(rt, assessor),
     )
 
 

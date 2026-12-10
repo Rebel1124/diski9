@@ -56,6 +56,7 @@ class LucyService:
     # ``None`` leaves them out of the registry
     owner_tools_factory: Callable[[object], object] | None = None
     desk: ResearchDesk | None = None
+    judge: object = None  # lucy.collaboration.JudgementDesk (structured discussion)
 
     def __post_init__(self):
         if self.desk is None:
@@ -179,17 +180,41 @@ class LucyService:
         return self.desk.cancel(owner, fixture_id)
 
     def research_view(self, fixture_id) -> dict | None:
-        """The current findings for the match (latest sealed run of this owner)."""
-        _, owner = self._owner()
-        return self._research_view(owner, fixture_id)
+        """The current findings for the match (latest sealed run of this owner), with the
+        structured discussion on its current anchor when there is one."""
+        p, owner = self._owner()
+        v = self._research_view(owner, fixture_id)
+        if v and v.get("available") and self.judge is not None:
+            try:
+                d = self.judge.view(p, owner, v["run_id"])
+            except Exception:  # noqa: BLE001 - discussion unavailable: findings still shown
+                d = None
+            v = {**v, "discussion": d, "agreed": bool(d and d.get("agreed_current"))}
+        return v
 
     def research_decide(self, run_id: str, seq: int, decision: str) -> str:
         _, owner = self._owner()
         return self.desk.decide(owner, run_id, seq, decision)
 
     def research_agree(self, run_id: str) -> bool:
+        """The owner's agreement with the discussed scenario (persisted round)."""
+        p, owner = self._owner()
+        self.judge.agree(p, owner, run_id)
+        return True
+
+    def research_challenge(self, run_id: str, text: str, *, target=None, confirmed: bool) -> str:
+        """The owner's challenge and Lucy's paid, independent assessment (confirmed)."""
+        p, owner = self._owner()
+        try:
+            remaining = self.usage()["remaining_usd"]
+        except Exception:  # noqa: BLE001 - the ledger reservation still decides
+            remaining = None
+        return self.judge.challenge(p, owner, run_id, text, target=target, confirmed=confirmed,
+                                    remaining_usd=remaining)  # fmt: skip
+
+    def research_challenge_status(self, run_id: str) -> dict | None:
         _, owner = self._owner()
-        return self.desk.agree(owner, run_id)
+        return self.judge.status(owner, run_id)
 
     # ------------------------------------------------------------------ usage
     def usage(self) -> dict:

@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import time
 from datetime import datetime, timedelta
+from decimal import Decimal
 
 from diski9.research_eval import builders as B
 from diski9.research_eval.dry_run import scripted_response, scripted_stream
@@ -99,4 +100,186 @@ class DemoResearchClient:
         return scripted_stream(scripted_response(raw, consulted=urls))
 
 
-__all__ = ["DEMO_NOTE", "DemoResearchClient", "demo_output"]
+MAGNITUDE = "The research's own evidence, reweighed with the owner."
+REPLACES = "Replaces the research value for this effect."
+
+
+def _strict(d: dict) -> dict:
+    for k in ("reconsiders", "elements", "alternative", "conditions", "proposal"):
+        d.setdefault(k, None)
+    for ea in d["element_assessments"]:
+        ea.setdefault("market_basis", False)
+        ea.setdefault("bearing", "supports")
+    return d
+
+
+def demo_assessment(payload: dict) -> dict:
+    """A scripted, contract-valid ``judgement/1`` assessment for the owner's argument:
+    the demonstration of the flow, not Lucy's judgement (the live model assesses)."""
+    req = json.loads(payload["input"])
+    arg = req["owner_argument"]
+    ids = req["respond_with"]
+    el = arg["elements"][0]
+    text = el["text"].lower()
+    target = arg.get("target") or {}
+    effects = [
+        e
+        for e in req["sealed_research"]["effects"]
+        if e["ref"].startswith(f"categories.{target.get('category')}.")
+        and e["side"] == target.get("side")
+    ]
+    base = {
+        "kind": "assessment",
+        "id": ids["assessment_id"],
+        "argument_id": ids["argument_id"],
+        "uncertainty": "Line-ups are not confirmed yet.",
+        "confidence": "medium",
+    }
+    ea = {"element_id": el["id"], "kind": "owner_observation"}
+    if not effects:
+        return _strict(
+            {
+                **base,
+                "outcome": "full_agreement",
+                "element_assessments": [
+                    {
+                        **ea,
+                        "standing": "accepted",
+                        "note": "A fair point; it doesn't change the numbers.",
+                    }
+                ],
+                "rationale": "Agreed, though it doesn't move the estimated goals.",
+            }
+        )
+    eff = effects[0]
+    value = Decimal(eff["value"])
+    stronger = any(
+        w in text
+        for w in ("underplay", "more than", "bigger", "worse", "weaker", "scored once", "rarely")
+    )
+    weaker = any(w in text for w in ("overplay", "exaggerat", "not as bad", "too much", "less"))
+    if stronger or weaker:
+        new = value - Decimal("0.10") if stronger else min(Decimal(0), value + Decimal("0.05"))
+        lucy = {
+            "id": "L1",
+            "text": "The research records this absence (" + ", ".join(eff["evidence_ids"]) + ").",
+            "kind": "verified_fact",
+            "bearing": "supports",
+            "evidence_ids": list(eff["evidence_ids"]),
+            "premises": [],
+        }
+        return _strict(
+            {
+                **base,
+                "outcome": "full_agreement",
+                "element_assessments": [
+                    {**ea, "standing": "accepted", "note": "Consistent with the research evidence."}
+                ],
+                "rationale": (
+                    "I agree the research "
+                    + ("underplayed" if stronger else "overplayed")
+                    + " this. Given what you describe, I'd put "
+                    f"the effect at {new:+.2f} rather than {value:+.2f}."
+                ),
+                "elements": [lucy],
+                "proposal": {
+                    "ops": [
+                        {
+                            "op": "override",
+                            "adj": {
+                                "id": "J1",
+                                "category": target["category"],
+                                "side": target["side"],
+                                "event_key": target.get("event_key"),
+                                "mechanism": eff["mechanism"],
+                                "value": f"{new:.2f}",
+                                "relation": "overrides_research_effect",
+                                "research_ref": eff["ref"],
+                                "basis": [el["id"], "L1"],
+                                "conditional": False,
+                                "condition_ids": [],
+                                "magnitude_basis": MAGNITUDE,
+                                "incremental_rationale": REPLACES,
+                                "incorporation_basis": None,
+                            },
+                        }
+                    ]
+                },
+            }
+        )
+    return _strict(
+        {
+            **base,
+            "outcome": "full_agreement",
+            "element_assessments": [
+                {
+                    **ea,
+                    "standing": "accepted",
+                    "note": "Your own observation; the research didn't assess it.",
+                }
+            ],
+            "rationale": "A small further change is fair, though it rests on your viewing "
+            "rather than research evidence.",
+            "proposal": {
+                "ops": [
+                    {
+                        "op": "add",
+                        "adj": {
+                            "id": "J1",
+                            "category": target["category"],
+                            "side": target["side"],
+                            "event_key": target.get("event_key"),
+                            "mechanism": eff["mechanism"],
+                            "value": "-0.05",
+                            "relation": "adds_to_research",
+                            "research_ref": None,
+                            "basis": [el["id"]],
+                            "conditional": False,
+                            "condition_ids": [],
+                            "magnitude_basis": None,
+                            "incorporation_basis": None,
+                            "incremental_rationale": "The research didn't assess this aspect.",
+                        },
+                    }
+                ]
+            },
+        }
+    )
+
+
+@register_offline_transport
+class DemoAssessmentClient:
+    """Offline stand-in for ``openai.OpenAI`` for the tool-free ``ASSESSMENT`` call: a
+    scripted assessment, then the real adapter parsing, reservation and settlement."""
+
+    dry_run = True
+
+    def __init__(self, delay_s: float = 0.0):
+        self.delay_s = delay_s
+        self.calls: list[dict] = []
+        self.responses = self
+
+    def with_options(self, **kw):
+        return self
+
+    def create(self, **payload):
+        self.calls.append(payload)
+        if self.delay_s:
+            time.sleep(self.delay_s)
+        return scripted_response(
+            demo_assessment(payload),
+            usage={
+                "input_tokens": 3500,
+                "input_tokens_details": {"cached_tokens": 0},
+                "output_tokens": 1200,
+            },
+        )
+
+
+__all__ = [
+    "DEMO_NOTE",
+    "DemoAssessmentClient",
+    "DemoResearchClient",
+    "demo_assessment",
+    "demo_output",
+]

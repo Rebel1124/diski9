@@ -19,15 +19,11 @@ A thin, owner-scoped facade; it adds no research logic of its own:
   ``research.summary/1`` (seal, input and revision chain verified first) and the
   deterministic recalculation (``match_research.calculation.preview``: Goal Model
   markets only). State C stays qualitative: no values, finals or probabilities.
-* **Collaboration.** Revisions are proposed through ``ResearchService.propose_revision``
-  (validated like research) and decided only by the owner
-  (``decide_revision``). The owner's agreement is an ``agreement`` round on a
-  collaborative judgement thread (``match_research.scenario``), whose actor rules allow
-  the owner alone; Lucy can never record it.
+* **Collaboration.** Revisions are decided only by the owner (``decide_revision``); the
+  structured discussion, Lucy's assessments and the owner's agreement live in
+  ``lucy.collaboration`` (the accepted collaboration service, persisted).
 
-Nothing here writes Your View, selections, entries or portfolios (CP9.7). Threads are
-held in memory in this checkpoint; their PostgreSQL repository (app_0014) is wired with
-the live runtime in CP9.6-F.
+Nothing here writes Your View, selections, entries or portfolios (CP9.7).
 """
 
 from __future__ import annotations
@@ -37,7 +33,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 
-from diski9.match_research import calculation, scenario
+from diski9.match_research import calculation
 from diski9.match_research.framework import CATEGORY_KEYS, CONTEXT_KEY
 from diski9.match_research.lifecycle import LifecycleError, ResearchService, RevisionRejected
 from diski9.research_providers import pricing
@@ -115,7 +111,6 @@ class ResearchDesk:
         self.rt = runtime
         self.run_in_thread = run_in_thread
         self._jobs: dict[tuple[str, int], Job] = {}
-        self._threads: dict[tuple[str, str], scenario.Thread] = {}
         self._lock = threading.Lock()
 
     # ------------------------------------------------------------------ helpers
@@ -271,6 +266,8 @@ class ResearchDesk:
                 ev = [self._evidence(ev_index, run, i) for i in eff.get("evidence_ids") or []]
                 factors.append({
                     "area": AREAS.get(key, key),
+                    "category": key,
+                    "event_key": next((e.get("event_key") for e in ev if e), None),
                     "side": eff["side"],
                     "value": eff.get("value"),
                     "direction": c.get(f"direction_{eff['side']}"),
@@ -300,7 +297,6 @@ class ResearchDesk:
                 }
                 for r in s.get("revisions") or []
             ],  # fmt: skip
-            "agreed": self.agreed(owner, run.id),
         }
         if state in ("A", "B") and cur.get("finals"):
             out["finals"] = cur["finals"]
@@ -318,7 +314,7 @@ class ResearchDesk:
         first = srcs[0] if srcs else {}
         return {"id": ev_id, "claim": e.get("claim"), "publisher": first.get("publisher"),
                 "url": first.get("url"), "published_at": first.get("published_at"),
-                "class": e.get("evidence_class")}  # fmt: skip
+                "class": e.get("evidence_class"), "event_key": e.get("event_key")}  # fmt: skip
 
     @staticmethod
     def _probabilities(run, cur: dict) -> dict:
@@ -353,33 +349,8 @@ class ResearchDesk:
                                          decision=decision, at=self.rt.clock())  # fmt: skip
         return decision
 
-    def _thread(self, owner, run):
-        key = (owner.user_id, run.id)
-        th = self._threads.get(key)
-        if th is None:
-            th = scenario.open_thread(run, self._svc(owner).verify(run.id))
-            self._threads[key] = th
-        return th
-
-    def agree(self, owner, run_id: str) -> bool:
-        """Record the owner's agreement with the current collaborative scenario. Only
-        the owner's own action reaches here; the thread's actor rules refuse anyone
-        else."""
-        owner = self._check(owner)
-        run = self._own_run(owner, run_id)
-        th = self._thread(owner, run)
-        snap = scenario.current_snapshot(th)
-        th = scenario.append(th, run, self._svc(owner).verify(run.id), kind="agreement",
-                             actor="owner", content={"kind": "agreement",
-                                                     "snapshot_hash": snap["snapshot_hash"],
-                                                     "conditional": False,
-                                                     "condition_ids": []})  # fmt: skip
-        self._threads[(owner.user_id, run.id)] = th
-        return True
-
-    def agreed(self, owner, run_id: str) -> bool:
-        th = self._threads.get((owner.user_id, run_id))
-        return bool(th and any(r.kind == "agreement" for r in th.rounds))
+    # Agreement and structured discussion: ``lucy.collaboration.JudgementDesk`` (CP9.6-F,
+    # persisted through the accepted collaboration service).
 
 
 __all__ = ["AREAS", "MESSAGES", "ResearchDesk", "reserved_usd"]
