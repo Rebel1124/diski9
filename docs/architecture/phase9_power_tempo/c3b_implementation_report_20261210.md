@@ -1,6 +1,6 @@
 # CP9.5-C3-B Power & Tempo ratings service: implementation and acceptance report
 
-**Status: delivered for owner review (10 Dec 2026).** Built under the owner's C3-B authorisation
+**Status: accepted by the owner on 10 Dec 2026** (including the §4A corrections in `f3212e9`); C3-C authorised. Built under the owner's C3-B authorisation
 (P9-PT-C3B-AUTH), to the accepted C3-A design (`c3a_detailed_design_20261210.md`, with §0.1
 refinements).
 

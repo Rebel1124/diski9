@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import timedelta
 from decimal import Decimal
 
@@ -370,6 +371,30 @@ C2A_WEATHER_RULES = {
 }
 
 
+# CP9.5-C3-C (design c3a §7.6): Power & Tempo re-express the State A baseline's own
+# inputs, so no rating level, score, rank, matchup figure or movement may be the stated
+# basis of an adjustment (double counting, Q5). Deterministic vocabulary check on the
+# fields that justify an adjustment; anything subtler stays a live Q5 gate.
+RATINGS_BASIS_PATTERN = (
+    r"\b(?:power|tempo)\s+(?:score|rating|rank|ranking|edge|advantage|position)s?\b"
+    r"|\bpower\s+ratio\b|\btempo\s+(?:effect|multiplier)\b|\brating\s+ranks?\b"
+    r"|\bleague-relative\s+scores?\b|\bstatistical_profile\b"
+    r"|\bfixture_total_vs_league\b|\bdominance_venue\b|\bstrength_total_multiplier\b"
+)
+_RATINGS_BASIS_RE = re.compile(RATINGS_BASIS_PATTERN, re.IGNORECASE)
+C3_RATINGS_RULES = {
+    "profile": "match_research.input/2 statistical_profile, State A original research only",
+    "ratings_as_adjustment_basis": "rejected: a rating, score, rank, matchup figure or "
+    "movement named as the magnitude basis or incremental justification of an adjustment",
+    "pattern": RATINGS_BASIS_PATTERN,
+}
+
+
+def cites_ratings(*texts: str | None) -> bool:
+    """True when any text names Power & Tempo quantities (``C3_RATINGS_RULES``)."""
+    return any(t and _RATINGS_BASIS_RE.search(t) for t in texts)
+
+
 def _version() -> str:
     blob = json.dumps(
         {
@@ -406,6 +431,8 @@ def _version() -> str:
             "unit_aliases": STAT_UNIT_LABEL_ALIASES,
             # P9-C2A-WEATHER: optional weather and the /2 findings contract
             "c2a_weather": C2A_WEATHER_RULES,
+            # CP9.5-C3-C: ratings are never an adjustment basis
+            "c3_ratings": C3_RATINGS_RULES,
         },
         sort_keys=True,
     )

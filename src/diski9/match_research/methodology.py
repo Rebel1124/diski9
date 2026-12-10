@@ -400,6 +400,27 @@ MATCHUP_RETENTION = {
 MATCHUP_RETENTION["B"] = MATCHUP_RETENTION["A"]
 
 
+RATINGS_GUIDANCE = (
+    "Power and Tempo (statistical_profile; State A only): an application-calculated summary "
+    "of the same season goals the baseline uses, already reflected in the estimated goals. "
+    "Quote its numbers and display strings as given, or round them further in speech; never "
+    "calculate a rating, score, rank, ratio, percentage or multiplier yourself, and never "
+    "invent one. A rating, score, rank, matchup figure or movement is never evidence for an "
+    "adjustment, never a magnitude basis and never an incremental justification; a striking "
+    "figure may only prompt a search for a football cause, which must then meet the evidence "
+    "rules. Power is relative scoring strength before venue, not a win probability; a likely "
+    "winner is not necessarily a good bet. Tempo is a goals-based scoring environment, not "
+    "playing speed, pressing, possession or tactical style; Tempo effects on goals are "
+    "usually a few percent, so always give the effect category with any Tempo position. "
+    "Scores are league-relative positions (50 = league average, 10 points = one standard "
+    "deviation), not percentages or chances, and are never compared across leagues. The "
+    "league's average goals per match, the fixture's estimated total and outcome "
+    "probabilities are different things; average goals alone never set an Over or Under 2.5 "
+    "probability. Say plainly when scores are unavailable or early-season. Use the profile "
+    "where it helps the analysis; do not recite it."
+)
+
+
 def matchup_guidance(state: str) -> str:
     return f"{MATCHUP_GUIDANCE} {MATCHUP_RETENTION[state]}"
 
@@ -678,6 +699,7 @@ def methodology_text(state: str) -> str:
     lines += [STRUCTURED_FINDINGS_GUIDANCE, STATISTICS_GUIDANCE]
     if state == "A":
         lines.append(FACTORS_NOTE)
+        lines.append(RATINGS_GUIDANCE)
     if numeric:
         lines += [
             FACTORS_CAUTION,

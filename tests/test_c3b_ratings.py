@@ -361,6 +361,7 @@ def test_team_min_and_population_incomplete_s23():
     assert out["standardisation"]["power"]["reason"] == "population_incomplete"
     assert all(t["power_score"] is None and t["power_rank"] for t in out["teams"])
     assert all(t["display"]["power_score"] is None for t in out["teams"])
+    assert all(t["display"]["power_rank"].endswith(" of 9 rated") for t in out["teams"])
 
 
 def test_early_season_flag_is_informational_only():

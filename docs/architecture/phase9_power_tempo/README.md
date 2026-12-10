@@ -24,8 +24,17 @@ thresholds with evidence, worked examples, the Match Lab view-model contract (im
 CP9.6), Lucy integration, tests, live-validation scope and refreshed estimates. Owner decisions
 P1–P6 are recorded in its §15. C3-B is authorised; C3-C and later steps need separate authorisation.
 
-**C3-B (10 Dec 2026):** the ratings service is delivered for owner review —
+**C3-B (10 Dec 2026):** the ratings service is **accepted** (C3-C authorised) —
 [implementation and acceptance report](c3b_implementation_report_20261210.md).
+
+**C3-C (10 Dec 2026):** research input `/2` with the sealed State A profile, the read-only
+`team_ratings` tool, sealed-first owner access and the double-counting safeguards are delivered for
+owner acceptance — [implementation and acceptance report](c3c_implementation_report_20261210.md).
+
+**Roadmap addition (owner, 10 Dec 2026):** CP9.6 delivers Training Ground topics 8–10 (Understanding
+Power; Understanding Tempo; Bringing Power and Tempo together) alongside the Match Lab Power &
+Tempo panel, ideally together. The existing seven topics are preserved. See design §0.2 and
+P9-PT-TG-TOPICS. Not CP9.6 implementation authority.
 
 ## Authoritative records (byte-for-byte copies)
 

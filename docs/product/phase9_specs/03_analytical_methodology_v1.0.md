@@ -68,3 +68,23 @@ Only authorised deterministic tools calculate adjusted goals, match result, BTTS
 Keep authorised configuration and reservation, settlement, cancellation, timeout, concurrency, recovery and failure safeguards. No self-increased limits, retry, fallback provider or ingestion. Disclose constraints; separate owner approval for increases. Version new instructions appropriately; historical records remain verifiable under original contracts, no silent incompatible reuse. Preserve verified/incompatible/unverified distinctions.
 
 Before output verify state, baseline, fixture, provenance, evidence, confidence, timing, incorporation, mechanisms, magnitude, relative B logic, historical limitations, overlap, aggregate limits, C qualitative status, coverage, isolation and schema. Prefer zero when unsupported; no numerical baseline means qualitative only. Interesting information is not necessarily incremental, judgement is not observed fact, precision is not certainty.
+
+## Power & Tempo — CP9.5-C3 (10 Dec 2026)
+
+1. The ratings decompose the State A baseline and are already reflected: no rating level, score,
+   rank, matchup figure or movement may be an adjustment's magnitude basis or incremental
+   justification (deterministically rejected as `ratings_as_adjustment_basis` in research and
+   collaborative judgement). A movement may only prompt a search for a football cause.
+2. Quote the service's numbers and display strings; never derive a rating, score, ratio, percentage
+   or multiplier.
+3. Power is relative scoring strength before venue, not a win probability; a likely winner is not
+   necessarily a good bet.
+4. Tempo positions always carry their effect category; Tempo effects are usually a few percent.
+5. Distinguish the league's average goals, the fixture's estimated total and outcome probabilities;
+   average goals alone never set an Over or Under 2.5 probability.
+6. Distinguish a team's own rating change from league reference movement.
+7. Existing research: the sealed profile first; recomputations are labelled `reconstructed` with
+   component-attributed differences; runs without a profile show "not recorded at the time".
+8. Discussion permissions: State A full; State B numbers with the "statistical context, not the
+   baseline" disclosure and no matchup figures; State C words only; no valid research context:
+   Match Lab only.

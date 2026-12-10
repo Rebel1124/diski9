@@ -55,6 +55,7 @@ from diski9.backend.services import rounds as rounds_svc
 from diski9.backend.services import your_view as yv
 from diski9.backend.services.common import NotFound, SnapshotIntegrityError, ValidationFailed
 from diski9.football_tools import envelope as env
+from diski9.football_tools import ratings_tool
 from diski9.football_tools.analytics import ExecutionContext, ResearchAnalytics
 from diski9.football_tools.research_input import research_context
 from diski9.match_research.lifecycle import LifecycleError, ResearchService
@@ -979,6 +980,52 @@ class OwnerTools:
             notes.append("State C research is qualitative only: no adjustments or final "
                          "estimated goals.")  # fmt: skip
         return env.ok(summary, notes=tuple(notes))
+
+    def research_ratings(self, run_id: str, recompute: bool = False) -> env.ToolResult:
+        """Power & Tempo for one of the owner's sealed research runs (CP9.5-C3-C, R1):
+        the **sealed** profile exactly as Lucy was given it, first. Runs sealed before
+        research input ``/2`` (and State B/C runs) report "not recorded at the time";
+        nothing is back-filled. With ``recompute`` (explicit request only) the team
+        ratings are reconstructed at the sealed cutoff from results as currently stored,
+        labelled ``reconstructed``, with each difference attributed by component. No
+        matchup quantity is ever reconstructed without the original baseline (D22)."""
+        refused = self._check()
+        if refused:
+            return refused
+        try:
+            if not isinstance(run_id, str) or len(run_id) > 64:
+                raise ValueError("run_id")
+            UUID(run_id)
+        except ValueError:
+            return _bad("invalid_request", "Invalid run_id.")
+        service = ResearchService(
+            PostgresResearchRepository(
+                self._engine, user_id=self._principal.user_id, db_role=self._research_db_role
+            )
+        )
+        try:
+            run = service.repo.get(run_id)
+        except LifecycleError:
+            run = None
+        if run is None or str(run.user_id) != str(self._principal.user_id):
+            return env.fail(env.NOT_FOUND, "run_not_found", "No such research run.")
+        if not service.research_summary(run_id)["authoritative"]:
+            return env.fail(env.REFUSED, "not_verified",
+                            "Only a sealed, verified research run is discussed.")  # fmt: skip
+        sealed = ratings_tool.sealed_ratings(run.research_input)
+        data = {"run_id": run_id, "sealed": sealed}
+        notes = ["The sealed profile is the reference: it is exactly what the research used."]
+        if not sealed.get("available"):
+            notes.append("Ratings were not recorded at the time for this research; no current "
+                         "value is substituted.")  # fmt: skip
+        if recompute and sealed.get("available"):
+            if self._store is None:
+                return _bad("store_unavailable", "The football store is not configured.")
+            data["reconstructed"] = ratings_tool.reconstruct_at_seal(
+                self._store, run.research_input, sealed
+            )
+            notes.append(ratings_tool.RECONSTRUCTED_NOTE)
+        return env.ok(data, notes=tuple(notes))
 
     def _challenge_part(self, code, basis, fid, proposals, research_baseline=None) -> dict:
         def unavailable(reason, **kw):

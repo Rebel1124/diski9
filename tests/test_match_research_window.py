@@ -264,9 +264,17 @@ def _legacy_baselines():
 
 
 def test_legacy_inputs_keep_their_pre_change_fingerprints():
+    """A /1 input keeps its exact fingerprint: CP9.5-C3-C changed only the version
+    label of new inputs (and the optional State A profile), nothing else they hold."""
+    from diski9.match_research.projection import INPUT_VERSION, INPUT_VERSION_V1
+
     for state, b in _legacy_baselines().items():
         ri = _input(b)
-        assert fingerprint(ri) == LEGACY_FINGERPRINTS[state], state
+        assert ri["input_version"] == INPUT_VERSION == "match_research.input/2"
+        assert "statistical_profile" not in ri  # never added without a profile
+        legacy = {**ri, "input_version": INPUT_VERSION_V1}
+        assert fingerprint(legacy) == LEGACY_FINGERPRINTS[state], state
+        assert fingerprint(ri) != LEGACY_FINGERPRINTS[state]  # reuse never crosses versions
         assert "observation_window" not in ri["baseline"]
 
 

@@ -573,6 +573,13 @@ def league_ratings(snap: RatingsSnapshot, cutoff: datetime, provenance: str = "c
             rank, tied = ranks[t]
             r[f"{metric}_rank"] = rank
             r[f"{metric}_rank_tied"] = tied
+    members_n = len(snap.season_teams)
+
+    def rank_text(rank: int, tied: bool) -> str:
+        # ranks always describe the rated teams; say so when not every team is rated
+        text = display((rank, len(rated), tied), "rank")
+        return text if len(rated) == members_n else f"{text} rated"
+
     for r in rated.values():
         r["display"] = {
             "raw_power": display(r["raw_power"], "raw_power"),
@@ -580,8 +587,8 @@ def league_ratings(snap: RatingsSnapshot, cutoff: datetime, provenance: str = "c
             "team_tempo_effect_pct": display(r["team_tempo_effect_pct"], "tempo_effect_pct"),
             "power_score": display(r["power_score"], "score"),
             "tempo_score": display(r["tempo_score"], "score"),
-            "power_rank": display((r["power_rank"], len(rated), r["power_rank_tied"]), "rank"),
-            "tempo_rank": display((r["tempo_rank"], len(rated), r["tempo_rank_tied"]), "rank"),
+            "power_rank": rank_text(r["power_rank"], r["power_rank_tied"]),
+            "tempo_rank": rank_text(r["tempo_rank"], r["tempo_rank_tied"]),
         }
         r["descriptors"] = {
             "power_position": position_descriptor(r["power_score"]),
@@ -982,4 +989,106 @@ def seasons_of(matches: Iterable[Match]) -> dict[tuple[int, int], list[Match]]:
     out: dict[tuple[int, int], list[Match]] = defaultdict(list)
     for m in matches:
         out[(m.competition_id, m.season)].append(m)
+    return out
+
+
+# ======================================================= sealed research profile (C3-C)
+PROFILE_CONTRACT = "match_research.statistical_profile/1"
+PROFILE_NOTE = (
+    "This profile re-expresses the baseline's own inputs. It is already reflected in the "
+    "estimated goals and is not evidence for an adjustment. Scores are league-relative "
+    "positions (50 = league average), not probabilities or proportions. Tempo describes a "
+    "scoring environment, not playing speed or style. Power is relative scoring strength, "
+    "not a win probability or betting value."
+)
+# sealed with the input but never shown to the model (design §7.1)
+PROFILE_HIDDEN_KEYS = ("identity",)
+_PROFILE_TEAM_KEYS = (
+    "team_name", "played", "early_season", "raw_power", "raw_tempo", "team_tempo_effect_pct",
+    "power_score", "tempo_score", "power_rank", "tempo_rank", "power_rank_tied",
+    "tempo_rank_tied", "display", "descriptors", "tempo_text",
+)  # fmt: skip
+_PROFILE_MATCHUP_KEYS = (
+    "power_ratio", "power_ratio_pct", "venue_ratio", "dominance_venue", "dominance_venue_pct",
+    "matchup_tempo_multiplier", "matchup_tempo_effect_pct", "strength_total_multiplier",
+    "strength_total_minimum_ratio", "fixture_total_vs_league", "display", "descriptors",
+    "summary_sentences",
+)  # fmt: skip
+
+
+def _identity(league: dict) -> dict:
+    p = league["provenance"]
+    return {
+        k: p[k]
+        for k in ("rating_id", "calculation_digest", "goal_model_version", "params_hash",
+                  "ratings_contract", "standardisation_contract", "descriptor_contract",
+                  "display_contract")
+    }  # fmt: skip
+
+
+def statistical_profile(league: dict, matchup_: dict, home_id: int, away_id: int) -> dict:
+    """The compact State A profile sealed in research input ``/2`` (design §7.1).
+
+    Only from a matchup that passed the consistency guard: otherwise the profile carries
+    the reason and no numbers (never mixed values). History and the cross-league list
+    are excluded (D7). The identity block is sealed but hidden from the model."""
+    base = {"contract": PROFILE_CONTRACT, "provenance": "current", "note": PROFILE_NOTE}
+    if not matchup_.get("available"):
+        return {**base, "available": False, "reason": matchup_.get("reason"),
+                "identity": _identity(league)}  # fmt: skip
+    lr = league["league_rates"]
+    teams_ = {}
+    for side, tid in (("home", home_id), ("away", away_id)):
+        t = team(league, tid)
+        teams_[side] = {k: t[k] for k in _PROFILE_TEAM_KEYS}
+    stdz = league["standardisation"]
+    return {
+        **base,
+        "available": True,
+        "reason": None,
+        "cutoff": league["cutoff"],
+        "league": {
+            "competition": league["competition"],
+            "season_label": league["season_label"],
+            "matches": lr["matches"],
+            "home_rate": lr["home_rate"],
+            "away_rate": lr["away_rate"],
+            "league_scoring_baseline": lr["league_scoring_baseline"],
+            "league_scoring_note": LSE_NOTE,
+            "display": lr["display"],
+            "league_early_season": league["league_early_season"],
+            "early_season_wording": league["early_season_wording"],
+            "rated_teams": league["population"]["rated_n"],
+            "season_teams": league["population"]["members_m"],
+            "scores": {
+                m: {k: stdz[m][k] for k in ("available", "reason", "mean", "sd", "display")}
+                for m in ("power", "tempo")
+            },
+        },
+        "teams": teams_,
+        "matchup": {k: matchup_[k] for k in _PROFILE_MATCHUP_KEYS},
+        "identity": _identity(league),
+    }
+
+
+def profile_model_view(profile: dict) -> dict:
+    """The profile as shown to the model: the sealed identity block removed."""
+    return {k: v for k, v in profile.items() if k not in PROFILE_HIDDEN_KEYS}
+
+
+# ============================================= qualitative-only view (State C, O1)
+def qualitative_team(t: dict) -> dict:
+    """Words only, no numbers (State C discussion, O1). The Tempo position is always
+    paired with its effect category (P1)."""
+    d = t["descriptors"]
+    out = {"team_id": t["team_id"], "team_name": t["team_name"]}
+    if d["power_position"]:
+        out["power"] = "Power " + POSITION_WORDS[d["power_position"]["category"]]
+    eff = d["tempo_effect"]
+    effect = _effect_words(eff) + (" on" if eff["category"] == "negligible" else " in") + " goals"
+    if d["tempo_position"]:
+        out["tempo"] = f"Tempo {POSITION_WORDS[d['tempo_position']['category']]}, with a {effect}"
+    else:
+        out["tempo"] = f"Tempo has a {effect}"
+    out["early_season"] = t["early_season"]
     return out

@@ -73,7 +73,7 @@ from diski9.match_research.projection import (
 from diski9.odds.consensus import load_bookmakers
 from diski9.odds.display import display_consensus
 from diski9.screener import goal_model as gm
-from diski9.screener import market_baseline
+from diski9.screener import market_baseline, ratings
 from diski9.screener.engine import ENGINE_VERSION
 from diski9.screener.starting_point import starting_point
 
@@ -398,6 +398,15 @@ def research_context(store: FootballStore, fixture_id: int) -> env.ToolResult:
         condition = (
             "unavailable" if state == "C" else ("stale" if stale and state == "A" else "valid")
         )
+        # CP9.5-C3-C: the State A Power & Tempo profile, computed in THIS read transaction
+        # from the same store as the cached payload and guarded against it (design c3a
+        # §5.4, §7.1). B and C original research carry no ratings (D8, D9).
+        profile = None
+        if state == "A":
+            snap = ratings.read_snapshot(conn, comp, row.season)
+            league = ratings.league_ratings(snap, datetime.fromisoformat(payload["cutoff"]))
+            mu = ratings.matchup(league, row.home_team_id, row.away_team_id, payload)
+            profile = ratings.statistical_profile(league, mu, row.home_team_id, row.away_team_id)
 
         k = row.kickoff_utc
         span = timedelta(days=SCHEDULE_DAYS)
@@ -519,6 +528,7 @@ def research_context(store: FootballStore, fixture_id: int) -> env.ToolResult:
             head_to_head=head_to_head,
             schedule=tuple(schedule),
             coverage=research_coverage,
+            statistical_profile=profile,
         )
     except InputError as e:
         return env.fail(env.REFUSED, "input_rejected", str(e))

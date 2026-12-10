@@ -36,7 +36,8 @@ METHODOLOGY_SHA256 = {
     # P9-C2A-R7-CONTRACT: weather times, comparative coverage, partial incorporation
     # P9-C2A-R8-UNITS: optional, qualitative weather; wind units
     # P9-C2A-WEATHER: optional, materiality-driven weather within Match Conditions
-    "A": "b460fc5438a7b297f314e7b4989c3d78f6390c96e54082f21adc87c99f8bbf26",
+    # CP9.5-C3-C: State A Power & Tempo guidance (B and C unchanged)
+    "A": "d7abb83b62f9cfb039ba6a4109d97a80a21c35e5e45be5b6d20de805f4be81f9",
     "B": "193b52a02f0d242be3ba53cc68546aad99ea2670bf06b48f106e9b345247d978",
     "C": "8c4818f96f98018edb15b84b5e7f10ca89e18772f9794851466a27513e240312",
 }

@@ -432,6 +432,15 @@ def _band_check(
         out.append(
             Reason("magnitude_basis_missing", where, f"a {band} adjustment needs a magnitude basis")
         )
+    if policy.cites_ratings(effect.magnitude_basis, effect.incremental_justification):
+        out.append(
+            Reason(
+                "ratings_as_adjustment_basis",
+                where,
+                "Power and Tempo ratings are already reflected in the baseline; they cannot be "
+                "the basis of an adjustment (double counting)",
+            )
+        )
     if band == "exceptional":
         if key == CONTEXT_KEY:
             out.append(

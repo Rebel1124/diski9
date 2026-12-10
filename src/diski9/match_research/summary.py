@@ -68,6 +68,8 @@ REVISION_ALIGNMENT_RULESETS = {
     # P9-C2A-WEATHER / P9-C2A-STATS (optional weather, /2 findings, statistic recovery):
     # check_alignment unchanged
     "4db6a218caa4db52": CURRENT_ALIGNMENT_RULESET,
+    # CP9.5-C3-C (ratings never an adjustment basis): check_alignment unchanged
+    "3c1b25caaf8bfc49": CURRENT_ALIGNMENT_RULESET,
 }
 
 ANALYTICAL_FRAME = {

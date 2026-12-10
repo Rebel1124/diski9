@@ -35,7 +35,7 @@ import time
 from dataclasses import asdict, dataclass
 from datetime import date
 
-from diski9.match_research import leakage
+from diski9.match_research import leakage, projection
 from diski9.match_research.grounding import Grounding
 from diski9.match_research.limits import INVESTIGATION_LIMITS
 from diski9.match_research.provider import (
@@ -316,8 +316,9 @@ class OpenAIResponsesProvider:
 
     def build_request(self, request: ProviderRequest) -> dict:
         user_input = "Research this fixture. Market-free Diski 9 data:\n" + json.dumps(
-            request.research_input, separators=(",", ":"), sort_keys=True
-        )
+            projection.model_view(request.research_input), separators=(",", ":"),
+            sort_keys=True,
+        )  # fmt: skip
         return self._base(request.methodology, user_input, "match_research",
                           request.output_schema)  # fmt: skip
 

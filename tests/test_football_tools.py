@@ -111,6 +111,7 @@ def test_conversational_tools_exclude_the_research_service():
     assert set(CONVERSATIONAL_TOOLS) == {
         "resolve_team", "resolve_fixture", "team_matches", "head_to_head", "standings",
         "fixture_facts", "store_coverage",
+        "team_ratings",
     }  # fmt: skip
 
 

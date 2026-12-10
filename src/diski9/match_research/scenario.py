@@ -107,6 +107,9 @@ COLLAB_RULES = {
     "inference_premises": "accepted inference without premises: linked to usable cited or "
     "named sealed evidence (disclosed, no extra allowance), else qualitative only; as an "
     "adjustment basis without either it is rejected",
+    # CP9.5-C3-C: Power & Tempo are already in the State A baseline
+    "ratings_basis": "a Power or Tempo rating, score, rank, matchup figure or movement named "
+    "as an adjustment's magnitude basis or incremental rationale is rejected",
 }
 MAX_ACTIVE_CONDITIONS = COLLAB_RULES["max_active_conditions"]
 COLLAB_POLICY_VERSION = sealing.digest(COLLAB_RULES)[:16]
@@ -124,6 +127,9 @@ REPLAY_POLICIES["9d0a5e3608e1b33c"] = "judgement-replay/1"
 # P9-C2B-PREMISES only widens what is valid (a round it accepts was refused before), so
 # threads recorded under the previous policy replay identically.
 REPLAY_POLICIES["f6d15c9c15f9591f"] = "judgement-replay/1"
+# CP9.5-C3-C: the ratings-basis rule only narrows what is valid and no thread recorded
+# before it carried a ratings profile, so earlier threads replay identically.
+REPLAY_POLICIES["9e2c60a3afece9fd"] = "judgement-replay/1"
 SUPPORTED_THREAD_SCHEMAS = (THREAD_SCHEMA,)
 
 # How the sealed historical analytics are calculated (F4): the Goal Model function and the
@@ -793,6 +799,14 @@ def _evaluate(
                     )
                 )
         for a in layer:  # each effect on its own basis (per effect, as F0 7.2)
+            if policy.cites_ratings(a.adj.magnitude_basis, a.adj.incremental_rationale):
+                out.append(
+                    Reason(
+                        "ratings_as_adjustment_basis",
+                        f"layer.{a.adj.id}",
+                        "Power and Tempo ratings are already reflected in the baseline",
+                    )
+                )
             own = policy.band(abs(a.departure))
             a.effect_band = own
             if own in (None, "beyond_limits"):

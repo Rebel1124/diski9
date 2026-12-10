@@ -995,6 +995,37 @@ def test_research_summary_of_a_tampered_run_is_refused(engine, store, op):
     assert r.status == "refused" and r.reason == "not_verified" and r.data is None
 
 
+# ------------------------------------------------------------------ research ratings (C3-C)
+def test_research_ratings_are_sealed_first(engine, store, op):
+    """Power & Tempo of an existing run: the sealed /2 profile exactly as recorded, a
+    labelled reconstruction only on request (no differences on unchanged data), and
+    "not recorded at the time" for a run without a profile - never back-filled."""
+    p, other = lucy(engine), lucy(engine)
+    run = a_run(engine, store, p)
+    assert run.research_input["input_version"] == "match_research.input/2"
+    r = tools(engine, p, store).research_ratings(run.id)
+    assert r.status == "ok", r
+    sealed = r.data["sealed"]
+    assert sealed["provenance"] == "sealed" and sealed["available"]
+    assert sealed["computed_as"] == "current"
+    original = run.research_input["statistical_profile"]
+    assert {k: v for k, v in sealed.items() if k not in ("provenance", "computed_as")} == {
+        k: v for k, v in original.items() if k != "provenance"
+    }
+    assert "reconstructed" not in r.data  # only on explicit request
+    rec = tools(engine, p, store).research_ratings(run.id, recompute=True).data["reconstructed"]
+    assert rec["provenance"] == "reconstructed" and rec["differences"] == []
+    assert rec["matchup"]["reason"] == "matchup_requires_state_a_baseline"
+    publish_rolling(engine, op, seed=4429, transform=remap(WORLD_MAP))
+    c = research(engine, store, p, S.FIX_C, proposal("C", [], []))
+    rc = tools(engine, p, store).research_ratings(c.id, recompute=True)
+    assert rc.data["sealed"]["reason"] == "not_recorded_at_the_time"
+    assert "reconstructed" not in rc.data
+    assert tools(engine, other, store).research_ratings(run.id).reason == "run_not_found"
+    assert tools(engine, p, store).research_ratings("bad").reason == "invalid_request"
+    assert tools(engine, p).research_ratings(run.id, recompute=True).reason == ("store_unavailable")
+
+
 # ------------------------------------------------------------------ read-only enforcement
 def test_database_refuses_writes_on_every_owner_tool_connection(engine, store, op, caplog):
     """Every connection the tools use is READ ONLY at the database: a write through a

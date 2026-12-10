@@ -69,6 +69,51 @@ at C3-B.
 
 ---
 
+## 0.2 Owner addition: Training Ground topics 8–10 (10 Dec 2026, CP9.6 deliverable)
+
+The owner added an explicit **CP9.6 deliverable** alongside the Match Lab Power & Tempo panel:
+three new Training Ground topics. This is an initial structure, to be refined at CP9.6 detailed
+planning. Ideally the topics are built with the Match Lab enhancements so that both ship together.
+**This does not authorise CP9.6 implementation.**
+
+| Topic | Content |
+|---|---|
+| **8. Understanding Power** | What Power measures; raw ratings and league-relative scores; the league average of 50; league rankings ("rating rank"); relative scoring dominance; venue effects; Power is not win probability or betting value |
+| **9. Understanding Tempo** | What Tempo measures; the scoring environment; league-relative position against the absolute effect on estimated goals; combined matchup Tempo; Tempo is not physical playing speed or tactical style |
+| **10. Bringing Power and Tempo together** | Reading the league scatter plot (Power vertical, Tempo horizontal); comparing teams; matchup combinations; historical rating movements, including why league-relative scores can move against raw ratings; the Identify → Investigate → Evaluate → Decide framework |
+
+**Topic 10 includes:**
+
+- simple, clearly labelled hypothetical worked examples covering:
+  - evenly matched teams;
+  - large Power differences;
+  - higher-scoring environments;
+  - lower-scoring environments;
+- an example of why a strong team, or an interesting scoring environment, does not automatically
+  represent positive expected value;
+- the framework applied: Power and Tempo help **identify** hypotheses, which are then
+  **evaluated** with estimated goals, probabilities, market odds and expected value.
+
+**Principles:**
+
+- Simple, concise and accessible, with practical examples and small visualisations.
+- Hypothetical examples are clearly identified.
+- The same terminology, methodology, thresholds and descriptions as the ratings service: the
+  copy, descriptors and display strings come from the C3 service and the shared copy, never
+  restated by hand.
+- Power and Tempo are presented as descriptive, model-derived metrics. They are not standalone
+  betting signals and not independent evidence for extra estimated-goals adjustments.
+- Mathematical detail is kept to a minimum; advanced methodology is reserved for the owner's
+  YouTube content.
+- The existing seven Training Ground topics and their navigation are preserved; topics 8–10 are
+  appended.
+- Consistency is kept across Training Ground, Match Lab, Lucy and the future Jenkins experience.
+
+The draft copy in §11 is source material for these topics. The Appendix A league can supply
+worked examples, labelled hypothetical.
+
+---
+
 ## 0. Summary
 
 | Topic | Design |
@@ -82,7 +127,7 @@ at C3-B.
 | O4 thresholds | Approved (P1): four small descriptor families with borderline flags, versioned in `diski9.ratings.descriptors/1` (§4.4). |
 | Match Lab | Data and presentation contracts specified (§6); **implemented in CP9.6**, not in C3. |
 | Checkpoints | C3-B service → C3-C contracts, tool, methodology and offline evaluation (C3-D merged in) with **one** integrated CI → C3-L discussion probes only (≤ US$0.50, separately authorised) → CP9.6 Match Lab panel. |
-| Effort | Claude **70–109 h** in total (previously 90.5–146.5 h), of which C3 is 40–62 h. Owner and review **9–16 h**. |
+| Effort | Claude **75–116 h** in total (previously 90.5–146.5 h), of which C3 is 40–62 h; includes Training Ground topics 8–10 (§0.2). Owner and review **10–17 h**. |
 | Decisions | P1–P6 accepted by the owner with refinements (§0.1, §15). |
 
 ---
@@ -948,9 +993,10 @@ owner on air.
 | **C3-C Lucy contracts, tool and offline evaluation** (C3-D merged in) | `match_research.input/2` profile; `team_ratings` tool and permissions; sealed-first and attribution; methodology (01/02/03) and policy version; shared copy module (descriptions, tooltips, Training Ground text); validator hooks; offline scripted-fake cases; **one integrated CI** | C3-B | CI green; owner review | 18–28 | 2–3 |
 | **C3-L Live check** | §9 | C3-C; separate authorisation | Q1, Q2, Q5, Q8 pass; Q3, Q4, Q6, Q7, Q9 without systematic weakness | 2–4 | 1–2 |
 | **CP9.6-PT Match Lab panel** (first CP9.6 increment, decision P5) | §6 panels, states, three widths, browser tests, screenshots | C3-C (C3-L not required) | S20 plus visual review | 14–20 | 2–3 |
-| CP9.6 remaining Power & Tempo items | Training Ground explainer and value education (D24); Lucy workspace tool wiring | CP9.6 | CP9.6 | 5–8 | 1–2 |
+| **CP9.6 Training Ground topics 8–10** (owner addition, §0.2; built alongside the panel) | Understanding Power; Understanding Tempo; Bringing Power and Tempo together (worked examples, scatter reading, history movements, Identify → Investigate → Evaluate → Decide, "strong team is not positive EV" example); small visualisations; tests and screenshots at three widths; existing seven topics unchanged | C3-C (shared copy and service); CP9.6 planning | CP9.6 criteria plus owner review of the copy | 8–12 | 2–3 |
+| CP9.6 Lucy workspace tool wiring | `team_ratings` in Lucy's workspace, with trusted `numbers_permitted` | CP9.6 | CP9.6 | 2–3 | 0 |
 | CP9.7–CP9.10 Power & Tempo items | Frozen-cutoff reconstruction; spoken wording; presenter reuse; cross-surface consistency | as planned | as planned | 11–19 | 0–1 |
-| **Total** | | | | **70–109** | **9–16** |
+| **Total** | | | | **75–116** | **10–17** |
 
 C3 alone (C3-A to C3-L) is **40–62 h** for Claude.
 
@@ -970,7 +1016,9 @@ C3 alone (C3-A to C3-L) is **40–62 h** for Claude.
 
 ### 10.3 Roadmap implications
 
-- CP9.6 gains the Match Lab panel (14–20 h) and two small items. It can start right after C3-C.
+- CP9.6 gains the Match Lab panel (14–20 h), **Training Ground topics 8–10 (8–12 h, owner
+  addition §0.2, ideally delivered together with the panel)** and the Lucy workspace wiring
+  (2–3 h). It can start right after C3-C.
 - CP9.7–CP9.10 each gain small, already-planned items.
 - **Budget note (information only; no change requested):**
   - the application ledger stands at US$8.549787 against the US$10 application ceiling, a

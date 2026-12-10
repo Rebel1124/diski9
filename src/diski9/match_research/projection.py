@@ -53,7 +53,12 @@ MARKET_KEYS = frozenset(
         "overround",
     }
 )
-INPUT_VERSION = "match_research.input/1"
+INPUT_VERSION_V1 = "match_research.input/1"
+# CP9.5-C3-C: /2 adds the optional State A ``statistical_profile`` (Power & Tempo,
+# design c3a §7.1). /1 inputs, fingerprints and seals keep their exact meaning; reuse
+# never crosses versions because the fingerprint covers ``input_version``.
+INPUT_VERSION = "match_research.input/2"
+INPUT_VERSIONS = (INPUT_VERSION_V1, INPUT_VERSION)
 
 
 @dataclass(frozen=True)
@@ -159,6 +164,7 @@ def build_research_input(
     head_to_head: tuple[HeadToHead, ...] = (),
     schedule: tuple[ScheduleEntry, ...] = (),
     coverage: dict | None = None,
+    statistical_profile: dict | None = None,
 ) -> dict:
     """The exact, market-free analytical input for one research run.
 
@@ -171,6 +177,10 @@ def build_research_input(
         raise InputError("research is pre-match only")
     if coverage is not None and not isinstance(coverage, dict):
         raise InputError("coverage must be a mapping")
+    if statistical_profile is not None and (
+        baseline.state != "A" or not isinstance(statistical_profile, dict)
+    ):  # D7/D8/D9: the ratings profile exists in State A original research only
+        raise InputError("a statistical profile is allowed in State A only")
     if baseline.observation_window_end is not None and (
         baseline.observation_window_end > as_of or baseline.information_cutoff > as_of
     ):  # a new-shape State B window must lie before the research time; never corrected
@@ -204,6 +214,8 @@ def build_research_input(
     }
     if coverage is not None:
         data["stored_data"]["coverage"] = coverage
+    if statistical_profile is not None:
+        data["statistical_profile"] = statistical_profile
     out = sealing.plain(data)
     assert_market_free(out)
     return out
@@ -225,6 +237,20 @@ def fingerprint(research_input: dict) -> str:
     return sealing.digest(research_input)
 
 
+PROFILE_HIDDEN_KEYS = ("identity",)  # sealed with the input, never shown to the model
+
+
+def model_view(research_input: dict) -> dict:
+    """The research input exactly as the model sees it: the sealed input minus the
+    statistical profile's identity block (contracts, rating id, digests; design c3a
+    §7.1). Inputs without a profile (all /1 inputs) are returned unchanged."""
+    profile = research_input.get("statistical_profile")
+    if not isinstance(profile, dict):
+        return research_input
+    shown = {k: v for k, v in profile.items() if k not in PROFILE_HIDDEN_KEYS}
+    return {**research_input, "statistical_profile": shown}
+
+
 __all__ = [
     "FixtureRef",
     "Form",
@@ -235,4 +261,5 @@ __all__ = [
     "ScheduleEntry",
     "build_research_input",
     "fingerprint",
+    "model_view",
 ]

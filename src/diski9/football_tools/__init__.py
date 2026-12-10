@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from .envelope import STATUSES, ToolResult
 from .facts import fixture_facts, head_to_head, standings, store_coverage, team_matches
+from .ratings_tool import team_ratings
 from .research_input import research_context
 from .resolve import resolve_fixture, resolve_team
 from .store import FootballStore, StoreError
@@ -30,6 +31,7 @@ CONVERSATIONAL_TOOLS = {
     "standings": standings,
     "fixture_facts": fixture_facts,
     "store_coverage": store_coverage,
+    "team_ratings": team_ratings,
 }
 
 __all__ = [
@@ -46,4 +48,5 @@ __all__ = [
     "standings",
     "store_coverage",
     "team_matches",
+    "team_ratings",
 ]
