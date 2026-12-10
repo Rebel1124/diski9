@@ -1,5 +1,5 @@
 #!/bin/zsh
-# C3-L discussion probes (P9-PT-C3L-AUTH): streamlined owner procedure (pinned to cf305f4c46ddb54f37df041bb463948a2a9084db).
+# C3-L discussion probes (P9-PT-C3L-AUTH): streamlined owner procedure (pinned to 9c22519ac7c28095ffcfc0abce2d806f4c35398a).
 # Usage:  zsh c3l_probes.sh preflight
 #         zsh c3l_probes.sh run <plan digest from the reviewed preflight, e.g. c3lp:0123456789abcdef>
 # preflight: local checks, one dashboard input block, the read-only runner preflight (ledger, owner,
@@ -12,7 +12,7 @@ emulate zsh; setopt no_err_exit pipefail; unsetopt allexport
 MODE="${1:-}"; PLAN="${2:-}"
 case "$MODE" in preflight) ;; run) [[ "$PLAN" =~ '^c3lp:[0-9a-f]{16}$' ]] || { echo "usage: zsh c3l_probes.sh run c3lp:<16 hex>"; exit 2; } ;;
   *) echo "usage: zsh c3l_probes.sh preflight | run c3lp:<digest>"; exit 2;; esac
-HEAD_SHA="cf305f4c46ddb54f37df041bb463948a2a9084db"; CODE_SHA="cf305f4c46ddb54f37df041bb463948a2a9084db"
+HEAD_SHA="9c22519ac7c28095ffcfc0abce2d806f4c35398a"; CODE_SHA="9c22519ac7c28095ffcfc0abce2d806f4c35398a"
 FP="sha256:31d28f44efae"; LEDGER="pg:7709758415108948006/diski9_phase9"
 EV="$HOME/Diski9-Phase9-eval"; WT="$HOME/Desktop/diski9-p9"
 STORE="$EV/football/cycle-B/diski9-phase9-eval.sqlite"
