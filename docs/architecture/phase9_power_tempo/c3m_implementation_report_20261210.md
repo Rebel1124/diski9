@@ -1,0 +1,93 @@
+# C3-M implementation report: communication, screening and operational framework (10 Dec 2026)
+
+Decisions P9-C3M-COMMS, P9-C3M-SETTLE, P9-C3M-LIMITS and P9-C3M-RECONCILE. Code `7921918`.
+Review proposal: `c3m_communication_and_limits_review_20261210.md`. Nothing paid and nothing
+refreshed; no API-Football request; no migration. The Goal Model, Engine, rating mathematics,
+research-state permissions and substantive validators are unchanged.
+
+## 1. What changed
+
+| Area | Change | Where |
+|---|---|---|
+| Communication | Shared ratings guidance version 2: plain meaning first; concise; selective numbers; analogies; technical depth on request; no repeated caveats. The hard rules are shortened, never relaxed. Version 1 is kept verbatim for the C3-L record | `football_tools/ratings_discussion.py` |
+| Screening | Power and Tempo are Identify-stage tools. Lucy may agree a match or market is worth investigating, grounded in effect sizes, league scoring, Power balance, venue and the model's numbers. The four stages stay distinct. Probability and price talk comes at Evaluate and Decide, or when value or certainty is claimed | same; specs 01 and 03; design §0.3 |
+| Evaluation | Criteria version 2: Q9 revised, Q10 accessibility; hard gates Q1, Q2, Q5 and Q8 unchanged. Probe set v2: 10 probes, 3 with a follow-up turn, 13 calls. The v1 set, instructions and view are reproduced byte for byte | `research_eval/c3l.py`, `c3l_run.py --probe-set` |
+| Settlement | `usage_v2` for new lookups (fact-checks, collaborative assessments, discussion probes), detailed below | `match_research/budget.py`, both repositories, callers |
+| Limits | Trusted server-side profiles `dev`, `private` and `beta`; conversation and fact-check activities separated; 2 lookups in flight under `private`; rolling runaway guard | `budget.py`, `research_service/settings.py` |
+| Reconciliation | Estimate-based check: provider increase against the ledger's settlement estimates before the safety factor; informational. The calibration gate is unchanged | `research_eval/programme.py` |
+| Requirements | Match Lab, Training Ground 8–10 and presenter use the screening purpose and plain-first copy. Voice-provider accounting is recorded for CP9.6 and CP9.8 | design §0.3 |
+
+## 2. Accounting policy (final)
+
+- **Before dispatch:**
+  - a lookup reservation row is written under the per-owner advisory lock with cap-relevant 0,
+    its sealed `reserved_usd`, `charge_model: "usage_v2"` and its activity;
+  - every unsettled `usage_v2` reservation counts against the monthly ceiling as an open
+    reservation, so concurrent calls cannot oversubscribe it.
+- **Settlement:** exactly one settlement per lookup id. It must use the reservation's charge model,
+  or nothing is written. The amount depends on the outcome:
+
+  | Outcome | Charged |
+  |---|---|
+  | Reported usage | usage × 1.25 (unused reservation released; any excess recorded in full and flagged `exceeded_reservation`) |
+  | Usage unreported after sending | full reservation |
+  | Not sent | 0 |
+  | Unsettled after 300 s | full reservation (swept `abandoned` under the lock; a late settlement then adds nothing) |
+- **History:** rows without the marker keep the historical pre-charge meaning. Summaries
+  distinguish the two policies, and no row is rewritten. The application ledger stays
+  US$8.956037 until new calls are made.
+- **Counters:** the daily count still counts reservation rows of both policies. Under `private`,
+  conversation reservations are excluded from the fact-check allowance.
+- **Investigations:** unchanged (sealed reservation, usage-based settlement, abandoned at
+  720 s).
+
+## 3. Operational limits (final)
+
+| Safeguard | dev (default; formal calibration) | private (owner) | beta |
+|---|---|---|---|
+| Monthly ceiling | US$10 (unchanged) | US$10 | per-user (future) plus application |
+| Paid lookups per day | 40 by default; 100 authorised for development and calibration | fact-checks only (configurable); conversation not counted | 40 |
+| Lookups in flight | 1 | 2 | 1 |
+| Runaway guard | 30 paid lookups in 10 minutes (configurable) | same | same |
+| Investigations | 15 per day, 1 running (unchanged) | same | same |
+| Per-call ceilings, deadlines, no retries | unchanged | unchanged | unchanged |
+| Selection | trusted server configuration (`LUCY_LIMITS_PROFILE`); `private` refused unless the authoriser requires the owner role | | |
+
+Internal read-only data and ratings tools make no paid call. Jenkins will get a separate policy
+later.
+
+## 4. Testing
+
+- **New tests:**
+  - `tests/test_c3m_framework.py`, 22 tests: settlement bases, open reservations against the
+    ceiling, release, duplicate and mismatch refusal, abandoned sweep and late settlement, mixed
+    history, counters, profiles, owner-role gate, private counting, two in flight, runaway guard,
+    estimate reconciliation, guidance v2, criteria v2, follow-up turns, v1 invariance;
+  - `tests/backend/test_backend_c3m_settlement.py`, 7 PostgreSQL tests: concurrent reservations
+    never pass the ceiling, concurrent duplicate settlement settles once, mismatch writes
+    nothing, sweep, mixed history and counter, private profile and runaway guard.
+- **Updated tests:** 15 assertions that pinned the old pre-charge amounts on the fact-check,
+  assessment and probe paths, each changed to the approved `usage_v2` expectation and commented.
+- **Affected suites:** 1,225 passed locally (research, budget, C2a, C2b, C3-B, C3-C, C3-L, C3-M,
+  PostgreSQL budget and authorisation).
+- **Mutations:** C3-M 10/10, C3-L 8/8. Lint and format clean.
+- **v1 reproducibility:** the probe plans, instructions and views of the accepted C3-L set are
+  byte-identical to the run.
+- **Integrated CI226:** see §6.
+
+## 5. Risks and limitations
+
+- **Month boundary:** a reservation open across a month boundary is charged in the month of its
+  settlement (at most 300 s of exposure).
+- **Late reports:** a late provider report after an abandonment sweep is not recorded. The full
+  reservation stands, which is conservative.
+- **Voice-provider spend** (Deepgram, Cartesia, LiveKit) is outside the application ledger
+  (spike ledger only), as recorded for CP9.6 and CP9.8.
+- **Provider budget:** whether the OpenAI hard limit is enabled is unconfirmed. It is not relied
+  on.
+- **Store coverage:** the sealed Cycle B store had model baselines only for Premier League
+  fixtures. The v2 probes report their selection and any fallback in the plan.
+
+## 6. CI226
+
+To be completed when the run finishes.
