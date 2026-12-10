@@ -159,31 +159,37 @@ const { chromium } = require('playwright');
   const b = await chromium.launch();
   const p = await (await b.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
   const errs = []; p.on('pageerror', e => errs.push(e.message));
-  const order = () => p.evaluate(() => {
-    const lab = document.querySelector('.card.lab'), pt = document.getElementById('pt-card');
-    const bk = [...document.querySelectorAll('.card')].find(e => e.textContent.startsWith('Bookmaker'));
-    return { lab: !!lab, pt: !!pt, bookmaker: !!bk,
-             ordered: !!(lab && pt && bk) && lab.getBoundingClientRect().top < pt.getBoundingClientRect().top
-                      && pt.getBoundingClientRect().top < bk.getBoundingClientRect().top };
+  // CP9.6-B/C: the card lives in the Identify stage with the model estimate; the bookmaker
+  // reference is shown with Decide
+  const layout = () => p.evaluate(() => {
+    const idf = document.getElementById('lab-p-identify'), pt = document.getElementById('pt-card');
+    const bk = [...document.querySelectorAll('#detail-reference .card')].find(e => e.textContent.startsWith('Bookmaker'));
+    return { lab: !!(idf && idf.querySelector('.card.lab')), pt: !!pt, bookmaker: !!bk,
+             inIdentify: !!(idf && pt && idf.contains(pt)),
+             stage: document.getElementById('lab-page').className.match(/stage-(\w+)/)?.[1] || null,
+             visible: !!(pt && pt.offsetParent !== null) };
   });
   await p.goto(BASE + 'lab?fixture=' + A + '&ctx=research');
   await p.waitForSelector('#pt-card');
-  const first = { text: await p.locator('#pt-card').innerText(), head: await p.locator('.detail-header h2').innerText(), layout: await order() };
-  // in-app navigation to another fixture (no reload)
+  const first = { text: await p.locator('#pt-card').innerText(), head: await p.locator('.detail-header h2').innerText(), layout: await layout() };
+  // on another stage, then in-app navigation to another fixture (no reload)
+  await p.locator('.lab-tab.t-decide').click();
+  await p.waitForFunction(() => document.getElementById('lab-page').className.includes('stage-decide'));
+  const decide = await layout();
   await p.evaluate((u) => { window.history.pushState({}, '', u); window.dispatchEvent(new PopStateEvent('popstate')); },
                    '/lab?fixture=' + B + '&ctx=research');
   await p.waitForFunction((h) => document.querySelector('.detail-header h2').innerText !== h, first.head);
   await p.waitForTimeout(300);
-  const second = { text: await p.locator('#pt-card').innerText(), head: await p.locator('.detail-header h2').innerText(), layout: await order() };
-  console.log(JSON.stringify({ first, second, errs }));
+  const second = { text: await p.locator('#pt-card').innerText(), head: await p.locator('.detail-header h2').innerText(), layout: await layout() };
+  console.log(JSON.stringify({ first, decide, second, errs }));
   await b.close();
 })();
 """
 
 
 def test_real_match_lab_route_and_fixture_switch_without_stale_card(tmp_path):
-    """The card is part of the normal /lab route (not only the preview harness), sits
-    between the analysis and bookmaker cards, and switching fixture in the app replaces
+    """The card is part of the normal /lab route (not only the preview harness), sits in
+    the Identify stage with the model estimate, and switching fixture in the app replaces
     it with the new fixture's card (no stale ratings)."""
     if subprocess.run(["node", "-e", "require('playwright')"], capture_output=True).returncode:
         pytest.skip("playwright for node not available")
@@ -211,8 +217,12 @@ def test_real_match_lab_route_and_fixture_switch_without_stale_card(tmp_path):
         srv.shutdown()
     assert out["errs"] == []
     first, second = out["first"], out["second"]
-    assert first["layout"] == {"lab": True, "pt": True, "bookmaker": True, "ordered": True}
+    assert first["layout"] == {"lab": True, "pt": True, "bookmaker": True, "inIdentify": True,
+                               "stage": "identify", "visible": True}  # fmt: skip
+    assert out["decide"]["stage"] == "decide" and not out["decide"]["visible"]  # other stage
     assert second["head"] != first["head"] and "Kaizer Chiefs" in second["head"]
     assert "20 eligible matches this season (currently 12)" in second["text"]
     assert second["text"] != first["text"] and "Early-season" not in second["text"]
-    assert second["layout"]["pt"] and second["layout"]["lab"]
+    assert second["layout"]["pt"] and second["layout"]["lab"] and second["layout"]["inIdentify"]
+    # a newly opened match starts on Identify, its card shown
+    assert second["layout"]["stage"] == "identify" and second["layout"]["visible"]

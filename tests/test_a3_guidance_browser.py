@@ -228,36 +228,30 @@ LAB = r"""
     r.rankTargets = await targets(p, 'label');  // CP3A-3: measured on the research list
     const row = p.locator('table.results tr.row').first();
     if (await row.isVisible()) await row.click(); else await p.locator('.fx-card').first().click();
-    await p.waitForSelector('#lab-compare table', { timeout: 20000 });
+    // CP9.6-B/C: the market comparison is the Decide stage; its five glossary popovers
+    // sit in the help line under the table (no popovers inside the narrow table)
+    await p.waitForSelector('.lab-tabs', { timeout: 20000 });
+    await p.locator('.lab-tab.t-decide').click();
+    await p.waitForSelector('#lab-compare table', { state: 'visible', timeout: 20000 });
     await p.waitForTimeout(500);
-    r.labTerms = await p.locator('#lab-compare th details.term-info').count();
-    r.labTargets = await targets(p, '#lab-compare');
-    r.labHeads = await p.$$eval('#lab-compare th', (ths) => ths.map((t) => t.innerText.replace(/\s+/g, ' ').replace(/ ?i$/, '').trim()));
-    // the five buttons line up: same top (spread in px) and, per column, flush right
-    const geo = await p.$$eval('#lab-compare th details.term-info > summary', (ss) => ss.map((s) => {
-      const r = s.getBoundingClientRect(), th = s.closest('th').getBoundingClientRect();
-      const pad = parseFloat(getComputedStyle(s.closest('th')).paddingRight);
-      return { top: r.top, right: th.right - pad - r.right };
-    }));
-    r.labIconTop = Math.max(...geo.map((g) => g.top)) - Math.min(...geo.map((g) => g.top));
-    r.labIconRight = Math.max(...geo.map((g) => Math.abs(g.right)));
+    r.labTerms = await p.locator('#lab-compare .decide-help details.term-info').count();
+    r.labTableTerms = await p.locator('#lab-compare th details.term-info').count();
+    r.labTargets = await targets(p, '#lab-compare .decide-help');
+    r.labHeads = await p.$$eval('#lab-compare th', (ths) => ths.map((t) => t.innerText.replace(/\s+/g, ' ').trim()));
     r.compareScroll = await p.evaluate(() => {
       const el = document.querySelector('#lab-compare .scroll-x');
       return el.scrollWidth - el.clientWidth; });
     r.labGuidance = await p.locator('.model-guidance').count();
     await p.locator('#lab-compare').scrollIntoViewIfNeeded();
     await shot(p, `${name}-matchlab-closed`);
-    const terms = p.locator('#lab-compare th details.term-info > summary');
+    const terms = p.locator('#lab-compare .decide-help details.term-info > summary');
     r.labPops = [];
     for (let i = 0; i < 5; i++) {
       r.labPops.push(await openTerm(p, terms.nth(i), how));
-      if (i === 3) await shot(p, `${name}-matchlab-odds-popover-open`);  // Odds
+      if (i === 2) await shot(p, `${name}-matchlab-odds-popover-open`);  // Odds
       if (i === 4) await shot(p, `${name}-matchlab-popover-open`);  // EV
       await p.keyboard.press('Escape'); await p.waitForTimeout(100);
     }
-    await p.locator('.model-guidance > summary').click(); await p.waitForTimeout(200);
-    r.labGuidanceText = await p.locator('.model-guidance').innerText();
-    await shot(p, `${name}-matchlab-guidance-open`);
     r.overflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     res[name] = r;
     await ctx.close();
@@ -374,13 +368,13 @@ def test_browser_screener_and_match_lab_terms(valued):
             and "Expected Value" in r["rank"]["text"]
         ), (name, r["rank"])
         assert r["rankClosed"]["open"] == 0, name
-        assert r["labTerms"] == 5 and r["labGuidance"] == 1, name
-        assert r["labHeads"] == ["Outcome", "Model", "Market", "Edge", "Odds", "EV"], name
-        assert r["labIconTop"] <= 1 and r["labIconRight"] <= 1, (name, r)  # aligned icons
+        # one popover per concept (Model, Market, Odds, Edge, EV); the guidance dropdown
+        # was removed with the explainers (Training Ground links instead)
+        assert r["labTerms"] == 5 and r["labTableTerms"] == 0 and r["labGuidance"] == 0, name
+        assert r["labHeads"] == ["Outcome · odds", "Model", "Market", "Edge", "EV"], name
         _target_ok(r["labTargets"], 5, name)
         _target_ok(r["rankTargets"], 1, name)
         assert r["compareScroll"] <= 0, (name, r["compareScroll"])  # every column visible
         for pop in r["labPops"]:
             assert _inside(pop), (name, pop)  # inside the scrolling table, still on screen
-        assert "review the match factors on this page" in r["labGuidanceText"]
         assert r["overflow"] <= 0, name

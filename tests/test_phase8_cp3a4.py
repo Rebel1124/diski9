@@ -60,7 +60,7 @@ def _delta(update, target, market, store):
     """The home Your View adjustment shown (shown value minus the context's baseline)."""
     body = update(None, market, "/lab", [], target, store)[0]
     plain = update(None, market, "/lab", [], target, {})[0]
-    return round(_slider(body, "lab-home-slider") - _slider(plain, "lab-home-slider"), 2)
+    return round(_slider(body, "lab-home-input") - _slider(plain, "lab-home-input"), 2)
 
 
 # ------------------------------------------------------------------ the toggle's target
@@ -91,7 +91,7 @@ def test_market_change_during_toggle_keeps_the_users_choice(data, monkeypatch): 
     _, snap = _live(data)
     frozen = challenge(snap)  # lab-target as the market request saw it
     monkeypatch.setattr(appmod, "_triggered", lambda: "lab-market")
-    body, _, _, _, active, toggle, _, _ = _detail(app)(frozen, "BTTS", "/lab", ON, frozen, {})
+    body, _, _, _, active, toggle, _, _, _tab = _detail(app)(frozen, "BTTS", "/lab", ON, frozen, {})
     assert toggle == ON and active.get("latest"), (toggle, active)
     assert "Model calculated" in jtext(body)
 
@@ -101,7 +101,9 @@ def test_latest_to_frozen_during_a_market_change_also_follows_the_checkbox(data,
     _, snap = _live(data)
     on = {**challenge(snap), "latest": True}  # stored target still latest
     monkeypatch.setattr(appmod, "_triggered", lambda: "lab-market")
-    body, _, _, _, active, toggle, _, _ = _detail(app)(challenge(snap), "OU25", "/lab", [], on, {})
+    body, _, _, _, active, toggle, _, _, _tab = _detail(app)(
+        challenge(snap), "OU25", "/lab", [], on, {}
+    )
     assert toggle == [] and active == challenge(snap) and "Frozen:" in jtext(body)
 
 
@@ -134,7 +136,7 @@ def test_mode_rules_for_openings_restores_and_switches():
 def test_challenge_match_defaults_to_frozen_with_the_toggle(data):  # noqa: F811
     app = _app(data)
     _, snap = _live(data)
-    body, _, _, saved, active, toggle, style, _ = _detail(app)(
+    body, _, _, saved, active, toggle, style, _, _tab = _detail(app)(
         challenge(snap), "1X2", "/lab", [], None, {})  # fmt: skip
     text = jtext(body)
     assert toggle == [] and style is SHOWN and saved == active == challenge(snap)
@@ -148,7 +150,9 @@ def test_latest_mode_is_research_only_and_back_restores_frozen(data, monkeypatch
     _, snap = _live(data)
     frozen = challenge(snap)
     monkeypatch.setattr(appmod, "_triggered", lambda: "lab-latest")
-    body, _, _, saved, active, toggle, style, _ = update(frozen, "BTTS", "/lab", ON, frozen, {})
+    body, _, _, saved, active, toggle, style, _, _tab = update(
+        frozen, "BTTS", "/lab", ON, frozen, {}
+    )
     text = jtext(body)
     assert toggle == ON and style is SHOWN and active == {**frozen, "latest": True} == saved
     assert "Latest available data" in text and "Research only" in text
@@ -157,7 +161,7 @@ def test_latest_mode_is_research_only_and_back_restores_frozen(data, monkeypatch
     assert _named(app, "match_lab_panel")(active, {}, {}, None, "/lab") is None
     assert _named(app, "screener_strip")({}, "/lab", active) is None
     # back to frozen: the same match and context, the panel again
-    body, _, _, saved, active, toggle, _, _ = update(frozen, "BTTS", "/lab", [], saved, {})
+    body, _, _, saved, active, toggle, _, _, _tab = update(frozen, "BTTS", "/lab", [], saved, {})
     assert toggle == [] and active == frozen and saved == frozen
     assert "Weekly Challenge snapshot" in jtext(body)
     assert cb.competitive(active) and not cb.competitive({**frozen, "latest": True})
@@ -169,7 +173,7 @@ def test_research_origin_never_shows_the_toggle(data, monkeypatch):  # noqa: F81
     assert EPL_FIX in {f.fixture_id for f in snap.fixtures}  # also a challenge match
     research = {"fixture": EPL_FIX, "ctx": "research"}
     monkeypatch.setattr(appmod, "_triggered", lambda: "lab-latest")
-    body, _, _, _, active, toggle, style, _ = _detail(app)(research, "1X2", "/lab", ON, research,
+    body, _, _, _, active, toggle, style, _, _tab = _detail(app)(research, "1X2", "/lab", ON, research,
                                                         {})  # fmt: skip
     assert style == appmod.HIDDEN_STYLE and toggle == [] and active == research
     assert "Latest available data" in jtext(body)
@@ -223,7 +227,7 @@ def test_toggle_does_not_depend_on_an_independent_model(data, monkeypatch):  # n
     monkeypatch.setattr(svc, "live", lambda: bare)  # frozen without Goal Model estimates
     frozen, _ = lab_context.resolve_target(svc, data, challenge(bare))
     assert frozen.kind == "round" and frozen.r["goal_model"]["available"] is False  # B or C
-    _, _, _, _, active, toggle, style, _ = _detail(app)(
+    _, _, _, _, active, toggle, style, _, _tab = _detail(app)(
         challenge(bare), "1X2", "/lab", [], None, {}
     )
     assert style is SHOWN and toggle == [] and active == challenge(bare)
@@ -242,7 +246,9 @@ def test_missing_latest_data_never_falls_back_to_frozen(data, monkeypatch):  # n
         return (None, None, None) if fid == EPL_FIX else real(fid, basis)
 
     monkeypatch.setattr(data, "detail", gone)
-    body, _, _, saved, active, toggle, style, _ = _detail(app)(None, "1X2", "/lab", ON, latest, {})
+    body, _, _, saved, active, toggle, style, _, _tab = _detail(app)(
+        None, "1X2", "/lab", ON, latest, {}
+    )
     text = jtext(body)
     assert "Latest data is not available for this match" in text and calls["n"]
     assert "Weekly Challenge snapshot" not in text and active is None
@@ -256,7 +262,7 @@ def test_expired_challenge_context_fails_safely_in_both_modes(data):  # noqa: F8
     _, snap = _live(data)
     for t in (challenge(snap, round="old-round"), {**challenge(snap, round="old"), "latest": True},
               challenge(snap, fp="changed")):  # fmt: skip
-        body, _, _, _, active, toggle, style, _ = _detail(app)(t, "1X2", "/lab", [], None, {})
+        body, _, _, _, active, toggle, style, _, _tab = _detail(app)(t, "1X2", "/lab", [], None, {})
         assert "no longer available" in jtext(body) and active is None
         assert style == appmod.HIDDEN_STYLE  # no toggle for an invalid challenge context
 
@@ -470,11 +476,10 @@ const { chromium } = require('playwright');
     const detail = () => p.locator('#detail').innerText().then(t => t.toLowerCase());
     const until = (text) => p.waitForFunction((t) => ((document.querySelector('#detail') || {})
       .innerText || '').toLowerCase().includes(t), text, { timeout: 20000 });
-    const ctxHome = async () => {
-      const acc = p.locator('.ctx-acc').first();
-      if (!(await acc.evaluate(e => e.open))) await acc.locator('summary').click();
-      return p.locator('#ctx-home').inputValue();
-    };
+    // CP9.6-B/C: content lives in the four stages; show the one an action needs
+    const stage = async (k) => { await p.locator('.lab-tab.t-' + k).click();
+      await p.waitForFunction((k) => document.getElementById('lab-page').className.includes('stage-' + k), k); };
+    const ctxHome = async () => { await stage('evaluate'); return p.locator('#ctx-home').inputValue(); };
     const toggle = p.locator('#lab-latest input');
     const prices = () => p.evaluate(() => [...document.querySelectorAll('#detail-reference .card.market .price')].map(e => e.innerText.trim()));
     const goals = () => p.evaluate(() => [...document.querySelectorAll('#detail .lab-baseline .num, #detail .lab-baseline .big')].map(e => e.innerText.trim()).join(' '));
@@ -495,9 +500,10 @@ const { chromium } = require('playwright');
     r.frozenPrices = await prices();
     r.frozenCard = (await p.locator('#detail-reference .card.market').innerText()).toLowerCase().includes('frozen bookmaker market reference');
     r.frozenGoals = (await p.locator('#detail .lab-baseline').innerText()).includes('1.40');
-    r.note = (await detail()).includes('supplementary latest data');
     r.frozenLeft = await leftAligned();
-    await scrollShot('#detail-reference .card.market', 'frozen_reference');
+    await stage('decide'); await scrollShot('#detail-reference .card.market', 'frozen_reference');
+    await stage('investigate');
+    r.note = (await detail()).includes('supplementary latest data');
     await scrollShot('.frozen-context-note', 'frozen_context_note');
     await ctxHome(); await p.locator('#ctx-home').fill('0.25'); await p.locator('#ctx-home').press('Tab');
     await p.waitForFunction(() => document.querySelector('#ctx-home').value === '+0.25');
@@ -514,10 +520,12 @@ const { chromium } = require('playwright');
     r.overflowLatest = await overflow(); await shot('latest');
     await p.waitForFunction(() => !document.querySelector('#detail-reference').innerText.toLowerCase().includes('frozen bookmaker'));
     r.latestPrices = await prices();
+    await stage('identify');
     r.latestGoals = (await p.locator('#detail .lab-baseline').innerText()).includes('1.97');
+    await stage('investigate');
     r.latestNote = (await detail()).includes('supplementary latest data');
     r.latestLeft = await leftAligned();
-    await scrollShot('#detail-reference .card.market', 'latest_reference');
+    await stage('decide'); await scrollShot('#detail-reference .card.market', 'latest_reference');
     await p.evaluate(() => window.scrollTo(0, 0));
     // the market is independent of the context
     await p.locator('#lab-market label', { hasText: 'Both Teams' }).click();
@@ -532,6 +540,10 @@ const { chromium } = require('playwright');
     await p.goto(BASE); await p.waitForSelector(w < 720 ? '#screener-root .fx-card' : '#screener-root tr.row', { state: 'visible', timeout: 20000 });
     await p.locator(w < 720 ? '#screener-root .fx-card' : '#screener-root tr.row').first().click();
     await p.waitForURL(/ctx=research/); await until('model calculated');
+    // a newly opened match starts on Identify (the page's stage class follows the store)
+    await p.waitForFunction(() => document.getElementById('lab-page').className.includes('stage-identify'),
+      null, { timeout: 10000 }).catch(() => {});
+    r.researchStage = await p.evaluate(() => document.getElementById('lab-page').className.match(/stage-(\w+)/)?.[1]);
     r.researchToggle = await p.locator('#lab-latest-wrap').isVisible();
     r.researchLeft = await leftAligned();
     r.overflowResearch = await overflow(); await shot('research_origin');
@@ -579,7 +591,7 @@ def test_browser_frozen_latest_and_research_origin_at_three_widths(data, monkeyp
         assert r["latestText"] and r["latestHome"] == "0.00", (w, r)  # not the frozen view
         assert r["latestPanel"] == "" and r["latestStrip"] == "", (w, r)
         assert r["stillLatest"] and r["frozenHome"] == "+0.25" and r["marketKept"] == "BTTS", w
-        assert not r["researchToggle"], w
+        assert not r["researchToggle"] and r["researchStage"] == "identify", w
         assert r["frozenCard"] and r["frozenPrices"] == ["1.60", "3.60", "5.20"], (w, r)
         assert r["latestPrices"] == ["1.45", "3.40", "3.80"], (w, r)
         assert r["frozenGoals"] and r["latestGoals"], (w, r)  # the switch is visible

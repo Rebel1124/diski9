@@ -113,7 +113,10 @@ def test_guidance_texts_unchanged():
 
 
 def test_lab_uses_the_shared_definitions():
-    for name in SHARED:
+    # CP9.6-B/C: the sliders are gone, so lab no longer imports SLIDER_STEP; the steppers
+    # move by the same framework step (checked in tests/test_ui_edge_refine.py)
+    assert framework.SLIDER_STEP == 0.05
+    for name in (n for n in SHARED if n != "SLIDER_STEP"):
         assert getattr(lab, name) is getattr(framework, name), name
     # lab.py no longer defines them itself
     tree = ast.parse(Path(lab.__file__).read_text())
@@ -147,7 +150,7 @@ def test_match_lab_breakdown_behaviour_unchanged():
     big = lab.new_state()
     big["manual"]["home"] = 9.9
     assert lab.breakdown({"home": 1.0, "away": 1.0}, big)["home"]["clipped"] is True
-    assert lab.slider_max(1.48) >= 2.0
+    assert lab.ADJUST_MAX is framework.ADJUST_MAX  # the final estimate's upper limit
 
 
 def test_on_step_is_exact():

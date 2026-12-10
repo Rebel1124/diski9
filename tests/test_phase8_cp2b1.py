@@ -489,7 +489,9 @@ def test_state_b_live_starting_point_and_no_edge(data):  # noqa: F811
     eg = sp["estimated_goals"]
     assert sp["probabilities"] == gm.markets(eg["home"], eg["away"])
     out, compare = lab.lab_outputs(lc.r, "1X2", ov, lab.new_state())
-    assert lab.NO_EDGE_NOTE in _text(out) and "fitted" in _text(compare)
+    # CP9.6-B/C: the no-edge note sits with the market comparison (Decide)
+    assert lab.NO_EDGE_NOTE in _text(compare) and "fitted" in _text(compare)
+    assert "market-implied" in _text(out)  # Your View starts from the market-implied estimate
     # repeated navigation: one fit, then reuse; the same stamp
     stamp = lab.model_context(lc.r)
     for _ in range(3):
@@ -749,12 +751,15 @@ def test_browser_match_lab_states_and_adjustments(data):  # noqa: F811
       await pick({STATE_B}, 'Team 400 v');
       await p.waitForSelector('.lab-source.market', {{ timeout: 30000 }});
       out.bSource = await p.locator('.lab-source-line').first().innerText();
+      // CP9.6-B/C: the market comparison is in Decide, the adjustments in Evaluate
+      await p.locator('.lab-tab.t-decide').click();
       out.bCompare = await p.locator('#lab-compare').innerText();
       out.bNoEdge = await p.locator('.no-edge').count();
       out.bValue = await p.getByText('Your value check').count();
+      await p.locator('.lab-tab.t-evaluate').click();
       await p.locator('#lab-home-input').fill('2.50'); await p.locator('#lab-home-input').press('Enter');
       await p.waitForFunction(() => document.querySelector('#lab-output') &&
-        document.querySelector('#lab-output').innerText.includes('Your estimate'), null, {{ timeout: 30000 }});
+        document.querySelector('#lab-output').innerText.includes('2.50'), null, {{ timeout: 30000 }});
       out.bOutput = await p.locator('#lab-output').innerText();
       // State A, then back to B: the adjustment is kept (same starting point)
       await pick({EPL_FIX}, 'Team 1 v');
@@ -785,7 +790,7 @@ def test_browser_match_lab_states_and_adjustments(data):  # noqa: F811
         assert "Bookmaker consensus (actual)" in out["bCompare"]
         assert "Market-implied Model (fitted)" in out["bCompare"]
         assert out["bNoEdge"] >= 1 and out["bValue"] == 0
-        assert "Your estimate" in out["bOutput"] and "market-implied" in out["bOutput"]
+        assert "Your View" in out["bOutput"] and "market-implied" in out["bOutput"]
         assert "Diski 9 Goal Model" in out["aSource"]
         assert out["bAgain"] == "2.50"
         assert "No bookmaker prices" in out["cWhy"]

@@ -1,30 +1,25 @@
 """The Match Lab and the statistical baseline (Engine 3.1, Goal Model 1.1).
 
-Detail panel for a selected fixture:
-
-  Heading          fixture, competition, kickoff, market
-  The Match Lab    A. Statistical baseline - estimated goals and the selected
-                      market's probabilities (with "How it's calculated")
-                   B. Match context - Form Score, recent goals record,
-                      head-to-head, league positions (never change the model)
-                   C. Other factors to consider - an educational checklist
-                   D. Your adjustments - estimated-goal sliders, recalculated
-                      probabilities for all markets, reset
-  Bookmaker card   odds, raw implied, margin, market-implied probabilities and the
-                   full model vs market comparison (model baseline: market
-                   probability, edge, odds, EV for every outcome)
-
-Section D also shows "Your value check": the user's final probability against the
-market (edge and EV at the consensus odds) next to the model's. Edge and EV come
-from ``diski9.odds.value`` - the same implementation the Screener ranks with.
-
-Pure rendering functions; callbacks live in ``app.py``. User adjustments are a
-plain dict passed in from the browser's memory store and are never persisted.
+Detail panel for a selected fixture (CP9.6-B/C restructure: four stages, free navigation):
+  Heading          fixture, competition, kickoff, market, data context
+  Summary          persistent: starting estimated goals, Your View (once adjusted) and the
+                   selected market's probabilities, labelled model / market-implied / Your View
+  Identify         model estimate (estimated goals, probabilities, "How it's calculated"),
+                   Power & Tempo card (``power_tempo``), statistics time basis
+  Investigate      form, the goals market's recent record, league positions, head-to-head
+                   (context only; never changes the model)
+  Evaluate         the adjustment grid (match context, four categories, your estimated goals;
+                   − / + steppers) and Your View (breakdown, every market, changes in pp)
+  Decide           your view against the market (model, yours, market, odds, edge, EV) for
+                   the selected market; the bookmaker market reference; the Weekly Challenge
+                   selection panel (explicit choice only) when the match is in the challenge
+Edge and EV come from ``diski9.odds.value`` - the same implementation the Screener ranks
+with. Pure rendering functions; callbacks live in ``app.py``. User adjustments are a plain
+dict passed in from the browser's memory store.
 """
 
 from __future__ import annotations
 
-import math
 import re
 from typing import Any
 
@@ -43,7 +38,6 @@ from diski9.match_research.framework import (
     FACTORS_CAUTION,
     FACTORS_NOTE,
     SIDES,
-    SLIDER_STEP,
 )
 from diski9.odds.display import FIXTURE_CHANGE_NOTE
 from diski9.odds.value import (
@@ -61,7 +55,7 @@ from diski9.screener.starting_point import (  # noqa: F401  (re-exported, D-A6)
     starting_point,
 )
 
-from . import education, scoreline
+from . import education, scoreline, stages
 from .data import LEAGUE_SHORT, MARKET_KEYS, MARKET_OF, OddsView, ScreenerData, goals2, pct1
 from .views import (
     FORM_TOOLTIP,
@@ -70,7 +64,6 @@ from .views import (
     _market_card,
     accordion,
     benchmark_explanation,
-    card_head,
     form_benchmark_block,
     form_breakdown_table,
     form_tile,
@@ -106,11 +99,6 @@ FROZEN_CONTEXT_NOTE = (
     "Supplementary latest data: form, head-to-head and league positions use the latest "
     "available results, not the snapshot. They never change the frozen estimated goals, "
     "probabilities or odds."
-)
-ADJUST_NOTE = (
-    "Changing estimated goals changes the probability of different scorelines. Increasing a "
-    "team's estimated goals will generally increase its chance of winning, but the effect on "
-    "BTTS and Over/Under depends on both teams."
 )
 ESTIMATED_GOALS_HELP = (
     "Estimated goals are the model's expected number of goals for each team in this match, "
@@ -571,13 +559,6 @@ def signed(x: float) -> str:
     return "0.00" if abs(x) < 0.005 else f"{x:+.2f}"
 
 
-def slider_max(baseline: float, current: float | None = None) -> float:
-    """Slider range: at least 0-5 goals and always above the baseline and the current
-    value (the model's baseline is never capped)."""
-    top = max(baseline, current or 0.0)
-    return float(min(ADJUST_MAX, max(5.0, math.ceil(top + 1.0))))
-
-
 def pp(delta: float) -> str:
     """Percentage-point change, e.g. '+6.0 pp'; '0.0 pp' when unchanged."""
     v = round(delta * 100, 1)
@@ -850,8 +831,10 @@ def baseline_section(r: dict, market: str) -> html.Div:
     market_sp = is_market_implied(r)
     head = html.Div(
         [
-            html.Span("A. Statistical baseline", className="lab-step"),
-            role_tag("Market-implied estimate" if market_sp else "Model estimate", "model"),
+            html.H3(
+                "Market-implied estimate" if market_sp else "Model estimate",
+                className="ml-card-title",
+            ),  # fmt: skip
             info(
                 MARKET_IMPLIED_HELP
                 if market_sp
@@ -1083,312 +1066,269 @@ def form_context(r: dict) -> html.Details:
     )
 
 
-def context_summary(state: dict) -> list:
-    c = state["context"]
-    if abs(c["home"]) < 1e-9 and abs(c["away"]) < 1e-9:
-        out = [html.Span("No adjustment", className="cat-sum muted")]
-    else:
-        out = [
-            html.Span(
-                f"Home {signed_text(c['home'])} · Away {signed_text(c['away'])}",
-                className="cat-sum active",
-            )
-        ]
-    return out
-
-
-def slider_value(value: float, limit: float) -> float:
-    """The mini slider's position for an adjustment (always within its range)."""
-    return round(min(max(float(value or 0.0), -limit), limit), 2)
-
-
-def _mini_adjust(
-    label: str, slider_id, input_id, value: float, limit: float, text: str
-) -> html.Div:
-    """A compact secondary slider plus the precise number box, both bound to ONE
-    adjustment value (the callback writes the same state value back to both)."""
+def _as_card(d: html.Details, cls: str = "") -> html.Div:
+    """A collapsed context accordion shown as an always-visible card (CP9.6-B/C
+    restructure: the Investigate stage has no section-level dropdowns)."""
+    summary, body = d.children[0], d.children[1]
+    kids = body.children
+    kids = list(kids) if isinstance(kids, (list, tuple)) else [kids]
     return html.Div(
-        [
-            html.Span(label, className="cat-input-label"),
-            html.Div(
-                [
-                    html.Div(
-                        dcc.Slider(
-                            id=slider_id,
-                            min=-limit,
-                            max=limit,
-                            step=SLIDER_STEP,
-                            value=slider_value(value, limit),
-                            marks=None,
-                            updatemode="drag",
-                            allow_direct_input=False,  # the number box beside it is the input
-                            tooltip=None,
-                        ),
-                        className="mini-slider",
-                        title=f"{-limit:+.2f} to {limit:+.2f} goals, steps of 0.05",
-                    ),
-                    dcc.Input(
-                        id=input_id,
-                        type="text",
-                        inputMode="decimal",
-                        value=text,
-                        debounce=0.4,
-                        pattern=r"[+\-]?[0-9]*([.,][0-9]{0,2})?",
-                        className="adj-input cat-input goal-input step-005 allow-negative",
-                        placeholder="0.00",
-                    ),
-                ],
-                className="mini-adjust",
-            ),
-        ],
-        className="cat-field",
+        [html.H3(summary.children, className="ml-card-title"), *kids],
+        className=f"ml-card {cls}".strip(),
     )
 
 
-def _ctx_input(side: str, team: str, value: float) -> html.Div:
-    return _mini_adjust(
-        f"{team} (± goals)",
-        f"ctx-{side}-slider",
-        f"ctx-{side}",
-        value,
-        CONTEXT_MAX,
-        signed_text(value),
-    )
-
-
-def _split(guide: list, controls: list | None) -> html.Div:
-    """Guidance on the left, the home and away controls stacked on the right (desktop);
-    one column on small screens, in the same order."""
-    kids = [html.Div(guide, className="cat-guide-col")]
-    if controls:
-        kids.append(html.Div(controls, className="cat-inputs"))
-    return html.Div(kids, className="cat-split" if controls else "cat-split single")
-
-
-def context_adjustment(r: dict, state: dict) -> html.Details:
-    """One overall, optional adjustment per team from the user's reading of Section B.
-    Never derived from the Form Score, head-to-head or positions: the user chooses."""
-    f, c = r["fixture"], state["context"]
-    return html.Details(
-        [
-            html.Summary(
-                [
-                    html.Span(
-                        ["Your Match Context Adjustment ", role_tag("Your assumptions", "user")],
-                        className="cat-title",
-                    ),
-                    html.Span(context_summary(state), id="ctx-sum", className="cat-sum-wrap"),
-                ]
-            ),
-            html.Div(
-                [
-                    _split(
-                        [html.P(CONTEXT_ADJUST_NOTE, className="muted small cat-guide")],
-                        [
-                            _ctx_input("home", f["home"], c["home"]),
-                            _ctx_input("away", f["away"], c["away"]),
-                        ],
-                    ),
-                    html.Div(
-                        [
-                            html.Button(
-                                "Clear Section B adjustments",
-                                id="ctx-clear",
-                                n_clicks=0,
-                                className="pager-btn reset-btn",
-                            ),
-                            html.Span(
-                                f"Each team: between -{CONTEXT_MAX:.2f} and +{CONTEXT_MAX:.2f} "
-                                "goals, in steps of 0.05. This range is a guardrail, not a "
-                                "validated effect size.",
-                                className="muted small",
-                            ),
-                        ],
-                        className="adj-actions",
-                    ),
-                ],
-                className="acc-body",
-            ),
-        ],
-        className="acc cat-acc ctx-acc",
-    )
-
-
-def context_section(r: dict, market: str, official: dict, state: dict | None = None) -> html.Div:
+def investigate_panel(r: dict, market: str, official: dict) -> list:
+    """Investigate: research the football. Form, the selected goals market's recent
+    record, league positions and head-to-head as visible cards; one double-counting
+    note. Context only: none of it changes the model."""
     t = r["teams"]
-    parts = [form_context(r)]
+    cards = [_as_card(form_context(r), "inv-form")]
     if market != "1X2":
         key = "btts" if market == "BTTS" else "over_2_5"
         lb = r.get("league_baseline")
         word = "BTTS" if market == "BTTS" else "Over 2.5"
-        parts.append(
-            accordion(
-                f"Recent {word} record",
-                html.P(
-                    "What happened in each team's last (up to ten) league matches this season. "
-                    "A record describes the past; it is not a probability.",
-                    className="muted small",
-                ),
-                html.Div([record_tile(t[s], key, market, lb) for s in SIDES], className="tiles"),
-                html.P(LIMITED_GOALS, className="muted small")
-                if r["limited_data"]["goals"]
-                else None,
-                league_baseline_block(r, market),
-                goals_breakdown_table(r, market),
-                matches_section(r, market),
-            )
-        )
-    parts += [h2h_section(r), positions_section(r, official)]
-    if state is not None and starting_point(r) is not None:
-        parts.append(context_adjustment(r, state))
-    return html.Div(
-        [
-            html.Div(
-                [
-                    html.Span("B. Match context", className="lab-step"),
-                    role_tag("Context", "context"),
-                ],
-                className="label-row",
-            ),
-            html.P(CONTEXT_NOTE, className="muted small context-note"),
-            html.P(FROZEN_CONTEXT_NOTE, className="muted small context-note frozen-context-note")
-            if (r.get("_context") or {}).get("kind") == "round"
-            and not (r.get("_context") or {}).get("rolling")
-            else None,
-            html.Div(parts, className="acc-group"),
-        ],
-        className="lab-section context",
-    )
-
-
-# ------------------------------------------------------------ C. factors
-def category_summary(state: dict, key: str) -> list:
-    c = state["cats"][key]
-    if abs(c["home"]) < 1e-9 and abs(c["away"]) < 1e-9:
-        text, cls = "No adjustment", "cat-sum muted"
-    else:
-        text, cls = f"Home {signed(c['home'])} · Away {signed(c['away'])}", "cat-sum active"
-    return [html.Span(text, className=cls)]
-
-
-def _cat_input(key: str, side: str, team: str, value: float) -> html.Div:
-    return _mini_adjust(
-        f"{team} (± goals)",
-        {"type": "cat-slider", "cat": key, "side": side},
-        {"type": "cat-adj", "cat": key, "side": side},
-        value,
-        CATEGORY_MAX,
-        adjustment_text(value),
-    )
-
-
-def factors_section(r: dict, state: dict) -> html.Div:
-    f = r["fixture"]
-    available = starting_point(r) is not None
-    cards = []
-    for key, title, items in CATEGORIES:
-        c = state["cats"][key]
-        guide = [
-            html.Ul([html.Li(i) for i in items], className="cat-items"),
-            html.P(CATEGORY_GUIDANCE[key], className="muted small cat-guide"),
-        ]
-        controls = (
-            [
-                _cat_input(key, "home", f["home"], c["home"]),
-                _cat_input(key, "away", f["away"], c["away"]),
-            ]
-            if available
-            else None
-        )
-        body = [_split(guide, controls)]
         cards.append(
-            html.Details(
-                [
-                    html.Summary(
-                        [
-                            html.Span(title, className="cat-title"),
-                            html.Span(
-                                category_summary(state, key),
-                                id={"type": "cat-sum", "cat": key},
-                                className="cat-sum-wrap",
-                            ),
-                        ]
+            _as_card(
+                accordion(
+                    f"Recent {word} record",
+                    html.P(
+                        "What happened in each team's last (up to ten) league matches this "
+                        "season. A record describes the past; it is not a probability.",
+                        className="muted small",
                     ),
-                    html.Div(body, className="acc-body"),
-                ],
-                className="acc cat-acc",
+                    html.Div(
+                        [record_tile(t[s], key, market, lb) for s in SIDES], className="tiles"
+                    ),  # fmt: skip
+                    html.P(LIMITED_GOALS, className="muted small")
+                    if r["limited_data"]["goals"]
+                    else None,
+                    league_baseline_block(r, market),
+                    goals_breakdown_table(r, market),
+                    matches_section(r, market),
+                ),
+                "inv-record",
             )
         )
+    cards += [_as_card(positions_section(r, official), "inv-positions"),
+              _as_card(h2h_section(r), "inv-h2h")]  # fmt: skip
+    frozen = (r.get("_context") or {}).get("kind") == "round" and not (
+        (r.get("_context") or {}).get("rolling")
+    )
+    return [
+        html.P(CONTEXT_NOTE, className="ml-note context-note"),
+        html.P(FROZEN_CONTEXT_NOTE, className="muted small context-note frozen-context-note")
+        if frozen
+        else None,
+        html.Div(cards, className="inv-grid"),
+    ]
+
+
+# ------------------------------------------------------- Evaluate: the adjustment grid
+STEP_NOTE = (
+    "Each box is goals per team, in steps of 0.05. Match context: up to ±{ctx:.2f}; each "
+    "other category: up to ±{cat:.2f}. These ranges are guardrails, not validated effect "
+    "sizes. Use − and +, or type a value. Adjustments are optional "
+    "and start at 0.00; Diski 9 never assigns a value to a factor for you."
+)
+
+
+def _stepper(box, dec_id, inc_id, what: str) -> html.Div:
+    """− box + : the buttons change the box by 0.05 in the browser; the box is the one
+    input the callbacks read (CP9.6-B/C: no sliders)."""
     return html.Div(
         [
+            html.Button(
+                "−",
+                id=dec_id,
+                n_clicks=0,
+                type="button",
+                className="step-btn",
+                **{"aria-label": f"Decrease {what} by 0.05"},
+            ),  # fmt: skip
+            box,
+            html.Button(
+                "+",
+                id=inc_id,
+                n_clicks=0,
+                type="button",
+                className="step-btn",
+                **{"aria-label": f"Increase {what} by 0.05"},
+            ),  # fmt: skip
+        ],
+        className="stepper",
+        role="group",
+        **{"aria-label": what},
+    )
+
+
+def _signed_box(box_id, text: str, what: str) -> dcc.Input:
+    return dcc.Input(
+        id=box_id,
+        type="text",
+        inputMode="decimal",
+        value=text,
+        debounce=0.4,
+        pattern=r"[+\-]?[0-9]*([.,][0-9]{0,2})?",
+        className="adj-input cat-input goal-input step-005 allow-negative",
+        placeholder="0.00",
+    )
+
+
+def _goal_box(side: str, cur: float, what: str) -> dcc.Input:
+    return dcc.Input(
+        id=f"lab-{side}-input",
+        type="text",
+        inputMode="decimal",
+        value=goals2(cur),
+        debounce=True,
+        pattern=r"[0-9]+([.,][0-9]{0,2})?",
+        className="adj-input goal-input step-001",
+    )
+
+
+def _row_label(title: str, help_body, label: str) -> html.Td:
+    return html.Td([html.Span(title, className="grid-cat"), info(help_body, label)],
+                   className="grid-label")  # fmt: skip
+
+
+def adjustment_grid(r: dict, state: dict, market_sp: bool = False) -> html.Div:
+    """All five adjustment categories and the final estimate, home and away, visible at
+    once. The boxes are the existing inputs (same ids, limits, parsing and arithmetic):
+    Match context and the four categories are added to the starting point; typing your
+    estimated goals sets the final value and the manual adjustment is worked out, so
+    nothing is counted twice."""
+    f = r["fixture"]
+    base_r = baseline_rounded(r)
+    b = breakdown(base_r, state)
+    c = state["context"]
+
+    def cell(box, dec, inc, what):
+        return html.Td(_stepper(box, dec, inc, what), className="grid-cell")
+
+    rows = [
+        html.Tr(
+            [
+                _row_label(
+                    "Match context",
+                    [
+                        html.P(CONTEXT_ADJUST_NOTE),
+                        html.P(
+                            "Form, league positions and head-to-head are in Investigate. The "
+                            f"±{CONTEXT_MAX:.2f} range is a guardrail, not a validated "
+                            "effect size.",
+                            className="muted",
+                        ),
+                    ],
+                    "About the match context adjustment",
+                ),  # fmt: skip
+                *[
+                    cell(
+                        _signed_box(f"ctx-{s}", signed_text(c[s]), f"Match context, {f[s]}"),
+                        f"ctx-{s}-dec",
+                        f"ctx-{s}-inc",
+                        f"match context for {f[s]}",
+                    )
+                    for s in SIDES
+                ],  # fmt: skip
+            ],
+            className="grid-row grid-context",
+        )
+    ]
+    for key, title, items in CATEGORIES:
+        cat = state["cats"][key]
+        rows.append(
+            html.Tr(
+                [
+                    _row_label(
+                        title,
+                        [html.Ul([html.Li(i) for i in items]), html.P(CATEGORY_GUIDANCE[key])],
+                        f"About {title}",
+                    ),  # fmt: skip
+                    *[
+                        cell(
+                            _signed_box(
+                                {"type": "cat-adj", "cat": key, "side": s},
+                                adjustment_text(cat[s]),
+                                f"{title}, {f[s]}",
+                            ),
+                            {"type": "cat-dec", "cat": key, "side": s},
+                            {"type": "cat-inc", "cat": key, "side": s},
+                            f"{title} for {f[s]}",
+                        )  # fmt: skip
+                        for s in SIDES
+                    ],
+                ],
+                className="grid-row",
+            )
+        )
+    rows.append(
+        html.Tr(
+            [
+                _row_label(
+                    "Your estimated goals",
+                    [
+                        html.P(
+                            "Your final estimated goals: the starting point plus the "
+                            "adjustments above. Type a value here to set it directly; the "
+                            "difference becomes a manual adjustment, so nothing is counted "
+                            "twice."
+                        ),
+                        html.P(f"Between 0 and {ADJUST_MAX:g} goals.", className="muted"),
+                    ],
+                    "About your estimated goals",
+                ),  # fmt: skip
+                *[
+                    cell(
+                        _goal_box(s, b[s]["final"], f"Your estimated goals, {f[s]}"),
+                        f"lab-{s}-input-dec",
+                        f"lab-{s}-input-inc",
+                        f"your estimated goals for {f[s]}",
+                    )
+                    for s in SIDES
+                ],  # fmt: skip
+            ],
+            className="grid-row grid-final",
+        )
+    )
+    head = html.Tr(
+        [html.Th("Category")]
+        + [html.Th(f[s], className=f"grid-team grid-{s}", title=f[s]) for s in SIDES]
+    )
+    return html.Div(
+        [
+            html.H3("Your adjustments", className="ml-card-title"),
+            html.P(FACTORS_NOTE, className="muted small"),
+            html.Div(
+                html.Table([html.Thead(head), html.Tbody(rows)], className="adj-grid"),
+                className="adj-grid-wrap",
+            ),
+            html.P(STEP_NOTE.format(ctx=CONTEXT_MAX, cat=CATEGORY_MAX), className="muted small"),
+            html.P(FACTORS_CAUTION, className="muted small caution"),
             html.Div(
                 [
-                    html.Span("C. Other factors to consider", className="lab-step"),
-                    role_tag("Your research", "user"),
+                    # ML-01 (CP3A-4B): orders Your View edits; lives with the inputs
+                    dcc.Store(id=LAB_GATE),
+                    html.Button(
+                        "Reset to starting point" if market_sp else "Reset to model",
+                        id="lab-reset",
+                        n_clicks=0,
+                        className="pager-btn reset-btn",
+                    ),
+                    html.Span(
+                        "Clears every adjustment and restores the "
+                        f"{'starting-point' if market_sp else 'model'} estimates.",
+                        className="muted small",
+                    ),
                 ],
-                className="label-row",
+                className="adj-actions",
             ),
-            html.P(FACTORS_NOTE, className="muted small"),
-            html.P(FACTORS_CAUTION, className="muted small caution"),
-            html.Div(cards, className="acc-group cat-group"),
-            html.P(
-                "Adjustments are optional and start at 0.00. Enter them in goals per team "
-                "(steps of 0.05); Diski 9 never assigns a value to a factor for you.",
-                className="muted small",
-            )
-            if available
-            else html.P("Adjustments need a model baseline.", className="muted small"),
         ],
-        className="lab-section factors-section",
+        className="ml-card adj-card",
     )
 
 
 # ------------------------------------------------------ D. adjustments
-def _adjust_row(side: str, team: str, base: float, cur: float) -> html.Div:
-    return html.Div(
-        [
-            html.Div(
-                [
-                    html.Label(
-                        f"{team}: your estimate", htmlFor=f"lab-{side}-input", className="adj-team"
-                    ),
-                    html.Span(f"model {goals2(base)}", className="muted small"),
-                ],
-                className="adj-head",
-            ),
-            html.Div(
-                [
-                    html.Div(
-                        dcc.Slider(
-                            id=f"lab-{side}-slider",
-                            min=0,
-                            max=slider_max(base, cur),
-                            step=SLIDER_STEP,
-                            value=round(cur, 2),
-                            marks=None,
-                            updatemode="drag",
-                            allow_direct_input=False,  # the number box beside it is the input
-                            tooltip={"placement": "bottom", "always_visible": False},
-                        ),
-                        className="adj-slider",
-                    ),
-                    dcc.Input(
-                        id=f"lab-{side}-input",
-                        type="text",
-                        inputMode="decimal",
-                        value=goals2(cur),
-                        debounce=True,
-                        pattern=r"[0-9]+([.,][0-9]{0,2})?",
-                        className="adj-input goal-input step-001",
-                    ),
-                ],
-                className="adj-controls",
-            ),
-        ],
-        className="adj-row",
-    )
-
-
 def breakdown_table(r: dict, b: dict) -> html.Table:
     f = r["fixture"]
 
@@ -1411,11 +1351,11 @@ def breakdown_table(r: dict, b: dict) -> html.Table:
             ),
             html.Tbody(
                 [
-                    row("Model baseline", "base", goals2),
-                    row("B · Match context", "context", signed),
-                    row("C · Other factors", "cats", signed),
+                    row("Starting point", "base", goals2),
+                    row("Match context", "context", signed),
+                    row("Other categories", "cats", signed),
                     row("Manual adjustment", "manual", signed),
-                    row("Your final estimate", "final", goals2, "strong final-row"),
+                    row("Your estimated goals", "final", goals2, "strong final-row"),
                 ]
             ),
         ],
@@ -1449,7 +1389,11 @@ def comparison_table(base: dict, mine: dict | None, markets: tuple[str, ...]) ->
                         html.Th("Outcome"),
                         html.Th("Model", className="num"),
                         html.Th("Yours", className="num"),
-                        html.Th("Change", className="num"),
+                        html.Th(
+                            "Change (pp)",
+                            className="num",
+                            title="Percentage points: 45.4% to 49.2% is +3.8 pp",
+                        ),
                     ]
                 )
             ),
@@ -1463,14 +1407,33 @@ def adjusted_probabilities(est: dict | None) -> dict | None:
     return gm.markets(est["home"], est["away"]) if est else None
 
 
-def lab_outputs(
-    r: dict, market: str, ov: OddsView | None, state: dict | None, messages: list | None = None
-):
-    """(Section D results, bookmaker comparison) for a fixture's user state."""
+def _view_tile(side: str, team: str, base: float, final: float, src: str) -> html.Div:
+    delta = round(final - base, 2)
+    note = f"{src} {goals2(base)}" + (f" · {signed(delta)}" if abs(delta) >= 0.005 else "")
+    return html.Div(
+        [
+            html.Div(team, className="tile-team"),
+            html.Div(
+                [
+                    html.Span(goals2(final), className="tile-value"),
+                    html.Span("estimated goals", className="tile-unit"),
+                ],
+                className="tile-score",
+            ),  # fmt: skip
+            html.Div(note, className="muted small"),
+        ],
+        className=f"tile eg-tile view-{side}" + (" adjusted" if abs(delta) >= 0.005 else ""),
+    )
+
+
+def your_view(r: dict, market: str, state: dict, messages: list | None = None) -> list:
+    """Evaluate's "Your View" panel: your estimated goals against the starting point,
+    how they are built, and every market's probability with the change in percentage
+    points. Recalculated from the same breakdown and Poisson markets as before."""
     sp = starting_point(r)
     market_sp = sp["source"] == "market"
+    src = "market-implied" if market_sp else "model"
     base = sp["probabilities"]
-    state = state or new_state()
     b = breakdown(baseline_rounded(r), state)
     est = user_estimates(r, state)
     mine = adjusted_probabilities(est)
@@ -1478,164 +1441,110 @@ def lab_outputs(
     notes = [html.P(m, className="lab-message") for m in (messages or [])]
     for s in SIDES:
         if b[s]["clipped"]:
-            team = f[s]
             notes.append(
                 html.P(
-                    f"Your adjustments would take {team} to {b[s]['raw']:.2f} goals; the estimate "
-                    f"is held at {b[s]['final']:.2f} (estimated goals must be between 0 and "
-                    f"{ADJUST_MAX:g}).",
+                    f"Your adjustments would take {f[s]} to {b[s]['raw']:.2f} goals; the "
+                    f"estimate is held at {b[s]['final']:.2f} (estimated goals must be between "
+                    f"0 and {ADJUST_MAX:g}).",
                     className="lab-message",
                 )
             )
-    summary = (
+    order = (market, *[m for m in ALL_MARKETS if m != market])
+    return [
+        html.H3("Your View", className="ml-card-title"),
+        *notes,
+        html.Div(
+            [_view_tile(s, f[s], b[s]["base"], b[s]["final"], src) for s in SIDES],
+            className="tiles",
+        ),  # fmt: skip
         html.P(
-            [
-                "Your estimate: ",
-                html.Strong(f"{f['home']} {goals2(est['home'])}"),
-                " – ",
-                html.Strong(f"{f['away']} {goals2(est['away'])}"),
-                f" ({'market-implied' if market_sp else 'model'} "
-                f"{goals2(b['home']['base'])} – {goals2(b['away']['base'])}).",
-            ],
-            className="small",
-        )
-        if mine
-        else html.P(
-            f"Showing the {'market-implied' if market_sp else 'model'} baseline. Add adjustments "
-            "in Section B or C, or move a slider to set your own estimate.",
+            f"No adjustments yet: Your View equals the {src} estimate. Use the grid to add "
+            "your own view."
+            if not mine
+            else "Your probabilities are recalculated from your estimated goals with the same "
+            "model calculation.",
             className="muted small",
-        )
-    )
-    others = tuple(m for m in ALL_MARKETS if m != market)
-    out = html.Div(
-        [
-            *notes,
-            summary,
-            # Estimated goals breakdown -> resulting probabilities, side by side on wide
-            # screens (stacked on narrow ones); the market comparison follows below.
-            html.Div(
-                [
-                    html.Div(
-                        [
-                            html.Div("Estimated goals breakdown", className="lab-subhead"),
-                            breakdown_table(r, b),
-                        ],
-                        className="lab-pane",
-                    ),
-                    html.Div(
-                        [
-                            html.Div(
-                                f"{MARKET_TITLE[market]} probabilities", className="lab-subhead"
-                            ),
-                            comparison_table(base, mine, (market,)),
-                        ],
-                        className="lab-pane",
-                    ),
-                ],
-                className="lab-tables",
-            ),
-            html.Details(
-                [html.Summary("All markets"), comparison_table(base, mine, others)],
-                className="acc all-markets",
-            ),
-            html.P(NO_EDGE_NOTE, className="muted small no-edge")
-            if market_sp
-            else value_check(market, ov, base, mine),
-        ]
-    )
-    if market_sp:
-        return out, fitted_comparison(market, sp)
-    return out, model_comparison(market, ov, base)
+        ),  # fmt: skip
+        html.Div(
+            [
+                html.Div(
+                    [
+                        html.Div("How your estimate is built", className="lab-subhead"),
+                        breakdown_table(r, b),
+                    ],
+                    className="lab-pane",
+                ),  # fmt: skip
+                html.Div(
+                    [
+                        html.Div("Probabilities", className="lab-subhead"),
+                        comparison_table(base, mine, order),
+                        html.P(
+                            "Changes are in percentage points (pp): 45.4% to 49.2% is "
+                            "+3.8 pp, not a 3.8% change.",
+                            className="muted small",
+                        ),
+                    ],
+                    className="lab-pane",
+                ),
+            ],
+            className="lab-tables",
+        ),
+    ]
 
 
-def adjust_section(r: dict, market: str, ov: OddsView | None, state: dict) -> html.Div:
+def lab_outputs(
+    r: dict, market: str, ov: OddsView | None, state: dict | None, messages: list | None = None
+):
+    """(Evaluate's Your View panel, Decide's comparison) for a fixture's user state."""
     sp = starting_point(r)
-    head = html.Div(
-        [
-            html.Span("D. Your adjustments", className="lab-step"),
-            role_tag("Your assumptions", "user"),
-        ],
-        className="label-row",
-    )
+    state = state or new_state()
     if sp is None:
-        return html.Div(
-            [head, html.P("Adjustments need a model baseline.", className="muted small")],
-            className="lab-section adjust",
-        )
-    market_sp = sp["source"] == "market"
-    f = r["fixture"]
-    base_r = baseline_rounded(r)
-    b = breakdown(base_r, state)
-    out, _ = lab_outputs(r, market, ov, state)
-    return html.Div(
-        [
-            head,
-            html.P(ADJUST_NOTE, className="muted small"),
-            html.P(
-                "Your adjustments start from the market-implied estimated goals, so your view "
-                "is relative to the bookmakers' prices rather than an independent prediction.",
-                className="muted small",
-            )
-            if market_sp
-            else None,
-            html.P(
-                "Your estimate = starting point + Section B match context + Section C other "
-                "factors + any additional manual adjustment. The sliders and boxes set your final "
-                "estimate directly; the manual adjustment is worked out for you, so nothing is "
-                "counted twice.",
-                className="muted small",
-            ),
-            _adjust_row("home", f["home"], base_r["home"], b["home"]["final"]),
-            _adjust_row("away", f["away"], base_r["away"], b["away"]["final"]),
+        return [], decide_unavailable(r)
+    est = user_estimates(r, state)
+    mine = adjusted_probabilities(est)
+    out = your_view(r, market, state, messages)
+    if sp["source"] == "market":
+        return out, [fitted_comparison(market, sp), NO_SELECTION]
+    return out, decide_view(market, ov, sp["probabilities"], mine)
+
+
+def evaluate_panel(r: dict, market: str, ov: OddsView | None, state: dict) -> list:
+    """Evaluate: form your own view. The adjustment grid and Your View side by side
+    (stacked on phones). No starting point (State C): no adjustments, as before."""
+    sp = starting_point(r)
+    if sp is None:
+        return [
             html.Div(
                 [
-                    # ML-01 (CP3A-4B): orders Your View edits; lives with the inputs
-                    dcc.Store(id=LAB_GATE),
-                    html.Button(
-                        "Reset to starting point" if market_sp else "Reset to model",
-                        id="lab-reset",
-                        n_clicks=0,
-                        className="pager-btn reset-btn",
-                    ),
-                    html.Span(
-                        "Clears every adjustment in Sections B, C and D and restores the "
-                        f"{'starting-point' if market_sp else 'model'} estimates. Nothing changes "
-                        "the starting point itself.",
-                        className="muted small",
-                    ),
+                    html.H3("Your adjustments", className="ml-card-title"),
+                    html.P("Adjustments need a model baseline.", className="muted small"),
                 ],
-                className="adj-actions",
-            ),
-            html.Div(out, id="lab-output", **{"aria-live": "polite"}),
-        ],
-        className="lab-section adjust",
-    )
+                className="ml-card adj-card",
+            )  # fmt: skip
+        ]
+    market_sp = sp["source"] == "market"
+    out, _ = lab_outputs(r, market, ov, state)
+    return [
+        html.P(
+            "Your adjustments start from the market-implied estimated goals, so your view is "
+            "relative to the bookmakers' prices rather than an independent prediction.",
+            className="ml-note",
+        )
+        if market_sp
+        else None,
+        html.Div(
+            [
+                adjustment_grid(r, state, market_sp),
+                html.Div(
+                    out, id="lab-output", className="ml-card view-card", **{"aria-live": "polite"}
+                ),  # fmt: skip
+            ],
+            className="eval-grid",
+        ),
+    ]
 
 
-# ----------------------------------------------------- model vs market
-# Longer explanations from the central glossary (diski9.app.education), so the
-# popovers, the glossary list and these texts can never disagree.
-MODEL_PROB_HELP = education.long("model_probability")
-MARKET_PROB_HELP = education.long("market_probability")
-EDGE_HELP = education.long("edge")
-EV_HELP = education.long("ev")
-ODDS_SOURCE = education.long("reference_odds")
-EDGE_VS_EV = (
-    "A larger edge does not always mean a larger EV: EV also depends on the odds, so a longer-"
-    "priced outcome can have a smaller edge but a higher EV. That is why the Match Lab "
-    "offers both rankings."
-)
-EV_SHORT = (
-    "Expected value (EV) is the average gain or loss you would expect per credit if your "
-    "probability estimate were correct. A positive EV means your estimated probability is "
-    "higher than the break-even probability implied by the offered odds."
-)
-EV_CAUTION = (
-    "Positive EV does not guarantee a winning bet or long-term profit. Your estimates may be "
-    "wrong, and individual results remain uncertain."
-)
-
-
+# ----------------------------------------------------- the market comparison (Decide)
 def displayed_market(ov: OddsView | None, market: str):
     """The bookmaker card's displayed consensus (fresh or stale), or None."""
     if ov is None or not ov.league_has_odds:
@@ -1673,280 +1582,164 @@ def learn_link(text: str, anchor: str) -> dcc.Link:
     return dcc.Link(text, href=f"/learn#{anchor}", className="tg-learn-link")
 
 
-def value_glossary() -> html.Details:
-    return html.Details(
-        [
-            html.Summary("What do model, market, edge and EV mean?"),
-            html.Ul(
-                [
-                    html.Li(MODEL_PROB_HELP),
-                    html.Li(MARKET_PROB_HELP),
-                    html.Li(EDGE_HELP),
-                    html.Li(EV_HELP),
-                    html.Li(
-                        "Positive EV: a potentially favourable price, but only if the "
-                        "estimated probability is accurate."
-                    ),
-                    html.Li(EDGE_VS_EV),
-                    html.Li(ODDS_SOURCE),
-                    html.Li(
-                        [
-                            "Learn more in the Training Ground: ",
-                            learn_link("odds and probabilities", "tg-odds"),
-                            " · ",
-                            learn_link("edge and EV", "tg-probabilities"),
-                        ]
-                    ),
-                ],
-                className="small value-help",
-            ),
-        ],
-        className="acc value-glossary",
-    )
+NO_SELECTION = html.P(
+    [html.Strong("Making no selection is always a valid decision. "),
+     "Nothing here selects an outcome for you."],
+    className="ml-note no-selection",
+)  # fmt: skip
 
 
-def model_comparison(market: str, ov: OddsView | None, base: dict) -> html.Div:
-    """Full model vs market breakdown for every outcome of the selected market, using
-    the model baseline (as the Screener does). Comparison only: no recommendation."""
-    mv = market_value(market, ov, base)
-    head_row = html.Div(html.Span("Model vs market", className="label"), className="label-row")
-    if mv is None:
-        return html.Div(
-            [
-                head_row,
-                html.P(
-                    "Market data unavailable: no bookmaker prices to compare with.",
-                    className="muted small",
-                ),
-            ],
-            className="model-compare",
-        )
-    dm = displayed_market(ov, market)
-    rows = []
-    for o in mv.outcomes:
-        label = dict(MARKET_KEYS[market])[o.key]
-        rows.append(
-            html.Tr(
-                [
-                    html.Td(label),
-                    html.Td(pct1(o.probability), className="num"),
-                    html.Td(pct1(o.market_probability), className="num"),
-                    _signed_cell(o.edge, edge_text(o.edge), positive_edge),
-                    html.Td(
-                        str(o.odds) if o.odds else "—",
-                        className="num",
-                        title=f"Bookmaker prices {_range(o)}" if _range(o) else None,
-                    ),
-                    _signed_cell(o.ev, ev_text(o.ev) if o.odds else "EV unavailable", positive_ev),
-                ]
-            )
-        )
-    head = html.Tr(
-        [
-            html.Th("Outcome"),
-            # one accessible popover per concept (keyboard and touch, not hover-only)
-            html.Th(education.term("Model", "model_probability"), className="num"),
-            html.Th(education.term("Market", "market_probability"), className="num"),
-            html.Th(education.term("Edge", "edge"), className="num"),
-            html.Th(education.term("Odds", "reference_odds"), className="num"),
-            html.Th(education.term("EV", "ev"), className="num"),
-        ]
-    )
-    notes = []
-    if not mv.complete:
-        notes.append(
-            "Not every outcome is priced, so market probabilities and edges are "
-            "unavailable. EV is shown only where a price exists."
-        )
-    ranges = [f"{dict(MARKET_KEYS[market])[o.key]} {r}" for o in mv.outcomes if (r := _range(o))]
-    src = (
-        f"Model baseline vs consensus reference odds from {dm.consensus.sources} independent "
-        f"bookmaker group{'s' if dm.consensus.sources != 1 else ''}."
-    )
-    if ranges:
-        src += " Individual bookmaker prices: " + "; ".join(ranges) + "."
-    notes.append(src)
-    if dm.status == "stale":
-        notes.append(
-            "These prices are stale and may no longer be available; the Match Lab "
-            "does not rank stale prices."
-        )
-    elif dm.pre_change:
-        notes.append(
-            "These prices were observed before the fixture details last changed, so this "
-            "comparison is indicative only and is not ranked."
-        )
-    notes.append(
-        "Differences show where the model and the market disagree; they are not "
-        "betting advice and not proof that the market is wrong."
-    )
-    return html.Div(
-        [
-            head_row,
-            html.Div(
-                html.Table(
-                    [html.Thead(head), html.Tbody(rows)], className="grid compact value-table"
-                ),
-                className="scroll-x",
-            ),
-            *[html.P(n, className="muted small") for n in notes],
-            education.model_guidance("lab"),
-            value_glossary(),
-        ],
-        className="model-compare",
-    )
+def decide_unavailable(r: dict) -> list:
+    g = r.get("goal_model") or {}
+    return [
+        html.H3("Your view against the market", className="ml-card-title"),
+        html.P(
+            g.get("message") or "No statistical estimate for this match.", className="muted small"
+        ),  # fmt: skip
+        NO_SELECTION,
+    ]
 
 
-def ev_explainer() -> html.Details:
-    return html.Details(
-        [
-            html.Summary("What is Expected Value (EV)?"),
-            html.P(EV_SHORT, className="small"),
-            html.P(
-                [
-                    "Example: you estimate a 55% chance and the odds are 2.10. ",
-                    html.Strong("(0.55 × 2.10) − 1 = +15.5%"),
-                    ". This suggests a positive theoretical return over many comparable bets, "
-                    "provided your probability estimates are accurate. The break-even "
-                    "probability at 2.10 is 1 ÷ 2.10 = 47.6%.",
-                ],
-                className="small",
-            ),
-            html.P(
-                "EV uses the original bookmaker odds. The market probability (margin removed) "
-                "is used only for the probability edge.",
-                className="muted small",
-            ),
-            html.P(EV_CAUTION, className="small ev-caution"),
-        ],
-        className="acc ev-explainer",
-    )
+HELP_KEYS = ("model_probability", "market_probability", "reference_odds", "edge", "ev")
 
 
-def value_check(market: str, ov: OddsView | None, base: dict, mine: dict | None) -> html.Div:
-    """Section D: your final probability vs the market. Final EV = your probability ×
-    consensus odds − 1; with no adjustments your probability is the model's."""
+def decide_help() -> html.P:
+    """One glossary popover per concept (the central glossary, so the definitions can
+    never disagree), outside the table so phones need no sideways scrolling."""
+    labels = ("Model", "Market", "Odds", "Edge", "EV")
+    kids: list = ["What these mean: "]
+    for i, (label, key) in enumerate(zip(labels, HELP_KEYS, strict=True)):
+        kids += ([" · "] if i else []) + [education.term(label, key)]
+    return html.P(kids, className="small decide-help")
+
+
+def decide_view(market: str, ov: OddsView | None, base: dict, mine: dict | None) -> list:
+    """Decide: the selected market's model and Your View probabilities against the
+    bookmaker market, with edge and EV at the consensus reference odds - one table in
+    place of the former "Your value check" and "Model vs market". The same
+    ``diski9.odds.value.compare`` calculations as before; comparison only, never a
+    recommendation. Positive EV is shown as conditional on the probability being right."""
     yours = mine or base
     mv = market_value(market, ov, yours)
     model_mv = market_value(market, ov, base)
-    head = html.Div(
-        [html.Span("Your value check", className="label"), role_tag("Market", "market")],
-        className="label-row",
-    )
+    labels = dict(MARKET_KEYS[market])
+    title = html.Div(
+        [html.H3("Your view against the market", className="ml-card-title"),
+         html.Span(MARKET_TITLE[market], className="muted small")],
+        className="ml-card-head",
+    )  # fmt: skip
+    links = html.P(
+        ["Learn more in the Training Ground: ",
+         learn_link("odds and probabilities", "tg-odds"), " · ",
+         learn_link("edge and EV", "tg-probabilities")],
+        className="muted small",
+    )  # fmt: skip
     if mv is None:
-        return html.Div(
-            [
-                head,
-                html.P(
-                    "Market data unavailable: EV unavailable for this market.",
-                    className="muted small",
-                ),
-                ev_explainer(),
-            ],
-            className="value-check",
-        )
+        return [
+            title,
+            html.P(
+                "Market data unavailable: EV unavailable for this market (no bookmaker prices "
+                "to compare with).",
+                className="muted small",
+            ),  # fmt: skip
+            NO_SELECTION,
+            links,
+        ]
     model_by_key = {o.key: o for o in model_mv.outcomes}
     rows = []
     for o in mv.outcomes:
-        m = model_by_key[o.key]
         cells = [
-            html.Td(  # the odds the EV uses sit under the outcome (keeps phones scroll-free)
+            html.Td(  # the odds sit under the outcome (keeps phones free of sideways scroll)
                 [
-                    html.Span(dict(MARKET_KEYS[market])[o.key]),
+                    html.Span(labels[o.key]),
                     html.Span(
-                        f"at {o.odds}" if o.odds else "no price", className="muted small odds-at"
+                        f"at {o.odds}" if o.odds else "no price",
+                        className="muted small odds-at",
+                        title=f"Bookmaker prices {_range(o)}" if _range(o) else None,
                     ),
                 ]
             ),
-            html.Td(pct1(o.probability), className="num strong"),
-            html.Td(pct1(o.market_probability), className="num"),
-            _signed_cell(o.edge, edge_text(o.edge), positive_edge),
+            html.Td(pct1(model_by_key[o.key].probability), className="num col-model"),
         ]
         if mine:
+            cells.append(html.Td(pct1(o.probability), className="num strong"))
+        cells += [
+            html.Td(pct1(o.market_probability), className="num"),
+            _signed_cell(o.edge, edge_text(o.edge), positive_edge),
+            _signed_cell(o.ev, ev_text(o.ev) if o.odds else "EV unavailable", positive_ev),
+        ]
+        if mine:  # the model's EV stays alongside yours (as in the former value check)
+            m = model_by_key[o.key]
             cells.append(
                 _signed_cell(m.ev, ev_text(m.ev) if m.odds else "EV unavailable", positive_ev)
             )
-        cells.append(_signed_cell(o.ev, ev_text(o.ev) if o.odds else "EV unavailable", positive_ev))
         rows.append(html.Tr(cells))
-    th = [
-        html.Th("Outcome · odds", title=ODDS_SOURCE),
-        html.Th(
-            "Your final probability" if mine else "Your probability",
-            className="num",
-            title="Probability after your optional adjustments",
-        ),
-        html.Th("Market", className="num", title=MARKET_PROB_HELP),
-        html.Th("Your edge", className="num", title=EDGE_HELP),
+    who = "Your" if mine else ""
+    head = [html.Th("Outcome · odds"), html.Th("Model", className="num col-model")]
+    if mine:
+        head.append(html.Th("Yours", className="num", title="Your View probability"))
+    head += [
+        html.Th("Market", className="num"),
+        html.Th(f"{who} edge".strip().capitalize(), className="num"),
+        html.Th(f"{who} EV".strip(), className="num"),
     ]
     if mine:
-        th.append(html.Th("Model EV", className="num", title="EV at the model baseline"))
-    th.append(html.Th("Your EV", className="num", title=EV_HELP))
+        head.append(html.Th("Model EV", className="num", title="EV at the model probability"))
+    basis = "your view" if mine else "the model"
     best = mv.best_ev()
     if best is not None:
-        label = dict(MARKET_KEYS[market])[best.key]
         verdict = html.P(
             [
-                f"Positive estimated EV based on {'your estimate' if mine else 'the model'}: ",
-                html.Strong(
-                    f"{label} {ev_text(best.ev)}",
-                    # 1X2: the outcome's identity colour (style.css --out-*); two-way
-                    # markets keep the neutral positive colour
-                    className=f"out-{best.key}" if market == "1X2" else None,
-                ),
-                " at the consensus odds. Potential value only if the probability is right.",
+                f"Positive estimated EV based on {basis}: ",
+                html.Strong(f"{labels[best.key]} {ev_text(best.ev)}",
+                            className=f"out-{best.key}" if market == "1X2" else None),
+                " at the consensus odds. This is potential value only if "
+                f"{'your' if mine else 'the model'} probability is right; it is not a "
+                "recommendation and not a guaranteed advantage.",
             ],
             className="small val-pos-text",
-        )
+        )  # fmt: skip
     else:
         verdict = html.P("No positive estimated EV at these odds.", className="small")
     notes = [verdict]
     if not mine:
-        notes.append(
-            html.P(
-                "No adjustments yet: your probability equals the model "
-                "probability. Adjust the estimated goals above to see how the "
-                "probability, edge and EV change.",
-                className="muted small",
-            )
-        )
+        notes.append(html.P("No adjustments yet: these are the model's figures. Your View "
+                            "appears here once you adjust in Evaluate.",
+                            className="muted small"))  # fmt: skip
     if not mv.complete:
-        notes.append(
-            html.P(
-                "Not every outcome is priced, so the market probability and edge are unavailable.",
-                className="muted small",
-            )
-        )
+        notes.append(html.P("Not every outcome is priced, so the market probability and edge "
+                            "are unavailable. EV is shown only where a price exists.",
+                            className="muted small"))  # fmt: skip
     dm = displayed_market(ov, market)
-    if dm is not None and dm.status == "stale":
-        notes.append(
-            html.P(
-                "Based on stale prices that may no longer be available.",
-                className="small stale-note",
-            )
-        )
-    elif dm is not None and dm.pre_change:
-        notes.append(
-            html.P(
-                "Based on prices observed before the fixture details last changed; "
-                "indicative only.",
-                className="small stale-note",
-            )
-        )
-    return html.Div(
-        [
-            head,
-            html.Div(
-                html.Table(
-                    [html.Thead(html.Tr(th)), html.Tbody(rows)],
-                    className="grid compact value-table",
-                ),
-                className="scroll-x",
+    src = (f"Consensus reference odds from {dm.consensus.sources} independent bookmaker "
+           f"group{'s' if dm.consensus.sources != 1 else ''}.")  # fmt: skip
+    ranges = [f"{labels[o.key]} {r_}" for o in mv.outcomes if (r_ := _range(o))]
+    if ranges:
+        src += " Individual bookmaker prices: " + "; ".join(ranges) + "."
+    notes.append(html.P(src, className="muted small"))
+    if dm.status == "stale":
+        notes.append(html.P("Based on stale prices that may no longer be available.",
+                            className="small stale-note"))  # fmt: skip
+    elif dm.pre_change:
+        notes.append(html.P("Based on prices observed before the fixture details last changed; "
+                            "indicative only.", className="small stale-note"))  # fmt: skip
+    notes.append(html.P("Differences show where the probabilities and the market disagree; "
+                        "they are not betting advice and not proof that the market is wrong.",
+                        className="muted small"))  # fmt: skip
+    return [
+        title,
+        html.Div(
+            html.Table(
+                [html.Thead(html.Tr(head)), html.Tbody(rows)],
+                className="grid compact value-table decide-table" + (" adjusted" if mine else ""),
             ),
-            *notes,
-            ev_explainer(),
-        ],
-        className="value-check",
-    )
+            className="scroll-x",
+        ),  # fmt: skip
+        decide_help(),
+        *notes,
+        NO_SELECTION,
+        links,
+    ]
 
 
 _MARKET_KEYS = {
@@ -2018,22 +1811,15 @@ def bookmaker_card(
     market: str,
     data: ScreenerData,
     league: str,
-    state: dict | None,
+    state: dict | None = None,
 ) -> html.Section:
+    """The bookmaker market reference (market-implied probabilities and consensus odds),
+    shown in Decide below the comparison."""
     c = r.get("_context") or {}
     frozen_at = c.get("frozen_at") if c.get("kind") == "round" else None
     card = _market_card(ov, MARKET_OF[market], data, league, frozen_at=frozen_at)
     head = card.children[0]
     head.children.append(html.Div(role_tag("Market", "market"), className="card-tag"))
-    g = r["goal_model"]
-    sp = starting_point(r)
-    if g.get("available"):
-        compare = model_comparison(market, ov, g["probabilities"])
-    elif sp is not None:
-        compare = fitted_comparison(market, sp)
-    else:
-        compare = html.P(g.get("message"), className="muted small")
-    card.children.append(html.Div(compare, id="lab-compare"))
     return card
 
 
@@ -2126,6 +1912,87 @@ def statistics_note(r: dict, data) -> str:
     return f"Statistics use only results before {cutoff}. Goal Model {gm.GOAL_MODEL_VERSION}."
 
 
+# ----------------------------------------------------------------- summary and tabs
+def _summary_item(label: str, value, cls: str = "") -> html.Div:
+    return html.Div([html.Div(label, className="sum-k"), html.Div(value, className="sum-v")],
+                    className=f"sum-item {cls}".strip())  # fmt: skip
+
+
+def summary_content(r: dict, market: str, state: dict | None) -> list:
+    """The persistent match summary above the tabs: the starting estimated goals, Your
+    View (only once adjusted) and the selected market's probabilities, labelled as the
+    model's (or market-implied) or Your View's so it is always clear which are shown."""
+    sp = starting_point(r)
+    if sp is None:
+        return [_summary_item("Estimated goals", "Not available"),
+                html.Div("No statistical estimate for this match.",
+                         className="sum-note muted small")]  # fmt: skip
+    src = "Market-implied" if sp["source"] == "market" else "Model"
+    base = baseline_rounded(r)
+    est = user_estimates(r, state or new_state())
+    mine = adjusted_probabilities(est)
+    probs = mine or sp["probabilities"]
+    items = [_summary_item(f"{src} estimated goals",
+                           f"{goals2(base['home'])} – {goals2(base['away'])}")]  # fmt: skip
+    if est:
+        items.append(_summary_item("Your View estimated goals",
+                                   f"{goals2(est['home'])} – {goals2(est['away'])}",
+                                   "sum-you"))  # fmt: skip
+    who = "Your View" if mine else src
+    items.append(
+        _summary_item(
+            f"{who} probabilities · {MARKET_TITLE[market]}",
+            html.Span(
+                [
+                    html.Span(
+                        [html.Span(label, className="sum-pl"), f" {pct1(probs[key])}"],
+                        className="sum-p",
+                    )
+                    for key, label in MARKET_KEYS[market]
+                ]
+            ),
+            "sum-probs sum-you" if mine else "sum-probs",
+        )  # fmt: skip
+    )
+    items.append(
+        html.Span(
+            "Adjusted by you" if mine else "No adjustments",
+            className="pill accent sum-badge" if mine else "sum-badge muted small",
+        )
+    )
+    return items
+
+
+def tab_bar(tab: str) -> html.Div:
+    """Identify · Investigate · Evaluate · Decide: free navigation, not a wizard. The
+    buttons switch panels in the browser (all panels are rendered, so every input keeps
+    its value and every callback keeps working)."""
+    return html.Div(
+        [
+            html.Button(
+                [
+                    html.Span(f"{i} ", className="tab-num"),
+                    html.B(name),
+                    html.Small(meaning, className="tab-sub"),
+                ],
+                id={"type": "lab-tab", "t": key},
+                n_clicks=0,
+                type="button",
+                role="tab",
+                className=f"lab-tab t-{key}",
+                **{
+                    "aria-selected": "true" if key == tab else "false",
+                    "aria-controls": f"lab-p-{key}",
+                },
+            )  # fmt: skip
+            for i, (key, name, meaning) in enumerate(stages.STAGES, 1)
+        ],
+        role="tablist",
+        className="lab-tabs",
+        **{"aria-label": "Match analysis stages"},
+    )
+
+
 # ----------------------------------------------------------------- panel
 def render_detail(
     r: dict | None,
@@ -2135,12 +2002,20 @@ def render_detail(
     data: ScreenerData,
     adj: dict | None = None,
     notice: str | None = None,
+    tab: str = stages.DEFAULT,
+    identify_extra: Any = None,
 ) -> Any:
     """``adj`` is the fixture's user state from the browser store (or None);
-    ``notice`` explains earlier adjustments that no longer apply."""
+    ``notice`` explains earlier adjustments that no longer apply; ``tab`` is the stage
+    shown first; ``identify_extra`` is the Power & Tempo card (CP9.6-B).
+
+    Layout (CP9.6-B/C restructure): header, the persistent summary and the four stage
+    tabs, the four stage panels, then the bookmaker market reference (shown with
+    Decide). Children: [header, sticky summary + tabs, panels, reference]."""
     if r is None:
         return html.Div("Select a fixture to open The Match Lab.", className="empty")
     f = r["fixture"]
+    tab = stages.valid(tab)
     league = LEAGUE_SHORT.get(f["competition_id"], f["competition"])
     available = starting_point(r) is not None
     state = normalise_state(adj, baseline_rounded(r) if available else None)
@@ -2148,16 +2023,17 @@ def render_detail(
         state = new_state() | {"cats": state["cats"]}  # notes kept, no adjustments
         for k in CATEGORY_KEYS:
             state["cats"][k]["home"] = state["cats"][k]["away"] = 0.0
-    lab = html.Section(
-        [
-            card_head("Match analysis"),
-            baseline_section(r, market),
-            context_section(r, market, official, state),
-            factors_section(r, state),
-            adjust_section(r, market, ov, state),
+    _, compare = lab_outputs(r, market, ov, state)
+    panels = {
+        stages.IDENTIFY: [
+            html.Section(baseline_section(r, market), className="ml-card ml-model card lab"),
+            identify_extra,
+            html.P(statistics_note(r, data), className="muted small"),
         ],
-        className="card lab",
-    )
+        stages.INVESTIGATE: investigate_panel(r, market, official),
+        stages.EVALUATE: evaluate_panel(r, market, ov, state),
+        stages.DECIDE: [html.Div(compare, id="lab-compare", className="ml-card decide-card")],
+    }
     return html.Div(
         [
             html.Div(
@@ -2168,9 +2044,6 @@ def render_detail(
                         f"{MARKET_TITLE[market]}",
                         className="muted match-meta",
                     ),
-                    pill("Adjusted by you", "accent")
-                    if available and has_adjustment(state)
-                    else None,
                     context_line(r, data, ov, market),
                     html.P(notice, className="lab-message adj-reset", role="status")
                     if notice
@@ -2178,9 +2051,32 @@ def render_detail(
                 ],
                 className="detail-header",
             ),
-            lab,
-            bookmaker_card(r, ov, market, data, league, state if available else None),
-            html.P(statistics_note(r, data), className="muted small"),
+            html.Div(
+                [
+                    html.Div(
+                        summary_content(r, market, state),
+                        id="lab-summary",
+                        className="lab-summary",
+                        **{"aria-live": "polite"},
+                    ),  # fmt: skip
+                    tab_bar(tab),
+                ],
+                className="lab-sticky",
+            ),
+            html.Div(
+                [
+                    html.Section(
+                        panels[key],
+                        id=f"lab-p-{key}",
+                        role="tabpanel",
+                        className=f"lab-panel p-{key}",
+                        **{"aria-label": f"{name}: {meaning}"},
+                    )  # fmt: skip
+                    for key, name, meaning in stages.STAGES
+                ],
+                className="lab-panels",
+            ),
+            bookmaker_card(r, ov, market, data, league),
         ],
         className="detail",
     )

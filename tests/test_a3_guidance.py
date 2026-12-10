@@ -99,15 +99,11 @@ def test_approved_guidance_and_warning_wording():
     assert "genuine Edge or positive Expected Value (EV)" in education.UNDERDOG_P3
 
 
-def test_glossary_is_the_single_source_for_longer_explanations():
-    assert education.long("model_probability") == lab.MODEL_PROB_HELP
-    assert education.long("market_probability") == lab.MARKET_PROB_HELP
-    assert education.long("edge") == lab.EDGE_HELP
-    assert education.long("ev") == lab.EV_HELP
-    assert education.long("reference_odds") == lab.ODDS_SOURCE
-    glossary_list = text(lab.value_glossary())
+def test_glossary_is_the_single_source_for_decide_help():
+    """CP9.6-B/C Decide: one popover per concept from the central glossary."""
+    help_text = text(lab.decide_help())
     for k in ("model_probability", "market_probability", "edge", "ev", "reference_odds"):
-        assert education.long(k) in glossary_list
+        assert education.short(k) in help_text and education.GLOSSARY[k]["title"] in help_text
     assert views.info is education.info  # the existing popover, re-exported
 
 
@@ -308,12 +304,15 @@ def test_review_headers_have_one_term_each(snaps):
 
 def test_match_lab_comparison_has_five_terms_and_lab_guidance():
     # the rendered table is checked in tests/test_a3_guidance_browser.py
+    # CP9.6-B/C Decide: one popover per concept, in the help line under the table
     src = Path(lab.__file__).read_text()
-    for label, key in (("Model", "model_probability"), ("Market", "market_probability"),
-                       ("Edge", "edge"), ("Odds", "reference_odds"), ("EV", "ev")):  # fmt: skip
-        assert src.count(f'education.term("{label}", "{key}")') == 1, label
-    assert 'html.Th("Outcome")' in src  # no popover on Outcome
-    assert src.count('education.model_guidance("lab")') == 1
+    assert lab.HELP_KEYS == ("model_probability", "market_probability", "reference_odds",
+                             "edge", "ev")  # fmt: skip
+    help_ = lab.decide_help()
+    assert len(classes(help_, "term-info")) == 5
+    for label in ("Model", "Market", "Odds", "Edge", "EV"):
+        assert label in text(help_), label
+    assert 'html.Th("Outcome · odds")' in src  # no popover inside the table header
     g = education.model_guidance("lab")
     assert education.GUIDANCE_P2_LAB in text(g) and education.GUIDANCE_P2 not in text(g)
 

@@ -20,7 +20,7 @@ from diski9.api_football.errors import (
 from diski9.api_football.markets import Market
 from diski9.app import ScreenerData
 from diski9.app.app import results_payload
-from diski9.app.lab import model_comparison
+from diski9.app.lab import decide_view
 from diski9.db.schema import seasons
 from diski9.ingestion.fixtures import store_fixtures
 from diski9.leagues import (
@@ -284,7 +284,7 @@ def test_screener_and_match_lab_use_new_league_odds(liga):
         p = results_payload(d, "BTTS", [LIGA], None, "2026-12-31", "overall", direction, 0, 1)
         ids = [row.id["index"] for row in p[0].children[1].children]
         assert ids.index(FX_FRESH) < ids.index(FX_NONE) and FX_PARTIAL in ids
-    text = str(model_comparison("1X2", snap.odds[FX_FRESH], r["goal_model"]["probabilities"]))
+    text = str(decide_view("1X2", snap.odds[FX_FRESH], r["goal_model"]["probabilities"], None))
     assert "independent bookmaker group" in text
     # PSL: provider has no odds - the fixture stays visible with the existing state
     psl = snap.results["overall"][8001]

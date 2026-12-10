@@ -56,20 +56,23 @@ Open `http://127.0.0.1:8096/` and paste a link from the list after the address, 
 
 ## 4. What to try
 
-**Match Lab:** scroll past "Match analysis" to the **Power & Tempo** card.
-- Tap the (i) icons, including each team's Tempo explanation.
-- Hover or tap the dots in "League Power & Tempo" and the points in "Last five matches".
-- Narrow the window below about 720 px to get the Power/Tempo history switch.
-- Open the sections at the bottom of the card: scoring environment, league table (try both
-  sorts), scoring across leagues, and technical details (try the Power/Tempo movements switch).
-- Change fixture by editing the `fixture=` number in the address bar: the card follows the new
-  match.
+**Match Lab (four stages).** Open a match from Home (click a row) or with
+`/lab?fixture=<id>&ctx=research`. It opens on **Identify**.
+- **Identify:** model estimate and the Power & Tempo card. Hover or tap the chart points; narrow
+  the window below about 720 px for the Power/Tempo history switch.
+- **Investigate:** form, league positions and head-to-head as cards (switch the market to BTTS or
+  Over/Under for the goals record).
+- **Evaluate:** use − and + (or type) in the grid; watch the summary above the tabs switch from
+  "Model probabilities" to "Your View probabilities" and the Your View panel update (changes in
+  pp). Type a value in "Your estimated goals" to set it directly. Reset to model clears all.
+- **Decide:** your view against the market, the bookmaker reference, and (for a Weekly Challenge
+  match) the selection panel.
+- Switch tabs and markets freely: your adjustments and the market stay. Open another match: it
+  starts on Identify with its own adjustments; come back and yours are still there.
+- Keyboard: focus a tab and use the arrow keys.
 
-**Training Ground:**
-- `http://127.0.0.1:8096/learn#tg-power`
-- `http://127.0.0.1:8096/learn#tg-tempo`
-- `http://127.0.0.1:8096/learn#tg-power-tempo`, ending with "Complete worked example: Brookvale v
-  Ashford"
+**Training Ground:** `http://127.0.0.1:8096/learn#tg-power`, `#tg-tempo` and `#tg-power-tempo`
+(the four stages, with the same names as the Match Lab).
 
 ## 5. Setting the US$20 ceiling for the Lucy runtime (when CP9.6-D needs it)
 

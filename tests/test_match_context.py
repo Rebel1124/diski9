@@ -30,6 +30,7 @@ from diski9.app.lab import (
 )
 from diski9.screener import goal_model as gm
 
+from . import lab_layout as L
 from .test_app import DAY, EPL_FIX, PSL_FIX, T0, _find, _free_port, _text, data, populated  # noqa: F401
 
 CSS = (Path(__file__).parents[1] / "src/diski9/app/assets/style.css").read_text()
@@ -48,31 +49,36 @@ def _ctx(r, home=None, away=None, state=None):
 
 
 # ---------------------------------------------------------------- Section B
+def _ctx_row(d):
+    """The match-context row of the Evaluate grid (CP9.6-B/C; formerly Section B)."""
+    ev = L.panel(d, "evaluate")
+    return _find(ev, lambda c: "grid-context" in str(getattr(c, "className", "")))[0]
+
+
 def test_section_b_defaults_labels_and_education(data):
     r, ov, off = data.detail(EPL_FIX)
     d = render_detail(r, ov, off, "1X2", data)
-    acc = _find(d, lambda c: isinstance(c, html.Details) and "ctx-acc" in c.className)
-    assert len(acc) == 1 and not getattr(acc[0], "open", False)
-    t = " ".join(_text(acc[0]).split())
-    assert t.startswith("Your Match Context Adjustment Your assumptions")
+    row = _ctx_row(d)
+    t = " ".join(_text(row).split())
+    assert t.startswith("Match context")
     assert CONTEXT_ADJUST_NOTE in t and "partly reflected in the model's estimated goals" in t
-    assert "not a validated effect size" in t and "leave them at 0.00" in t
+    assert "leave them at 0.00" in t
+    grid_t = " ".join(_text(L.panel(d, "evaluate")).split())
+    assert "not a validated effect size" in grid_t  # the ±1.00 range is a guardrail
     # static guidance replaces the former free-text reason box
     assert "Why are you making this adjustment?" not in t
-    assert not _find(acc[0], lambda c: getattr(c, "id", None) == "ctx-note")
+    assert not _find(d, lambda c: getattr(c, "id", None) == "ctx-note")
     boxes = {
         c.id: c.value
-        for c in _find(acc[0], lambda c: getattr(c, "id", None) in ("ctx-home", "ctx-away"))
+        for c in _find(row, lambda c: getattr(c, "id", None) in ("ctx-home", "ctx-away"))
     }
     assert boxes == {"ctx-home": "0.00", "ctx-away": "0.00"}
-    assert _find(acc[0], lambda c: getattr(c, "id", None) == "ctx-clear")
-    # it sits in Section B, which stays labelled as context
-    ctx_section = [
-        c for c in d.children[1].children if "context" in str(getattr(c, "className", ""))
-    ][0]
-    assert "Context" in _text(ctx_section.children[0]) and acc[0] in _find(
-        ctx_section, lambda c: isinstance(c, html.Details) and "ctx-acc" in c.className
-    )
+    # one reset for every adjustment (the separate Section B clear is gone)
+    assert _find(L.panel(d, "evaluate"), lambda c: getattr(c, "id", None) == "lab-reset")
+    assert not _find(d, lambda c: getattr(c, "id", None) == "ctx-clear")
+    # it is the first row of the grid, before the four research categories
+    rows = _find(L.panel(d, "evaluate"), lambda c: "grid-row" in str(getattr(c, "className", "")))
+    assert rows[0] is row
 
 
 def test_section_b_positive_negative_and_signed_display(data):
@@ -89,7 +95,11 @@ def test_section_b_positive_negative_and_signed_display(data):
         for c in _find(d, lambda c: getattr(c, "id", None) in ("ctx-home", "ctx-away"))
     }
     assert vals == {"ctx-home": "+0.15", "ctx-away": "-0.20"}
-    assert "Home +0.15 · Away -0.20" in _text(d)
+    # the breakdown in Your View shows the signed context part per team
+    bd = _find(L.panel(d, "evaluate"), lambda c: "breakdown" in str(getattr(c, "className", "")))
+    row = [tr for tr in _find(bd[0], lambda c: isinstance(c, html.Tr))
+           if _text(tr).startswith("Match context")][0]  # fmt: skip
+    assert "+0.15" in _text(row) and "-0.20" in _text(row)
 
 
 def test_brief_example_and_direct_edit(data):
@@ -158,9 +168,9 @@ def test_all_seven_recalculated_and_baseline_untouched(data):
     t = _text(out)
     for k in ("home", "draw", "away", "btts_yes", "btts_no", "over", "under"):
         assert f"{mine[k] * 100:.1f}%" in t
-    # the bookmaker card compares the model baseline; Section D uses your probability
+    # Decide compares both the model baseline and your probability with the market
     assert f"{before['probabilities']['over'] * 100:.1f}%" in _text(compare)
-    assert f"{mine['over'] * 100:.1f}%" in _text(out.children[-1])  # Your value check
+    assert f"{mine['over'] * 100:.1f}%" in _text(compare)
     assert r["goal_model"] == before
     eg = before["estimated_goals"]
     assert before["probabilities"] == pytest.approx(gm.markets(eg["home"], eg["away"]))
@@ -223,7 +233,8 @@ def test_bookmaker_two_column_layout_fresh_and_stale(populated, market, n):
     for clock, stale in ((T0, False), (T0 + 2 * DAY, True)):
         d = ScreenerData(populated, ttl_seconds=0, clock=lambda c=clock: c)
         r, ov, off = d.detail(EPL_FIX)
-        card = render_detail(r, ov, off, market, d).children[2]
+        detail = render_detail(r, ov, off, market, d)
+        card = L.reference(detail)
         grid = _find(card, lambda c: getattr(c, "className", "") == "market-grid")
         assert len(grid) == 1
         main, side = grid[0].children
@@ -234,9 +245,9 @@ def test_bookmaker_two_column_layout_fresh_and_stale(populated, market, n):
         st = _text(side)
         assert "raw implied probability (1 ÷ odds)" in st and "remove this margin" in st
         assert ("no longer current" in st) is stale
-        # the comparison table stays below, full width
-        assert card.children[-1].id == "lab-compare"
-        assert "Model vs market" in _text(card.children[-1])
+        # the comparison table is in Decide, above this reference card
+        cmp_ = _find(L.panel(detail, "decide"), lambda c: getattr(c, "id", None) == "lab-compare")
+        assert "Your view against the market" in _text(cmp_[0])
     assert (
         ".market-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr)"
         in CSS
@@ -247,11 +258,15 @@ def test_bookmaker_two_column_layout_fresh_and_stale(populated, market, n):
 def test_missing_odds_card_unchanged(data):
     r, ov, off = data.detail(PSL_FIX)
     for market in ("1X2", "BTTS", "OU25"):
-        card = render_detail(r, ov, off, market, data).children[2]
+        detail = render_detail(r, ov, off, market, data)
+        card = L.reference(detail)
         assert "compact" in card.className
         assert not _find(card, lambda c: getattr(c, "className", "") == "market-grid")
         assert "No bookmaker odds are available" in _text(card)
-        assert "Market data unavailable: no bookmaker prices to compare with" in _text(card)
+        decide = _text(L.panel(detail, "decide"))
+        assert (
+            "Market data unavailable" in decide and "no bookmaker prices to compare with" in decide
+        )
 
 
 BROWSER = """
@@ -319,11 +334,12 @@ const { chromium, devices } = require('playwright');
     const sel = name === 'phone' ? '.fx-card' : 'tr.row';
     await p.waitForSelector(sel, { timeout: 20000, state: 'visible' });
     await p.locator(sel, { hasText: 'Team 1' }).first().click();
-    await p.waitForSelector('#lab-home-input');
+    await p.waitForSelector('.lab-tabs');
+    await p.locator('.lab-tab.t-evaluate').click();  // CP9.6-B/C: the grid is in Evaluate
+    await p.waitForSelector('#lab-home-input', { state: 'visible' });
     const r = {};
     r.align = await p.evaluate(() => getComputedStyle(document.querySelector('#lab-home-input')).textAlign);
     const base = parseFloat(await p.locator('#lab-home-input').inputValue());
-    await p.locator('.ctx-acc summary').click();
     r.ctxMs = await roundTrip('ctx-home.value', v => v === '0.25', async () => {
       await p.locator('#ctx-home').fill('0.25'); await p.locator('#ctx-home').press('Tab'); });
     r.shown = await p.locator('#ctx-home').inputValue();
@@ -334,13 +350,16 @@ const { chromium, devices } = require('playwright');
       const value = { btts: 'BTTS', ou25: 'OU25', '1x2': '1X2' }[key];  // each step changes it
       await newMarket(value, () => p.locator('#lab-market label', { hasText: label }).click());
       await p.waitForFunction((v) => document.querySelector('#lab-market input:checked').value === v, value);
+      await p.locator('.lab-tab.t-decide').click();  // the bookmaker reference is in Decide
+      await p.waitForSelector('.market-main', { state: 'visible' });
       const m = await p.locator('.market-main').boundingBox();
       const s = await p.locator('.market-side').boundingBox();
+      await p.locator('.lab-tab.t-evaluate').click();
       r.layout[key] = { side: s.x > m.x + m.width - 1, kept: await p.locator('#ctx-home').inputValue() };
     }
     r.resetMs = await roundTrip('lab-reset.n_clicks', v => !!v, () => p.locator('#lab-reset').click())
       .catch(e => { r.resetError = String(e).slice(0, 200); });
-    await p.waitForFunction(() => document.querySelector('#lab-output').innerText.includes('Showing the model baseline'), null, { timeout: 15000 }).catch(async () => {
+    await p.waitForFunction(() => document.querySelector('#lab-output').innerText.includes('No adjustments yet'), null, { timeout: 15000 }).catch(async () => {
       r.debug = await p.locator('#lab-output').innerText();
       r.recent = recent.map(x => ({ ...x, t: x.t - recent[0].t })); });
     r.reset = parseFloat(await p.locator('#lab-home-input').inputValue()) === base;
@@ -370,7 +389,7 @@ def test_browser_section_b_alignment_and_bookmaker_layout(data):
         out = json.loads(res.stdout.strip().splitlines()[-1])
         for name, side_by_side in (("desktop", True), ("phone", False)):
             r = out[name]
-            assert r["align"] == "right", name
+            assert r["align"] == "center", name  # the stepper box (CP9.6-B/C)
             assert r["shown"] == "+0.25" and r["delta"] == 0.25, (name, r)
             for key in ("btts", "ou25", "1x2"):
                 assert r["layout"][key]["side"] is side_by_side, (name, key)
@@ -385,26 +404,23 @@ def test_timedelta_import_used():
 
 
 def test_section_b_guidance_comes_before_inputs_like_section_c(data):
+    """Every grid row: the category with its guidance popover first, then the home and
+    the away control (match context and the four categories alike)."""
     r, ov, off = data.detail(EPL_FIX)
     d = render_detail(r, ov, off, "1X2", data)
-    for acc_cls in ("ctx-acc", "cat-acc"):
-        acc = _find(d, lambda c, k=acc_cls: isinstance(c, html.Details) and k in c.className)[0]
-        split = _find(acc, lambda c: getattr(c, "className", None) == "cat-split")[0]
-        left, right = split.children  # guidance column, then the stacked controls
-        assert left.className == "cat-guide-col" and _find(
-            left, lambda c: "cat-guide" in str(getattr(c, "className", ""))
-        ), acc_cls
-        assert right.className == "cat-inputs" and len(right.children) == 2, acc_cls
-        sides = [
-            c.id["side"] if isinstance(c.id, dict) else c.id
-            for c in _find(
-                right,
-                lambda c: (
-                    isinstance(getattr(c, "id", None), (str, dict)) and "slider" not in str(c.id)
-                ),
-            )
-        ]
-        assert [x.replace("ctx-", "") for x in sides] == ["home", "away"], acc_cls
+    rows = _find(L.panel(d, "evaluate"), lambda c: "grid-row" in str(getattr(c, "className", "")))
+    assert len(rows) == 6  # match context, four categories, your estimated goals
+    for row in rows:
+        label, home, away = row.children
+        assert label.className == "grid-label" and _find(
+            label, lambda c: "info" in str(getattr(c, "className", ""))
+        )
+        sides = []
+        for cell in (home, away):
+            box = [c for c in _find(cell, lambda c: getattr(c, "id", None) is not None)
+                   if "dec" not in str(c.id) and "inc" not in str(c.id)][0]  # fmt: skip
+            sides.append(box.id["side"] if isinstance(box.id, dict) else box.id)
+        assert ["home" in str(sides[0]), "away" in str(sides[1])] == [True, True], sides
 
 
 def test_recent_form_summary_two_columns(data):

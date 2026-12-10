@@ -27,7 +27,7 @@ from diski9.app.app import (
     threshold_config,
 )
 from diski9.app.data import DIRECTIONS, MARKET_OF, PAGE_SIZE
-from diski9.app.lab import lab_outputs, model_comparison, new_state, user_estimates, value_check
+from diski9.app.lab import decide_view, lab_outputs, new_state, user_estimates
 from diski9.db.schema import forecast_snapshots
 from diski9.odds.collect import OddsPage, reconcile_pages
 from diski9.odds.consensus import MarketConsensus, OutcomeConsensus
@@ -410,20 +410,23 @@ def _state(home=0.0, away=0.0):
     return st
 
 
-def test_bookmaker_card_full_breakdown_uses_model_baseline(data):
+def test_decide_table_full_breakdown_uses_model_baseline(data):
+    """CP9.6-B/C Decide: the model against the market for every outcome (formerly the
+    bookmaker card's "Model vs market"), the same compare() figures."""
     r, ov, _ = data.detail(EPL_FIX)
     base = r["goal_model"]["probabilities"]
     for market in ("1X2", "BTTS", "OU25"):
-        t = _text(model_comparison(market, ov, base))
+        t = _text(decide_view(market, ov, base, None))
         dm = ov.markets[MARKET_OF[market]]
         mv = compare(MARKET_OF[market], base, dm.consensus)
         for o in mv.outcomes:
             assert edge_text(o.edge) in t and ev_text(o.ev) in t and str(o.odds) in t
         assert "independent bookmaker group" in t and "not proof" in t
-        assert "What do model, market, edge and EV mean?" in t
+        assert "Making no selection is always a valid decision" in t
+        assert "Expected Value (EV)" in t  # contextual help popover per concept
 
 
-def test_value_check_baseline_then_recalculated_after_adjustment(data):
+def test_decide_baseline_then_recalculated_after_adjustment(data):
     r, ov, _ = data.detail(EPL_FIX)
     before = copy.deepcopy(r)
     base = r["goal_model"]["probabilities"]
@@ -433,7 +436,7 @@ def test_value_check_baseline_then_recalculated_after_adjustment(data):
         for o, k in ((Outcome.HOME, "home"), (Outcome.DRAW, "draw"), (Outcome.AWAY, "away"))
     }
     # no adjustments: your probability = model probability, EV = model EV
-    t0 = _text(value_check("1X2", ov, base, None))
+    t0 = _text(decide_view("1X2", ov, base, None))
     assert "No adjustments yet" in t0 and "Model EV" not in t0
     for k in odds:
         assert ev_text(base[k] * odds[k] - 1) in t0
@@ -442,26 +445,35 @@ def test_value_check_baseline_then_recalculated_after_adjustment(data):
     out, compare_card = lab_outputs(r, "1X2", ov, st)
     est = user_estimates(r, st)
     mine = gm.markets(est["home"], est["away"])
-    vc = _text(out.children[-1])
-    assert "Your final probability" in vc and "Model EV" in vc
+    vc = _text(compare_card)
+    assert "Yours" in vc and "Model EV" in vc and "Your EV" in vc
     for k in odds:
         assert f"{mine[k] * 100:.1f}%" in vc
+        assert f"{base[k] * 100:.1f}%" in vc  # the model's probability stays alongside
         assert ev_text(mine[k] * odds[k] - 1) in vc  # final EV = your p x original odds - 1
         assert ev_text(base[k] * odds[k] - 1) in vc  # the model's EV stays alongside
     assert mine["home"] != base["home"]
-    # the bookmaker card keeps the model baseline; nothing in the cache changes
-    assert f"{base['home'] * 100:.1f}%" in _text(compare_card)
-    assert r == before
+    assert f"{mine['home'] * 100:.1f}%" in _text(out)  # Evaluate's Your View agrees
+    assert r == before  # nothing in the cache changes
 
 
-def test_value_check_without_odds_and_ev_explainer(data):
+def test_decide_without_odds_and_ev_help(data):
     r, ov, _ = data.detail(PSL_FIX)
-    t = _text(value_check("1X2", ov, r["goal_model"]["probabilities"], None))
+    t = _text(decide_view("1X2", ov, r["goal_model"]["probabilities"], None))
     assert "Market data unavailable" in t and "EV unavailable" in t
-    assert "What is Expected Value (EV)?" in t and "(0.55 × 2.10) − 1 = +15.5%" in t
-    assert "does not guarantee a winning bet" in t
+    assert "Making no selection is always a valid decision" in t
+    assert "edge and EV" in t  # the Training Ground link replaces the long explainer
     for banned in ("guaranteed profit", "sure bet", "risk-free", "easy money"):
         assert banned not in t.lower()
+
+
+def test_positive_ev_is_conditional_never_a_recommendation(data):
+    r, ov, _ = data.detail(EPL_FIX)
+    st = _state(home=0.60)
+    _, compare_card = lab_outputs(r, "1X2", ov, st)
+    t = _text(compare_card)
+    assert "Positive estimated EV based on your view" in t
+    assert "only if your probability is right" in t and "not a recommendation" in t
 
 
 # ---------------------------------------------------------------- browser
@@ -502,28 +514,32 @@ const { chromium, devices } = require('playwright');
     }
     const row = p.locator('table.results tr.row').first();
     if (await row.isVisible()) await row.click(); else await p.locator('.fx-card').first().click();
-    await p.waitForSelector('.value-check table', { timeout: 20000 });
+    // CP9.6-B/C: the comparison is in the Decide stage, the adjustments in Evaluate
+    await p.waitForSelector('.lab-tabs', { timeout: 20000 });
+    await p.locator('.lab-tab.t-decide').click();
+    await p.waitForSelector('#lab-compare table', { state: 'visible', timeout: 20000 });
     await p.waitForTimeout(500);
     r.labOverflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    r.before = await p.locator('.value-check').innerText();
-    r.compare = await p.locator('#lab-compare').innerText();
+    r.before = await p.locator('#lab-compare').innerText();
+    r.compare = r.before;
     r.compareScroll = await p.evaluate(() => {
       const el = document.querySelector('#lab-compare .scroll-x');
       return el.scrollWidth - el.clientWidth; });
+    await p.locator('.lab-tab.t-evaluate').click();
     const inp = p.locator('input#lab-home-input, #lab-home-input input').first();
     await inp.fill('3.00'); await inp.press('Enter');
-    await p.waitForFunction(() => document.querySelector('.value-check').innerText.includes('Model EV'),
+    await p.waitForFunction(() => document.querySelector('#lab-compare').innerText.includes('Model EV'),
       null, { timeout: 15000 });
-    r.after = await p.locator('.value-check').innerText();
+    await p.locator('.lab-tab.t-decide').click();
+    await p.waitForTimeout(300);
+    r.after = await p.locator('#lab-compare').innerText();
     r.labOverflowAfter = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     r.checkScroll = await p.evaluate(() => {
-      const el = document.querySelector('.value-check .scroll-x');
+      const el = document.querySelector('#lab-compare .scroll-x');
       return el.scrollWidth - el.clientWidth; });
     if (SHOTS) {
-      await p.locator('.value-check').scrollIntoViewIfNeeded();
-      await p.screenshot({ path: `${SHOTS}/${name}-valuecheck.png` });
       await p.locator('#lab-compare').scrollIntoViewIfNeeded();
-      await p.screenshot({ path: `${SHOTS}/${name}-compare.png` });
+      await p.screenshot({ path: `${SHOTS}/${name}-decide.png` });
     }
     res[name] = r;
     await ctx.close();
@@ -568,7 +584,7 @@ def test_browser_value_rankings_and_lab(valued):
             assert r["labOverflow"] <= 0 and r["labOverflowAfter"] <= 0, name
             assert "No adjustments yet" in r["before"] and "Model EV" not in r["before"]
             assert "Model EV" in r["after"] and r["after"] != r["before"]
-            assert "MODEL VS MARKET" in r["compare"].upper() and "EV" in r["compare"]
+            assert "AGAINST THE MARKET" in r["compare"].upper() and "EV" in r["compare"]
             assert r["compareScroll"] <= 0, (name, r["compareScroll"])  # every column visible
             assert r["checkScroll"] <= 0, (name, r["checkScroll"])
     finally:

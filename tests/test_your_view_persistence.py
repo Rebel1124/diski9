@@ -136,7 +136,10 @@ const row = `[id='${JSON.stringify({ index: FID, type: 'row' })}']`;
   const idle = async () => { await p.waitForTimeout(400); await p.waitForLoadState('networkidle'); };
   // CP3A-3: the match is chosen once in Portfolio Build; afterwards the Match Lab restores
   // it from its address (refresh) or from the session (tab, server restart)
+  // CP9.6-B/C: a newly opened match starts on Identify; the adjustments are in Evaluate,
+  // and the stage shown is kept for the session (navigation, refresh, restart)
   const open = async (base) => { await p.waitForSelector(row, { state: 'visible' }); await p.locator(row).click();
+    await p.waitForSelector('.lab-tab.t-evaluate'); await p.locator('.lab-tab.t-evaluate').click();
     await p.waitForSelector('#lab-home-input'); await idle(); };
   const restored = async () => { await p.waitForSelector('#lab-home-input'); await idle(); };
   await p.goto(A + '/'); await open(A);
@@ -149,7 +152,7 @@ const row = `[id='${JSON.stringify({ index: FID, type: 'row' })}']`;
   // refresh
   await p.reload(); await restored();
   out.afterRefresh = await p.locator('#lab-home-input').inputValue();
-  out.pill = (await p.locator('.detail-header').innerText()).includes('Adjusted by you');
+  out.pill = (await p.locator('#lab-summary').innerText()).includes('Adjusted by you');
   // server restart: same tab, new server (sessionStorage carried across origins)
   const saved = await p.evaluate(() => JSON.stringify(Object.assign({}, sessionStorage)));
   await p.goto(B + '/leaderboards');

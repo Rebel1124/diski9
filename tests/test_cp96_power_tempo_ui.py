@@ -235,29 +235,35 @@ def test_history_figure_follows_the_service_points(vm_a):
             assert list(tr.y) == want
 
 
-def test_card_follows_the_analysis_card_before_the_selection_panel(world):
-    from diski9.app.app import split_detail, with_power_tempo
+def test_card_is_in_the_identify_stage(world):
+    """CP9.6-B/C: the Power & Tempo card belongs to Identify (the four-stage Match Lab),
+    never to the other stages or the bookmaker reference; ratings never block it."""
+    from diski9.app.app import split_detail
+    from diski9.app.data import ScreenerData
+    from diski9.app.lab import render_detail
 
-    eng, payloads = world
+    from . import lab_layout as L
 
-    class Data:
-        engine = eng
+    eng, _ = world
+    data = ScreenerData(eng, ttl_seconds=0, clock=lambda: S.NOW)
+    r, ov, off = data.detail(S.FIX_A)
+    card = pt.section(eng, r, S.NOW)
+    d = render_detail(r, ov, off, "1X2", data, None, None, "identify", card)
 
-        @staticmethod
-        def clock():
-            return S.NOW
+    def has_card(node):
+        return bool(find(node, lambda n: getattr(n, "id", None) == pt.CARD_ID))
 
-    detail = html.Div([html.Div("head"), html.Section("lab"), html.Div("bookmaker"),
-                       html.P("note")], className="detail")  # fmt: skip
-    body, ref = split_detail(detail)
-    body = with_power_tempo(body, Data, payloads[S.FIX_A])
-    assert [getattr(k, "id", None) for k in body.children][-1] == pt.CARD_ID
-    assert len(body.children) == 3 and text_of(ref.children[0]) == "bookmaker"
-    # no engine: Match Lab unchanged
-    Data.engine = None
-    assert (
-        with_power_tempo(split_detail(detail)[0], Data, payloads[S.FIX_A]).children[-1].children
-        == "lab"
+    assert has_card(L.panel(d, "identify"))
+    for other in ("investigate", "evaluate", "decide"):
+        assert not has_card(L.panel(d, other)), other
+    body, ref = split_detail(d)
+    assert has_card(body) and not has_card(ref)
+    assert "Bookmaker" in text_of(ref)
+    # no engine: no card, and the Match Lab is otherwise unchanged
+    assert pt.section(None, r, S.NOW) is None
+    plain = render_detail(r, ov, off, "1X2", data, None, None, "identify", None)
+    assert not has_card(plain) and text_of(L.panel(plain, "evaluate")) == text_of(
+        L.panel(d, "evaluate")
     )
 
 
@@ -329,9 +335,11 @@ def test_tempo_help_is_plain_language_from_the_existing_bands(vm_a):
     assert pt.tempo_help_text(h, "Brookvale").startswith(
         "Brookvale's Tempo suggests a slightly lower-scoring match environment."
     )
+
     def with_effect(pct):
         return {**a, "descriptors": {**a["descriptors"],
                                      "tempo_effect": rt.tempo_effect_descriptor(pct)}}  # fmt: skip
+
     assert "moderately higher-scoring" in pt.tempo_help_text(with_effect(3.2), "X")
     assert "clearly lower-scoring" in pt.tempo_help_text(with_effect(-9.0), "X")
     assert "typical scoring environment" in pt.tempo_help_text(with_effect(0.0), "X")

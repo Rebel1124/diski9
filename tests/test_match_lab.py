@@ -16,7 +16,7 @@ from sqlalchemy import delete, select, text, update
 from diski9.app import ScreenerData, create_app
 from diski9.app.app import _parse_goals, lab_update
 from diski9.app.data import LEAGUE_SHORT
-from diski9.app.lab import breakdown, has_adjustment, lab_outputs, pp, render_detail, slider_max
+from diski9.app.lab import breakdown, has_adjustment, lab_outputs, pp, render_detail
 from diski9.app.methodology import methodology_section
 from diski9.db.schema import fixtures, forecast_snapshots, odds_quotes
 from diski9.leagues import COMPETITIONS, screener_competitions, seasons_for
@@ -24,6 +24,7 @@ from diski9.screener import cache, forecasts
 from diski9.screener import goal_model as gm
 from diski9.screener.engine import MatchStore, compute_fixture
 
+from . import lab_layout as L
 from .test_app import (  # noqa: F401
     EPL_FIX,
     EXTRA,
@@ -66,10 +67,10 @@ def test_baseline_payload_and_markets_consistent(data):
     )
 
 
-def test_lab_update_slider_input_reset_and_validation(data):
+def test_lab_update_input_reset_and_validation(data):
     r = _result(data)
     base = {s: round(v, 2) for s, v in r["goal_model"]["estimated_goals"].items()}
-    a, msg = lab_update(r, "lab-home-slider", 2.05, None)
+    a, msg = lab_update(r, "lab-home-input", "2.05", None)
     assert msg == [] and breakdown(base, a)["home"]["final"] == 2.05
     assert a["manual"]["home"] == pytest.approx(2.05 - base["home"])
     b, _ = lab_update(r, "lab-away-input", "0.8", a)
@@ -96,33 +97,32 @@ def test_adjustment_recalculates_all_seven_and_never_touches_baseline(data):
     b = r["goal_model"]["probabilities"]
     assert pp(mine["home"] - b["home"]) in t
     for label in (
-        "Model baseline",
-        "B · Match context",
-        "C · Other factors",
+        "Starting point",
+        "Match context",
+        "Other categories",
         "Manual adjustment",
-        "Your final estimate",
+        "Your estimated goals",
     ):
         assert label in t
-    # the user's probabilities live in Section D; the bookmaker card keeps the baseline
-    assert "Your estimate" in t and "Your value check" in t and "Your final probability" in t
-    assert "Model vs market" in _text(compare)
+    # the user's probabilities live in Evaluate (Your View, changes in pp) and Decide
+    assert "Your View" in t and "Change (pp)" in t and "percentage points" in t
+    assert "Your view against the market" in _text(compare) and "Yours" in _text(compare)
     assert r == before  # the cached baseline is never modified
     d = render_detail(r, *data.detail(EPL_FIX)[1:], "1X2", data, st)
-    base_section = _text(d.children[1].children[1])
+    base_section = _text(L.panel(d, "identify").children[0])
     assert f"{b['home'] * 100:.1f}%" in base_section  # baseline stays the model's
-    assert "Adjusted by you" in _text(d.children[0])
+    summary = _text(d.children[L.STICKY])
+    assert "Adjusted by you" in summary and "Your View probabilities" in summary
     assert base == {s: round(v, 2) for s, v in r["goal_model"]["estimated_goals"].items()}
 
 
-def test_pp_and_slider_range():
+def test_pp():
     assert pp(0.06) == "+6.0 pp" and pp(-0.123) == "-12.3 pp" and pp(0.0) == "0.0 pp"
-    assert slider_max(1.4) == 5.0 and slider_max(4.6) == 6.0  # never caps the baseline
-    assert slider_max(1.4, 7.2) == 9.0
 
 
 def _adjust_callback(data):
     app = create_app(data)
-    return next(v for k, v in app.callback_map.items() if "lab-home-slider.value" in k)[
+    return next(v for k, v in app.callback_map.items() if k.startswith("..lab-store.data"))[
         "callback"
     ].__wrapped__
 
@@ -146,7 +146,7 @@ def test_adjust_callback_keyed_by_fixture_and_isolated(data):
         {s: round(v, 2) for s, v in _result(data)["goal_model"]["estimated_goals"].items()},
         store[str(EPL_FIX)],
     )
-    assert b["home"]["final"] == 2.4 and out[1] == 2.4 and out[2] == "2.40"  # box: 2 dp
+    assert b["home"]["final"] == 2.4 and out[L.OUT_HOME] == "2.40"  # box: 2 dp
     assert other == snapshot  # input store not mutated
     # a second user's (empty) store is unaffected: state lives in each browser only
     _trigger("lab-reset.n_clicks", 1)
@@ -171,8 +171,7 @@ def test_market_switch_keeps_adjustment(data):
         d = func({"fixture": EPL_FIX, "ctx": "research"}, market, "/lab", [], None, lab)[
             0
         ]  # CP3A-3/4: research target, /lab, toggle, last valid target, store
-        sliders = _find(d, lambda c: getattr(c, "id", None) == "lab-home-slider")
-        assert sliders[0].value == 2.5
+        assert not _find(d, lambda c: "slider" in str(getattr(c, "id", "")))  # CP9.6-B/C
         cat = _find(
             d,
             lambda c: getattr(c, "id", None) == {"type": "cat-adj", "cat": "squad", "side": "home"},
@@ -250,7 +249,7 @@ def test_uefa_fixtures_show_no_probabilities(data):
     t = _text(d)
     assert gm.UEFA_MESSAGE in t
     assert not _find(d, lambda c: "eg-tile" in str(getattr(c, "className", "")))
-    assert not _find(d, lambda c: getattr(c, "id", None) == "lab-home-slider")
+    assert not _find(d, lambda c: getattr(c, "id", None) == "lab-home-input")
     assert not _find(
         d, lambda c: isinstance(getattr(c, "id", None), dict) and c.id.get("type") == "cat-adj"
     )
@@ -506,39 +505,19 @@ def _call(func, data, lab, value):
     """Invoke the Match Lab callback outside Dash, with pattern-matching output lists."""
     from dash._callback_context import context_value
 
-    from diski9.app.lab import CATEGORY_KEYS
-
     ctxv = context_value.get()
-    ctxv["outputs_list"] = [None] * 7 + [
-        [
-            {"id": {"type": "cat-adj", "cat": k, "side": s}}
-            for k in CATEGORY_KEYS
-            for s in ("home", "away")
-        ],
-        [{"id": {"type": "cat-sum", "cat": k}} for k in CATEGORY_KEYS],
-        None,
-        None,
-        None,
-        None,
-        None,
-        [
-            {"id": {"type": "cat-slider", "cat": k, "side": s}}
-            for k in CATEGORY_KEYS
-            for s in ("home", "away")
-        ],
-    ]
+    ctxv["outputs_list"] = L.outputs_list()
     ctxv["triggered_inputs"][0]["value"] = value
-    args = (None, None, None, None, 0, [], [], None, None, None, 0, [], None, None)
     target = {"fixture": EPL_FIX, "ctx": "research"}  # CP3A-3
-    return func(*args, None, target, "BTTS", lab, None)  # gate input, rendered (CP3A-4B)
+    return func(*L.adjust_args(), target, "BTTS", lab, None)  # rendered (CP3A-4B)
 
 
-def test_section_c_structure_and_education(data):
+def test_evaluate_grid_structure_and_education(data):
+    """CP9.6-B/C: every category and both teams visible at once in the Evaluate grid,
+    with each category's guidance one popover away (no accordions to open first)."""
     r, ov, off = data.detail(EPL_FIX)
     d = render_detail(r, ov, off, "1X2", data)
-    sec = [
-        c for c in d.children[1].children if "factors-section" in str(getattr(c, "className", ""))
-    ][0]
+    sec = L.panel(d, "evaluate")
     t = _text(sec)
     for phrase in (
         "Squad & Availability",
@@ -555,13 +534,15 @@ def test_section_c_structure_and_education(data):
         "never assigns a value",
     ):
         assert phrase in t, phrase
-    accs = _find(sec, lambda c: isinstance(c, html.Details) and "cat-acc" in c.className)
-    assert len(accs) == 4 and not any(getattr(a, "open", False) for a in accs)
+    assert not _find(sec, lambda c: isinstance(c, html.Details) and "cat-acc" in
+                     str(getattr(c, "className", "")))  # fmt: skip
     inputs = _find(
         sec, lambda c: isinstance(getattr(c, "id", None), dict) and c.id.get("type") == "cat-adj"
     )
     assert len(inputs) == 8 and all(i.value == "0.00" and "step-005" in i.className for i in inputs)
-    for label in ("Model estimate", "Context", "Your research", "Your assumptions", "Market"):
+    steppers = _find(sec, lambda c: getattr(c, "className", None) == "stepper")
+    assert len(steppers) == 2 * 6  # match context, four categories, your estimated goals
+    for label in ("Model estimate", "Identify", "Investigate", "Evaluate", "Decide"):
         assert label in _text(d)
 
 
@@ -570,7 +551,7 @@ def test_bookmaker_cards_consistent_across_markets(data):
 
     r, ov, off = data.detail(EPL_FIX)
     for market, n in (("1X2", 3), ("BTTS", 2), ("OU25", 2)):
-        card = render_detail(r, ov, off, market, data).children[2]
+        card = L.reference(render_detail(r, ov, off, market, data))
         grids = _find(card, lambda c: str(getattr(c, "className", "")).startswith("prices"))
         assert len(grids) == 1 and grids[0].className == f"prices cols-{n}"
         cells = grids[0].children
@@ -589,7 +570,7 @@ def test_bookmaker_cards_consistent_across_markets(data):
     assert "align-items: center" in rule and "text-align: center" in rule
     # missing odds: no grid, honest message
     r, ov, off = data.detail(PSL_FIX)
-    card = render_detail(r, ov, off, "1X2", data).children[2]
+    card = L.reference(render_detail(r, ov, off, "1X2", data))
     assert not _find(card, lambda c: str(getattr(c, "className", "")).startswith("prices"))
     assert "No bookmaker odds are available" in _text(card)
 
@@ -597,12 +578,12 @@ def test_bookmaker_cards_consistent_across_markets(data):
 def test_form_score_two_levels(data):
     r, ov, off = data.detail(EPL_FIX)
     d = render_detail(r, ov, off, "1X2", data)
-    form = [
-        a
-        for a in _find(d, lambda c: isinstance(c, html.Details) and c.className == "acc")
-        if _text(a.children[0]).startswith("Recent form")
-    ][0]
-    body = form.children[1].children
+    # CP9.6-B/C: a visible Investigate card (title, then the same body as before)
+    form = _find(
+        L.panel(d, "investigate"), lambda c: "inv-form" in str(getattr(c, "className", ""))
+    )[0]
+    assert _text(form.children[0]).startswith("Recent form")
+    body = form.children[1:]
     primary = [c for c in body if not isinstance(c, html.Details)]
     t = _text(primary)
     assert "out of 5" in t and "League Form Score average" in t and "Recent results" in t
@@ -663,15 +644,16 @@ const { chromium, devices } = require('playwright');
       r.restored = await p.locator('tr.row').count();
     }
     await p.locator(sel, { hasText: 'Team 1' }).first().click();
-    await p.waitForSelector('#lab-home-input');
+    await p.waitForSelector('.lab-tabs');
+    await p.locator('.lab-tab.t-evaluate').click();  // CP9.6-B/C: the adjustments are in Evaluate
+    await p.waitForSelector('#lab-home-input', { state: 'visible' });
     const base = parseFloat(await p.locator('#lab-home-input').inputValue());
-    const cats = p.locator('.cat-acc');
+    const cats = p.locator('.adj-grid .grid-row:not(.grid-context):not(.grid-final)');
     // each Section C entry is followed by a wait for the application state it must
     // produce (the final estimate moved by the running total), never a fixed delay: a
     // lost or overwritten update still fails, because the expected value never appears
     let running = 0;
     for (const [i, v] of [[0, '-0.15'], [1, '-0.10']]) {
-      await cats.nth(i).locator('summary').click();
       const inp = cats.nth(i).locator('.cat-input input').first();
       await inp.fill(v); await inp.press('Tab');
       running += parseFloat(v);
@@ -685,11 +667,14 @@ const { chromium, devices } = require('playwright');
     await p.waitForFunction(() => document.querySelectorAll('.breakdown tr')[4].innerText.includes('-0.25'), null, { timeout: 10000 }).catch(() => {});
     r.manualRow = (await p.locator('.breakdown tr').nth(4).innerText()).includes('-0.25');
     await p.locator('#lab-market label', { hasText: 'Over/Under' }).click();  // CP3A-3: the Match Lab's own market control
-    await p.waitForFunction(() => document.querySelector('#lab-output') && document.querySelector('#lab-output').innerText.includes('Over 2.5'));
+    await p.waitForFunction(() => document.querySelector('.match-meta') && document.querySelector('.match-meta').innerText.includes('Over/Under')
+      && document.querySelectorAll('.prices .price-cell').length === 2);
     r.persisted = Math.round((parseFloat(await p.locator('#lab-home-input').inputValue()) - base) * 100) / 100;
+    await p.locator('.lab-tab.t-decide').click();
     r.cards = await p.locator('.prices .price-cell').count();
+    await p.locator('.lab-tab.t-evaluate').click();
     await p.locator('#lab-reset').click();
-    await p.waitForFunction(() => document.querySelector('#lab-output').innerText.includes('Showing the model baseline'));
+    await p.waitForFunction(() => document.querySelector('#lab-output').innerText.includes('No adjustments yet'));
     r.reset = parseFloat(await p.locator('#lab-home-input').inputValue()) === base;
     r.overflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     r.errors = errors.length;

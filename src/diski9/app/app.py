@@ -18,13 +18,13 @@ import math
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from dash import ALL, Dash, Input, Output, State, ctx, dcc, html, no_update
+from dash import ALL, MATCH, Dash, Input, Output, State, ctx, dcc, html, no_update
 from dash.exceptions import PreventUpdate
 
 from diski9.screener import goal_model as gm
 from diski9.screener.rank import DEFAULT_DIRECTION, KICKOFF_DIRECTIONS, VALUE_DIRECTIONS
 
-from . import education, lab_context, power_tempo
+from . import education, lab_context, power_tempo, stages
 from .challenge import lab_persist
 from .challenge.callbacks import (
     LAB,
@@ -55,20 +55,17 @@ from .lab import (
     adjustment_text,
     baseline_rounded,
     breakdown,
-    category_summary,
     category_total,
-    context_summary,
     context_total,
     is_empty,
     lab_outputs,
     normalise_state,
     render_detail,
     signed_text,
-    slider_max,
-    slider_value,
     starting_point,
     store_adjustment,
     stored_adjustment,
+    summary_content,
 )
 from .methodology import methodology_section
 from .views import pill
@@ -493,6 +490,8 @@ def build_layout(data: ScreenerData) -> html.Div:
             # browser tab only; survives navigation, refresh and a server restart, ends
             # when the tab closes. Never sent to the server's storage or shared.
             dcc.Store(id="lab-store", storage_type="session", data={}),
+            # the Match Lab stage shown (CP9.6-B/C), kept for the browser session
+            dcc.Store(id="lab-tab", storage_type="session", data=stages.DEFAULT),
             html.Footer(footer_text(), className="footer muted small"),
         ],
         className="page",
@@ -574,10 +573,13 @@ def build_lab(data: ScreenerData) -> html.Div:
             # model analysis and Your View (detail), then the Weekly Challenge selection
             # cards (challenge context only), then the bookmaker market reference
             html.Div(id="detail", className="detail-holder"),
-            html.Div(id="lab-challenge"),
-            html.Div(id="detail-reference", className="detail-holder"),
+            # Decide (CP9.6-B/C): the challenge selection and the bookmaker reference are
+            # shown only with the Decide stage (CSS, from the page's stage class)
+            html.Div(id="lab-challenge", className="decide-only"),
+            html.Div(id="detail-reference", className="detail-holder decide-only"),
             html.Footer(footer_text(), className="footer muted small"),
         ],
+        id="lab-page",
         className="page lab-page",
     )
 
@@ -846,15 +848,17 @@ def register_callbacks(app: Dash, data: ScreenerData, service=None) -> None:
         Output("lab-latest", "value"),
         Output("lab-latest-wrap", "style"),
         Output("lab-rendered", "data"),
+        Output("lab-tab", "data", allow_duplicate=True),
         Input("lab-request", "data"),
         Input("lab-market", "value"),
         Input("url", "pathname"),
         Input("lab-latest", "value"),
         State("lab-target", "data"),
         State("lab-store", "data"),
+        State("lab-tab", "data"),
         prevent_initial_call="initial_duplicate",
     )
-    def update_detail(request, market, path, latest, target, lab):
+    def update_detail(request, market, path, latest, target, lab, tab=None):
         """The Match Lab (Phase 8 CP3A-3): the match the address asks for, or - when the
         tab is opened directly - the last valid match, analysed in the context it was
         opened from (frozen Weekly Challenge snapshot or latest data). Nothing valid:
@@ -866,11 +870,14 @@ def register_callbacks(app: Dash, data: ScreenerData, service=None) -> None:
         "Use latest available data" toggle (OFF on every new opening). ON analyses the
         same match with the latest data - its own context, store key and Your View -
         for research only; the choice is kept in the target across market changes and
-        tab restores, and never applies to research matches."""
+        tab restores, and never applies to research matches.
+
+        CP9.6-B/C: the stage shown (``lab-tab``) is kept across market changes and
+        restores; a newly opened match (a different fixture) starts on Identify."""
         trigger = _triggered()
         if norm_path(path) != LAB:
             if "url" in trigger:
-                return None, None, no_update, no_update, None, no_update, no_update, None
+                return None, None, no_update, no_update, None, no_update, no_update, None, no_update
             raise PreventUpdate
         want = lab_want(request, target, latest, trigger)
         lc, problem = lab_context.resolve_target(service, data, want)
@@ -882,7 +889,7 @@ def register_callbacks(app: Dash, data: ScreenerData, service=None) -> None:
             # an unavailable latest view keeps its target (and toggle) so the participant
             # can turn it off; anything else fails safely as before
             keep = keep if problem == lab_context.LATEST_MISSING else no_update
-            return lab_message(problem), None, no_update, keep, None, toggle, show, None
+            return lab_message(problem), None, no_update, keep, None, toggle, show, None, no_update
         if (lc.r or {}).get("_context", {}).get("rolling"):
             show, toggle = HIDDEN_STYLE, []  # R4-C: rolling rounds have no frozen/latest choice
         fid = want["fixture"]
@@ -898,41 +905,40 @@ def register_callbacks(app: Dash, data: ScreenerData, service=None) -> None:
         ov = lc.odds if lc.odds is not None else ov  # frozen: the snapshot's odds only
         adj = stored_adjustment(lab, lc.key, r)
         notice = adjustment_notice(lab, lc.key, r)
-        body, ref = split_detail(render_detail(r, ov, official, market, data, adj, notice))
-        body = with_power_tempo(body, data, r)  # CP9.6-B: after the analysis card
+        new_match = "lab-request" in trigger and _identity(want) != _identity(target)
+        tab = stages.DEFAULT if new_match else stages.valid(tab)
+        pt_card = power_tempo.section(getattr(data, "engine", None), r, data.clock())
+        detail = render_detail(r, ov, official, market, data, adj, notice, tab, pt_card)
+        body, ref = split_detail(detail)
         rendered = {"key": lc.key, "rev": revision(lab)}
-        return body, ref, new_lab, keep, want, toggle, show, rendered
+        return (
+            body,
+            ref,
+            new_lab,
+            keep,
+            want,
+            toggle,
+            show,
+            rendered,
+            (tab if new_match else no_update),
+        )
 
     @app.callback(
         Output("lab-store", "data"),
-        Output("lab-home-slider", "value"),
         Output("lab-home-input", "value"),
-        Output("lab-away-slider", "value"),
         Output("lab-away-input", "value"),
-        Output("lab-home-slider", "max"),
-        Output("lab-away-slider", "max"),
         Output({"type": "cat-adj", "cat": ALL, "side": ALL}, "value"),
-        Output({"type": "cat-sum", "cat": ALL}, "children"),
         Output("lab-output", "children"),
         Output("lab-compare", "children"),
         Output("ctx-home", "value"),
         Output("ctx-away", "value"),
-        Output("ctx-sum", "children"),
-        Output({"type": "cat-slider", "cat": ALL, "side": ALL}, "value"),
-        Output("ctx-home-slider", "value"),
-        Output("ctx-away-slider", "value"),
-        Input("lab-home-slider", "value"),
+        Output("lab-summary", "children"),
         Input("lab-home-input", "value"),
-        Input("lab-away-slider", "value"),
         Input("lab-away-input", "value"),
         Input("lab-reset", "n_clicks"),
         Input({"type": "cat-adj", "cat": ALL, "side": ALL}, "value"),
         Input("ctx-home", "value"),
         Input("ctx-away", "value"),
-        Input("ctx-clear", "n_clicks"),
-        Input({"type": "cat-slider", "cat": ALL, "side": ALL}, "value"),
-        Input("ctx-home-slider", "value"),
-        Input("ctx-away-slider", "value"),
         Input({"type": "lab-gate", "k": ALL}, "data"),
         State("lab-active", "data"),
         State("lab-market", "value"),
@@ -941,7 +947,8 @@ def register_callbacks(app: Dash, data: ScreenerData, service=None) -> None:
         prevent_initial_call=True,
     )
     def adjust(*args):
-        """Sections B, C and D: update this fixture's state for the context shown
+        """The Evaluate grid (CP9.6-B/C; formerly Sections B, C and D): update this
+        fixture's state for the context shown
         (frozen Weekly Challenge snapshot or latest data) and recalculate all seven
         probabilities. The model baseline is never modified. A signed-in
         participant's numbers are saved to that context only (Phase 6C.3).
@@ -1004,41 +1011,28 @@ def register_callbacks(app: Dash, data: ScreenerData, service=None) -> None:
                 new_store = {**lab, "_rev": revision(lab) + 1}
         b = breakdown(baseline_rounded(r), state)
         h, a = b["home"]["final"], b["away"]["final"]
-        cat_out = [
-            adjustment_text(state["cats"][o["id"]["cat"]][o["id"]["side"]])
-            for o in ctx.outputs_list[7]
-        ]
-        sum_out = [category_summary(state, o["id"]["cat"]) for o in ctx.outputs_list[8]]
+        cat_ids = [o["id"] for o in ctx.outputs_list[3]]
+        cat_out = [adjustment_text(state["cats"][i["cat"]][i["side"]]) for i in cat_ids]
         out, compare = lab_outputs(r, market, ov, state, messages)
-        base = starting_point(r)["estimated_goals"]
-        values = _keep_own_slider(trig, {
-            "lab-home-slider": h,
-            "lab-away-slider": a,
-            "ctx-home-slider": slider_value(state["context"]["home"], CONTEXT_MAX),
-            "ctx-away-slider": slider_value(state["context"]["away"], CONTEXT_MAX),
-        }, [
-            slider_value(state["cats"][o["id"]["cat"]][o["id"]["side"]], CATEGORY_MAX)
-            for o in ctx.outputs_list[14]
-        ], [o["id"] for o in ctx.outputs_list[14]])  # fmt: skip
+        boxes = _keep_own_box(trig, value, {
+            "lab-home-input": goals2(h),
+            "lab-away-input": goals2(a),
+            "ctx-home": signed_text(state["context"]["home"]),
+            "ctx-away": signed_text(state["context"]["away"]),
+        }, cat_ids, cat_out)  # fmt: skip
         return (
             new_store,
-            values["lab-home-slider"],
-            goals2(h),
-            values["lab-away-slider"],
-            goals2(a),
-            slider_max(base["home"], h),
-            slider_max(base["away"], a),
-            cat_out,
-            sum_out,
+            boxes["lab-home-input"],
+            boxes["lab-away-input"],
+            boxes["cats"],
             out,
             compare,
-            signed_text(state["context"]["home"]),
-            signed_text(state["context"]["away"]),
-            context_summary(state),
-            values["cat-sliders"],
-            values["ctx-home-slider"],
-            values["ctx-away-slider"],
+            boxes["ctx-home"],
+            boxes["ctx-away"],
+            summary_content(r, market, state),
         )
+
+    register_stage_callbacks(app)
 
     # ML-01 (CP3A-4B), rapid successive changes: the gate (rendered with the Your View
     # inputs) is an input of adjust, so Dash
@@ -1059,7 +1053,91 @@ def register_callbacks(app: Dash, data: ScreenerData, service=None) -> None:
     )
 
 
-RESET_BUTTONS = ("lab-reset", "ctx-clear")  # never first in a rebuild's own call
+# ------------------------------------------------- CP9.6-B/C: stages and steppers
+STAGE_CLICK_JS = """function(clicks, current) {
+    const t = dash_clientside.callback_context.triggered_id;
+    if (!t || typeof t !== 'object' || !(clicks || []).some(function (n) { return n; })) {
+        return dash_clientside.no_update;  // tabs re-rendered, not clicked
+    }
+    return t.t === current ? dash_clientside.no_update : t.t;
+}"""
+STAGE_SHOW_JS = """function(tab, ids) {
+    const k = tab || 'identify';
+    // charts in a previously hidden stage are sized once it is shown
+    setTimeout(function () {
+        document.querySelectorAll('.p-' + k + ' .js-plotly-plot').forEach(function (g) {
+            try { window.Plotly.Plots.resize(g); } catch (e) { /* not ready yet */ }
+        });
+        window.dispatchEvent(new Event('resize'));
+    }, 30);
+    return ['page lab-page stage-' + k,
+            (ids || []).map(function (i) { return i.t === k ? 'true' : 'false'; })];
+}"""
+# − / + : change the box by 0.05 within its limits and with the server's formatting;
+# the box change is an ordinary edit (same parsing, ordering and persistence path)
+STEP_JS = (
+    """function(dec, inc, value) {
+    const t = dash_clientside.callback_context.triggered_id;
+    if (!t || !(dec || inc)) { return dash_clientside.no_update; }
+    const id = typeof t === 'string' ? t : t.type;
+    const up = typeof t === 'string' ? t.endsWith('-inc') : t.type === 'cat-inc';
+    const goals = typeof t === 'string' && t.startsWith('lab-');
+    const lim = goals ? [0, GOALS_MAX] : (typeof t === 'string' ? [-CTX_MAX, CTX_MAX]
+                                                                : [-CAT_MAX, CAT_MAX]);
+    let v = parseFloat(String(value == null ? '' : value).replace(',', '.'));
+    if (!isFinite(v)) { v = 0; }
+    v = Math.round((v + (up ? 0.05 : -0.05)) * 100) / 100;
+    v = Math.min(Math.max(v, lim[0]), lim[1]);
+    if (goals) { return v.toFixed(2); }
+    if (Math.abs(v) < 0.005) { return '0.00'; }
+    return typeof t === 'string' ? (v > 0 ? '+' : '') + v.toFixed(2) : v.toFixed(2);
+}""".replace("GOALS_MAX", str(ADJUST_MAX))
+    .replace("CTX_MAX", str(CONTEXT_MAX))
+    .replace("CAT_MAX", str(CATEGORY_MAX))
+)
+
+
+def register_stage_callbacks(app: Dash) -> None:
+    """The stage tabs (free navigation; every panel stays rendered, so inputs keep their
+    values and callbacks keep working) and the − / + steppers of the Evaluate grid."""
+    app.clientside_callback(
+        STAGE_CLICK_JS,
+        Output("lab-tab", "data"),
+        Input({"type": "lab-tab", "t": ALL}, "n_clicks"),
+        State("lab-tab", "data"),
+        prevent_initial_call=True,
+    )
+    app.clientside_callback(
+        STAGE_SHOW_JS,
+        Output("lab-page", "className"),
+        Output({"type": "lab-tab", "t": ALL}, "aria-selected"),
+        Input("lab-tab", "data"),
+        State({"type": "lab-tab", "t": ALL}, "id"),
+    )
+    for box in ("ctx-home", "ctx-away", "lab-home-input", "lab-away-input"):
+        app.clientside_callback(
+            STEP_JS,
+            Output(box, "value", allow_duplicate=True),
+            Input(f"{box}-dec", "n_clicks"),
+            Input(f"{box}-inc", "n_clicks"),
+            State(box, "value"),
+            prevent_initial_call=True,
+        )
+    app.clientside_callback(
+        STEP_JS,
+        Output({"type": "cat-adj", "cat": MATCH, "side": MATCH}, "value", allow_duplicate=True),
+        Input({"type": "cat-dec", "cat": MATCH, "side": MATCH}, "n_clicks"),
+        Input({"type": "cat-inc", "cat": MATCH, "side": MATCH}, "n_clicks"),
+        State({"type": "cat-adj", "cat": MATCH, "side": MATCH}, "value"),
+        prevent_initial_call=True,
+    )
+
+
+RESET_BUTTONS = ("lab-reset",)  # never first in a rebuild's own call
+# Every non-pattern input of ``adjust``: a rebuild's mount lists them all as changed,
+# which no participant action does (an edit changes one box; reset is one button).
+MOUNT_INPUTS = frozenset({"lab-home-input", "lab-away-input", "lab-reset", "ctx-home",
+                          "ctx-away"})  # fmt: skip
 
 
 def unchanged(state: dict | None, prior: dict | None) -> bool:
@@ -1072,9 +1150,9 @@ def unchanged(state: dict | None, prior: dict | None) -> bool:
 
 def is_mount(triggered) -> bool:
     """The call Dash makes when a rebuild's Your View inputs mount: it lists every input
-    as changed, both reset buttons included - which no participant action does."""
+    as changed (``MOUNT_INPUTS``, reset included) - which no participant action does."""
     ids = {str(t.get("prop_id", "")).rsplit(".", 1)[0] for t in triggered or []}
-    return {"lab-reset", "ctx-clear"} <= ids
+    return ids >= MOUNT_INPUTS
 
 
 def merged_edit(triggered, r: dict, state: dict):
@@ -1084,12 +1162,9 @@ def merged_edit(triggered, r: dict, state: dict):
     b = breakdown(baseline_rounded(r), state)
     h, a = b["home"]["final"], b["away"]["final"]
     shown = {
-        "lab-home-slider": h, "lab-home-input": goals2(h),
-        "lab-away-slider": a, "lab-away-input": goals2(a),
+        "lab-home-input": goals2(h), "lab-away-input": goals2(a),
         "ctx-home": signed_text(state["context"]["home"]),
         "ctx-away": signed_text(state["context"]["away"]),
-        "ctx-home-slider": slider_value(state["context"]["home"], CONTEXT_MAX),
-        "ctx-away-slider": slider_value(state["context"]["away"], CONTEXT_MAX),
     }  # fmt: skip
     for t in triggered:
         prop = str(t.get("prop_id", ""))
@@ -1098,9 +1173,7 @@ def merged_edit(triggered, r: dict, state: dict):
             continue
         if key.startswith("{"):
             ident = json.loads(key)
-            cat = state["cats"][ident["cat"]][ident["side"]]
-            expected = (slider_value(cat, CATEGORY_MAX) if ident["type"] == "cat-slider"
-                        else adjustment_text(cat))  # fmt: skip
+            expected = adjustment_text(state["cats"][ident["cat"]][ident["side"]])
         elif key in shown:
             ident, expected = key, shown[key]
         else:
@@ -1119,16 +1192,19 @@ def _same_value(got, expected) -> bool:
         return False
 
 
-def _keep_own_slider(trig, sliders: dict, cats: list, cat_ids: list) -> dict:
-    """ML-01 (CP3A-4B), rapid successive changes: an edit made with a slider does not
-    write that slider back. The browser already holds its newest value, and under load
-    this response can arrive after further steps, which writing back would undo (the
-    next step would then start from the older value). Its box and every derived value
-    are still updated; text boxes keep their server formatting."""
-    out = dict(sliders)
-    if isinstance(trig, str) and trig in out:
+def _keep_own_box(trig, sent, boxes: dict, cat_ids: list, cats: list) -> dict:
+    """ML-01 (CP3A-4B) for the − / + steppers (CP9.6-B/C): the box that was edited is
+    not written back when the server's text for it is exactly what the browser sent. A
+    stepper sends already-formatted text, and under load this response can arrive after
+    further steps, which writing back would undo (the next step would then start from
+    the older value). Typed text that the server reformats (``-0,4`` to ``-0.40``) or
+    rejects is still written back; every other box and derived value is updated."""
+    out = dict(boxes)
+    if isinstance(trig, str) and trig in out and str(sent) == out[trig]:
         out[trig] = no_update
-    out["cat-sliders"] = [no_update if i == trig else v for i, v in zip(cat_ids, cats, strict=True)]
+    out["cats"] = [
+        no_update if i == trig and str(sent) == v else v for i, v in zip(cat_ids, cats, strict=True)
+    ]
     return out
 
 
@@ -1219,26 +1295,15 @@ def lab_message(problem: str | None) -> html.Div:
 
 
 def split_detail(detail):
-    """(header + Match Lab, bookmaker reference + footnote): the Weekly Challenge
-    selection panel sits between them, after the participant has formed Your View."""
+    """(header, summary, tabs and stage panels; bookmaker market reference): the Weekly
+    Challenge selection panel sits between them, and both are shown with Decide."""
     kids = getattr(detail, "children", None)
     if not isinstance(kids, list) or len(kids) < 3:
         return detail, None
     return (
-        html.Div(kids[:2], className=detail.className),
-        html.Div(kids[2:], className=f"{detail.className} detail-ref"),
+        html.Div(kids[:-1], className=detail.className),
+        html.Div(kids[-1:], className=f"{detail.className} detail-ref"),
     )
-
-
-def with_power_tempo(body, data, r):
-    """CP9.6-B: the Power & Tempo card goes directly after the "Match analysis" card, so
-    it stays with the analysis (before the Weekly Challenge panel and the bookmaker card).
-    ``render_detail`` is unchanged; ratings never block the Match Lab."""
-    kids = getattr(body, "children", None)
-    card = power_tempo.section(getattr(data, "engine", None), r, data.clock())
-    if card is None or not isinstance(kids, list):
-        return body
-    return html.Div([*kids, card], className=body.className)
 
 
 def research_dates(data) -> tuple[str, str, datetime]:

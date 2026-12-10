@@ -20,14 +20,14 @@ from dash.exceptions import PreventUpdate
 
 from diski9.app import lab, lab_context
 from diski9.app.challenge import lab_persist
-from diski9.app.lab import CATEGORY_KEYS
 
+from . import lab_layout as L
 from .test_app import EPL_FIX, data, populated  # noqa: F401  (fixtures)
 from .test_phase8_cp3a1 import _app, _named
 from .test_phase8_cp3a3 import _live, challenge
 
 RESEARCH = {"fixture": EPL_FIX, "ctx": "research"}
-INPUTS = 13  # adjust's inputs (the gate included), before its states
+INPUTS = L.ADJUST_INPUTS  # adjust's inputs (the gate included), before its states
 
 
 @pytest.fixture(autouse=True)
@@ -42,20 +42,22 @@ def _no_leftover_trigger():
 
 
 def _outputs_list():
-    cats = [{"id": {"type": "cat-adj", "cat": k, "side": s}} for k in CATEGORY_KEYS
-            for s in ("home", "away")]  # fmt: skip
-    sliders = [{"id": {"type": "cat-slider", "cat": k, "side": s}} for k in CATEGORY_KEYS
-               for s in ("home", "away")]  # fmt: skip
-    return [None] * 7 + [cats, [{"id": {"type": "cat-sum", "cat": k}} for k in CATEGORY_KEYS],
-                         None, None, None, None, None, sliders]  # fmt: skip
+    return L.outputs_list()
 
 
-def _mount(rendered_home):
+def _mount(rendered_home, lc=None):
     """The call Dash makes when rebuilt inputs mount: every input listed as changed,
-    with the values the rebuild rendered (first: Section B's home slider)."""
-    return [{"prop_id": "ctx-home-slider.value", "value": rendered_home},
-            {"prop_id": "ctx-home.value", "value": f"{rendered_home:+.2f}"},
-            {"prop_id": "ctx-clear.n_clicks", "value": 0},
+    with the values the rebuild rendered (first: the match-context home box)."""
+    away = "0.00"
+    goals = {"home": None, "away": None}
+    if lc is not None:  # the final boxes as rendered from the same (older) state
+        st = lab.normalise_state({"context": {"home": rendered_home, "away": 0}})
+        b = lab.breakdown(lab.baseline_rounded(lc.r), st)
+        goals = {s_: lab.goals2(b[s_]["final"]) for s_ in ("home", "away")}
+    return [{"prop_id": "ctx-home.value", "value": lab.signed_text(rendered_home)},
+            {"prop_id": "ctx-away.value", "value": away},
+            {"prop_id": "lab-home-input.value", "value": goals["home"]},
+            {"prop_id": "lab-away-input.value", "value": goals["away"]},
             {"prop_id": "lab-reset.n_clicks", "value": 0}]  # fmt: skip
 
 
@@ -81,13 +83,13 @@ def test_rebuild_cannot_restore_an_adjustment_reset_meanwhile(data):  # noqa: F8
     +0.25; the participant reset while it was in flight; the rebuilt inputs mount."""
     app, _, lc = _setup(data)
     older = _ctx_store(lc, 0.25)
-    body, *_, rendered = _named(app, "update_detail")(RESEARCH, "BTTS", "/lab", [], RESEARCH,
+    body, *_, rendered, _tab = _named(app, "update_detail")(RESEARCH, "BTTS", "/lab", [], RESEARCH,
                                                       older)  # fmt: skip
     assert rendered == {"key": lc.key, "rev": 0}
     now = {**lab.store_adjustment(older, lc.key, lc.r, None), "_rev": 1, "_shown": lc.key}
-    out = _call(_named(app, "adjust"), _mount(0.25), RESEARCH, now, rendered)
+    out = _call(_named(app, "adjust"), _mount(0.25, lc), RESEARCH, now, rendered)
     assert out[0] is no_update  # the store keeps the reset (before: +0.25 written back)
-    assert out[11] == out[12] == "0.00"  # and the inputs show it again
+    assert out[L.OUT_CTX_HOME] == out[L.OUT_CTX_AWAY] == "0.00"  # and the inputs show it again
 
 
 def test_rebuild_with_an_unchanged_store_changes_nothing(data):  # noqa: F811
@@ -95,7 +97,7 @@ def test_rebuild_with_an_unchanged_store_changes_nothing(data):  # noqa: F811
     store = {**_ctx_store(lc, 0.25), "_rev": 3}
     rendered = {"key": lc.key, "rev": 3}
     with pytest.raises(PreventUpdate):  # its late response can never hide a newer edit
-        _call(_named(app, "adjust"), _mount(0.25), RESEARCH, store, rendered)
+        _call(_named(app, "adjust"), _mount(0.25, lc), RESEARCH, store, rendered)
 
 
 def test_rebuild_never_saves(data, monkeypatch):  # noqa: F811
@@ -103,8 +105,10 @@ def test_rebuild_never_saves(data, monkeypatch):  # noqa: F811
     saved = []
     monkeypatch.setattr(lab_persist, "save", lambda *a, **k: saved.append(a) or (a[1], None))
     store = {**_ctx_store(lc, -0.10), "_rev": 2}
-    out = _call(_named(app, "adjust"), _mount(0.40), RESEARCH, store, {"key": lc.key, "rev": 1})
-    assert out[0] is no_update and out[11] == "-0.10" and not saved  # the store, not 0.40
+    out = _call(_named(app, "adjust"), _mount(0.40, lc), RESEARCH, store, {"key": lc.key, "rev": 1})
+    assert (
+        out[0] is no_update and out[L.OUT_CTX_HOME] == "-0.10" and not saved
+    )  # the store, not 0.40
 
 
 def test_a_click_merged_into_the_rebuild_call_is_applied(data):  # noqa: F811
@@ -112,9 +116,9 @@ def test_a_click_merged_into_the_rebuild_call_is_applied(data):  # noqa: F811
     rebuilt inputs' call, listed first, with the new button's n_clicks (0)."""
     app, _, lc = _setup(data)
     store = {**_ctx_store(lc, 0.25), "_rev": 2}
-    merged = [{"prop_id": "ctx-clear.n_clicks", "value": 0}, *_mount(0.25)]
+    merged = [{"prop_id": "lab-reset.n_clicks", "value": 0}, *_mount(0.25, lc)]
     out = _call(_named(app, "adjust"), merged, RESEARCH, store, {"key": lc.key, "rev": 2})
-    assert out[11] == "0.00" and out[0]["_rev"] == 3  # cleared and saved
+    assert out[L.OUT_CTX_HOME] == "0.00" and out[0]["_rev"] == 3  # cleared and saved
     assert lab.stored_adjustment(out[0], lc.key, lc.r) is None
 
 
@@ -124,10 +128,10 @@ def test_an_edit_merged_into_a_rebuild_call_is_applied(data):  # noqa: F811
     input matches the store, so the differing one is the edit."""
     app, _, lc = _setup(data)
     store = {**_ctx_store(lc, 0.0), "_rev": 1}
-    merged = _mount(0.0)
-    merged[1] = {"prop_id": "ctx-home.value", "value": "0.25"}  # typed meanwhile
+    merged = _mount(0.0, lc)
+    merged[0] = {"prop_id": "ctx-home.value", "value": "0.25"}  # typed meanwhile
     out = _call(_named(app, "adjust"), merged, RESEARCH, store, {"key": lc.key, "rev": 1})
-    assert out[11] == "+0.25" and out[0]["_rev"] == 2
+    assert out[L.OUT_CTX_HOME] == "+0.25" and out[0]["_rev"] == 2
     assert lab.stored_adjustment(out[0], lc.key, lc.r)["context"]["home"] == 0.25
 
 
@@ -137,7 +141,7 @@ def test_a_real_edit_raises_the_revision(data):  # noqa: F811
     out = _call(_named(app, "adjust"), [{"prop_id": "ctx-home.value", "value": "0.30"}],
                 RESEARCH, store, {"key": lc.key, "rev": 4})  # fmt: skip
     new = out[0]
-    assert new["_rev"] == 5 and out[11] == "+0.30"
+    assert new["_rev"] == 5 and out[L.OUT_CTX_HOME] == "+0.30"
     assert lab.stored_adjustment(new, lc.key, lc.r)["context"]["home"] == 0.3
 
 
@@ -151,11 +155,13 @@ def test_rebuild_of_one_context_never_touches_the_other(data):  # noqa: F811
     store = {**store, "_rev": 7}
     adjust = _named(app, "adjust")
     # the latest view's rebuild, rendered from an older store (frozen 0.25 only)
-    out = _call(adjust, _mount(0.25), {**challenge(snap), "latest": True}, store,
+    out = _call(adjust, _mount(0.25, frozen), {**challenge(snap), "latest": True}, store,
                 {"key": latest.key, "rev": 6})  # fmt: skip
-    assert out[0] is no_update and out[11] == "-0.15"  # its own numbers, nothing saved
-    out = _call(adjust, _mount(-0.15), challenge(snap), store, {"key": frozen.key, "rev": 6})
-    assert out[0] is no_update and out[11] == "+0.25"
+    assert out[0] is no_update and out[L.OUT_CTX_HOME] == "-0.15"  # its own numbers, nothing saved
+    out = _call(
+        adjust, _mount(-0.15, latest), challenge(snap), store, {"key": frozen.key, "rev": 6}
+    )
+    assert out[0] is no_update and out[L.OUT_CTX_HOME] == "+0.25"
 
 
 def test_account_hydration_writes_the_store_only_when_it_changes_it(data, monkeypatch):  # noqa: F811
@@ -190,8 +196,9 @@ const { chromium } = require('playwright');
              ctx: d.includes('model calculated') ? 'latest' : (d.includes('frozen:') ? 'frozen' : '?'),
              market: document.querySelector('#lab-market input:checked')?.value,
              panel: (document.querySelector('#lab-challenge') || {innerText: ''}).innerText.trim().length > 0 }; });
-  const openB = async () => { const acc = p.locator('.ctx-acc').first();
-    if (!(await acc.evaluate(e => e.open))) await acc.locator('summary').click(); };
+  // CP9.6-B/C: the adjustment grid is in the Evaluate stage (kept across rebuilds)
+  const openB = async () => { await p.locator('.lab-tab.t-evaluate').click();
+    await until(() => document.querySelector('#ctx-home') && document.querySelector('#ctx-home').offsetParent !== null); };
   const isMount = (r) => { try { const d = JSON.parse(r.request().postData());
     return d.output.includes('lab-store.data') && d.output.includes('ctx-home.value') && d.changedPropIds.length > 1; } catch (e) { return false; } };
   const portfolio = () => p.evaluate(() => sessionStorage.getItem('ch-session'));
@@ -204,7 +211,7 @@ const { chromium } = require('playwright');
   await openB(); await p.locator('#ctx-home').fill('0.25'); await p.locator('#ctx-home').press('Tab');
   await until(() => document.querySelector('#ctx-home').value === '+0.25');
   let mounted = p.waitForResponse(isMount, { timeout: 20000 });
-  await p.locator('#ctx-clear').click();
+  await p.locator('#lab-reset').click();
   await p.waitForTimeout(150);  // inside the delayed clear (the action under test)
   await p.locator('#lab-market label', { hasText: 'Both Teams' }).click();
   await mounted;  // the rebuilt inputs mounted and their adjust call was answered
@@ -222,13 +229,12 @@ const { chromium } = require('playwright');
   mounted = p.waitForResponse(isMount, { timeout: 20000 });
   await p.locator('#lab-market label', { hasText: 'Over/Under' }).click();
   await p.waitForTimeout(150);  // inside the delayed rebuild
-  await p.locator('#ctx-clear').click();
+  await p.locator('#lab-reset').click();
   await mounted;
   await until(() => document.querySelector('#ctx-home').value === '0.00');
   await openB(); out.mergedClear = await p.locator('#ctx-home').inputValue();
-  // A3. rapid successive changes: three quick presses on Section B's slider
-  await p.locator('#ctx-home-slider [role=slider]').focus();
-  for (let i = 0; i < 3; i++) await p.keyboard.press('ArrowRight');
+  // A3. rapid successive changes: three quick presses on the match-context + stepper
+  for (let i = 0; i < 3; i++) await p.locator('#ctx-home-inc').click();
   await until(() => document.querySelector('#ctx-home').value === '+0.15');
   out.rapidEdits = await p.locator('#ctx-home').inputValue();
 
@@ -293,8 +299,8 @@ def test_browser_delayed_rebuilds_and_switches(data, monkeypatch):  # noqa: F811
             time.sleep(1.5)
         return real(request, target, latest, trigger)
 
-    def delayed_clear(r, trig, value, state):  # a Section B clear, still in flight
-        if trig == "ctx-clear":
+    def delayed_clear(r, trig, value, state):  # a reset, still in flight
+        if trig == "lab-reset":
             time.sleep(1.5)
         return real_update(r, trig, value, state)
 

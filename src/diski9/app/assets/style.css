@@ -2160,3 +2160,103 @@ details.tg-level { margin-top: 8px; }
 .pt-ref-label { position: absolute; transform: translateX(-50%); font-size: 11px; color: var(--muted); white-space: nowrap; }
 .pt-env-scale { margin-bottom: -6px; }
 @media (max-width: 960px) { .pt-scatter-graph { height: 360px; } }
+
+/* ===================== CP9.6-B/C: the four-stage Match Lab ========================== */
+/* stage panels: only the current stage is shown (all stay rendered: inputs keep values) */
+.lab-panel { display: none; }
+.lab-page.stage-identify .p-identify, .lab-page.stage-investigate .p-investigate,
+.lab-page.stage-evaluate .p-evaluate, .lab-page.stage-decide .p-decide { display: block; }
+.lab-page:not(.stage-investigate):not(.stage-evaluate):not(.stage-decide) .p-identify { display: block; }
+.decide-only { display: none; }
+.lab-page.stage-decide .decide-only { display: block; }
+.lab-page.stage-decide #lab-challenge:empty { display: none; }
+
+/* persistent summary + tabs */
+.lab-sticky { position: sticky; top: 0; z-index: 30; background: var(--bg); padding: 8px 0 2px; margin: 6px 0 12px; }
+.lab-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; }
+.sum-k { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.sum-v { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.sum-you .sum-v, .sum-you .sum-k { color: var(--accent); }
+.sum-p { margin-right: 12px; white-space: nowrap; }
+.sum-pl { font-weight: 500; color: var(--muted); font-size: 13px; }
+.sum-you .sum-pl { color: var(--accent); opacity: .85; }
+.sum-badge { margin-left: auto; }
+.lab-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+.lab-tab { background: var(--surface); color: var(--muted); border: 1px solid var(--border); border-radius: 10px;
+  padding: 8px 12px; text-align: left; cursor: pointer; font: inherit; min-height: 44px; }
+.lab-tab b { display: inline; color: var(--text); font-size: 14px; }
+.lab-tab .tab-num { color: var(--muted); font-weight: 600; }
+.lab-tab .tab-sub { display: block; font-size: 12px; color: var(--muted); }
+.lab-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lab-tab[aria-selected="true"], .stage-identify .t-identify, .stage-investigate .t-investigate,
+.stage-evaluate .t-evaluate, .stage-decide .t-decide { border-color: var(--accent); box-shadow: inset 0 -3px 0 var(--accent); }
+.lab-tab[aria-selected="true"] b, .stage-identify .t-identify b, .stage-investigate .t-investigate b,
+.stage-evaluate .t-evaluate b, .stage-decide .t-decide b { color: var(--accent); }
+
+/* cards inside the stages */
+.ml-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px;
+  margin-bottom: 12px; min-width: 0; }
+.ml-card .lab-section { border: 0; padding: 0; margin: 0; }
+.ml-card-title { margin: 0 0 6px; font-size: 15px; }
+.ml-card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.ml-note { margin: 0 0 12px; padding: 9px 12px; border-radius: 8px; background: var(--surface-2); font-size: 13px; }
+.no-selection { margin-top: 12px; }
+.inv-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+.inv-grid .ml-card { margin-bottom: 0; }
+.inv-form { grid-column: 1 / -1; }
+
+/* Evaluate: grid and Your View */
+.eval-grid { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+.eval-grid .ml-card { margin-bottom: 0; }
+.adj-grid-wrap { overflow-x: visible; }
+.adj-grid { width: 100%; border-collapse: collapse; }
+.adj-grid th, .adj-grid td { padding: 7px 6px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.adj-grid th { color: var(--muted); font-weight: 600; font-size: 12.5px; text-align: left; }
+.adj-grid .grid-team { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.adj-grid .grid-home { color: var(--out-home); }
+.adj-grid .grid-away { color: var(--out-away); }
+.grid-label { font-size: 13.5px; }
+.grid-label details.info { display: inline-block; margin-left: 4px; vertical-align: middle; }
+.grid-final .grid-cat { font-weight: 700; }
+.grid-final td { border-top: 2px solid var(--border); }
+.stepper { display: inline-flex; align-items: stretch; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.step-btn { width: 32px; min-height: 36px; border: 0; background: var(--surface-2); color: var(--text); font-size: 16px;
+  cursor: pointer; padding: 0; }
+.step-btn:hover { color: var(--accent); }
+.step-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.stepper .adj-input { width: 64px; border: 0; border-radius: 0; text-align: center; margin: 0; min-height: 36px; }
+.view-card .tiles { margin-top: 4px; }
+.eg-tile.adjusted .tile-value { color: var(--accent); }
+.decide-table td.strong { color: var(--accent); }
+@media (max-width: 960px) {
+  .eval-grid, .inv-grid { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  .lab-tab { padding: 8px 4px; text-align: center; }
+  .lab-tab .tab-num, .lab-tab .tab-sub { display: none; }
+  .lab-tab b { font-size: 13px; }
+  .lab-summary { gap: 6px 14px; padding: 8px 10px; }
+  .sum-v { font-size: 15px; }
+  .sum-badge { margin-left: 0; }
+  .adj-grid th, .adj-grid td { padding: 6px 3px; }
+  .grid-label { font-size: 12.5px; }
+  .adj-grid .grid-team { max-width: 92px; }
+  .step-btn { width: 26px; }
+  .stepper .adj-input { width: 50px; font-size: 14px; }
+}
+.stepper .adj-input { width: 74px; padding: 0 4px; font-variant-numeric: tabular-nums; }
+.view-card .lab-tables { grid-template-columns: minmax(0, 1fr); display: grid; gap: 10px; }
+@media (max-width: 720px) { .stepper .adj-input { width: 58px; padding: 0 2px; } }
+@media (max-width: 480px) {
+  /* adjusted Decide table on phones: the model's probability stays in Identify and Evaluate */
+  .decide-table.adjusted .col-model { display: none; }
+  .lab-summary { gap: 2px 12px; }
+  .sum-k { font-size: 10px; }
+  .sum-v { font-size: 14px; }
+  .sum-badge { display: none; }
+  .sum-p { margin-right: 8px; }
+}
+/* the text box inside each stepper (dcc.Input renders a wrapper around the <input>) */
+.stepper .adj-input input, .stepper input.dash-input-element { width: 100%; box-sizing: border-box;
+  padding: 0 2px; text-align: center; font-variant-numeric: tabular-nums; min-width: 0; }

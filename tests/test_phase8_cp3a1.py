@@ -248,7 +248,7 @@ const fs = require('fs');
     r.legacyActive = await active();
     await p.goto(BASE + '?fixture=' + FID);  // old deep link: redirected to the Match Lab
     // CP3A-3: a full page load now opens the match (latest data: the link names no context)
-    await p.waitForSelector('#lab-home-input', { state: 'visible', timeout: 20000 });
+    await p.waitForSelector('#lab-p-identify .eg-tile', { state: 'visible', timeout: 20000 });  // CP9.6-B/C: opens on Identify
     const u = new URL(p.url()); r.deepLink = u.pathname + u.search;
     r.deepLinkActive = await active();
     // in-app Match Lab link (what the cards render), from Portfolio Build
@@ -256,7 +256,7 @@ const fs = require('fs');
     await p.waitForSelector('.ch-page');
     await p.evaluate((fid) => { window.history.pushState({}, '', '/lab?fixture=' + fid + '&ctx=research');
       window.dispatchEvent(new CustomEvent('_dashprivate_pushstate')); }, FID);
-    await p.waitForSelector('#lab-home-input', { state: 'visible', timeout: 20000 });
+    await p.waitForSelector('#lab-p-identify .eg-tile', { state: 'visible', timeout: 20000 });  // CP9.6-B/C: opens on Identify
     r.linkOpened = new URL(p.url()).pathname;
     out.widths[w] = r;
     await ctx.close();

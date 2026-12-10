@@ -338,3 +338,64 @@ context, Home row navigation). Screenshots: `docs/screenshots/cp96_refine2/`.
 
 Broader layout proposal (owner section 4, not implemented):
 `cp96_matchlab_ia_proposal_20261210.md` with wireframes in `wireframes/`.
+
+## 13. Four-stage Match Lab (owner approval of the layout proposal, 10 Dec 2026)
+
+Implemented as an extension of CP9.6-B/C. Information architecture and presentation only:
+no change to Goal Model 1.1, Engine 3.1.0, Power & Tempo methodology, probabilities,
+adjustment limits (match context ±1.00, categories ±2.00, steps of 0.05, estimated goals
+0–10), the breakdown arithmetic (starting point + context + categories + manual), State
+A/B/C rules, market/edge/EV calculations (`diski9.odds.value.compare`), persistence
+(per-match `lab-store`, account Your View), entitlement or financial controls.
+
+**Structure.** One framework, `app/stages.py` (Identify · Understand the matchup;
+Investigate · Research the football; Evaluate · Form your own view; Decide · Compare with
+the market), used by the Match Lab tabs and Training Ground topic 10 (and later Lucy).
+`render_detail` children: header, a sticky summary + tab bar, four stage panels, the
+bookmaker reference.
+- **Identify:** model estimate (estimated goals, probabilities, "How it's calculated"), the
+  full Power & Tempo card (unchanged charts: labels, 50 lines, dynamic ranges, team colours,
+  legends, hover, history, freshness), statistics time basis.
+- **Investigate:** form, the goals market's record, league positions and head-to-head as
+  visible cards (no section dropdowns); one double-counting note. Lucy's future home.
+- **Evaluate:** the adjustment grid (all five categories and "Your estimated goals", home and
+  away, − / + steppers and typed values; ⓘ for each category's factors and guidance) and
+  Your View (estimated goals against the starting point, "How your estimate is built",
+  every market with Model / Yours / Change (pp)).
+- **Decide:** one table (Outcome · odds, Model, Yours, Market, Your edge, Your EV, Model EV
+  when adjusted); one glossary popover per concept; conditional positive-EV wording ("only
+  if your probability is right; not a recommendation"); "Making no selection is always a
+  valid decision"; the bookmaker reference; the Weekly Challenge panel (unchanged, explicit
+  choice only) shown with Decide.
+- **Summary (all stages):** model (or market-implied) estimated goals, Your View estimated
+  goals only once adjusted, and the selected market's probabilities labelled "Model
+  probabilities" or "Your View probabilities".
+
+**Behaviour.** All panels are rendered and switched in the browser, so inputs, stores and
+callbacks are unaffected by tab changes. The stage is kept (session) across market changes
+and restores; a newly opened match starts on Identify. Charts in a newly shown stage are
+resized. Arrow/Home/End keys move between tabs (`role="tablist"`).
+
+**Adjustments.** Sliders removed (owner decision A). The − / + buttons set the existing
+boxes in the browser (`STEP_JS`, same limits and formatting), so every edit takes the
+existing parsing, ordering gate (ML-01), persistence and reconciliation path. ML-01 for
+steppers: the edited box is not written back when the server's text equals what the
+browser sent (rapid steps cannot be undone by a late response); typed text the server
+reformats or rejects is still written back. Rebuild detection now requires every
+non-pattern input of `adjust`. "Clear Section B" was folded into Reset.
+
+**Training Ground.** Topic 10 uses the shared stage names and meanings; the heading is now
+"When a team improves but its score barely moves", and the example reads "moved by only
++0.2: a limited improvement".
+
+**Tests.** New `tests/test_cp96_matchlab_stages.py` (structure, shared names, summary
+labels, Power & Tempo in Identify, decision neutrality in States A and C, no Lucy UI yet,
+demo store = worked example; browser at 390/768/1280: stage switching, two quick steps both
+applied, Decide only shows the reference, market change keeps stage and Your View, charts
+resized after a hidden stage, keyboard navigation, a new match on Identify with its own
+view, the first match's Your View restored). `tests/demo_store.py` (Example League as a
+fully rated league) for browser checks and screenshots. Layout-dependent tests across the
+Match Lab suites rewritten to the new structure with the same values asserted; the ML-01
+delayed-response browser test now uses steppers and Reset.
+
+Screenshots: `docs/screenshots/cp96_stages/` (all four stages, 390/768/1280).

@@ -152,3 +152,17 @@ document.addEventListener("toggle", function (e) {
     try { window.Plotly.Plots.resize(g); } catch (err) { /* chart not ready yet */ }
   });
 }, true);
+
+// CP9.6-B/C: arrow keys move between the Match Lab stage tabs (standard tablist keys).
+document.addEventListener('keydown', function (e) {
+  const tab = e.target.closest && e.target.closest('.lab-tabs [role="tab"]');
+  if (!tab || !['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) { return; }
+  const tabs = Array.from(tab.parentElement.querySelectorAll('[role="tab"]'));
+  let i = tabs.indexOf(tab);
+  if (e.key === 'ArrowRight') { i = (i + 1) % tabs.length; }
+  else if (e.key === 'ArrowLeft') { i = (i - 1 + tabs.length) % tabs.length; }
+  else if (e.key === 'Home') { i = 0; } else { i = tabs.length - 1; }
+  e.preventDefault();
+  tabs[i].focus();
+  tabs[i].click();
+});

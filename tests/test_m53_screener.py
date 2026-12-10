@@ -29,6 +29,7 @@ from diski9.screener.engine import (
 )
 from diski9.screener.rank import rank
 
+from . import lab_layout as L
 from .factories import T0, fixture_item, seed_competition
 from .test_app import EPL_FIX, EXTRA, PROMOTED_FIX, PSL_FIX, _text, data, populated  # noqa: F401
 
@@ -344,8 +345,8 @@ def test_record_text_counts_and_missing_history():
 def test_btts_detail_shows_three_layers_with_market_matching_odds_table(data):
     r, ov, official = data.detail(EPL_FIX, "overall")
     d = render_detail(r, ov, official, "BTTS", data)
-    lab = _text(d.children[1])  # The Match Lab
-    market = _text(d.children[2])  # Bookmaker Market Reference
+    lab = _text(d.children[L.PANELS])  # the four stage panels (CP9.6-B/C)
+    market = _text(L.reference(d))  # Bookmaker Market Reference
     # team 1: ten 3-0 home wins; team 2: ten 1-1 away draws (Match Lab context)
     assert "BTTS in 0 of 10" in lab and "BTTS in 10 of 10" in lab
     # 21 current-season EPL matches in the fixture: below 30, so no league percentage
@@ -364,7 +365,7 @@ def test_over_under_detail_and_equal_pair(data):
     from diski9.app.views import goals_market_probabilities
 
     r, ov, official = data.detail(EPL_FIX, "overall")
-    summary = _text(render_detail(r, ov, official, "OU25", data).children[1])
+    summary = _text(render_detail(r, ov, official, "OU25", data).children[L.PANELS])
     assert "Over 2.5 in 10 of 10" in summary and "Under 2.5 in" not in summary
     assert "League Over 2.5 baseline" in summary
     block = goals_market_probabilities(
@@ -380,10 +381,10 @@ def test_over_under_detail_and_equal_pair(data):
 
 def test_limited_and_missing_history_states(data):
     r, ov, official = data.detail(PROMOTED_FIX, "overall")
-    lab = _text(render_detail(r, ov, official, "BTTS", data).children[1])
+    lab = _text(render_detail(r, ov, official, "BTTS", data).children[L.PANELS])
     assert "BTTS in 0 of 1" in lab and "Limited" in lab  # promoted team: 1 match
     r, ov, official = data.detail(EXTRA[0], "overall")
-    lab = _text(render_detail(r, ov, official, "BTTS", data).children[1])
+    lab = _text(render_detail(r, ov, official, "BTTS", data).children[L.PANELS])
     assert lab.count("No current-season history") == 2
     # no matches at all: Goal Model 1.1 gives no estimate (each team needs >= 2
     # current-season matches) and says so; nothing is substituted
@@ -406,15 +407,15 @@ def test_overall_and_venue_records_differ():
 def test_stale_and_unavailable_goals_markets(populated):
     stale = ScreenerData(populated, ttl_seconds=0, clock=lambda: T0 + 2 * timedelta(days=1))
     r, ov, official = stale.detail(EPL_FIX, "overall")
-    card = render_detail(r, ov, official, "BTTS", stale).children[2]
+    card = L.reference(render_detail(r, ov, official, "BTTS", stale))
     summary = _text(card)
     assert "Stale" in summary and "Prices may have changed" in summary and "52.6%" in summary
     assert stale.row("BTTS", r)["market_status"] == "stale"
     fresh = ScreenerData(populated, ttl_seconds=0, clock=lambda: T0)
     r, ov, official = fresh.detail(PSL_FIX, "overall")
-    card = render_detail(r, ov, official, "OU25", fresh).children[2]
+    card = L.reference(render_detail(r, ov, official, "OU25", fresh))
     assert "market-implied probabilities are unavailable" in _text(card)
-    assert "%" not in _text(card.children[:-1])  # no market figure invented
+    assert "%" not in _text(card)  # no market figure invented (comparison is in Decide)
     assert fresh.row("OU25", r)["market"] == "No odds"
 
 

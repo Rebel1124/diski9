@@ -499,7 +499,7 @@ def test_market_change_keeps_fixture_context_and_your_view(data):  # noqa: F811
         body, _, _, new_target, active, *_ = update(None, market, "/lab", [], target, store)
         assert new_target is no_update and active == target  # same fixture and context
         plain = update(None, market, "/lab", [], target, {})[0]  # no Your View: the baseline
-        seen.append(round(_slider(body, "lab-home-slider") - _slider(plain, "lab-home-slider"), 2))
+        seen.append(round(_slider(body, "lab-home-input") - _slider(plain, "lab-home-input"), 2))
     assert seen == [0.3, 0.3, 0.3]  # the frozen context's Your View in every market
     # the market is not an input of anything that writes picks or the draft
     writers = [k for k in app.callback_map if "ch-session" in k or "ch-prefs" in k]
@@ -511,8 +511,8 @@ def _slider(component, cid):
     def walk(node):
         if isinstance(node, dict):
             props = node.get("props", {})
-            if props.get("id") == cid:
-                return props.get("value")
+            if props.get("id") == cid:  # CP9.6-B/C: the final-estimate box (no slider)
+                return float(props.get("value"))
             for v in props.values():
                 got = walk(v)
                 if got is not None:

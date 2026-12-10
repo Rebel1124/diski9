@@ -31,6 +31,7 @@ from diski9.ingestion.fixtures import store_fixtures
 from diski9.odds.collect import OddsPage, reconcile_pages
 from diski9.screener import cache
 
+from . import lab_layout as L
 from .factories import T0, fixture_item, full_book, odds_item, seed_competition
 
 DAY = timedelta(days=1)
@@ -492,12 +493,15 @@ def test_detail_levels_and_form_breakdown(data):
     d = render_detail(r, ov, official, "1X2", data)
     text = _text(d)
     for phrase in (
-        "Match analysis",  # 6B.3: the page is the Match Lab; this card analyses one match
-        "A. Statistical baseline",
+        # CP9.6-B/C: the four stages replace the former Sections A-D
+        "Identify",
+        "Investigate",
+        "Evaluate",
+        "Decide",
+        "Model estimate",
         "estimated goals",
-        "B. Match context",
-        "C. Other factors to consider",
-        "D. Your adjustments",
+        "Your adjustments",
+        "Your View",
         "Bookmaker Market Reference",
         "Recent form (Diski Form Score)",
         "Points part = 2.5 × points ÷ 3N",
@@ -507,7 +511,7 @@ def test_detail_levels_and_form_breakdown(data):
         "League positions",
         "Consensus reference odds",
         "Avoid counting the same information twice",
-        "Model vs market",
+        "Your view against the market",
     ):
         assert phrase in text, phrase
     assert "xG" not in text.replace("not shot-based xG", "")
@@ -733,7 +737,7 @@ def test_market_card_selected_market_only_with_sources_and_margin(data):
         ("1X2", "1.45", ("1.80", "1.90"), "24.7%"),  # 1/1.45 + 1/3.40 + 1/3.80 - 1
         ("BTTS", "1.80", ("1.45", "1.90"), "5.6%"),  # 1/1.80 + 1/2.00 - 1
     ):
-        card = render_detail(r, ov, official, market, data).children[2]
+        card = L.reference(render_detail(r, ov, official, market, data))
         text = _text(card)
         assert own in text and not any(o in text for o in others)  # this market only
         assert "3 independent bookmaker groups" in text
@@ -744,7 +748,7 @@ def test_market_card_selected_market_only_with_sources_and_margin(data):
         # Engine 3.0: positions and head-to-head moved to The Match Lab
         accs = _find(card, lambda c: isinstance(c, h.Details) and c.className == "acc")
         assert accs == []
-        lab = render_detail(r, ov, official, market, data).children[1]
+        lab = L.panel(render_detail(r, ov, official, market, data), "investigate")
         assert "League positions" in _text(lab) and "Head-to-head" in _text(lab)
         assert "Odds details" not in text and "other markets" not in text.lower()
 
@@ -768,7 +772,8 @@ def test_market_implied_probabilities_in_1x2_summary(populated):
     for clock, status in ((T0, "Fresh"), (T0 + 2 * DAY, "Stale")):
         d = ScreenerData(populated, ttl_seconds=0, clock=lambda c=clock: c)
         r, ov, official = d.detail(EPL_FIX, "overall")
-        card = render_detail(r, ov, official, "1X2", d).children[2]
+        detail = render_detail(r, ov, official, "1X2", d)
+        card = L.reference(detail)
         text = _text(card)
         assert text.startswith("Bookmaker Market Reference")
         assert "not Diski 9 predictions" in text
@@ -778,15 +783,16 @@ def test_market_implied_probabilities_in_1x2_summary(populated):
             assert f"{float(ip.margin_adjusted[o]) * 100:.1f}%" in text
         total = sum(float(v) for v in ip.margin_adjusted.values()) * 100
         assert abs(total - 100) < 1e-6
-        assert "not betting advice" in text  # comparison only, no recommendation
+        # comparison only, no recommendation (the comparison is in Decide)
+        assert "not betting advice" in _text(L.panel(detail, "decide"))
     d = ScreenerData(populated, ttl_seconds=0, clock=lambda: T0)
     r, ov, official = d.detail(PSL_FIX, "overall")
-    card = render_detail(r, ov, official, "1X2", d).children[2]
-    text = _text(card)
+    detail = render_detail(r, ov, official, "1X2", d)
+    text = _text(L.reference(detail))
     assert "market-implied probabilities are unavailable" in text
-    assert (
-        "Market data unavailable: no bookmaker prices to compare with" in text
-    )  # nothing invented
+    decide = _text(L.panel(detail, "decide"))
+    assert "Market data unavailable" in decide  # nothing invented
+    assert "no bookmaker prices to compare with" in decide
 
 
 def test_compact_limited_marker_in_table(data):

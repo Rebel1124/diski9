@@ -20,6 +20,7 @@ from diski9.screener import goal_model as gm
 from diski9.screener import ratings as rt
 
 from .. import power_tempo as pt
+from .. import stages
 
 HYPOTHETICAL = "Hypothetical example league: fictional teams and results, for learning only."
 # break-even example (formatting of exact arithmetic; no model involved)
@@ -338,6 +339,13 @@ def topic_tempo() -> list:
 
 
 # ------------------------------------------------------------------ topic 10
+# the shared stage names and meanings (``stages``) with a Power & Tempo example for each
+STEP_DETAIL = {
+    stages.IDENTIFY: "Power and Tempo point to a match or market worth a closer look.",
+    stages.INVESTIGATE: "Team news, injuries, motivation, context.",
+    stages.EVALUATE: "Adjust the estimated goals for what the model hasn't captured.",
+    stages.DECIDE: "Your probabilities against the odds; no selection is always valid.",
+}
 SCREENING = (
     ("Similar Power, high Tempo", "Over 2.5 goals and Both Teams to Score may be worth a look."),
     ("Similar Power, low Tempo", "Under 2.5 goals and the draw may be worth a look."),
@@ -361,36 +369,21 @@ def topic_together() -> list:
             [
                 html.Div(
                     [
-                        html.Strong("1 Identify"),
-                        html.Span("Power and Tempo point to a match or market worth a closer look"),
+                        html.Strong(f"{i} {name}"),
+                        html.Span(meaning),
+                        html.Span(STEP_DETAIL[key], className="muted small"),
                     ],
-                    className="tg-step tg-step-on",
-                ),
-                html.Div(
-                    [
-                        html.Strong("2 Investigate"),
-                        html.Span("Team news, injuries, motivation, context"),
-                    ],
-                    className="tg-step",
-                ),
-                html.Div(
-                    [
-                        html.Strong("3 Evaluate"),
-                        html.Span("Estimated goals and probabilities against the odds"),
-                    ],
-                    className="tg-step",
-                ),
-                html.Div(
-                    [html.Strong("4 Decide"), html.Span("Your call, including not to bet at all")],
-                    className="tg-step",
-                ),
+                    className="tg-step tg-step-on" if key == stages.IDENTIFY else "tg-step",
+                )  # fmt: skip
+                for i, (key, name, meaning) in enumerate(stages.STAGES, 1)
             ],
             className="tg-steps",
         ),
         _p(
-            "Power and Tempo are screening tools: they help you find matches and markets worth "
-            "investigating. Whether there is any value is decided later, at the Evaluate stage, "
-            "by comparing probabilities with prices."
+            "Power and Tempo are screening tools for the Identify stage: they help you find "
+            "matches and markets worth investigating. You form your own view at Evaluate, and "
+            "whether a price offers any value is checked at Decide, by comparing probabilities "
+            "with the market. The Match Lab uses the same four stages."
         ),
         html.H4("Reading the league chart", className="tg-sub"),
         _p(
@@ -414,18 +407,19 @@ def topic_together() -> list:
             "the size of the effects, the venue, the league's scoring level, the estimated "
             "goals and the model probabilities."
         ),
-        html.H4("When a stronger team's score falls", className="tg-sub"),
+        html.H4("When a team improves but its score barely moves", className="tg-sub"),
         _p(
             "Think of a runner who gets faster while the rest of the field speeds up even "
-            "more: their time improved, but their place didn't. A team's own rating can rise "
-            "while its league-relative score falls, because the whole league moved. It happens "
-            "in real leagues too: a leading team can keep getting stronger while its Power "
-            "score dips, because the gaps between the other teams grow as the season settles."
+            "more: their time improved, but their place hardly changed. A team's own rating can "
+            "rise while its league-relative score barely moves, or even dips, because the "
+            "whole league moved. It happens in real leagues too: a leading team can keep "
+            "getting stronger while its Power score stalls, because the gaps between the other "
+            "teams grow as the season settles."
         ),
         _p(
             f"In our example league, Ashford won 4-1 at Fairhaven and their own rating rose, yet "
-            f"their Power score moved by only {r5['change']['display']['power_score']}, because "
-            "the rest of the league moved too."
+            f"their Power score moved by only {r5['change']['display']['power_score']}: a limited "
+            "improvement, because the rest of the league moved too."
         ),
         html.H4("A likely winner is not necessarily a good bet", className="tg-sub"),
         _p(
@@ -442,8 +436,9 @@ def topic_together() -> list:
             "would count the same evidence twice."
         ),
         key_idea(
-            "Identify with Power and Tempo, investigate the football, evaluate prices with "
-            "probabilities, then decide - and deciding not to bet is always an option."
+            "Identify with Power and Tempo, investigate the football, evaluate by forming your "
+            "own view, then decide by comparing with the market - and making no selection is "
+            "always a valid decision."
         ),
     ]
 

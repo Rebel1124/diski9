@@ -166,14 +166,14 @@ def test_training_ground_links_and_ev_wording(data):  # noqa: F811
     r, _, _ = data.detail(EPL_FIX)
     dumped = json.dumps(lab.baseline_section(r, "1X2").to_plotly_json(), default=str)
     assert "/learn#tg-estimated-goals" in dumped and "/learn#tg-probabilities" in dumped
-    glossary = json.dumps(lab.value_glossary().to_plotly_json(), default=str)
-    assert "/learn#tg-odds" in glossary and "/learn#tg-probabilities" in glossary
-    assert lab.EV_SHORT.startswith(
-        "Expected value (EV) is the average gain or loss you would expect per credit if your "
-        "probability estimate were correct."
-    )
-    assert "+15.5%" in jtext(lab.ev_explainer()) and "2.10" in jtext(lab.ev_explainer())
-    assert lab.EV_CAUTION in jtext(lab.ev_explainer())  # caution kept
+    # CP9.6-B/C Decide: the long explainers moved to the Training Ground links; the EV
+    # popover and the conditional wording stay on the page
+    _, ov, _ = data.detail(EPL_FIX)
+    decide = lab.decide_view("1X2", ov, r["goal_model"]["probabilities"], None)
+    dumped = json.dumps([c.to_plotly_json() for c in decide], default=str)
+    assert "/learn#tg-odds" in dumped and "/learn#tg-probabilities" in dumped
+    assert "Positive estimated EV does not guarantee a profit" in jtext(lab.decide_help())
+    assert "does not guarantee a profit" in education.short("ev")  # caution kept
     assert "probability × decimal odds − 1" in education.long("ev")  # definition unchanged
     meth = json.dumps(methodology.methodology_section().to_plotly_json(), default=str)
     assert "/learn#tg-estimated-goals" in meth and "/learn#tg-probabilities" in meth
@@ -193,7 +193,7 @@ const { chromium } = require('playwright');
     const r = {};
     const overflow = () => p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     await p.goto(BASE + 'lab?fixture=' + FID);
-    await p.waitForSelector('#lab-home-input', { state: 'visible', timeout: 20000 });
+    await p.waitForSelector('.lab-tabs', { timeout: 20000 });  // CP9.6-B/C: opens on Identify
     await p.locator('summary', { hasText: "How it's calculated" }).first().click();
     await p.waitForSelector('.sc-grid', { state: 'visible' });
     r.cells = await p.locator('.sc-grid td.sc-cell').count();
@@ -209,24 +209,29 @@ const { chromium } = require('playwright');
     // Your View active: the grid stays the labelled model baseline
     const compare = () => p.evaluate(() => (document.querySelector('#lab-output') || {}).innerText || '');
     const cmpBefore = await compare();
+    await p.locator('.lab-tab.t-evaluate').click();  // the adjustments are in Evaluate
     const inp = p.locator('input#lab-home-input, #lab-home-input input').first();
+    await inp.waitFor({ state: 'visible' });
     await inp.fill('3.00'); await inp.press('Enter');
     await p.waitForFunction((t) => ((document.querySelector('#lab-output') || {}).innerText || '') !== t,
       cmpBefore, { timeout: 15000 });
     r.yourViewChanged = (await compare()) !== cmpBefore;
+    await p.locator('.lab-tab.t-identify').click();  // the grid is the model baseline (Identify)
     r.gridAfter = await gridText();
     r.overflowYourView = await overflow();
     if (SHOTS) { await p.locator('.sc-section').screenshot({ path: `${SHOTS}/cp3b2_grid_yourview_${w}.png` });
+      await p.locator('.lab-tab.t-evaluate').click();
       await p.locator('#lab-output').screenshot({ path: `${SHOTS}/cp3b2_yourview_output_${w}.png` }); }
-    // the 390 px value-box fix: a signed value fits every Your View +/- box
-    await p.evaluate(() => document.querySelectorAll('#lab-root details').forEach(d => d.open = true));
-    r.boxes = await p.evaluate(() => [...document.querySelectorAll('.mini-adjust input')].map(el => {
+    // the 390 px value-box fix: a signed value fits every adjustment box (the grid steppers)
+    await p.locator('.lab-tab.t-evaluate').click();
+    r.boxes = await p.evaluate(() => [...document.querySelectorAll('.stepper input')].map(el => {
       const old = el.value; el.value = '+0.30'; const fit = el.scrollWidth <= el.clientWidth + 0.5;
       el.value = old; return fit; }));
-    if (SHOTS) { const box = p.locator('.mini-adjust').first(); await box.scrollIntoViewIfNeeded();
-      await p.evaluate(() => { const el = document.querySelector('.mini-adjust input'); el.value = '+0.30'; });
-      await p.locator('.cat-field').first().screenshot({ path: `${SHOTS}/cp3b2_valuebox_${w}.png` }); }
+    if (SHOTS) { const box = p.locator('.stepper').first(); await box.scrollIntoViewIfNeeded();
+      await p.evaluate(() => { const el = document.querySelector('.stepper input'); el.value = '+0.30'; });
+      await box.screenshot({ path: `${SHOTS}/cp3b2_valuebox_${w}.png` }); }
     r.overflowAllOpen = await overflow();
+    await p.locator('.lab-tab.t-identify').click();
     // Training Ground link from the Match Lab grid opens topic 7
     await p.locator(".sc-section a[href='/learn#tg-probabilities']").click();
     await p.waitForFunction(() => { const d = document.getElementById('tg-probabilities'); return d && d.open; });
