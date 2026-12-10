@@ -127,6 +127,8 @@ A line-by-line review found three genuine defects, now fixed (no mathematical ch
 
 These changes are not yet covered by an integrated CI run. **Owner decision (10 Dec 2026): fold the coverage into the next code CI (start of CP9.6)**; no separate CI run now.
 
+**Superseded (owner, 10 Dec 2026; P9-PT-C3C-ACCEPT-CI226).** C3-C is accepted for progression to C3-L. The integrated coverage now comes from **one consolidated CI226 after C3-L**, not from the first CP9.6 CI: C3-L probes, then review against the agreed criteria, then targeted fixes only for genuine material defects, then focused local regression tests, then CI226 (covering `839e906` and any C3-L fixes), then owner acceptance and formal C3 closure. CP9.6 follows under separate authorisation. CI225 remains the historical integrated result for `7f33fdc`.
+
 ## 4. Test results
 
 | Run | Result |
