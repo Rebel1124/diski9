@@ -478,3 +478,21 @@ Demo store: five earlier Brookvale v Ashford meetings and one Carrow v Glenmoor 
 (previous seasons, never used by the model, form or ratings) so head-to-head has content.
 
 Screenshots: `docs/screenshots/cp96_refine3/` (ml_* and tg_* at 390/768/1280).
+
+## 15. Owner acceptance of CP9.6-B and CP9.6-C (10 Dec 2026)
+
+**CP9.6-B and CP9.6-C are formally accepted by the owner.** Approved: the four-stage Match Lab,
+the revised stage navigation, the scoreline layout, consistent expanders, aligned cards and the
+three-level Training Ground; also the rapid-edit correction (§14 item 7) and the browser-test
+synchronisation refinement.
+
+- **Accepted implementation evidence:** commit `ce87b77` on `feature/phase-9-lucy`; 1,055
+  targeted tests passing locally (lint and format clean), including browser checks at 390, 768
+  and 1280 px.
+- **Kept as regression protection:** the rapid multi-box convergence and per-frame no-flash
+  browser checks, the `_write_back` / `triggered_edits` unit tests, and every existing
+  mathematical and behavioural safeguard.
+- **Integrated CI:** retained for CP9.6-F as agreed (not run for B/C).
+- No further Match Lab or Training Ground visual refinements are required at this stage.
+- Next: CP9.6-D authorised (Lucy workspace and text interaction); CP9.6-E, CP9.6-F, CP9.7 and
+  later are not authorised.
