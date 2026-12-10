@@ -528,7 +528,7 @@ def test_evaluate_grid_structure_and_education(data):
         "Travel demands",
         "Relevant tactical matchups",
         "Title or relegation circumstances",
-        "not included in the statistical model",
+        "Adjust only for information the model has not already captured",
         "leave an adjustment at 0.00 when the evidence is unclear",
         "avoid counting the same information twice",
         "never assigns a value",
@@ -588,12 +588,18 @@ def test_form_score_two_levels(data):
     t = _text(primary)
     assert "out of 5" in t and "League Form Score average" in t and "Recent results" in t
     assert "Points part" not in t and "Venue context" not in t  # formulas one level down
-    detail = [c for c in body if isinstance(c, html.Details)][0]
-    assert _text(detail.children[0]) == "Calculation and detail"
+    detail = [c for c in body if isinstance(c, html.Details)
+              and _text(c.children[0]) == "Calculation and detail"][0]  # fmt: skip
     assert not getattr(detail, "open", False)
     dt = _text(detail)
     assert "Points part = 2.5 × points ÷ 3N" in dt and "Venue context" in dt
-    assert "Matches used" in dt
+    # CP9.6-B/C refinement: the matches are their own expander beside the detail, not
+    # nested inside it (collapsed by default)
+    assert not _find(detail, lambda c: isinstance(c, html.Details) and c is not detail
+                     and "acc" in str(getattr(c, "className", "")).split())  # fmt: skip
+    matches = [c for c in _find(form, lambda c: isinstance(c, html.Details))
+               if _text(c.children[0]) == "Matches used for recent form"]  # fmt: skip
+    assert len(matches) == 1 and not getattr(matches[0], "open", False)
 
 
 def test_market_dropdown_and_league_multiselect(data):
@@ -723,16 +729,26 @@ def test_browser_filters_and_section_c_d_flow(data):
 
 # ------------------------------------------------ static factor guidance (MVP refinement)
 def test_factor_guidance_replaces_note_boxes(data):
-    from diski9.app.lab import CATEGORIES, CATEGORY_GUIDANCE, FACTORS_CAUTION, FACTORS_NOTE
+    from diski9.app.lab import (
+        CATEGORIES,
+        CATEGORY_GUIDANCE,
+        EVALUATE_INTRO,
+        FACTORS_CAUTION,
+        FACTORS_NOTE,
+    )
 
     r, ov, off = data.detail(EPL_FIX)
     d = render_detail(r, ov, off, "1X2", data)
     assert set(CATEGORY_GUIDANCE) == {k for k, _, _ in CATEGORIES}  # one per existing factor
     t = " ".join(_text(d).split())
-    for text_ in (*CATEGORY_GUIDANCE.values(), FACTORS_NOTE, FACTORS_CAUTION):
+    for text_ in (*CATEGORY_GUIDANCE.values(), EVALUATE_INTRO, FACTORS_CAUTION):
         assert text_ in t
         assert "xG" not in text_  # estimated goals, never shot-based xG
+    # CP9.6-B/C refinement: Match Lab's own intro (owner wording); the shared, pinned
+    # FACTORS_NOTE (also in Lucy's methodology prompts) is unchanged
     assert "0.00 when the evidence is unclear" in FACTORS_NOTE
+    assert "0.00 when the evidence is unclear" in EVALUATE_INTRO
+    assert "not included in the statistical model" not in t
     assert "Research notes" not in t and "Why are you making this adjustment" not in t
     ids = [getattr(c, "id", None) for c in _find(d, lambda c: getattr(c, "id", None))]
     assert not [

@@ -57,7 +57,8 @@ def analyse(lambda_home: float, lambda_away: float) -> dict:
 
 
 def _pct(x: float) -> str:
-    return f"{100 * x:.1f}%"
+    # display only: a float residue such as -1e-17 is shown as 0.0%, never "-0.0%"
+    return f"{100 * x + 0.0:.1f}%" if round(100 * x, 1) != 0 else "0.0%"
 
 
 def _cell_class(i: int, j: int, top: tuple[int, int]) -> str:
@@ -100,58 +101,64 @@ def section(home: str, away: str, lambda_home: float, lambda_away: float) -> htm
                                   html.Td(_pct(r["other"]), className="num"),
                                   html.Td(_pct(r["total"]), className="num")]))  # fmt: skip
     ti, tj = top
-    return html.Div(
+    grid_col = html.Div(
         [
             html.P("5. Scoreline chances - Diski 9 model baseline", className="explain sc-title"),
-            html.P(
-                f"Based on the model's estimated goals ({gm_goals(lambda_home)} and "
-                f"{gm_goals(lambda_away)}), not on any Your View adjustment. Each cell is the "
-                "chance of that exact score: the home team's chance of scoring that many goals "
-                "× the away team's. This treats the two teams' goals as independent.",
-                className="muted small",
-            ),
             html.Div(
                 html.Table([html.Thead(head), html.Tbody(body)], className="grid compact sc-grid"),
-                className="scroll-x sc-wrap",
+                className="sc-wrap",
             ),  # fmt: skip
             legend,
             html.P(
                 [
                     "Other scores (6 or more goals for either team): ",
                     html.Strong(_pct(a["other"])),
-                    ". They are counted below, not left out.",
+                    ". They are counted in the market totals, not left out.",
                 ],
                 className="small",
             ),
+        ],
+        className="sc-col sc-col-grid",
+    )
+    recon_col = html.Div(
+        [
+            html.P("6. Adding up the scores gives each market", className="explain sc-title"),
+            html.Table(
+                [
+                    html.Thead(
+                        html.Tr(
+                            [
+                                html.Th(""),
+                                html.Th("Scores shown", className="num"),
+                                html.Th("Other scores", className="num"),
+                                html.Th("Model total", className="num"),
+                            ]
+                        )
+                    ),
+                    html.Tbody(recon),
+                ],
+                className="grid compact sc-recon",
+            ),
+        ],
+        className="sc-col sc-col-recon",
+    )
+    return html.Div(
+        [
+            html.P(
+                f"Based on the model's estimated goals ({gm_goals(lambda_home)} and "
+                f"{gm_goals(lambda_away)}), not on any Your View adjustment. Each cell is the "
+                "chance of that exact score: the home team's chance of scoring that many goals "
+                "× the away team's. This treats the two teams' goals as independent. Adding up "
+                "the right cells, plus other scores, gives each market's model total.",
+                className="muted small",
+            ),
+            html.Div([grid_col, recon_col], className="sc-pair"),
             html.P(
                 f"The most likely single score is {ti}-{tj} ({_pct(cells[ti][tj])}), but that is "
                 "not a prediction of the result: most of the chance is spread over other "
                 "scores. A displayed 0.0% may represent a very small probability rather than an "
-                "impossible outcome.",
-                className="muted small",
-            ),
-            html.P("6. Adding up the scores gives each market:", className="explain"),
-            html.Div(
-                html.Table(
-                    [
-                        html.Thead(
-                            html.Tr(
-                                [
-                                    html.Th(""),
-                                    html.Th("Scores shown", className="num"),
-                                    html.Th("Other scores", className="num"),
-                                    html.Th("Model total", className="num"),
-                                ]
-                            )
-                        ),
-                        html.Tbody(recon),
-                    ],
-                    className="grid compact sc-recon",
-                ),
-                className="scroll-x",
-            ),  # fmt: skip
-            html.P(
-                "Displayed percentages may not add up exactly due to rounding.",
+                "impossible outcome. Displayed percentages may not add up exactly due to "
+                "rounding.",
                 className="muted small",
             ),
             html.P(

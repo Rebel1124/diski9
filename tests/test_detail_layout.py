@@ -52,7 +52,7 @@ def test_match_lab_then_bookmaker_card_in_every_market(data, market):
     tabs = [
         _text(t) for t in _find(d.children[L.STICKY], lambda c: getattr(c, "role", "") == "tab")
     ]
-    assert [t.split()[1] for t in tabs] == ["Identify", "Investigate", "Evaluate", "Decide"]
+    assert [t.split()[0] for t in tabs] == ["Identify", "Investigate", "Evaluate", "Decide"]
     assert " ".join(_text(L.panel(d, "identify")).split()).startswith("Model estimate")
     assert _text(market_card).startswith(
         "Bookmaker Market Reference Market-implied probabilities are derived from bookmaker "
@@ -120,7 +120,7 @@ def test_form_tiles_and_results_in_matches_used(data):
     matches = [
         a
         for a in _find(form, lambda c: isinstance(c, html.Details))
-        if _text(a.children[0]) == "Matches used"
+        if _text(a.children[0]) == "Matches used for recent form"
     ][0]
     tables = _find(matches, lambda c: isinstance(c, html.Table))
     assert len(tables) == 2
@@ -174,6 +174,8 @@ const visible = (p) => p.evaluate(() =>
       document.querySelectorAll('#lab-p-investigate .inv-grid > details').length);
     // keyboard: arrow keys move between the stage tabs
     await p.locator('.lab-tab.t-investigate').focus(); await p.keyboard.press('ArrowRight');
+    await p.waitForFunction(() => document.querySelector('#lab-p-evaluate').offsetParent !== null,
+                            null, { timeout: 5000 }).catch(() => {});
     r.keyboard = await visible(p);
     await p.locator('.lab-tab.t-decide').click();
     r.titles = await p.evaluate(() =>

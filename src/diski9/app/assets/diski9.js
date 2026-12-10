@@ -106,8 +106,12 @@ document.addEventListener("keydown", function (e) {
     if (!h || h.indexOf("#tg-") !== 0) { done = ""; return; }
     if (h === done) return;
     const el = document.getElementById(h.slice(1));
-    if (!el || el.tagName !== "DETAILS") return;
-    el.open = true;
+    if (!el) return;
+    // a topic card, or an anchor inside one (e.g. #tg-tempo within Power & Tempo):
+    // open the card and any expander around the anchor; a level heading just scrolls
+    for (let d = el.closest("details"); d; d = d.parentElement && d.parentElement.closest("details")) {
+      d.open = true;
+    }
     el.scrollIntoView({ block: "start" });
     done = h;
   }

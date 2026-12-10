@@ -1021,7 +1021,7 @@ def goals_breakdown_table(r: dict, market: str) -> html.Div:
 
 
 # ------------------------------------------------------------------- level 3
-def matches_section(r: dict, market: str) -> html.Details:
+def matches_section(r: dict, market: str, title: str = "Matches used") -> html.Details:
     key = "form" if market == "1X2" else "goals"
     venue = r["basis"] == "venue"
     if market == "1X2":
@@ -1049,7 +1049,7 @@ def matches_section(r: dict, market: str) -> html.Details:
             )
         )
         parts.append(matches_table(tm[key]["matches"], market))
-    return accordion("Matches used", *parts)
+    return accordion(title, *parts)
 
 
 def matches_table(matches: list[dict], market: str) -> html.Div:
@@ -1143,33 +1143,47 @@ def positions_section(r: dict, official: dict) -> html.Details:
     )
     return accordion(
         "League positions",
-        html.P(label, className="muted small"),
+        html.P(label, className="muted small card-sub"),
         html.Table([head, html.Tbody(body)], className="grid compact"),
-        html.P(
-            "Context only; league position does not affect any indicator.", className="muted small"
-        ),
+        html.P("Context only; does not affect any indicator.", className="muted small card-foot"),
     )
 
 
 def h2h_section(r: dict) -> html.Details:
     h = r["head_to_head"]
+    foot = "Context only; does not affect any indicator."
     if not h:
         return accordion(
             "Head-to-head",
-            html.P("No previous meetings in the stored leagues.", className="muted small"),
+            html.P("No previous meetings in the stored leagues.", className="muted small card-sub"),
+            html.P(foot, className="muted small card-foot"),
         )
     rows = [
         html.Tr(
             [
-                html.Td(m["date"]),
-                html.Td(f"{m['home']} {m['score']} {m['away']}"),
+                html.Td(m["date"], className="h2h-date"),
                 html.Td(
-                    [m["competition"]]
-                    + (
-                        [" ", pill(m["round"], "subtle")]
-                        if m["round"] and not m["round"].startswith("Regular")
-                        else []
-                    )
+                    [
+                        html.Div(
+                            [
+                                m["home"],
+                                " ",
+                                html.Span(m["score"], className="h2h-score"),
+                                " ",
+                                m["away"],
+                            ],
+                            className="h2h-match",
+                        ),  # fmt: skip
+                        html.Div(
+                            [m["competition"]]
+                            + (
+                                [" ", pill(m["round"], "subtle")]
+                                if m["round"] and not m["round"].startswith("Regular")
+                                else []
+                            ),
+                            className="h2h-comp muted small",
+                        ),
+                    ]
                 ),
                 html.Td(pill("older", "subtle") if m["older"] else ""),
             ]
@@ -1177,12 +1191,15 @@ def h2h_section(r: dict) -> html.Details:
         for m in h
     ]
     return accordion(
-        "Head-to-head (last 5 meetings)",
+        "Head-to-head",
+        html.P(
+            f"Last {len(h)} meeting{'s' if len(h) != 1 else ''} in the stored leagues",
+            className="muted small card-sub",
+        ),  # fmt: skip
         html.Div(html.Table(html.Tbody(rows), className="grid compact"), className="scroll-x"),
         html.P(
-            "Context only; head-to-head does not affect any indicator. "
-            "'Older' means more than one season ago.",
-            className="muted small",
+            foot + (" 'Older': more than one season ago." if any(m["older"] for m in h) else ""),
+            className="muted small card-foot",
         ),
     )
 

@@ -29,6 +29,16 @@ ROUND9 = (("Brookvale", "Ashford"), ("Glenmoor", "Carrow"), ("Harwick", "Lowmoor
 FIXTURES = {pair: 9001 + i for i, pair in enumerate(ROUND9)}
 MAIN = FIXTURES[("Brookvale", "Ashford")]
 OTHER = FIXTURES[("Glenmoor", "Carrow")]
+# earlier meetings for the head-to-head card (previous seasons; never used by the Goal
+# Model, form or Power & Tempo, which read the current season only)
+PAST = (  # (season, days before the season start, home, away, home goals, away goals)
+    (2025, 110, "Ashford", "Brookvale", 2, 1),
+    (2025, 230, "Brookvale", "Ashford", 1, 1),
+    (2024, 120, "Brookvale", "Ashford", 0, 2),
+    (2024, 250, "Ashford", "Brookvale", 3, 2),
+    (2023, 120, "Brookvale", "Ashford", 2, 0),
+    (2025, 140, "Carrow", "Glenmoor", 1, 0),
+)
 PRICES = {  # (home, draw, away), plausible prices per round-9 match
     MAIN: ("2.55", "3.60", "2.70"),
     OTHER: ("1.95", "3.70", "3.80"),
@@ -62,6 +72,11 @@ def build(path) -> str:
         )  # fmt: skip
         for m in ex.matches()
     ]
+    for k, (season, back, h, a, hg, ag) in enumerate(PAST):
+        items.append(_named(fixture_item(8001 + k, ex.ID[h], ex.ID[a], league=EPL,
+                                         season=season,
+                                         kickoff=ex.START - timedelta(days=back + 365 * (2025 - season)),
+                                         ft=(hg, ag), round_name="Regular Season - 20")))  # fmt: skip
     ko = ex.START + timedelta(days=7 * 8)
     for (h, a), fid in FIXTURES.items():
         items.append(_named(fixture_item(fid, ex.ID[h], ex.ID[a], league=EPL, season=2026,
@@ -84,7 +99,7 @@ def build(path) -> str:
         )
     ]
     with eng.begin() as conn:
-        seed_competition(conn, EPL, years=(2025, 2026), name="Premier League")
+        seed_competition(conn, EPL, years=(2023, 2024, 2025, 2026), name="Premier League")
         store_fixtures(conn, items, lambda: NOW - timedelta(hours=2))
         reconcile_pages(conn, EPL, 2026, pages, clock=lambda: NOW - timedelta(hours=1))
         cache.refresh(conn, list(FIXTURES.values()), NOW, NOW)

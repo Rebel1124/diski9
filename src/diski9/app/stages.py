@@ -16,6 +16,9 @@ STAGES: tuple[tuple[str, str, str], ...] = (
     (EVALUATE, "Evaluate", "Form your own view"),
     (DECIDE, "Decide", "Compare with the market"),
 )
+# a simple icon per stage (diski9.app.icons names)
+ICONS = {IDENTIFY: "target", INVESTIGATE: "search", EVALUATE: "sliders", DECIDE: "scale"}
+NAV_TITLE = "Analyse this match"
 KEYS = tuple(k for k, _, _ in STAGES)
 NAMES = {k: name for k, name, _ in STAGES}
 DEFAULT = IDENTIFY
@@ -26,5 +29,5 @@ def valid(tab) -> str:
     return tab if tab in KEYS else DEFAULT
 
 
-__all__ = ["DECIDE", "DEFAULT", "EVALUATE", "IDENTIFY", "INVESTIGATE", "KEYS", "NAMES",
-           "STAGES", "valid"]  # fmt: skip
+__all__ = ["DECIDE", "DEFAULT", "EVALUATE", "ICONS", "IDENTIFY", "INVESTIGATE", "KEYS", "NAMES",
+           "NAV_TITLE", "STAGES", "valid"]  # fmt: skip

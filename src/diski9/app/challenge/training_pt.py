@@ -238,7 +238,7 @@ def topic_power() -> list:
                 cls="tg-level tg-level-3",
             ),
             note(
-                "k = 12 (strength) and k = 96 (Tempo, topic 9) are fixed Goal Model "
+                "k = 12 (strength) and k = 96 (Tempo, below) are fixed Goal Model "
                 f"{gm.GOAL_MODEL_VERSION} parameters chosen by historical research "
                 f"({w['model_info']['calibrated_on']}). They are taken as given, not "
                 "calculated from a league's results."
@@ -443,26 +443,62 @@ def topic_together() -> list:
     ]
 
 
+# ------------------------------------------------------------------ topic 8
+# CP9.6-B/C refinement (owner): Power and Tempo in one topic, each in its own subsection.
+# The Tempo subsection keeps the anchor ``tg-tempo``, so existing links still open it.
+def _without_key_idea(kids: list) -> list:
+    return [k for k in kids if getattr(k, "className", None) != "tg-key"]
+
+
+def topic_power_tempo() -> list:
+    return [
+        _p(
+            "Power and Tempo are two league-relative scores built from this season's results "
+            "by the same Goal Model that produces the estimated goals. Power is about how "
+            "strong a team is; Tempo is about how many goals tend to happen around it."
+        ),
+        html.Div(
+            [html.H3("Power", className="tg-part-title"), *_without_key_idea(topic_power())],
+            id="tg-power-part",
+            className="tg-part",
+        ),
+        html.Div(
+            [html.H3("Tempo", className="tg-part-title"), *_without_key_idea(topic_tempo())],
+            id="tg-tempo",
+            className="tg-part",
+        ),
+        html.H4("Already part of the estimated goals", className="tg-sub"),
+        _p(
+            "Both scores come from the same results and the same model as the estimated goals, "
+            "so they are already reflected in them. Adding them again would count the same "
+            "evidence twice."
+        ),
+        key_idea(
+            "Power describes a team's season so far, relative to its league; Tempo describes "
+            "the scoring environment around it, not playing speed. Use them as screening tools "
+            "to spot matches worth a closer look - never as a prediction, a selection signal "
+            "or a reason to add goals again."
+        ),
+    ]
+
+
 TOPICS = (
     (
         "tg-power",
-        "Understanding Power",
-        "Underlying scoring strength according to our model, compared with the league (50 is "
-        "average).",
-        topic_power,
-    ),
-    (
-        "tg-tempo",
-        "Understanding Tempo",
-        "The scoring environment around a team's matches - not playing speed.",
-        topic_tempo,
+        "Understanding Power & Tempo",
+        "Underlying scoring strength and the scoring environment, compared with the league "
+        "(50 is average) - not playing speed.",
+        topic_power_tempo,
     ),
     (
         "tg-power-tempo",
-        "Using Power and Tempo together",
+        "Using Power & Tempo together",
         "Spot matches worth investigating, then evaluate, then decide.",
         topic_together,
     ),
 )
+# Training Ground anchors that now live inside another topic (old link -> its topic card)
+ALIASES = {"tg-tempo": "tg-power"}
 
-__all__ = ["TOPICS", "topic_power", "topic_tempo", "topic_together"]
+__all__ = ["ALIASES", "TOPICS", "topic_power", "topic_power_tempo", "topic_tempo",
+           "topic_together"]  # fmt: skip

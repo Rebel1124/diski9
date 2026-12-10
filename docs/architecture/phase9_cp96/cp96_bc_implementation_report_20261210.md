@@ -399,3 +399,82 @@ Match Lab suites rewritten to the new structure with the same values asserted; t
 delayed-response browser test now uses steppers and Reset.
 
 Screenshots: `docs/screenshots/cp96_stages/` (all four stages, 390/768/1280).
+
+## 14. Final Match Lab and Training Ground UI refinements (owner review of e2ed6bb, 10 Dec 2026)
+
+Presentation, navigation and accessibility only; one behavioural fix (rapid edits, below).
+No change to Goal Model 1.1, Engine 3.1.0, Power & Tempo methodology, scoreline and market
+arithmetic, adjustment categories, limits and increments, State A/B/C, persistence,
+entitlements, Weekly Challenge or financial controls.
+
+1. **Scoreline chances and market totals** (`scoreline.section`): one section inside the
+   collapsed "How it's calculated" in Identify. The grid (larger cells, full column width) is
+   on the left and the reconciliation (scores shown, other scores, model total) on the right
+   at desktop widths; stacked below 900 px. Shared text consolidated (one baseline/independence
+   note above, one most-likely/0.0%/rounding note below); colours, highlight, legend, other
+   scores, provenance line and Training Ground link unchanged. Display fix: a floating-point
+   residue (−1e-17) showed as "−0.0%"; now "0.0%" (display only).
+2. **Investigate cards:** League positions and Head-to-head stretch to equal height side by
+   side (grid `align-items: stretch`, footer pushed down; natural heights when stacked).
+   Same structure in both: title, source line, table, context note. Head-to-head text
+   condensed ("Last N meetings in the stored leagues"; "'Older': more than one season ago."
+   only when an older meeting is shown); competition shown under each match line so rows read
+   cleanly on phones; dates and older indicators kept.
+3. **Matches used for recent form:** moved out of "Calculation and detail" into its own
+   collapsed expander in the Recent form card (no nested expanders; both teams' lists and the
+   eligibility rules unchanged). Every Match Lab expander now shares the Power & Tempo style:
+   tinted panel, whole header clickable, circled +/− indicator, hover and keyboard focus
+   states; native `<details>` keeps the accessible expanded/collapsed state and Enter/Space.
+4. **Evaluate:** Your adjustments and Your View stretch to the same height side by side.
+   Intro wording is the owner's: "Adjust only for information the model has not already
+   captured. Judge each team separately and leave an adjustment at 0.00 when the evidence is
+   unclear." (`lab.EVALUATE_INTRO`). The shared `FACTORS_NOTE` is unchanged because it is
+   hash-pinned and used in Lucy's methodology prompts (CP9.2 D2).
+5. **Stage navigation:** a secondary navigation bar headed "Analyse this match" with one
+   icon per stage (target, search, sliders, scale), button styling with hover, focus and
+   pressed states, and a teal active state (tinted fill, filled icon, underline). Short
+   descriptions on desktop; icon + name and 56 px touch targets on phones. Free navigation,
+   keyboard arrows, stage kept across markets, Identify for a new match: unchanged.
+   **One-frame flash fixed:** the visible stage now follows the selected tab button (CSS
+   `:has()`), which arrives in the same render as the panels; the page class remains as a
+   fallback for browsers without `:has()`. A per-frame browser check confirms the new match
+   only ever shows Identify (and fails against the previous rule).
+6. **Training Ground:** nine topics in three levels, each with heading, icon, subtitle and
+   accent (Foundation teal #2DD4BF, Intermediate blue #60A5FA, Advanced gold #F2B84B; topic
+   numbers in the level colour). Three level shortcuts replace the ten topic chips. Topics
+   stay individually expandable, collapsed by default; no locks, progression, tracking,
+   quizzes or persistence. "Understanding Power" and "Understanding Tempo" combined as
+   "Understanding Power & Tempo" with distinct Power and Tempo subsections (all approved
+   content and the two calculation expanders kept; one shared key idea). Links: `#tg-power`
+   (the combined topic) and `#tg-power-tempo` (now "Using Power & Tempo together") keep their
+   anchors; `#tg-tempo` is now the Tempo subsection, and the page script opens the containing
+   card and scrolls to it. All other anchors unchanged; every app link was checked against
+   the topic anchors.
+7. **Rapid edits (defect found and fixed).** The mobile screenshot was a capture taken
+   mid-update, but a rapid multi-box probe found a real defect: a late response for an edit
+   to one box wrote the stored text back into *other* boxes, overwriting edits still in
+   flight (e.g. 3 × + and 1 × − on one category plus a context step ended as +0.05 and 0.00
+   instead of +0.10 and +0.05; every display still agreed, so nothing looked inconsistent).
+   Fix (`app._write_back`, generalising the stepper rule from §13): a box is written back
+   only when the server's text differs from what the browser sent in that call (derived
+   totals, reset, restore, reformatted or rejected entries). Edits Dash merges into one call
+   are all applied in order (`triggered_edits`); a rebuild's call still applies only its one
+   merged edit or reset. A restore (rebuild from an older store) or a reset still writes
+   every box, as before. ML-01 ordering gate, revision checks and persistence unchanged.
+   Verified at 390/768/1280 (boxes, Your View, breakdown and summary converge to 0.25 / 0.10
+   / +0.05, 1.81–1.48); the browser check fails if the old write-back is restored.
+
+**Tests.** `test_cp96_matchlab_stages.py` adds the combined scoreline section, Investigate
+card structure and separate matches expander, navigation bar, write-back rules, and in the
+browser: keyboard-opened expander, side-by-side/stacked scoreline, equal heights at desktop,
+rapid multi-box convergence, and the per-frame no-flash check. Training Ground tests cover
+nine topics in three levels, the combined topic's content, alias resolution and the
+`#tg-tempo` deep link. Layout-dependent assertions updated without weakening values.
+`test_a3_guidance_browser` had an intermittent timing race (found under parallel load,
+about 1 in 6 runs): it checked whether the Home results row was visible before the list had
+rendered and then clicked the phone card, which is hidden on desktop. It now waits for the
+list first; 8/8 passes under parallel load afterwards. Test timing only; the same assertions.
+Demo store: five earlier Brookvale v Ashford meetings and one Carrow v Glenmoor meeting
+(previous seasons, never used by the model, form or ratings) so head-to-head has content.
+
+Screenshots: `docs/screenshots/cp96_refine3/` (ml_* and tg_* at 390/768/1280).

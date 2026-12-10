@@ -1,4 +1,8 @@
-"""Training Ground (Phase 8 CP3B-1, route ``/learn``): seven short topic cards.
+"""Training Ground (Phase 8 CP3B-1, route ``/learn``): short topic cards.
+
+CP9.6-B/C refinement (owner): nine topics in three learning levels (Foundation,
+Intermediate, Advanced), three topics each; Power and Tempo are one topic. Every topic
+is open to explore in any order (no locked levels or progress tracking).
 
 Level 1 of the approved educational material (record §15.50): simple fundamentals
 for a football fan. The full CP3B-0 research stays in ``docs/research`` (Level 3).
@@ -8,7 +12,8 @@ margin removal (``odds.implied.normalise``), edge and EV (``odds.value``) and th
 Model (``methodology.worked_example``) - so the lessons always agree with the app.
 
 Every card reads on its own when collapsed: a number, a title and a one-line takeaway.
-Direct links use ``/learn#tg-<topic>``; ``assets/diski9.js`` opens the linked card.
+Direct links use ``/learn#tg-<topic>``; ``assets/diski9.js`` opens the linked card (and
+the card that contains an anchor inside it, such as ``#tg-tempo``).
 """
 
 from __future__ import annotations
@@ -24,6 +29,7 @@ from diski9.challenge.structured import evaluate_groups
 from diski9.odds.implied import normalise
 from diski9.odds.value import edge_pp, expected_value
 
+from ..icons import icon
 from ..methodology import worked_example
 from . import components as c
 from . import training_pt
@@ -550,7 +556,20 @@ TOPICS = (
     ("tg-probabilities", "From goals to match probabilities",
      "Goals become chances; comparing your chance with the market's gives edge and EV.",
      topic_probabilities),
-) + training_pt.TOPICS  # CP9.6-C: topics 8-10, Power & Tempo  # fmt: skip
+) + training_pt.TOPICS  # CP9.6-C: topics 8-9, Power & Tempo  # fmt: skip
+
+# CP9.6-B/C refinement (owner): three learning levels of three topics each. Free to explore
+# in any order - no locked levels, progression, completion tracking or quizzes.
+# (anchor, number, name, subtitle, css key, icon, topic anchors)
+LEVELS = (
+    ("tg-foundation", 1, "Foundation", "Learn the fundamentals.", "l1", "sprout",
+     ("tg-how-it-works", "tg-odds", "tg-combining")),
+    ("tg-intermediate", 2, "Intermediate", "Develop your analytical skills.", "l2", "chart",
+     ("tg-diversify", "tg-recovery", "tg-estimated-goals")),
+    ("tg-advanced", 3, "Advanced", "Put your knowledge into practice.", "l3", "award",
+     ("tg-probabilities", "tg-power", "tg-power-tempo")),
+)  # fmt: skip
+ALIASES = training_pt.ALIASES  # old anchors inside another topic (e.g. tg-tempo)
 
 
 def topic_card(i: int, anchor: str, title: str, takeaway: str, body) -> html.Details:
@@ -575,28 +594,72 @@ def topic_card(i: int, anchor: str, title: str, takeaway: str, body) -> html.Det
     )
 
 
+def level_of(anchor: str) -> tuple | None:
+    """The level a topic (or an aliased anchor such as ``tg-tempo``) belongs to."""
+    anchor = ALIASES.get(anchor, anchor)
+    return next((lv for lv in LEVELS if anchor in lv[6]), None)
+
+
+def level_section(level: tuple, numbers: dict) -> html.Section:
+    anchor, n, name, subtitle, key, ic, topics = level
+    by_anchor = {t[0]: t for t in TOPICS}
+    return html.Section(
+        [
+            html.Div(
+                [
+                    html.Span(icon(ic), className="tg-lvl-icon"),
+                    html.Div(
+                        [
+                            html.H2(
+                                [html.Span(f"Level {n}", className="tg-lvl-n"), f" {name}"],
+                                className="tg-lvl-title",
+                            ),  # fmt: skip
+                            html.P(subtitle, className="tg-lvl-sub"),
+                        ]
+                    ),
+                ],
+                className="tg-lvl-head",
+            ),
+            html.Div([topic_card(numbers[a], *by_anchor[a]) for a in topics], className="tg-cards"),
+        ],
+        id=anchor,
+        className=f"tg-lvl tg-{key}",
+    )
+
+
 def page() -> html.Div:
+    order = [a for lv in LEVELS for a in lv[6]]
+    numbers = {a: i for i, a in enumerate(order, 1)}
     return html.Div(
         [
             c.page_header("Training Ground", page_icon="cone"),
             html.P(
-                "Short guides to how Diski 9 works and the ideas behind it. Each topic "
-                "builds on the one before; open any card to read more.",
+                "Short guides to how Diski 9 works and the ideas behind it, in three levels. "
+                "Start wherever you like and open any card to read more.",
                 className="muted",
             ),
             html.Nav(
                 [
                     html.A(
-                        [html.Span(str(i), className="tg-num"), html.Span(title)],
+                        [
+                            html.Span(icon(ic), className="tg-lvl-icon"),
+                            html.Span(
+                                [
+                                    html.Span(f"Level {n} · {name}", className="tg-jump-title"),
+                                    html.Span(subtitle, className="tg-jump-sub"),
+                                ],
+                                className="tg-jump-text",
+                            ),
+                        ],
                         href=f"#{anchor}",
-                        className="tg-chip",
+                        className=f"tg-jump tg-{key}",
                     )
-                    for i, (anchor, title, _, _) in enumerate(TOPICS, 1)
+                    for anchor, n, name, subtitle, key, ic, _ in LEVELS
                 ],
-                className="tg-nav",
-                **{"aria-label": "Training Ground topics"},
+                className="tg-levels-nav",
+                **{"aria-label": "Training Ground levels"},
             ),  # fmt: skip
-            html.Div([topic_card(i, *t) for i, t in enumerate(TOPICS, 1)], className="tg-cards"),
+            *[level_section(lv, numbers) for lv in LEVELS],
             html.P(
                 [
                     "Diski 9 is a free football analysis competition. Virtual credits have "

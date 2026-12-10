@@ -86,13 +86,18 @@ const { chromium } = require('playwright');
     await p.goto(BASE + 'learn#tg-power-tempo');
     await p.waitForSelector('#tg-power-tempo');
     r.cards = await p.locator('details.tg-card').count();
-    r.chips = await p.locator('.tg-chip').count();
+    r.chips = await p.locator('.tg-jump').count();
     r.opened = await p.evaluate(() => [...document.querySelectorAll('details.tg-card')].filter(d => d.open).map(d => d.id));
     for (const s of await p.locator('#tg-power-tempo details.tg-level > summary').all()) await s.click();
     await p.waitForTimeout(400);
     r.worked = await p.locator('#tg-worked-example').count();
     r.tgOverflow = await overflow();
-    await shot('training_topic10', '#tg-power-tempo');
+    await shot('training_topic9', '#tg-power-tempo');
+    // an old link to the former Tempo topic opens the combined topic at its Tempo part
+    await p.goto('about:blank'); await p.goto(BASE + 'learn#tg-tempo');
+    await p.waitForFunction(() => { const d = document.getElementById('tg-power'); return d && d.open; });
+    r.tempoLink = await p.evaluate(() => ({ open: [...document.querySelectorAll('details.tg-card')].filter(d => d.open).map(d => d.id),
+      top: Math.round(document.getElementById('tg-tempo').getBoundingClientRect().top) }));
     out.widths[w] = r;
     await ctx.close();
   }
@@ -141,7 +146,9 @@ def test_card_and_training_ground_at_three_widths(data, vm_a):  # noqa: F811
         assert r["teams"] == 2 and r["graphs"] == 3, (w, r)
         assert r["helpOpen"] and "league-relative" in r["helpText"], (w, r)
         assert r["firstByTempo"] == "Glenmoor", (w, r)  # highest Tempo in the Example League
-        assert r["cards"] == 10 and r["chips"] == 10, (w, r)
+        assert r["cards"] == 9 and r["chips"] == 3, (w, r)  # nine topics, three levels
+        assert r["tempoLink"]["open"] == ["tg-power"], (w, r)
+        assert 0 <= r["tempoLink"]["top"] < 300, (w, r)  # scrolled to the Tempo part
         assert r["opened"] == ["tg-power-tempo"], (w, r)
         assert r["worked"] == 0, (w, r)  # worked example removed (owner review 3)
         assert r["scatterGap"] < 90, (w, r)  # scatter balances the history charts

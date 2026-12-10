@@ -2164,12 +2164,24 @@ details.tg-level { margin-top: 8px; }
 /* ===================== CP9.6-B/C: the four-stage Match Lab ========================== */
 /* stage panels: only the current stage is shown (all stay rendered: inputs keep values) */
 .lab-panel { display: none; }
-.lab-page.stage-identify .p-identify, .lab-page.stage-investigate .p-investigate,
-.lab-page.stage-evaluate .p-evaluate, .lab-page.stage-decide .p-decide { display: block; }
-.lab-page:not(.stage-investigate):not(.stage-evaluate):not(.stage-decide) .p-identify { display: block; }
+/* CP9.6-B/C refinement: the visible stage follows the selected tab button, which is
+   rendered in the same response as the panels, so opening another match never shows
+   the previous stage for a frame. The page class (set just after) is the fallback for
+   browsers without :has(). */
+.lab-page:has(.t-identify[aria-selected="true"]) .p-identify,
+.lab-page:has(.t-investigate[aria-selected="true"]) .p-investigate,
+.lab-page:has(.t-evaluate[aria-selected="true"]) .p-evaluate,
+.lab-page:has(.t-decide[aria-selected="true"]) .p-decide { display: block; }
 .decide-only { display: none; }
-.lab-page.stage-decide .decide-only { display: block; }
-.lab-page.stage-decide #lab-challenge:empty { display: none; }
+.lab-page:has(.t-decide[aria-selected="true"]) .decide-only { display: block; }
+.lab-page:has(.t-decide[aria-selected="true"]) #lab-challenge:empty { display: none; }
+@supports not selector(:has(*)) {
+  .lab-page.stage-identify .p-identify, .lab-page.stage-investigate .p-investigate,
+  .lab-page.stage-evaluate .p-evaluate, .lab-page.stage-decide .p-decide { display: block; }
+  .lab-page:not(.stage-investigate):not(.stage-evaluate):not(.stage-decide) .p-identify { display: block; }
+  .lab-page.stage-decide .decide-only { display: block; }
+  .lab-page.stage-decide #lab-challenge:empty { display: none; }
+}
 
 /* persistent summary + tabs */
 .lab-sticky { position: sticky; top: 0; z-index: 30; background: var(--bg); padding: 8px 0 2px; margin: 6px 0 12px; }
@@ -2189,10 +2201,7 @@ details.tg-level { margin-top: 8px; }
 .lab-tab .tab-num { color: var(--muted); font-weight: 600; }
 .lab-tab .tab-sub { display: block; font-size: 12px; color: var(--muted); }
 .lab-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.lab-tab[aria-selected="true"], .stage-identify .t-identify, .stage-investigate .t-investigate,
-.stage-evaluate .t-evaluate, .stage-decide .t-decide { border-color: var(--accent); box-shadow: inset 0 -3px 0 var(--accent); }
-.lab-tab[aria-selected="true"] b, .stage-identify .t-identify b, .stage-investigate .t-investigate b,
-.stage-evaluate .t-evaluate b, .stage-decide .t-decide b { color: var(--accent); }
+
 
 /* cards inside the stages */
 .ml-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px;
@@ -2260,3 +2269,132 @@ details.tg-level { margin-top: 8px; }
 /* the text box inside each stepper (dcc.Input renders a wrapper around the <input>) */
 .stepper .adj-input input, .stepper input.dash-input-element { width: 100%; box-sizing: border-box;
   padding: 0 2px; text-align: center; font-variant-numeric: tabular-nums; min-width: 0; }
+
+/* CP9.6-B/C refinement: scoreline grid (left) and market reconciliation (right) as one
+   section; stacked on narrower screens. */
+.sc-pair { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 24px;
+  align-items: stretch; margin: 8px 0 6px; }
+.sc-col { display: flex; flex-direction: column; min-width: 0; }
+.sc-col .sc-title { margin: 0 0 8px; }
+.sc-col-grid .sc-wrap { margin: 0 0 6px; }
+.sc-section table.grid.sc-grid { width: 100%; table-layout: fixed; border-spacing: 3px; }
+.sc-section table.grid.sc-grid th, .sc-section table.grid.sc-grid td { padding: 9px 4px; font-size: 14px; }
+.sc-section table.grid.sc-grid .sc-axis { font-size: 12px; }
+.sc-section table.grid.sc-grid tr > th:first-child { width: 58px; }
+.sc-section table.grid.sc-recon { width: 100%; }
+.sc-section table.grid.sc-recon td, .sc-section table.grid.sc-recon th { padding: 7px 8px; font-size: 14px; }
+.sc-section table.grid.sc-recon td.grid-sub { padding-top: 10px; }
+@media (max-width: 900px) {
+  .sc-pair { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+}
+@media (max-width: 480px) {
+  .sc-section table.grid.sc-grid { border-spacing: 1px; }
+  .sc-section table.grid.sc-grid th, .sc-section table.grid.sc-grid td { padding: 7px 1px; font-size: 12px; }
+  .sc-section table.grid.sc-grid tr > th:first-child { width: 44px; }
+  .sc-section table.grid.sc-recon td, .sc-section table.grid.sc-recon th { padding: 6px 5px; font-size: 13px; }
+}
+
+/* CP9.6-B/C refinement: one expander style throughout Match Lab (modelled on the Power &
+   Tempo expanders): tinted panel, whole header clickable, a circled +/− indicator, hover
+   and keyboard focus states. Native <details>/<summary> keeps the accessible
+   expanded/collapsed state and Enter/Space toggling. */
+#lab-page .acc-group { border-bottom: 0; }
+#lab-page details.acc, #lab-page details.pt-more { background: var(--surface-2); border: 1px solid transparent;
+  border-top: 1px solid transparent; border-radius: 8px; margin-top: 10px; }
+#lab-page details.acc > summary, #lab-page details.pt-more > summary { cursor: pointer; list-style: none;
+  position: relative; display: flex; align-items: center; min-height: 44px; padding: 10px 48px 10px 16px;
+  font-weight: 600; border-radius: 8px; box-sizing: border-box; }
+#lab-page details.acc > summary::-webkit-details-marker, #lab-page details.pt-more > summary::-webkit-details-marker { display: none; }
+#lab-page details.acc > summary::after, #lab-page details.pt-more > summary::after { content: "+";
+  position: absolute; right: 14px; top: 50%; transform: translateY(-50%); width: 22px; height: 22px;
+  border-radius: 50%; border: 1px solid var(--border); color: var(--muted); font-weight: 500;
+  display: flex; align-items: center; justify-content: center; font-size: 15px; line-height: 1; }
+#lab-page details.acc[open] > summary::after, #lab-page details.pt-more[open] > summary::after { content: "−"; }
+#lab-page details.acc > summary:hover, #lab-page details.pt-more > summary:hover { color: var(--accent); }
+#lab-page details.acc > summary:hover::after, #lab-page details.pt-more > summary:hover::after { border-color: var(--accent); color: var(--accent); }
+#lab-page details.acc > summary:focus-visible, #lab-page details.pt-more > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#lab-page details.acc[open] > summary, #lab-page details.pt-more[open] > summary { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+#lab-page details.acc > .acc-body { padding: 0 16px 14px; }
+#lab-page details.acc > *:not(summary):not(.acc-body) { margin-left: 16px; margin-right: 16px; }
+#lab-page details.acc > *:not(summary):not(.acc-body):last-child { margin-bottom: 14px; }
+#lab-page details.acc details.acc { background: var(--surface); }
+.acc-stack { display: flex; flex-direction: column; }
+
+/* Investigate: League positions and Head-to-head stretch to the same height side by side;
+   the source line sits under the title and the context note at the foot. */
+.inv-grid { align-items: stretch; }
+.inv-grid .ml-card { display: flex; flex-direction: column; }
+.inv-grid .ml-card .card-sub { margin: 0 0 8px; }
+.inv-grid .ml-card .card-foot { margin: auto 0 0; padding-top: 10px; }
+.inv-grid .ml-card table.grid { margin: 0; }
+.inv-h2h td.h2h-date { white-space: nowrap; color: var(--muted); }
+
+/* CP9.6-B/C refinement: the four stages as a secondary Match Lab navigation bar. */
+.lab-nav { margin-top: 10px; }
+.lab-nav-title { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted);
+  font-weight: 600; margin: 0 0 6px 2px; }
+.lab-tabs { margin-top: 0; gap: 8px; }
+.lab-tab { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto;
+  column-gap: 10px; align-items: center; background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: 10px; padding: 9px 12px; min-height: 52px; color: var(--muted); cursor: pointer;
+  transition: border-color .12s, background-color .12s, transform .06s; }
+.lab-tab .tab-icon { grid-row: 1 / span 2; display: inline-flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px; border-radius: 8px; background: var(--surface); color: var(--muted); font-size: 16px; }
+.lab-tab .tab-name { color: var(--text); font-size: 14px; line-height: 1.2; }
+.lab-tab .tab-sub { grid-column: 2; font-size: 12px; color: var(--muted); line-height: 1.25; }
+.lab-tab:hover { border-color: var(--muted); background: var(--surface); }
+.lab-tab:hover .tab-icon { color: var(--text); }
+.lab-tab:active { transform: translateY(1px); }
+.lab-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lab-tab[aria-selected="true"] { border-color: var(--accent); background: rgba(45, 212, 191, .10);
+  box-shadow: inset 0 -3px 0 var(--accent); }
+.lab-tab[aria-selected="true"] .tab-name { color: var(--accent); }
+.lab-tab[aria-selected="true"] .tab-icon { background: var(--accent); color: var(--bg); }
+@media (max-width: 720px) {
+  .lab-nav { margin-top: 8px; }
+  .lab-nav-title { display: none; }
+  .lab-tabs { gap: 6px; }
+  .lab-tab { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; justify-items: center;
+    row-gap: 3px; padding: 7px 4px; min-height: 56px; text-align: center; }
+  .lab-tab .tab-icon { grid-row: auto; width: 26px; height: 26px; font-size: 15px; }
+  .lab-tab .tab-name { font-size: 12.5px; }
+  .lab-tab .tab-sub { display: none; }
+}
+
+/* Evaluate: Your adjustments and Your View the same height side by side */
+.eval-grid { align-items: stretch; }
+
+/* CP9.6-B/C refinement: Training Ground in three learning levels, each with its own
+   accent (teal, blue, gold) on its heading, icon and topic numbers. */
+.tg-l1 { --lvl: #2dd4bf; --lvl-dim: rgba(45, 212, 191, .14); }
+.tg-l2 { --lvl: #60a5fa; --lvl-dim: rgba(96, 165, 250, .14); }
+.tg-l3 { --lvl: #f2b84b; --lvl-dim: rgba(242, 184, 75, .14); }
+.tg-levels-nav { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 14px 0 22px; }
+.tg-jump { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 10px;
+  background: var(--surface); border: 1px solid var(--border); border-left: 3px solid var(--lvl);
+  color: var(--text); text-decoration: none; min-height: 44px; }
+.tg-jump:hover, .tg-jump:focus-visible { border-color: var(--lvl); outline: none; }
+.tg-jump-text { display: flex; flex-direction: column; min-width: 0; }
+.tg-jump-title { font-weight: 650; }
+.tg-jump-sub { font-size: 12.5px; color: var(--muted); }
+.tg-lvl-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 34px; height: 34px;
+  border-radius: 9px; background: var(--lvl-dim); color: var(--lvl); font-size: 18px; }
+.tg-lvl { margin: 0 0 24px; scroll-margin-top: 80px; }
+.tg-lvl-head { display: flex; align-items: center; gap: 12px; margin: 0 0 10px; padding-bottom: 8px;
+  border-bottom: 1px solid var(--border); }
+.tg-lvl-title { margin: 0; font-size: 18px; }
+.tg-lvl-n { color: var(--lvl); }
+.tg-lvl-sub { margin: 2px 0 0; color: var(--muted); font-size: 13px; }
+.tg-lvl .tg-num { background: var(--lvl-dim); color: var(--lvl); }
+.tg-lvl details.more.tg-card[open] > summary .tg-num { background: var(--lvl); color: var(--bg); }
+.tg-part { margin: 14px 0 6px; padding: 12px 14px; border-radius: 8px; background: var(--surface-2);
+  scroll-margin-top: 80px; }
+.tg-part-title { margin: 0 0 6px; font-size: 16px; color: var(--lvl, var(--text)); }
+@media (max-width: 720px) {
+  .tg-levels-nav { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .tg-jump { padding: 10px 12px; }
+  .tg-lvl-title { font-size: 16.5px; }
+}
+.inv-h2h .h2h-score { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; }
+.inv-h2h .h2h-comp { margin-top: 1px; }
+.inv-h2h td { vertical-align: middle; }

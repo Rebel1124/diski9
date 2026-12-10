@@ -139,6 +139,71 @@ def test_demo_store_reconciles_with_the_worked_example(demo):
     assert r["goal_model"]["estimated_goals"]["away"] == pytest.approx(w["lambda_away"], 1e-12)
 
 
+# ---------------------------------------------------- CP9.6-B/C final UI refinements
+def test_scoreline_grid_and_reconciliation_form_one_section(demo):
+    from diski9.app import scoreline
+
+    r, _, _ = demo.detail(D.MAIN)
+    lh, la = r["goal_model"]["estimated_goals"]["home"], r["goal_model"]["estimated_goals"]["away"]
+    sec = scoreline.section("Brookvale", "Ashford", lh, la)
+    pair = _find(sec, lambda c: getattr(c, "className", "") == "sc-pair")
+    assert len(pair) == 1
+    grid_col, recon_col = pair[0].children
+    assert "sc-col-grid" in grid_col.className and "sc-col-recon" in recon_col.className
+    assert _find(grid_col, lambda c: "sc-grid" in str(getattr(c, "className", "")))
+    assert _find(recon_col, lambda c: "sc-recon" in str(getattr(c, "className", "")))
+    t = _text(sec)
+    assert t.count("Displayed percentages may not add up exactly due to rounding") == 1
+    assert "-0.0%" not in t  # a float residue is shown as 0.0%
+    # still inside the collapsed model calculation in Identify (not visible by default)
+    d = lab.render_detail(r, *demo.detail(D.MAIN)[1:], "1X2", demo)
+    calc = [c for c in _find(L.panel(d, "identify"), lambda c: isinstance(c, html.Details))
+            if _text(c.children[0]) == "How it's calculated"]  # fmt: skip
+    assert len(calc) == 1 and not getattr(calc[0], "open", False)
+    assert _find(calc[0], lambda c: getattr(c, "className", "") == "sc-section")
+
+
+def test_investigate_cards_share_one_layout_and_matches_are_separate(demo):
+    r, ov, off = demo.detail(D.MAIN)
+    inv = L.panel(lab.render_detail(r, ov, off, "1X2", demo), "investigate")
+    for cls in ("inv-positions", "inv-h2h"):
+        card = _find(inv, lambda c, k=cls: k in str(getattr(c, "className", "")).split())[0]
+        kinds = [str(getattr(k, "className", "")) for k in card.children]
+        assert "ml-card-title" in kinds[0] and "card-sub" in kinds[1] and "card-foot" in kinds[-1]
+    h2h = _text(_find(inv, lambda c: "inv-h2h" in str(getattr(c, "className", "")).split())[0])
+    assert "Last 5 meetings" in h2h and "older" in h2h and "'Older': more than one season" in h2h
+    form = _find(inv, lambda c: "inv-form" in str(getattr(c, "className", "")).split())[0]
+    titles = [_text(c.children[0]) for c in form.children if isinstance(c, html.Details)]
+    assert titles == ["Matches used for recent form", "Calculation and detail"]
+
+
+def test_stage_navigation_bar(demo):
+    r, ov, off = demo.detail(D.MAIN)
+    d = lab.render_detail(r, ov, off, "1X2", demo)
+    nav = _find(d.children[L.STICKY], lambda c: getattr(c, "className", "") == "lab-nav")[0]
+    assert _text(nav.children[0]) == "Analyse this match"
+    tabs = _find(nav, lambda c: getattr(c, "role", None) == "tab")
+    icons = [_find(t, lambda c: "ic-" in str(getattr(c, "className", "")))[0].className
+             for t in tabs]  # fmt: skip
+    assert [i.split()[1] for i in icons] == [f"ic-{stages.ICONS[k]}" for k in stages.KEYS]
+    assert all(getattr(t, "type", None) == "button" for t in tabs)  # real buttons
+
+
+def test_write_back_never_returns_a_box_the_server_agrees_with():
+    from diski9.app.app import _write_back, triggered_edits
+
+    out = _write_back(
+        {"ctx-home": "0.00", "lab-home-input": "1.51", "ctx-away": "-0,4"},
+        {"ctx-home": "0.00", "lab-home-input": "1.56", "ctx-away": "-0.40"},
+    )
+    assert out == {"ctx-home": no_update, "lab-home-input": "1.56", "ctx-away": "-0.40"}
+    trig = [{"prop_id": '{"cat":"squad","side":"home","type":"cat-adj"}.value', "value": "0.10"},
+            {"prop_id": "ctx-home.value", "value": "+0.05"},
+            {"prop_id": '{"k":0,"type":"lab-gate"}.data', "value": 1}]  # fmt: skip
+    assert triggered_edits(trig) == [({"cat": "squad", "side": "home", "type": "cat-adj"},
+                                      "0.10"), ("ctx-home", "+0.05")]  # fmt: skip
+
+
 # ---------------------------------------------------------------- browser
 BROWSER = r"""
 const { chromium } = require('playwright');
@@ -164,17 +229,48 @@ const { chromium } = require('playwright');
       .every(t => t.getBoundingClientRect().right <= window.innerWidth + 1));
     r.overflow = { identify: await overflow() };
     await shot('identify');
+    // the scoreline grid and the market totals: side by side on desktop, stacked on phones
+    const calc = p.locator('#lab-p-identify details.acc', { hasText: "How it's calculated" }).first();
+    await calc.locator('summary').focus(); await p.keyboard.press('Enter');  // keyboard opens it
+    r.calcOpen = await calc.evaluate(d => d.open);
+    r.scPair = await p.evaluate(() => { const [g, m] = document.querySelectorAll('.sc-pair > .sc-col');
+      const a = g.getBoundingClientRect(), b = m.getBoundingClientRect();
+      return { side: b.left >= a.right - 1, stacked: b.top >= a.bottom - 1 }; });
+    r.overflow.scoreline = await overflow();
+    await shot('scoreline');
+    await calc.locator('summary').click();
     // Investigate
     await tab('investigate'); r.overflow.investigate = await overflow(); await shot('investigate');
+    const heights = (sel) => p.evaluate((sel) => [...document.querySelectorAll(sel)]
+      .map(e => Math.round(e.getBoundingClientRect().height)), sel);
+    r.invHeights = await heights('#lab-p-investigate .inv-positions, #lab-p-investigate .inv-h2h');
     // Evaluate: two quick + presses on Squad & Availability (home)
     await tab('evaluate');
     const inc = p.locator('[id*="cat-inc"][id*="squad"][id*="home"]');
     await inc.click(); await inc.click();
     await p.waitForFunction(() => document.querySelector('#lab-summary').innerText.toLowerCase().includes('your view probabilities'));
     r.boxAfter = await p.locator('input[id*="cat-adj"][id*="squad"][id*="home"]').inputValue();
+    // screenshots show the settled state: Your View has caught up with both steps
+    await p.waitForFunction(() => document.querySelector('#lab-output').innerText.includes('+0.10'));
     r.summaryAdjusted = await summary();
     r.pp = (await p.locator('#lab-output').innerText()).includes('Change (pp)');
     r.overflow.evaluate = await overflow(); await shot('evaluate');
+    r.evalHeights = await heights('#lab-p-evaluate .adj-card, #lab-p-evaluate .view-card');
+    // rapid edits across several boxes all converge: inputs, Your View and the summary
+    const tac = p.locator('[id*="cat-inc"][id*="tactics"][id*="away"]');
+    for (let i = 0; i < 3; i++) await inc.click();       // squad (home) 0.10 -> 0.25
+    for (let i = 0; i < 3; i++) await tac.click();       // tactics (away) 0.15
+    await p.locator('[id*="cat-dec"][id*="tactics"][id*="away"]').click();  // 0.10
+    await p.locator('#ctx-home-inc').click();            // context (home) +0.05
+    await p.waitForTimeout(2500);
+    r.converged = {
+      squad: await p.locator('input[id*="cat-adj"][id*="squad"][id*="home"]').inputValue(),
+      tactics: await p.locator('input[id*="cat-adj"][id*="tactics"][id*="away"]').inputValue(),
+      ctx: await p.locator('#ctx-home').inputValue(),
+      goals: [await p.locator('#lab-home-input').inputValue(), await p.locator('#lab-away-input').inputValue()],
+      built: (await p.locator('#lab-output table').first().innerText()).replace(/\s+/g, ' '),
+      summary: (await summary()).replace(/\s+/g, ' '),
+    };
     // Decide: Yours in the comparison; the challenge panel and reference only here
     await tab('decide');
     r.decide = await p.locator('#lab-compare').innerText();
@@ -196,11 +292,19 @@ const { chromium } = require('playwright');
     await p.waitForFunction(() => document.getElementById('lab-page').className.includes('stage-investigate'));
     r.keyboard = await visible();
     // another match: starts on Identify with its own (empty) Your View - nothing carried over
+    // ... recording every frame: the new match never shows the previous stage (no flash)
+    await p.evaluate(() => { window.__frames = []; const tick = () => {
+      const h = document.querySelector('.detail-header h2');
+      window.__frames.push([h ? h.innerText.slice(0, 8) : '', [...document.querySelectorAll('.lab-panel')]
+        .filter(e => e.offsetParent !== null).map(e => e.id.replace('lab-p-', '')).join()]);
+      if (window.__frames.length < 600) requestAnimationFrame(tick); }; requestAnimationFrame(tick); });
     await p.evaluate((u) => { history.pushState({}, '', u); dispatchEvent(new PopStateEvent('popstate')); },
                      '/lab?fixture=' + OTHER + '&ctx=research');
     await p.waitForFunction(() => document.querySelector('.detail-header h2').innerText.startsWith('Glenmoor'));
     await p.waitForTimeout(300);
     r.other = { stage: await visible(), summary: await summary() };
+    r.newMatchFrames = await p.evaluate(() => [...new Set(window.__frames
+      .filter(f => f[0].startsWith('Glenmoor')).map(f => f[1]))]);
     // and back: the first match's adjustments are restored
     await p.evaluate((u) => { history.pushState({}, '', u); dispatchEvent(new PopStateEvent('popstate')); },
                      '/lab?fixture=' + MAIN + '&ctx=research');
@@ -250,3 +354,17 @@ def test_browser_four_stages_at_three_widths(demo):
         assert r["other"]["stage"] == ["identify"], (w, r["other"])
         assert "model probabilities" in r["other"]["summary"], (w, r["other"])  # its own view
         assert "your view probabilities" in r["back"], w  # restored, never lost or crossed
+        # CP9.6-B/C final refinements
+        assert r["calcOpen"], w  # the expander opens from the keyboard
+        assert r["scPair"]["side"] == (w == "1280"), (w, r["scPair"])  # side by side on desktop
+        assert r["scPair"]["stacked"] == (w != "1280"), (w, r["scPair"])
+        if w == "1280":  # equal heights side by side; natural heights when stacked
+            assert len(set(r["invHeights"])) == 1 and len(set(r["evalHeights"])) == 1, (w, r)
+        c = r["converged"]  # every rapid edit applied, and every display agrees
+        assert (c["squad"], c["tactics"], c["ctx"]) == ("0.25", "0.10", "+0.05"), (w, c)
+        assert c["goals"] == ["1.81", "1.48"], (w, c)
+        assert "Other categories +0.25 +0.10" in c["built"], (w, c)
+        assert "Match context +0.05 0.00" in c["built"], (w, c)
+        assert "Your estimated goals 1.81 1.48" in c["built"], (w, c)
+        assert "1.81 – 1.48" in c["summary"], (w, c)
+        assert r["newMatchFrames"] == ["identify"], (w, r["newMatchFrames"])  # no flash

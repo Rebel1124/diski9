@@ -36,7 +36,7 @@ from diski9.match_research.framework import (
     CONTEXT_ADJUST_NOTE,
     CONTEXT_MAX,
     FACTORS_CAUTION,
-    FACTORS_NOTE,
+    FACTORS_NOTE,  # noqa: F401  (re-exported; shared with Lucy methodology)
     SIDES,
 )
 from diski9.odds.display import FIXTURE_CHANGE_NOTE
@@ -57,6 +57,7 @@ from diski9.screener.starting_point import (  # noqa: F401  (re-exported, D-A6)
 
 from . import education, scoreline, stages
 from .data import LEAGUE_SHORT, MARKET_KEYS, MARKET_OF, OddsView, ScreenerData, goals2, pct1
+from .icons import icon
 from .views import (
     FORM_TOOLTIP,
     LIMITED_GOALS,
@@ -1048,7 +1049,6 @@ def form_context(r: dict) -> html.Details:
                     form_breakdown_table(r),
                     venue_context_block(r),
                     benchmark_explanation(r),
-                    matches_section(r, "1X2"),
                 ],
                 className="acc-body",
             ),
@@ -1062,6 +1062,7 @@ def form_context(r: dict) -> html.Details:
             [form_benchmark_block(bench), _recent_summary(r)],
             className="form-summary-grid",
         ),
+        matches_section(r, "1X2", "Matches used for recent form"),
         detail,
     )
 
@@ -1125,6 +1126,12 @@ def investigate_panel(r: dict, market: str, official: dict) -> list:
 
 
 # ------------------------------------------------------- Evaluate: the adjustment grid
+# Match Lab wording (owner, CP9.6-B/C refinement). The shared FACTORS_NOTE stays unchanged:
+# it is pinned and also used in Lucy's methodology prompts.
+EVALUATE_INTRO = (
+    "Adjust only for information the model has not already captured. Judge each team "
+    "separately and leave an adjustment at 0.00 when the evidence is unclear."
+)
 STEP_NOTE = (
     "Each box is goals per team, in steps of 0.05. Match context: up to ±{ctx:.2f}; each "
     "other category: up to ±{cat:.2f}. These ranges are guardrails, not validated effect "
@@ -1298,7 +1305,7 @@ def adjustment_grid(r: dict, state: dict, market_sp: bool = False) -> html.Div:
     return html.Div(
         [
             html.H3("Your adjustments", className="ml-card-title"),
-            html.P(FACTORS_NOTE, className="muted small"),
+            html.P(EVALUATE_INTRO, className="muted small"),
             html.Div(
                 html.Table([html.Thead(head), html.Tbody(rows)], className="adj-grid"),
                 className="adj-grid-wrap",
@@ -1963,32 +1970,41 @@ def summary_content(r: dict, market: str, state: dict | None) -> list:
     return items
 
 
-def tab_bar(tab: str) -> html.Div:
-    """Identify · Investigate · Evaluate · Decide: free navigation, not a wizard. The
-    buttons switch panels in the browser (all panels are rendered, so every input keeps
-    its value and every callback keeps working)."""
-    return html.Div(
+def tab_bar(tab: str) -> html.Nav:
+    """Identify · Investigate · Evaluate · Decide: a secondary Match Lab navigation bar
+    with free navigation, not a wizard. The buttons switch panels in the browser (all
+    panels are rendered, so every input keeps its value and every callback keeps
+    working)."""
+    return html.Nav(
         [
-            html.Button(
+            html.Div(stages.NAV_TITLE, id="lab-nav-title", className="lab-nav-title"),
+            html.Div(
                 [
-                    html.Span(f"{i} ", className="tab-num"),
-                    html.B(name),
-                    html.Small(meaning, className="tab-sub"),
+                    html.Button(
+                        [
+                            html.Span(icon(stages.ICONS[key]), className="tab-icon"),
+                            html.B(name, className="tab-name"),
+                            html.Small(meaning, className="tab-sub"),
+                        ],
+                        id={"type": "lab-tab", "t": key},
+                        n_clicks=0,
+                        type="button",
+                        role="tab",
+                        title=f"{i}. {name}: {meaning}",
+                        className=f"lab-tab t-{key}",
+                        **{
+                            "aria-selected": "true" if key == tab else "false",
+                            "aria-controls": f"lab-p-{key}",
+                        },
+                    )  # fmt: skip
+                    for i, (key, name, meaning) in enumerate(stages.STAGES, 1)
                 ],
-                id={"type": "lab-tab", "t": key},
-                n_clicks=0,
-                type="button",
-                role="tab",
-                className=f"lab-tab t-{key}",
-                **{
-                    "aria-selected": "true" if key == tab else "false",
-                    "aria-controls": f"lab-p-{key}",
-                },
-            )  # fmt: skip
-            for i, (key, name, meaning) in enumerate(stages.STAGES, 1)
+                role="tablist",
+                className="lab-tabs",
+                **{"aria-labelledby": "lab-nav-title"},
+            ),
         ],
-        role="tablist",
-        className="lab-tabs",
+        className="lab-nav",
         **{"aria-label": "Match analysis stages"},
     )
 

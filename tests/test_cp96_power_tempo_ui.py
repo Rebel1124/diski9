@@ -272,12 +272,38 @@ def test_topics_one_to_seven_unchanged_and_three_appended():
     anchors = [t[0] for t in training.TOPICS]
     assert anchors[:7] == ["tg-how-it-works", "tg-odds", "tg-combining", "tg-diversify",
                            "tg-recovery", "tg-estimated-goals", "tg-probabilities"]  # fmt: skip
-    assert anchors[7:] == ["tg-power", "tg-tempo", "tg-power-tempo"]
+    # CP9.6-B/C refinement: Power and Tempo combined (stable anchor tg-power); the Tempo
+    # subsection keeps tg-tempo so existing links still reach it
+    assert anchors[7:] == ["tg-power", "tg-power-tempo"]
+    assert training_pt.ALIASES == {"tg-tempo": "tg-power"}
     page = text_of([t[3]() for t in training_pt.TOPICS])
     assert "A likely winner is not necessarily a good bet" in page
     assert "underlying scoring strength according to our model" in page
     assert not any(b in page.lower() for b in BANNED)
-    assert len(training.page().children[2].children) == 10  # ten navigation chips
+    assert len(training.page().children[2].children) == 3  # three level shortcuts
+
+
+def test_combined_power_and_tempo_topic_keeps_the_approved_content():
+    kids = training_pt.topic_power_tempo()
+    parts = [k for k in kids if getattr(k, "className", None) == "tg-part"]
+    assert [p.id for p in parts] == ["tg-power-part", "tg-tempo"]
+    assert text_of(parts[0].children[0]) == "Power" and text_of(parts[1].children[0]) == "Tempo"
+    txt = text_of(kids)
+    for phrase in (
+        "underlying scoring strength according to our model",  # what Power measures
+        "describes the scoring environment",  # what Tempo measures
+        "50 is the league average",  # league-relative, reference point 50
+        "A high score can mean a small effect",  # relative score vs actual influence
+        "It is not physical playing speed",
+        "already reflected in them",  # already in the estimated goals
+        "screening tools",  # not predictions or selection signals
+        "Power is not a win probability",
+        "How Power is calculated",
+        "How Tempo is calculated",
+    ):
+        assert phrase in txt, phrase
+    assert "topic 9" not in txt  # numbering changed: no stale cross-reference
+    assert txt.count("Key idea:") == 1  # one shared key idea, no repetition
 
 
 def test_worked_example_reconciles_with_production():
@@ -314,12 +340,27 @@ def test_worked_example_removed_from_training_ground():
 
 
 def test_standard_deviation_only_in_expandable_detail():
+    def outside_details(node):  # everything except the expandable sections
+        if isinstance(node, html.Details):
+            return []
+        kids = getattr(node, "children", None)
+        kids = kids if isinstance(kids, list | tuple) else [kids]
+        return [node] if isinstance(node, str) else [x for k in kids if k is not None
+                                                     for x in outside_details(k)]  # fmt: skip
+
     for _, _, _, body in training_pt.TOPICS:
-        kids = body()
-        top = [k for k in kids if not isinstance(k, html.Details)]
-        assert "standard deviation" not in text_of(top).lower()
-    detail = text_of([k for _, _, _, b in training_pt.TOPICS for k in b()
-                      if isinstance(k, html.Details)]).lower()  # fmt: skip
+        top = [x for k in body() for x in outside_details(k)]
+        assert top and "standard deviation" not in " ".join(top).lower()
+
+    def details(node):
+        if isinstance(node, html.Details):
+            return [node]
+        kids = getattr(node, "children", None)
+        kids = kids if isinstance(kids, list | tuple) else [kids]
+        return [d for k in kids if k is not None and not isinstance(k, str) for d in details(k)]
+
+    detail = text_of([d for _, _, _, b in training_pt.TOPICS for k in b()
+                      for d in details(k)]).lower()  # fmt: skip
     assert "standard deviation" in detail
 
 

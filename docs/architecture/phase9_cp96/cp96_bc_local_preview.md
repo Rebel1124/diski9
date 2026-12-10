@@ -57,22 +57,25 @@ Open `http://127.0.0.1:8096/` and paste a link from the list after the address, 
 ## 4. What to try
 
 **Match Lab (four stages).** Open a match from Home (click a row) or with
-`/lab?fixture=<id>&ctx=research`. It opens on **Identify**.
-- **Identify:** model estimate and the Power & Tempo card. Hover or tap the chart points; narrow
-  the window below about 720 px for the Power/Tempo history switch.
-- **Investigate:** form, league positions and head-to-head as cards (switch the market to BTTS or
-  Over/Under for the goals record).
-- **Evaluate:** use − and + (or type) in the grid; watch the summary above the tabs switch from
-  "Model probabilities" to "Your View probabilities" and the Your View panel update (changes in
-  pp). Type a value in "Your estimated goals" to set it directly. Reset to model clears all.
-- **Decide:** your view against the market, the bookmaker reference, and (for a Weekly Challenge
-  match) the selection panel.
-- Switch tabs and markets freely: your adjustments and the market stay. Open another match: it
-  starts on Identify with its own adjustments; come back and yours are still there.
-- Keyboard: focus a tab and use the arrow keys.
+`/lab?fixture=<id>&ctx=research`. It opens on **Identify**; the stage buttons under
+"Analyse this match" switch freely (or focus one and use the arrow keys).
+- **Identify:** model estimate and the Power & Tempo card. Open "How it's calculated" for the
+  scoreline grid with the market totals beside it (stacked on a phone).
+- **Investigate:** form (with "Matches used for recent form" and "Calculation and detail" as
+  separate expanders), league positions and head-to-head side by side. Switch the market to
+  BTTS or Over/Under for the goals record.
+- **Evaluate:** press − and + quickly on several boxes, or type values: the boxes, Your View,
+  "How your estimate is built" and the summary all settle on the same numbers. Type in
+  "Your estimated goals" to set it directly. Reset to model clears all.
+- **Decide:** your view against the market, the bookmaker reference, and (for a Weekly
+  Challenge match) the selection panel.
+- Switch markets: the stage and your adjustments stay. Open another match: it starts on
+  Identify (without briefly showing the previous stage) with its own adjustments; come back
+  and yours are still there.
 
-**Training Ground:** `http://127.0.0.1:8096/learn#tg-power`, `#tg-tempo` and `#tg-power-tempo`
-(the four stages, with the same names as the Match Lab).
+**Training Ground:** `http://127.0.0.1:8096/learn`: three levels with shortcuts at the top.
+Old links still work: `#tg-power` (Understanding Power & Tempo), `#tg-tempo` (opens it at
+the Tempo part) and `#tg-power-tempo` (Using Power & Tempo together).
 
 ## 5. Setting the US$20 ceiling for the Lucy runtime (when CP9.6-D needs it)
 

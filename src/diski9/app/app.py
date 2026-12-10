@@ -978,7 +978,7 @@ def register_callbacks(app: Dash, data: ScreenerData, service=None) -> None:
         # a click made while a rebuild was pending reaches us merged into the rebuilt
         # inputs' call, listed first (its n_clicks already reset by the new button)
         value = ctx.triggered[0].get("value")
-        restore = False
+        restore = merged = False
         if is_mount(ctx.triggered) and trig not in RESET_BUTTONS:  # a rebuild's inputs
             stored = normalise_state(stored_adjustment(lab, lc.key, r))
             if (rendered and rendered.get("key") == lc.key
@@ -989,6 +989,7 @@ def register_callbacks(app: Dash, data: ScreenerData, service=None) -> None:
                 if edit is None:
                     raise PreventUpdate  # the inputs already show the stored state
                 trig, value = edit
+                merged = True
             else:
                 restore = True  # rendered from an older store: re-show this one
         if restore:
@@ -996,7 +997,15 @@ def register_callbacks(app: Dash, data: ScreenerData, service=None) -> None:
             new_store = no_update
         else:
             prior = stored_adjustment(lab, lc.key, r)
-            state, messages = lab_update(r, trig, value, prior)
+            # a rebuild's call (merged edit or reset) lists every input: only that one
+            # edit applies; any other call applies each edit Dash merged into it
+            mount = merged or is_mount(ctx.triggered)
+            edits = [(trig, value)] if mount else triggered_edits(ctx.triggered)
+            state, messages = prior, []
+            for ident, val in edits or [(trig, value)]:
+                state, more = lab_update(r, ident, val, state)
+                messages += more
+            trig = edits[0][0] if edits else trig
             if trig not in RESET_BUTTONS and unchanged(state, prior):
                 # R3: nothing the participant did changed the numbers (for example an
                 # unusable value): no write, so a preserved saved estimate keeps its
@@ -1014,17 +1023,36 @@ def register_callbacks(app: Dash, data: ScreenerData, service=None) -> None:
         cat_ids = [o["id"] for o in ctx.outputs_list[3]]
         cat_out = [adjustment_text(state["cats"][i["cat"]][i["side"]]) for i in cat_ids]
         out, compare = lab_outputs(r, market, ov, state, messages)
-        boxes = _keep_own_box(trig, value, {
-            "lab-home-input": goals2(h),
-            "lab-away-input": goals2(a),
-            "ctx-home": signed_text(state["context"]["home"]),
-            "ctx-away": signed_text(state["context"]["away"]),
-        }, cat_ids, cat_out)  # fmt: skip
+        # what the browser sent for each box: its input value, with every edit in this
+        # call taken from the triggered list (the same value, and present even when a
+        # caller passes no input values)
+        sent = {"lab-home-input": args[0], "lab-away-input": args[1], "ctx-home": args[4],
+                "ctx-away": args[5]}  # fmt: skip
+        sent_cats = list(args[3] or []) + [None] * max(0, len(cat_ids) - len(args[3] or []))
+        for ident, val in [(trig, value), *triggered_edits(ctx.triggered)]:
+            if isinstance(ident, str) and ident in sent:
+                sent[ident] = val
+            elif isinstance(ident, dict) and ident.get("type") == "cat-adj":
+                for i, cid in enumerate(cat_ids):
+                    if cid.get("cat") == ident.get("cat") and cid.get("side") == ident.get("side"):
+                        sent_cats[i] = val
+        server = {"lab-home-input": goals2(h), "lab-away-input": goals2(a),
+                  "ctx-home": signed_text(state["context"]["home"]),
+                  "ctx-away": signed_text(state["context"]["away"])}  # fmt: skip
+        if restore or trig in RESET_BUTTONS:
+            # a restore or reset re-shows the whole stored state, as before: every box
+            boxes, cats_back = server, cat_out
+        else:
+            boxes = _write_back(sent, server)
+            cats_back = [
+                no_update if i < len(sent_cats) and _same_text(sent_cats[i], v) else v
+                for i, v in enumerate(cat_out)
+            ]
         return (
             new_store,
             boxes["lab-home-input"],
             boxes["lab-away-input"],
-            boxes["cats"],
+            cats_back,
             out,
             compare,
             boxes["ctx-home"],
@@ -1192,19 +1220,33 @@ def _same_value(got, expected) -> bool:
         return False
 
 
-def _keep_own_box(trig, sent, boxes: dict, cat_ids: list, cats: list) -> dict:
-    """ML-01 (CP3A-4B) for the − / + steppers (CP9.6-B/C): the box that was edited is
-    not written back when the server's text for it is exactly what the browser sent. A
-    stepper sends already-formatted text, and under load this response can arrive after
-    further steps, which writing back would undo (the next step would then start from
-    the older value). Typed text that the server reformats (``-0,4`` to ``-0.40``) or
-    rejects is still written back; every other box and derived value is updated."""
-    out = dict(boxes)
-    if isinstance(trig, str) and trig in out and str(sent) == out[trig]:
-        out[trig] = no_update
-    out["cats"] = [
-        no_update if i == trig and str(sent) == v else v for i, v in zip(cat_ids, cats, strict=True)
-    ]
+def _write_back(sent: dict, server: dict) -> dict:
+    """ML-01 (CP3A-4B, extended in the CP9.6-B/C refinement): each Your View box is
+    written back only when the server's text for it differs from what the browser sent
+    in this call - a derived total, a reset, a restore, a reformatted (``-0,4`` to
+    ``-0.40``) or rejected entry. A box the server agrees with is left alone: under load
+    this response can arrive after further edits to that box or to any other box, and
+    writing the older text back would undo them (and the next − / + step would start
+    from the older value)."""
+    return {k: (no_update if _same_text(sent.get(k), v) else v) for k, v in server.items()}
+
+
+def _same_text(got, text: str) -> bool:
+    return got is not None and str(got) == text
+
+
+def triggered_edits(triggered) -> list[tuple]:
+    """Every (input id, value) in a call, in Dash's order, the ordering gate aside: Dash
+    can merge edits made while an earlier one was in flight into one call, and each of
+    them is applied (an edit left out would show in its box but not in Your View)."""
+    out = []
+    for t in triggered or []:
+        key, _, attr = str(t.get("prop_id", "")).rpartition(".")
+        ident = json.loads(key) if key.startswith("{") else key
+        if isinstance(ident, dict) and ident.get("type") == "lab-gate":
+            continue
+        if attr in ("value", "n_clicks") and ident:
+            out.append((ident, t.get("value")))
     return out
 
 

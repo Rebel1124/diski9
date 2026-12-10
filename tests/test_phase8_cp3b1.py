@@ -45,19 +45,55 @@ def _find(node, pred, out=None):
 
 
 def test_seven_topics_in_the_approved_order_with_unique_anchors():
-    # CP9.6-C appends topics 8-10 (Power & Tempo); the seven keep their order and anchors
-    assert tuple(t[1] for t in training.TOPICS)[:7] == ORDER and len(training.TOPICS) == 10
+    # CP9.6-C appended Power & Tempo; the CP9.6-B/C refinement combined Power and Tempo
+    # (nine topics) and grouped them in three levels. The seven keep their order and anchors.
+    assert tuple(t[1] for t in training.TOPICS)[:7] == ORDER and len(training.TOPICS) == 9
     anchors = [t[0] for t in training.TOPICS]
-    assert len(set(anchors)) == 10 and all(a.startswith("tg-") for a in anchors)
+    assert len(set(anchors)) == 9 and all(a.startswith("tg-") for a in anchors)
     cards = _find(
         training.page(), lambda n: "tg-card" in (getattr(n, "className", "") or "").split()
     )
-    assert [c.id for c in cards] == anchors
+    assert [c.id for c in cards] == anchors  # the levels keep the topic order 1-9
     assert all(not getattr(c, "open", False) for c in cards)  # collapsed by default
-    chips = _find(training.page(), lambda n: getattr(n, "className", "") == "tg-chip")
-    assert [ch.href for ch in chips] == [f"#{a}" for a in anchors]
+    assert [c.children[0].children[0].children for c in cards] == [str(i) for i in range(1, 10)]
+    jumps = _find(training.page(),
+                  lambda n: "tg-jump" in (getattr(n, "className", "") or "").split())  # fmt: skip
+    assert [j.href for j in jumps] == ["#tg-foundation", "#tg-intermediate", "#tg-advanced"]
+    assert not _find(training.page(), lambda n: getattr(n, "className", "") == "tg-chip")
     for _, title, takeaway, _ in training.TOPICS:  # readable when collapsed
         assert title in jtext(training.page()) and takeaway in jtext(training.page())
+
+
+def test_three_learning_levels_of_three_topics():
+    page = training.page()
+    levels = _find(page, lambda n: "tg-lvl" in (getattr(n, "className", "") or "").split())
+    assert [lv.id for lv in levels] == ["tg-foundation", "tg-intermediate", "tg-advanced"]
+    expect = {
+        "tg-foundation": ("Foundation", "Learn the fundamentals.", "tg-l1",
+                          ["How Diski 9 works", "Understanding odds and probabilities",
+                           "Combining predictions"]),
+        "tg-intermediate": ("Intermediate", "Develop your analytical skills.", "tg-l2",
+                            ["Why diversify?", "Understanding credit recovery",
+                             "Understanding Estimated Goals"]),
+        "tg-advanced": ("Advanced", "Put your knowledge into practice.", "tg-l3",
+                        ["From goals to match probabilities", "Understanding Power & Tempo",
+                         "Using Power & Tempo together"]),
+    }  # fmt: skip
+    for lv in levels:
+        name, sub, cls, titles = expect[lv.id]
+        t = jtext(lv)
+        assert name in t and sub in t and cls in lv.className
+        cards = _find(lv, lambda n: "tg-card" in (getattr(n, "className", "") or "").split())
+        assert len(cards) == 3
+        for card, title in zip(cards, titles, strict=True):
+            assert title in jtext(card.children[0]), title
+    # an aliased anchor (an old link) resolves to its topic's level
+    assert training.level_of("tg-tempo")[0] == "tg-advanced"
+    assert training.level_of("tg-odds")[0] == "tg-foundation"
+    # no locks, progress, completion or quizzes
+    low = jtext(page).lower()
+    for word in ("locked", "complete level", "progress", "quiz", "unlock"):
+        assert word not in low, word
 
 
 def test_learn_route_renders_the_training_ground():
@@ -191,12 +227,14 @@ const { chromium } = require('playwright');
     await p.goto(BASE + 'learn');
     await p.waitForSelector('.tg-card');
     r.cards = await p.locator('details.tg-card').count();
-    r.chips = await p.locator('.tg-chip').count();
+    r.chips = await p.locator('.tg-jump').count();
     r.openAtStart = await openIds();
     r.takeawaysVisible = await p.locator('.tg-take').evaluateAll(els => els.filter(e => e.offsetParent !== null).length);
     r.overflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     await shot('collapsed', true);
-    await p.locator('.tg-chip').nth(3).click();  // Why diversify?
+    await p.locator('.tg-jump').nth(1).click();  // Level 2 (Intermediate)
+    await p.waitForFunction(() => location.hash === '#tg-intermediate');
+    await p.locator('#tg-diversify > summary').click();  // Why diversify?
     await p.waitForFunction(() => document.getElementById('tg-diversify').open);
     r.afterChip = await openIds();
     r.hashAfterChip = new URL(p.url()).hash;
@@ -259,9 +297,9 @@ def test_training_ground_in_a_browser_at_three_widths(data):  # noqa: F811
         server.shutdown()
     assert out["errors"] == []
     for w, r in out["widths"].items():
-        assert r["cards"] == 10 and r["chips"] == 10, w  # CP9.6-C: topics 8-10 appended
-        assert r["openAtStart"] == [] and r["takeawaysVisible"] == 10, (w, r)
-        assert r["afterChip"] == ["tg-diversify"] and r["hashAfterChip"] == "#tg-diversify", w
+        assert r["cards"] == 9 and r["chips"] == 3, w  # nine topics in three levels (CP9.6-B/C)
+        assert r["openAtStart"] == [] and r["takeawaysVisible"] == 9, (w, r)
+        assert r["afterChip"] == ["tg-diversify"] and r["hashAfterChip"] == "#tg-intermediate", w
         assert r["direct"] == ["tg-probabilities"], (w, r["direct"])
         assert r["fromHome"] == {"path": "/learn", "open": ["tg-how-it-works"]}, (w, r)
         assert r["overflow"] == r["overflowOpen"] == r["overflowAll"] == r["overflowMore"] == 0, (

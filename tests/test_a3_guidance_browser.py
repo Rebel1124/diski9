@@ -227,6 +227,10 @@ LAB = r"""
     r.rankClosed = await escapeClose(p);
     r.rankTargets = await targets(p, 'label');  // CP3A-3: measured on the research list
     const row = p.locator('table.results tr.row').first();
+    // wait for the list itself (table on wider screens, cards on phones): isVisible() does
+    // not wait, and under load the check could run before the table had rendered
+    await p.waitForFunction(() => [...document.querySelectorAll('table.results tr.row, .fx-card')]
+      .some(e => e.offsetParent !== null), null, { timeout: 20000 });
     if (await row.isVisible()) await row.click(); else await p.locator('.fx-card').first().click();
     // CP9.6-B/C: the market comparison is the Decide stage; its five glossary popovers
     // sit in the help line under the table (no popovers inside the narrow table)
