@@ -114,3 +114,61 @@ records and historical ledger rows.
 | CP9.6 Lucy workspace wiring (tool selection, permissions, limits profile, activities) | 3–4 | 0.5 |
 | CP9.7–CP9.10 Power & Tempo items | 11–19 | 0–1 |
 | **Remaining** | **36–55** | **4.5–7.5** |
+
+## 8. CP9.6 requirements retained (not started; separate authorisation)
+
+- **A. Match Lab Power & Tempo panel:**
+  - current ratings, scores and rankings;
+  - simple descriptions and practical interpretations (plain first, technical detail on demand);
+  - a league-wide Power versus Tempo scatter plot with the fixture's teams highlighted;
+  - last-five-match Power and Tempo history charts;
+  - unavailable and early-season states;
+  - accessible presentation at three widths.
+- **B. Training Ground:**
+  - topic 8, Understanding Power; topic 9, Understanding Tempo; topic 10, Using Power and Tempo
+    together;
+  - practical market-screening examples (the §3 reference examples);
+  - relative scores against underlying effect sizes, and historical movements (the running-time
+    analogy);
+  - alignment with Identify, Investigate, Evaluate and Decide;
+  - Power described as underlying scoring strength according to our model;
+  - the seven existing topics are kept.
+- **C. Lucy workspace:**
+  - natural, accessible conversation using shared guidance version 2 and `conversation_view`;
+  - autonomous `team_ratings` tool selection, with `team_ratings_qualitative` registered by the
+    trusted caller in State C;
+  - research-state permissions;
+  - integration with research and collaborative judgement;
+  - activity types (`conversation` and `fact_check`) and the server-side limits profile;
+  - compatibility with voice and presenter;
+  - private Lucy kept distinct from future public Jenkins.
+- **Verification in CP9.6:** autonomous tool selection; real State B and C contexts; runaway-guard
+  suitability; voice-provider accounting approach.
+
+## 9. Updates needed in the external Master Roadmap and Handover
+
+1. **CP9.5-C3:** mark closed (10 Dec 2026). Record CI226 (5,243 passed, `7921918`) as the new
+   integrated baseline, with C3-L and the final calibration accepted.
+2. **CP9.6 scope:**
+   - Match Lab Power & Tempo panel;
+   - Training Ground topics 8–10 (the new Training Ground line to be added by the owner);
+   - Lucy workspace wiring, including autonomous ratings tool selection, the limits profile and
+     activity types;
+   - estimates as in §7.
+3. **Operational framework:**
+   - usage-based lookup settlement (`usage_v2`) and trusted limits profiles (`dev`, `private`,
+     `beta`);
+   - runaway guard of 30 in 10 minutes;
+   - calibration-only procedures after C3;
+   - the estimate-based reconciliation.
+4. **Financial position:**
+   - ledger US$9.029403 against the US$10 ceiling; OpenAI budget US$15;
+   - headroom review required before further paid testing.
+5. **Outstanding verification items:** §6 (hard-limit check; voice-provider accounting at
+   CP9.6/CP9.8; month-boundary note).
+6. **Lucy principles:**
+   - plain-first communication and screening at Identify;
+   - the four stages;
+   - no ratings-based adjustment;
+   - the Power terminology refinement.
+7. **Jenkins:** a separate public-user operational policy at its checkpoint.
