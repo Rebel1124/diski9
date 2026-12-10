@@ -97,6 +97,7 @@ The full wording is in [`phase9_decisions.md`](../product/phase9_decisions.md), 
 | D-1 | Local development, then an **outbound-only** Lucy worker co-hosted with Diski 9 on the VPS (subject to the Phase 6 approvals). Managed LiveKit agent hosting deferred. LiveKit Cloud remains the transport. WireGuard-only posture preserved; no new inbound ports. Assess VPS resources before deployment. | Approved |
 | D-2 | One LiveKit worker for Chat and Talk, with a transport-independent Python core | Approved |
 | D-3 | `lucy` schema with `research_runs`, `research_revisions` and `usage_ledger`; **13 months' retention** for research runs and usage; no transcripts or audio stored; exact schema and migration at CP9.2 | Approved in principle |
+| D-3a | **Amends D-3 (owner, 10 Dec 2026, P9-CP96-WEEKLY):** Lucy's **text** conversations persist across browser sessions and restarts within the current research week (Monday 00:00 SAST to the next Monday 00:00 SAST, `research_week`), isolated by owner and match, then become inaccessible at the boundary and are deleted by a retention step that does not depend on a fixture refresh. Voice audio is never recorded or stored; spoken turns may later join the same weekly text history. Research runs, revisions, judgement and integrity records, ledgers, Your View, selections and portfolios are separate and keep their retention. Owner Lucy only; not Jenkins without a separate decision. Implementation in CP9.6-F (8–12 h). | Approved; implementation CP9.6-F |
 | D-4 | **State B subjective Your View value allowed throughout the application** (Match Lab, Lucy, Presentation, later Jenkins); independent model edge and EV remain unavailable in State B | Product direction approved; implementation scope at its checkpoint (section 9) |
 | D-5 | **Lucy and Jenkins may never initiate API-Football requests, directly or indirectly.** No owner-only exception. | Rejected exception; firm prohibition |
 | D-6 | One OpenAI model for conversation and research; initial candidate `gpt-6.2-sol`, subject to feasibility; no premature routing | Approved subject to validation |
@@ -189,7 +190,7 @@ The full wording is in [`phase9_decisions.md`](../product/phase9_decisions.md), 
   - The Flask pages (`/account`, `/auth/*`) end the live session.
   - Research runs persist, so results and presentation views survive a new session.
 - **One active session per user (D-7):** a new tab takes over and the old one is told.
-- **No stored conversation:** context lives only in the session (D-3).
+- **Stored conversation (D-3a, from CP9.6-F):** text turns kept for the current research week only, per owner and match; until then context lives only in the session.
 
 ## 5. Research sources and the API-Football prohibition (D-5)
 
@@ -471,7 +472,7 @@ Do not rely on vendor alerts alone. Verification status is given in section 14.4
 
 ## 11. Privacy, retention and licensing
 
-- **No audio recording** (no LiveKit egress) and **no transcripts** stored.
+- **No audio recording** (no LiveKit egress). Text conversations are kept only for the current research week (D-3a, from CP9.6-F), then deleted; no other transcripts are stored.
 - The ledger keeps counts and estimated costs only. Research runs keep structured findings, citations and values.
 - **Retention:** research runs, revisions and the usage ledger are kept for **13 months** (D-3), then purged by a scheduled purge (implemented at CP9.2; job wiring is subject to the Phase 6 scheduler approvals).
 - **Licensing:**

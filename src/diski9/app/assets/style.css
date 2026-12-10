@@ -2594,7 +2594,7 @@ details.tg-level { margin-top: 8px; }
   background: linear-gradient(135deg, var(--lucy), var(--lucy-gold)); vertical-align: 1px; }
 .ref-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 10px; align-items: stretch; }
 .ref-card { margin: 0; border-top: 2px solid var(--lucy-line); }
-.ref-card.ref-probs-card, .ref-card.ref-form-card { border-top-color: var(--lucy-gold-line); }
+.ref-card.ref-probs-card { border-top-color: var(--lucy-gold-line); }
 .ref-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .ref-head .ml-card-title { margin: 0; }
 .ref-table { width: 100%; }
@@ -2604,15 +2604,12 @@ details.tg-level { margin-top: 8px; }
 .ref-markets { margin: 2px 0 8px; display: flex; flex-wrap: wrap; gap: 4px 0; }
 .ref-unavailable { margin: 6px 0; }
 .ref-card .pt-teams { margin-top: 6px; }
-.ref-more-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 12px; align-items: start; }
-.ref-more-list > details { margin: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
-.ref-more-list > details > summary { padding: 10px 14px; cursor: pointer; font-weight: 600; }
-.ref-more-list > details[open] > summary { border-bottom: 1px solid var(--border); }
-.ref-more-list > details > :not(summary) { padding: 10px 14px; }
-@media (min-width: 961px) { .ref-more-list .pt-hist-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; } }
+.ref-grid > .ref-pt-card { grid-column: 1 / -1; }
+.ref-pt-card .ref-head { flex-wrap: wrap; }
+.ref-more-note { margin: 10px 0 0; }
 
 @media (max-width: 960px) {
-  .ref-grid, .ref-more-list { grid-template-columns: minmax(0, 1fr); }
+  .ref-grid { grid-template-columns: minmax(0, 1fr); }
   .lucy-grid { grid-template-columns: minmax(0, 1fr); }
   .lucy-convo { min-height: 0; }
   .lucy-transcript { height: auto; max-height: 60vh; min-height: 320px; }

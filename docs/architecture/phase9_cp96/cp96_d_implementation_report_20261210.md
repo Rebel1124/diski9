@@ -231,3 +231,23 @@ writes (CP9.7 boundaries unchanged).
   A3 guidance (unit and browser), app, finance, Power & Tempo browser, detail layout and
   CP3B-1: 103 passed. Lint and format clean. Screenshots refreshed in
   `docs/screenshots/cp96d/` (new: `lucy_talk_*`, `lucy_reference_*`).
+
+## 11. Close (10 Dec 2026): Match Reference simplification and acceptance
+
+- **Simplified (presentation only):** the Match Reference keeps Estimated goals and
+  Probabilities and odds side by side on desktop, with Power & Tempo (scores, ranks,
+  descriptions, How they compare) across the full width beneath; everything stacks on
+  phones and tablets. The Recent form card and the positions, head-to-head, scatter and
+  rating-history expanders are removed from the Lucy interface; a note points to the
+  Match Lab and to asking Lucy. Services, calculations, data, Lucy's tools (team matches,
+  head-to-head, standings, team ratings) and permissions are unchanged; the Match Lab is
+  unchanged. Provenance, timestamps, unavailable states and the model/market distinction
+  are kept.
+- **Weekly conversation history:** approved for CP9.6-F (P9-CP96-WEEKLY, design record
+  D-3a); not built.
+- **Tests at close:** Lucy core and interface 33 passed, including browser journeys at
+  390/768/1280 that check the reference layout (side by side only on desktop, Power &
+  Tempo full width beneath) and that switching leaves no figure of the previous match.
+- **Accepted** (P9-CP96-D-ACCEPT). Remaining estimates: CP9.6-E 13–20 h (12–18 h, about
+  2 h Challenge-data tools, 1–2 h research column in the reference, minus overlap),
+  CP9.6-F 13–20 h (5–8 h plus weekly persistence 8–12 h); later checkpoints unchanged.

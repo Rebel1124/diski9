@@ -12,8 +12,10 @@ already uses, through the same resolver.
   fresh or historical, or unavailable with its reason);
 * model against market: ``diski9.odds.value.compare`` via ``lab.market_value`` - model
   probability, margin-removed market probability and the observed consensus odds;
-* Power and Tempo: ``power_tempo.view_model`` and its team cards, story and charts;
-* form, league positions and head-to-head: the Match Lab's own components.
+* Power and Tempo: ``power_tempo.view_model`` and its team cards and story.
+
+Owner simplification (CP9.6-D close): only these three cards. Form, positions,
+head-to-head and the rating charts stay in the Match Lab; Lucy's tools still cover them.
 
 Nothing here calls a provider, refreshes data or starts research: it reads the stored
 football data and the app's snapshot. The figures are the Match Lab's (available to the
@@ -251,9 +253,11 @@ def probabilities_card(data, r: dict, ov, market: str = "1X2") -> html.Div:
 
 
 # ------------------------------------------------------------------ Power and Tempo
-def power_tempo_cards(data, r: dict) -> tuple[html.Div, list]:
-    """The compact card (team scores and ranks, the matchup in words) and the two chart
-    expanders. Built from the Match Lab's own Power & Tempo view model and components."""
+def power_tempo_card(data, r: dict) -> html.Div:
+    """Team scores and ranks with their plain-language descriptions, and "How they
+    compare", built from the Match Lab's own Power & Tempo view model and components.
+    (Charts, the league table and rating history stay in the Match Lab; Lucy's tools can
+    still discuss them.)"""
     from . import power_tempo as pt
 
     engine = getattr(data, "engine", None)
@@ -263,43 +267,17 @@ def power_tempo_cards(data, r: dict) -> tuple[html.Div, list]:
         vm = {"status": "unavailable", "message": "Power and Tempo are temporarily unavailable."}
     if vm.get("status") != "ok":
         return _card("Power & Tempo", _unavailable(vm.get("message", "Unavailable.")),
-                     cls="ref-pt-card"), []  # fmt: skip
+                     cls="ref-pt-card")  # fmt: skip
     teams = html.Div(
         [pt._team_card(vm["home"], "home"), pt._team_card(vm["away"], "away")],
         className="pt-teams",
     )
-    card = _card(
+    return _card(
         "Power & Tempo",
-        html.P("League-relative scores · 50 = league average", className="muted small"),
         teams,
         pt._story(vm),
         cls="ref-pt-card pt-card",
-    )
-    charts = [
-        html.Details(
-            [html.Summary("League Power and Tempo"), pt._scatter_block(vm)],
-            className="acc ref-more ref-scatter",
-        ),
-        html.Details(
-            [html.Summary("Recent Power and Tempo history"), pt._history_block(vm)],
-            className="acc ref-more ref-history",
-        ),
-    ]
-    return card, charts
-
-
-# ------------------------------------------------------------------------- form
-def form_card(r: dict) -> html.Div:
-    from .lab import SIDES, _recent_summary
-    from .views import form_tile
-
-    t = r["teams"]
-    bench = (r.get("match_result") or {}).get("league_benchmark")
-    return _card(
-        "Recent form",
-        html.Div([form_tile(t[s], bench) for s in SIDES], className="tiles"),
-        _recent_summary(r),
-        cls="ref-form-card",
+        tag=html.Span("League-relative scores · 50 = league average", className="muted small"),
     )
 
 
@@ -317,25 +295,21 @@ def reference(data, fixture_id, market: str = "1X2") -> list:
     if r is None:
         return [head, _unavailable("Reference figures are unavailable for this match.")]
     from .lab import context_line
-    from .views import h2h_section, positions_section
 
-    pt_card, charts = power_tempo_cards(data, r)
-    more = [
-        positions_section(r, official),
-        h2h_section(r),
-        *charts,
-    ]
-    for d in more:
-        d.className = (getattr(d, "className", "") or "") + " ref-more"
     return [
         head,
         context_line(r, data, ov, market),
         html.Div(
-            [goals_card(data, r), probabilities_card(data, r, ov, market), pt_card, form_card(r)],
+            [goals_card(data, r), probabilities_card(data, r, ov, market),
+             power_tempo_card(data, r)],
             className="ref-grid",
         ),
-        html.Div(more, className="ref-more-list"),
-    ]
+        html.P(
+            "Form, league positions, head-to-head and the Power and Tempo charts are in the "
+            "Match Lab (Open in Match Lab above). Ask Lucy about any of them.",
+            className="muted small ref-more-note",
+        ),
+    ]  # fmt: skip
 
 
 __all__ = ["MARKETS", "probabilities_block", "reference"]

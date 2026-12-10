@@ -188,10 +188,17 @@ def test_match_reference_uses_the_match_lab_sources(env):
         assert f"{o.probability * 100:.1f}%" in t and f"{o.market_probability * 100:.1f}%" in t
         assert f"{float(o.odds):.2f}" in t
     for words in ("Match Reference", "Estimated goals", "Probabilities and odds",
-                  "Power & Tempo", "Recent form", "League positions", "Head-to-head",
-                  "League Power and Tempo", "Recent Power and Tempo history",
-                  "margin included", "SAST"):  # fmt: skip
+                  "Power & Tempo", "How they compare", "margin included", "SAST"):  # fmt: skip
         assert words in t, words
+    # owner simplification: the rest stays in the Match Lab (and in Lucy's tools)
+    for gone in ("Recent form", "League positions", "Last 5 meetings", "Last five matches",
+                 "League Power & Tempo"):  # fmt: skip
+        assert gone not in t, gone
+    from diski9.lucy.context import resolve_context
+    from diski9.lucy.registry import build_registry
+
+    names = build_registry(env[1], resolve_context(env[1], D.MAIN)).names
+    assert {"team_matches", "head_to_head", "standings", "team_ratings"} <= set(names)
     assert "Edge" not in t and " EV" not in t  # reference only: no value verdicts
 
 
@@ -315,9 +322,13 @@ const { chromium } = require('playwright');
                scrolls: t.scrollHeight >= t.clientHeight, composerIn: comp.bottom <= c.bottom + 1 }; });
     await shot('conversation');
     await p.locator('.lucy-ref').scrollIntoViewIfNeeded();
-    await p.locator('.lucy-ref .ref-more summary', { hasText: 'Head-to-head' }).click();
-    await p.locator('.lucy-ref .ref-more summary', { hasText: 'League Power and Tempo' }).click();
-    await p.waitForTimeout(600);
+    r.refLayout = await p.evaluate(() => {
+      const g = document.querySelector('.lucy-ref .ref-goals-card').getBoundingClientRect();
+      const q = document.querySelector('.lucy-ref .ref-probs-card').getBoundingClientRect();
+      const t = document.querySelector('.lucy-ref .ref-pt-card').getBoundingClientRect();
+      const grid = document.querySelector('.lucy-ref .ref-grid').getBoundingClientRect();
+      return { sideBySide: Math.abs(g.top - q.top) < 2 && q.left > g.right,
+               ptFull: Math.abs(t.width - grid.width) < 2, ptBelow: t.top >= Math.max(g.bottom, q.bottom) - 1 }; });
     if (SHOTS) await p.locator('.lucy-ref').screenshot({ path: `${SHOTS}/lucy_reference_${w}.png` });
     // switch match: a fresh thread, nothing of the first match
     await p.locator('.lucy-pick').click();
@@ -434,8 +445,10 @@ def test_browser_workspace_dock_and_switching(env):
         assert "stronger side" not in r["switched"] and "Glenmoor v Carrow" in r["switched"], w
         # the reference follows the match: nothing of the first match remains
         assert "Brookvale" in r["refFirst"] and "Estimated goals" in r["refFirst"], w
-        assert "Glenmoor" in r["refSwitched"] and "Brookvale" not in r["refSwitched"].split(
-            "Head-to-head")[0], w
+        assert "Glenmoor" in r["refSwitched"] and "Brookvale" not in r["refSwitched"], w
+        lay = r["refLayout"]
+        assert lay["ptFull"] and lay["ptBelow"], (w, lay)
+        assert lay["sideBySide"] == (int(w) >= 1000), (w, lay)
         assert "Yes" in r["refBtts"] and "No" in r["refBtts"], (w, r["refBtts"])
         assert r["talk"] == {"composer": "none", "pressed": "Talk\nSoon"} or (
             r["talk"]["composer"] == "none" and r["talk"]["pressed"].startswith("Talk")), r["talk"]
