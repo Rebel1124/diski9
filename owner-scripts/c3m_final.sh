@@ -1,5 +1,5 @@
 #!/bin/zsh
-# C3-M final calibration (probe set v2: 10 probes, 3 with a follow-up turn; P9-C3M-COMMS): owner procedure (pinned to __SHA__).
+# C3-M final calibration (probe set v2: 10 probes, 3 with a follow-up turn; P9-C3M-COMMS): owner procedure (pinned to 0229c69; code 7921918, CI226).
 # Usage:  zsh c3m_final.sh preflight
 #         zsh c3m_final.sh run <plan digest from the reviewed preflight, e.g. c3lp:0123456789abcdef>
 # preflight: local checks, one dashboard input block, the read-only runner preflight (ledger, owner,
@@ -13,7 +13,7 @@ emulate zsh; setopt no_err_exit pipefail; unsetopt allexport
 MODE="${1:-}"; PLAN="${2:-}"
 case "$MODE" in preflight) ;; run) [[ "$PLAN" =~ '^c3lp:[0-9a-f]{16}$' ]] || { echo "usage: zsh c3m_final.sh run c3lp:<16 hex>"; exit 2; } ;;
   *) echo "usage: zsh c3m_final.sh preflight | run c3lp:<digest>"; exit 2;; esac
-HEAD_SHA="__SHA__"; CODE_SHA="__SHA__"
+HEAD_SHA="0229c69d931fd1b49960fa668c2fa3280bcadab1"; CODE_SHA="7921918676034d0e45c9bc0381dabbc246e01547"
 FP="sha256:31d28f44efae"; LEDGER="pg:7709758415108948006/diski9_phase9"
 EV="$HOME/Diski9-Phase9-eval"; WT="$HOME/Desktop/diski9-p9"
 STORE="$EV/football/cycle-B/diski9-phase9-eval.sqlite"
