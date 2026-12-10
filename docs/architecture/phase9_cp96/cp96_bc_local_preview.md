@@ -26,8 +26,12 @@ uv sync
 ## 2. Choose the store and list representative matches
 
 ```bash
-STORE="$EV/football/cycle-B/diski9-phase9-eval.sqlite"
+EV=~/Diski9-Phase9-eval; STORE="$EV/football/cycle-B/diski9-phase9-eval.sqlite"; ls -l "$STORE"
 ```
+
+`ls` should show the file (sealed, `-r--------`; the preview only reads it). If it says
+"No such file", find the store with `find ~ -name diski9-phase9-eval.sqlite 2>/dev/null` and put
+that path in `STORE`. `EV` and `STORE` last only for the current Terminal window.
 
 ```bash
 uv run python tools/cp96_preview.py --store "$STORE" --list

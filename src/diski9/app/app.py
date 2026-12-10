@@ -806,7 +806,11 @@ def register_callbacks(app: Dash, data: ScreenerData, service=None) -> None:
         if isinstance(trig, dict) and trig.get("type") in ("row", "fx"):
             if not any(t["value"] for t in ctx.triggered):
                 raise PreventUpdate  # rows/cards were re-rendered, not clicked
-            selected = int(trig["index"])
+            # Only the selection changes; the list is not re-rendered. Re-rendering the
+            # rows replaced the very components whose click opens the Match Lab, and Dash
+            # then discarded that navigation when this response arrived first (the click
+            # intermittently did nothing). The highlight moves in the browser (below).
+            return (*[no_update] * 10, int(trig["index"]))
         elif trig == "prev":
             page = (page or 1) - 1
         elif trig == "next":
@@ -818,6 +822,20 @@ def register_callbacks(app: Dash, data: ScreenerData, service=None) -> None:
             data, market, leagues, start, end, "overall", direction, threshold, page, selected,
             after=now,
         )  # fmt: skip
+
+    app.clientside_callback(
+        """function(sel, rows, cards) {
+            const cls = (ids, base) => (ids || []).map(
+                (i) => base + (i.index === sel ? " selected" : ""));
+            return [cls(rows, "row"), cls(cards, "fx-card")];
+        }""",
+        Output({"type": "row", "index": ALL}, "className"),
+        Output({"type": "fx", "index": ALL}, "className"),
+        Input("selected", "data"),
+        State({"type": "row", "index": ALL}, "id"),
+        State({"type": "fx", "index": ALL}, "id"),
+        prevent_initial_call=True,
+    )
 
     @app.callback(
         Output("detail", "children"),

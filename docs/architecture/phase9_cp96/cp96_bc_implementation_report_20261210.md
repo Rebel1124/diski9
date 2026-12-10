@@ -291,3 +291,17 @@ and layout suites pass.
 - At phone width the movement tables scroll sideways inside their box (five columns).
 - The full card needs a store with Engine 3.1.0 estimates for a league with at least 10 rated
   teams.
+
+## 11. Owner review follow-up: Home row click intermittently did not open the Match Lab
+
+Found during owner local review. Clicking a fixture on Home sometimes did nothing. The
+cause predates CP9.6: the same click re-rendered the research list (to move the highlight),
+replacing the row components whose click opens the Match Lab, and Dash discarded the
+navigation whenever the list response arrived first (about half of clicks in a reproduction;
+identical on the pre-CP9.6 commit). Fix (`app.py`): a row/card click now only updates the
+selection; the highlight moves via a small clientside callback. Tests:
+`tests/test_home_row_navigation.py` (6 fresh clicks; fails without the fix, passes with it),
+`test_page_and_selection_transitions` updated to the new contract, and the existing
+selection-highlight browser test still passes. 301 passed across the Home, Match Lab, layout,
+context, guidance, CP3A, R4 and CP9.6 suites. The local preview instructions now set `EV`
+explicitly.

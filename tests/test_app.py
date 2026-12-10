@@ -334,12 +334,17 @@ def test_page_and_selection_transitions(data):
             _trigger(prop)
             func(*args, page, 77)
             assert captured == {"page": expected_page, "selected": 77}, prop
+        # A click only moves the selection: the list (and page) are left as they are, so
+        # the rows whose click opens the Match Lab are not replaced mid-navigation
+        # (CP9.6 review regression; tests/test_home_row_navigation.py).
+        from dash import no_update
+
+        captured.clear()
         _trigger(json.dumps({"index": 9001, "type": "row"}, separators=(",", ":")) + ".n_clicks")
-        func(*args, 2, 77)
-        assert captured == {"page": 2, "selected": 9001}  # page kept, selection follows the id
+        assert tuple(func(*args, 2, 77)) == (*[no_update] * 10, 9001)
         _trigger(json.dumps({"index": 9002, "type": "fx"}, separators=(",", ":")) + ".n_clicks")
-        func(*args, 2, 9001)
-        assert captured == {"page": 2, "selected": 9002}  # mobile cards behave the same
+        assert tuple(func(*args, 2, 9001)) == (*[no_update] * 10, 9002)  # mobile cards too
+        assert captured == {}  # the list was not rebuilt
         from dash.exceptions import PreventUpdate
 
         _trigger(json.dumps({"index": 9001, "type": "row"}, separators=(",", ":")) + ".n_clicks", 0)
