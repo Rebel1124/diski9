@@ -209,10 +209,9 @@ def test_scatter_axes_include_50_and_every_team(vm_a):
     xr, yr = fig.layout.xaxis.range, fig.layout.yaxis.range
     assert xr[0] < min([*xs, 50]) and xr[1] > max([*xs, 50])
     assert yr[0] < min([*ys, 50]) and yr[1] > max([*ys, 50])
-    assert (
-        fig.layout.xaxis.title.text == "Tempo score"
-        and fig.layout.yaxis.title.text == "Power score"
-    )
+    assert fig.layout.xaxis.title.text.startswith(
+        "Tempo score"
+    ) and fig.layout.yaxis.title.text.startswith("Power score")
     named = [tr for tr in fig.data if tr.text]
     assert [tr.text[0] for tr in named] == [vm_a["home"]["team_name"], vm_a["away"]["team_name"]]
     assert {tr.marker.color for tr in named} == {pt.HOME, pt.AWAY}
@@ -309,3 +308,98 @@ def test_standard_deviation_only_in_expandable_detail():
     detail = text_of([k for _, _, _, b in training_pt.TOPICS for k in b()
                       if isinstance(k, html.Details)]).lower()  # fmt: skip
     assert "standard deviation" in detail
+
+
+# ------------------------------------------------------------------ CP9.6-B/C refinements
+def test_tempo_help_describes_a_model_effect(vm_a):
+    h, a = vm_a["home"], vm_a["away"]  # Brookvale -1.5% (decrease), Ashford +1.4% (increase)
+    assert pt.tempo_help_text(a, "Ashford") == (
+        "Ashford's Tempo increases the model's estimated goals for both teams by approximately "
+        "1.4%, compared with neutral Tempo, all else being equal. This is a very small effect "
+        "and is already included in the estimated goals."
+    )
+    assert pt.tempo_help_text(h, "Brookvale").startswith(
+        "Brookvale's Tempo reduces the model's estimated goals for both teams by approximately 1.5%"
+    )
+    modest = {**a, "descriptors": {**a["descriptors"], "tempo_effect": rt.tempo_effect_descriptor(3.2)},
+              "display": {**a["display"], "team_tempo_effect_pct": "+3.2%"}}  # fmt: skip
+    assert "This is a modest effect" in pt.tempo_help_text(modest, "X")
+    assert "matches involving" not in text_of(pt.card(vm_a)).lower()  # no observed-goals wording
+
+
+def test_history_legend_and_power_tempo_movement_tables(vm_a):
+    card = pt.card(vm_a)
+    legend = find(card, lambda n: getattr(n, "className", "") == "pt-legend")
+    assert legend and text_of(legend[0]).split() == [ex.HOME, ex.AWAY]
+    move = find(card, lambda n: getattr(n, "id", None) == "pt-move")[0]
+    kinds = [k.className for k in move.children]
+    assert kinds.count("pt-move-power") == 2 and kinds.count("pt-move-tempo") == 2
+    tempo_text = text_of([k for k in move.children if k.className == "pt-move-tempo"])
+    for side in ("home", "away"):  # every rated point's service Tempo strings are shown
+        for p in vm_a["history"][side]["points"]:
+            if p.get("status") == "rated":
+                assert p["display"]["tempo_score"] in tempo_text
+                if p.get("change"):
+                    assert p["change"]["movement"]["tempo"]["text"] in tempo_text
+    fig = pt.scatter_figure(vm_a)
+    assert (
+        "higher-scoring" in fig.layout.xaxis.title.text
+        and "stronger" in fig.layout.yaxis.title.text
+    )
+
+
+def test_view_model_is_per_fixture_no_stale_reuse(world):
+    eng, payloads = world
+    a = pt.view_model(eng, S.FIX_A, payloads[S.FIX_A], S.NOW)
+    b = pt.view_model(eng, S.FIX_PSL, payloads[S.FIX_PSL], S.NOW)
+    assert a is not b and a["message"] != b["message"]
+    assert pt.view_model(eng, S.FIX_A, payloads[S.FIX_A], S.NOW) is a  # cached per fixture
+
+
+def test_worked_example_intermediate_values_match_production_exactly():
+    """Every step of the Training Ground example equals the production Goal Model and
+    ratings service values (identical floats, not approximations)."""
+    w = ex.worked_example()
+    est = w["estimate"]
+    for name, side in ((ex.HOME, "home_team"), (ex.AWAY, "away_team")):
+        st = w["steps"][name]
+        gm_team = est[side]
+        rt_team = rt.team(w["league"], ex.ID[name])
+        for key_step, key_gm in (("a_s", "attack_strength_k_s"), ("d_s", "defence_strength_k_s"),
+                                 ("a_t", "attack_tempo_k_t"), ("d_t", "defence_tempo_k_t"),
+                                 ("strength", "strength"), ("tempo", "tempo")):  # fmt: skip
+            assert st[key_step] == gm_team[key_gm] == rt_team[key_gm], (name, key_step)
+        assert st["raw_power"] == pytest.approx(rt_team["raw_power"], rel=1e-15)
+        assert st["raw_tempo"] == pytest.approx(rt_team["raw_tempo"], rel=1e-15)
+        assert st["tempo_effect_pct"] == pytest.approx(rt_team["team_tempo_effect_pct"], rel=1e-12)
+    m = w["matchup"]
+    assert m["lambda_home"] == w["lambda_home"] == est["lambda_home"]
+    assert m["lambda_away"] == w["lambda_away"] == est["lambda_away"]
+    assert m["matchup_tempo_multiplier"] == pytest.approx(
+        w["steps"][ex.HOME]["tempo"] * w["steps"][ex.AWAY]["tempo"], rel=1e-15
+    )
+    assert w["probabilities"] == gm.markets(w["lambda_home"], w["lambda_away"])
+    p = w["probabilities"]
+    assert p["home"] + p["draw"] + p["away"] == pytest.approx(1, abs=1e-12)
+    assert w["poisson_home"] == gm.poisson_pmf(w["lambda_home"], 6)
+    # the displayed figures are the rounded production values
+    txt = text_of(training_pt.worked_example_section())
+    for value, places in ((w["steps"][ex.AWAY]["a_s"], 6), (w["steps"][ex.HOME]["strength"], 6),
+                          (w["lambda_home"], 4), (m["matchup_tempo_multiplier"], 6)):  # fmt: skip
+        assert f"{value:.{places}f}" in txt
+    assert "100.1%" in txt and "rounding only" in txt and "fixed parameter" in txt
+
+
+def test_training_precision_wording():
+    txt = text_of([t[3]() for t in training_pt.TOPICS])
+    assert (
+        "83.333...%" in txt and "only a higher true chance gives a positive expected value" in txt
+    )
+    assert "lose about 4 on average" in txt
+    assert "does not make leagues comparable" in txt
+    assert (
+        f"{gm.COMPETITION_MIN} eligible matches" in txt
+        and f"at least {rt.SCORE_MIN_TEAMS} rated teams" in txt
+    )
+    assert "suggest a one-sided match" not in txt
+    assert rt.SCORE_MIN_TEAMS == 10 and gm.TEAM_MIN == 2 and gm.COMPETITION_MIN == 20

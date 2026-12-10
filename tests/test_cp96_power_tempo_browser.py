@@ -138,3 +138,68 @@ def test_card_and_training_ground_at_three_widths(data, vm_a):  # noqa: F811
             assert r["afterToggle"] == [False, True], r
         else:  # wider screens show both history charts and no toggle
             assert not r["toggleVisible"] and r["tempoChartVisible"], (w, r)
+
+
+SWITCH = r"""
+const { chromium } = require('playwright');
+(async () => {
+  const b = await chromium.launch();
+  const p = await (await b.newContext({ viewport: { width: 1280, height: 900 } })).newPage();
+  const errs = []; p.on('pageerror', e => errs.push(e.message));
+  const order = () => p.evaluate(() => {
+    const lab = document.querySelector('.card.lab'), pt = document.getElementById('pt-card');
+    const bk = [...document.querySelectorAll('.card')].find(e => e.textContent.startsWith('Bookmaker'));
+    return { lab: !!lab, pt: !!pt, bookmaker: !!bk,
+             ordered: !!(lab && pt && bk) && lab.getBoundingClientRect().top < pt.getBoundingClientRect().top
+                      && pt.getBoundingClientRect().top < bk.getBoundingClientRect().top };
+  });
+  await p.goto(BASE + 'lab?fixture=' + A + '&ctx=research');
+  await p.waitForSelector('#pt-card');
+  const first = { text: await p.locator('#pt-card').innerText(), head: await p.locator('.detail-header h2').innerText(), layout: await order() };
+  // in-app navigation to another fixture (no reload)
+  await p.evaluate((u) => { window.history.pushState({}, '', u); window.dispatchEvent(new PopStateEvent('popstate')); },
+                   '/lab?fixture=' + B + '&ctx=research');
+  await p.waitForFunction((h) => document.querySelector('.detail-header h2').innerText !== h, first.head);
+  await p.waitForTimeout(300);
+  const second = { text: await p.locator('#pt-card').innerText(), head: await p.locator('.detail-header h2').innerText(), layout: await order() };
+  console.log(JSON.stringify({ first, second, errs }));
+  await b.close();
+})();
+"""
+
+
+def test_real_match_lab_route_and_fixture_switch_without_stale_card(tmp_path):
+    """The card is part of the normal /lab route (not only the preview harness), sits
+    between the analysis and bookmaker cards, and switching fixture in the app replaces
+    it with the new fixture's card (no stale ratings)."""
+    if subprocess.run(["node", "-e", "require('playwright')"], capture_output=True).returncode:
+        pytest.skip("playwright for node not available")
+    from werkzeug.serving import make_server
+
+    from diski9.app import create_app
+    from diski9.app.data import ScreenerData
+    from diski9.db import make_engine
+
+    from . import football_tools_store as S
+
+    path = tmp_path / "store.sqlite"
+    S.build(path)
+    store_data = ScreenerData(make_engine(f"sqlite:///{path}"), ttl_seconds=0, clock=lambda: S.NOW)
+    port = _free_port()
+    srv = make_server("127.0.0.1", port, create_app(store_data).server, threaded=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    head = f"const BASE = 'http://127.0.0.1:{port}/'; const A = {S.FIX_A}; const B = {S.FIX_PSL};\n"
+    try:
+        res = subprocess.run(["node", "-e", head + SWITCH], capture_output=True, text=True,
+                             timeout=180)  # fmt: skip
+        assert res.returncode == 0, res.stderr
+        out = json.loads(res.stdout.strip().splitlines()[-1])
+    finally:
+        srv.shutdown()
+    assert out["errs"] == []
+    first, second = out["first"], out["second"]
+    assert first["layout"] == {"lab": True, "pt": True, "bookmaker": True, "ordered": True}
+    assert second["head"] != first["head"] and "Kaizer Chiefs" in second["head"]
+    assert "20 eligible matches this season (currently 12)" in second["text"]
+    assert second["text"] != first["text"] and "Early-season" not in second["text"]
+    assert second["layout"]["pt"] and second["layout"]["lab"]

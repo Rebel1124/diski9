@@ -36,6 +36,7 @@ CARD_ID = "pt-card"
 # Client-side toggles (no server round trip): the mobile history metric and the table sort.
 HISTORY_TOGGLE_JS = "function(v) { return 'pt-hist-grid show-' + (v || 'power'); }"
 TABLE_TOGGLE_JS = "function(v) { return 'pt-table-wrap sort-' + (v || 'power'); }"
+MOVE_TOGGLE_JS = "function(v) { return 'pt-move show-' + (v || 'power'); }"
 
 
 def register(app) -> None:
@@ -46,6 +47,9 @@ def register(app) -> None:
     )
     app.clientside_callback(
         TABLE_TOGGLE_JS, Output("pt-table", "className"), Input("pt-table-sort", "value")
+    )
+    app.clientside_callback(
+        MOVE_TOGGLE_JS, Output("pt-move", "className"), Input("pt-move-metric", "value")
     )
 
 
@@ -317,8 +321,12 @@ def scatter_figure(vm: dict) -> go.Figure:
     xs = [t["tempo_score"] for t in teams]
     ys = [t["power_score"] for t in teams]
     _base(fig, 380)
-    fig.update_xaxes(title={"text": "Tempo score", "font": {"color": MUTED}}, range=_range(xs))
-    fig.update_yaxes(title={"text": "Power score", "font": {"color": MUTED}}, range=_range(ys))
+    fig.update_xaxes(
+        title={"text": "Tempo score (higher-scoring →)", "font": {"color": MUTED}}, range=_range(xs)
+    )
+    fig.update_yaxes(
+        title={"text": "Power score (stronger →)", "font": {"color": MUTED}}, range=_range(ys)
+    )
     for kw in (
         {"x0": 50, "x1": 50, "y0": 0, "y1": 1, "xref": "x", "yref": "paper"},
         {"y0": 50, "y1": 50, "x0": 0, "x1": 1, "yref": "y", "xref": "paper"},
@@ -417,22 +425,31 @@ def _metric(label: str, team: dict, metric: str, extra=None) -> html.Div:
     )
 
 
-def _tempo_extra(team: dict, name: str) -> html.Span:
+TEMPO_SIZE = {"negligible": "a very small", "modest": "a modest", "notable": "a noticeable"}
+
+
+def tempo_help_text(team: dict, name: str) -> str:
+    """Level 2 wording for a team's Tempo: a model-derived effect on estimated goals (not
+    an observed goals statistic), from the service's effect, direction and magnitude band."""
     desc = team["descriptors"]["tempo_effect"]
-    eff = team["display"]["team_tempo_effect_pct"]
-    detail = (
-        f"Matches involving {name} have about {eff.lstrip('+')} "
-        f"{'more' if desc['direction'] == 'increase' else 'fewer'} goals than with "
-        "neutral Tempo, for both teams, all else being equal. "
-        f"That is {desc['category']} in size. A high or low Tempo score doesn't "
-        "always mean a large effect on goals. " + INCLUDED
-    )
     if desc["direction"] == "none":
-        detail = "Neutral Tempo: no effect on goals. " + INCLUDED
+        return f"{name}'s Tempo is neutral: it does not change the model's estimated goals."
+    eff = team["display"]["team_tempo_effect_pct"].lstrip("+-")
+    verb = "increases" if desc["direction"] == "increase" else "reduces"
+    return (
+        f"{name}'s Tempo {verb} the model's estimated goals for both teams by approximately "
+        f"{eff}, compared with neutral Tempo, all else being equal. This is "
+        f"{TEMPO_SIZE[desc['category']]} effect and is already included in the estimated goals."
+    )
+
+
+def _tempo_extra(team: dict, name: str) -> html.Span:
     return html.Span(
         [
-            tempo_influence(desc),
-            info(html.P(detail), f"What does {name}'s Tempo mean?", "term-info"),
+            tempo_influence(team["descriptors"]["tempo_effect"]),
+            info(
+                html.P(tempo_help_text(team, name)), f"What does {name}'s Tempo mean?", "term-info"
+            ),
         ],
         className="pt-influence",
     )
@@ -485,12 +502,30 @@ def _story(vm: dict) -> html.Div:
     )
 
 
+def _legend(vm: dict) -> html.Span:
+    return html.Span(
+        [
+            html.Span(
+                [html.Span(className="pt-dot pt-dot-home"), vm["home"]["team_name"]],
+                className="pt-legend-item",
+            ),
+            html.Span(
+                [html.Span(className="pt-dot pt-dot-away"), vm["away"]["team_name"]],
+                className="pt-legend-item",
+            ),
+        ],
+        className="pt-legend",
+        **{"aria-label": "Chart colours"},
+    )
+
+
 def _history_block(vm: dict) -> html.Div:
     return html.Div(
         [
             html.Div(
                 [
                     html.Span("Last five matches", className="pt-chart-title"),
+                    _legend(vm),
                     dcc.RadioItems(
                         id="pt-history-metric",
                         options=[
@@ -737,19 +772,18 @@ def _kv(label: str, value: str) -> html.Div:
     return html.Div([html.Span(label, className="muted"), html.Span(value)], className="pt-kv")
 
 
-def _movement_rows(h: dict) -> list:
+def _movement_rows(h: dict, metric: str) -> list:
+    """One row per history point: the service's score, rank, change split (team rating
+    against league movement) and movement template for ``metric`` (power or tempo)."""
     out = []
     for p in h.get("points", []):
         when = datetime.fromisoformat(str(p["kickoff"])).strftime("%d %b")
         venue = "v" if p["venue"] == "home" else "at"
+        match = html.Td(f"{venue} {p['opponent']} {p['score']}")
         if p.get("status") != "rated":
             out.append(
                 html.Tr(
-                    [
-                        html.Td(when),
-                        html.Td(f"{venue} {p['opponent']} {p['score']}"),
-                        html.Td("not yet rated", colSpan=3, className="muted"),
-                    ]
+                    [html.Td(when), match, html.Td("not yet rated", colSpan=3, className="muted")]
                 )
             )
             continue
@@ -757,24 +791,74 @@ def _movement_rows(h: dict) -> list:
         if ch:
             cd = ch["display"]
             change = (
-                f"{cd['power_score']} (team {cd['power_team_effect']}, "
-                f"league {cd['power_league_effect']})"
+                f"{cd[f'{metric}_score']} (team {cd[f'{metric}_team_effect']}, "
+                f"league {cd[f'{metric}_league_effect']})"
             )
-            text = ch["movement"]["power"]["text"]
+            text = ch["movement"][metric]["text"]
         else:
             change, text = "–", "First rated point"
+        d = p["display"]
         out.append(
             html.Tr(
                 [
                     html.Td(when),
-                    html.Td(f"{venue} {p['opponent']} {p['score']}"),
-                    html.Td(f"{p['display']['power_score']} ({p['display']['power_rank']})"),
+                    match,
+                    html.Td(f"{d[f'{metric}_score']} ({d[f'{metric}_rank']})"),
                     html.Td(change),
                     html.Td(text),
                 ]
             )
         )
     return out
+
+
+def _movement_table(hist: dict, metric: str) -> html.Div:
+    head = ["Date", "Match", metric.title(), "Change", "What happened"]
+    return html.Div(
+        [
+            html.Div(
+                f"How {hist.get('team_name')}'s {metric.title()} score moved", className="pt-kicker"
+            ),
+            html.Div(
+                html.Table(
+                    [
+                        html.Thead(html.Tr([html.Th(x) for x in head])),
+                        html.Tbody(_movement_rows(hist, metric)),
+                    ],
+                    className="pt-table",
+                ),
+                className="pt-table-wrap",
+            ),
+        ],
+        className=f"pt-move-{metric}",
+    )
+
+
+def _movement_section(vm: dict) -> html.Div:
+    """Power and Tempo movement tables behind one compact client-side switch."""
+    return html.Div(
+        [
+            dcc.RadioItems(
+                id="pt-move-metric",
+                options=[
+                    {"label": "Power movements", "value": "power"},
+                    {"label": "Tempo movements", "value": "tempo"},
+                ],
+                value="power",
+                inline=True,
+                className="pt-toggle pt-toggle-always",
+            ),
+            html.Div(
+                [
+                    _movement_table(vm["history"][side], metric)
+                    for metric in ("power", "tempo")
+                    for side in ("home", "away")
+                ],
+                id="pt-move",
+                className="pt-move show-power",
+            ),
+        ]
+    )
 
 
 def _technical_section(vm: dict) -> html.Details:
@@ -843,37 +927,7 @@ def _technical_section(vm: dict) -> html.Details:
                 ]
             )
         )
-    for side in ("home", "away"):
-        hist = vm["history"][side]
-        kids.append(
-            html.Div(
-                [
-                    html.Div(
-                        f"How {hist.get('team_name')}'s Power score moved", className="pt-kicker"
-                    ),
-                    html.Div(
-                        html.Table(
-                            [
-                                html.Thead(
-                                    html.Tr(
-                                        [
-                                            html.Th("Date"),
-                                            html.Th("Match"),
-                                            html.Th("Power"),
-                                            html.Th("Change"),
-                                            html.Th("What happened"),
-                                        ]
-                                    )
-                                ),
-                                html.Tbody(_movement_rows(hist)),
-                            ],
-                            className="pt-table",
-                        ),
-                        className="pt-table-wrap",
-                    ),
-                ]
-            )
-        )
+    kids.append(_movement_section(vm))
     kids.append(
         html.P(
             "A score can move because the team's own rating changed (team) or because the rest of "
@@ -965,6 +1019,7 @@ __all__ = [
     "matchup_story",
     "scatter_figure",
     "section",
+    "tempo_help_text",
     "tempo_influence",
     "view_model",
 ]

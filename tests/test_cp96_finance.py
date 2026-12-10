@@ -154,3 +154,24 @@ def test_abandoned_cross_month_reservation_is_swept_once_into_the_next_month():
     assert (
         feb["buffered_cap_relevant_usd"] == FRES and feb["open_lookup_reservations"]["count"] == 1
     )
+
+
+def test_historical_us10_pin_cannot_reach_normal_operation():
+    """The closed calibration runners (research_eval) keep the US$10 pin; no application,
+    research-service or budget module imports them, so normal private Lucy operation is
+    governed only by the US$20 authority and the runtime guard."""
+    import ast
+    import pathlib
+
+    src = pathlib.Path(__file__).resolve().parents[1] / "src" / "diski9"
+    for pkg in ("app", "research_service", "match_research", "football_tools", "owner_tools",
+                "research_providers", "backend", "screener"):  # fmt: skip
+        for f in (src / pkg).rglob("*.py"):
+            tree = ast.parse(f.read_text())
+            for node in ast.walk(tree):
+                mods = []
+                if isinstance(node, ast.ImportFrom) and node.module:
+                    mods = [node.module]
+                elif isinstance(node, ast.Import):
+                    mods = [a.name for a in node.names]
+                assert not any("research_eval" in m for m in mods), f

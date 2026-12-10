@@ -231,3 +231,63 @@ Re-run of all affected files after the corrections: 118 passed. Import and isola
 | CP9.6 total (revised) | 68–101 | 11–17.5 |
 | CP9.6 remaining after B/C (D 20–30, E 12–18, F 5–8) | 37–56 | 5–8 |
 | Remaining Phase 9: CP9.6 remaining + 9.7 22–36 + 9.8 22–35 + 9.9 20–30 + 9.10 17–26 + Power & Tempo items 11–19 | **129–202** | |
+
+---
+
+## 10. Owner refinements before acceptance (10 Dec 2026)
+
+| # | Request | Change |
+|---|---|---|
+| 1.1 | Tempo help as a model effect | `power_tempo.tempo_help_text`: "{Team}'s Tempo increases/reduces the model's estimated goals for both teams by approximately X%, compared with neutral Tempo, all else being equal. This is a very small / modest / noticeable effect and is already included in the estimated goals." Built from the service's effect, direction and magnitude band; the earlier observed-goals wording is removed |
+| 1.2 | History legend | A small colour legend (home and away team names) beside "Last five matches", on desktop and phone; layouts unchanged |
+| 1.3 | Tempo movements | Technical details now hold Power and Tempo movement tables behind one compact "Power movements / Tempo movements" switch (client-side). Same service fields: score, rank, change split into team rating and league movement, and the movement template text |
+| 1.4 | Scatter axis direction | Axis titles "Power score (stronger →)" and "Tempo score (higher-scoring →)"; nothing else added |
+| 2.1 | Standardisation precision | Topic 8: a common statistical scale does not make leagues comparable. Eligibility text now comes from the production constants: 20 eligible league matches (`goal_model.COMPETITION_MIN`), at least 2 matches per rated team (`TEAM_MIN`), every team rated and at least 10 rated teams (`ratings.SCORE_MIN_TEAMS`), matching `ratings.standardise`. Rules unchanged |
+| 2.2 | Scatter interpretation | Topic 10: vertical separation is a difference in underlying scoring strength; venue and the rest of the model can change the actual matchup; high Tempo scores are screening signals to check against the effect size |
+| 2.3 | Break-even | "1 ÷ 1.20 = 83.333...%: at exactly that chance you break even, and only a higher true chance gives a positive expected value"; the 80% example still loses 4 per 100 (computed) |
+| 2.4 | Worked-example precision | Notes added: intermediate values shown to 4–6 decimal places and recomputing from them can differ in the last digit; the Poisson rows stop at 5 goals so they sum to just under 100%; Home, Draw and Away display 100.1% through rounding only. k = 12 and k = 96 are marked "(fixed parameter)" where used |
+
+**Reconciliation test (2.4).** New `test_worked_example_intermediate_values_match_production_exactly`:
+- for both teams, attack and defence (k = 12 and k = 96), strength and tempo equal the
+  production `goal_model.estimate` and `ratings.league_ratings` values as identical floats;
+- raw Power, raw Tempo and the Tempo effect match the service;
+- λ equals the estimate and matchup values exactly;
+- the combined multiplier equals T_home × T_away;
+- probabilities equal `goal_model.markets(λ)`, with Home + Draw + Away = 1;
+- the Poisson rows equal `poisson_pmf`;
+- the displayed figures are the rounded production values.
+
+This complements the existing tests: the C3-B golden tests in `tests/test_c3b_ratings.py` (league
+rates, Ashford's parameters, the full table, the matchup, the history) and
+`test_worked_example_reconciles_with_production`.
+
+**Financial confirmation (3).** The US$10 pin lives only in `research_eval` (the closed calibration
+runners). A new static test, `test_historical_us10_pin_cannot_reach_normal_operation`, proves that
+no application, research-service, budget, tools, provider, backend or screener module imports
+`research_eval`. Normal Lucy operation is governed only by the US$20 authority and the runtime
+guard. The owner scripts for those runners set `LUCY_MONTHLY_BUDGET_USD=10` inline for their own
+command only, which overrides any shell value, so they also stay reproducible.
+
+**Integration confirmation (4).** The card is added in the real `/lab` Match Lab callback
+(`app.update_detail` → `with_power_tempo`), not only the preview harness; the preview tool runs
+the real app (`create_app`). New browser test
+`test_real_match_lab_route_and_fixture_switch_without_stale_card` on the normal route:
+- the analysis card, then the Power & Tempo card, then the bookmaker card, in that order;
+- after in-app navigation to another fixture, the header and card show the new fixture (Kaizer
+  Chiefs v Orlando Pirates, "20 eligible matches … (currently 12)") with no early-season text
+  left over from the first;
+- no page errors.
+
+The view model is cached per fixture, payload identity and cutoff (unit test). Existing bookmaker
+and layout suites pass.
+
+**Tests:**
+- New and affected files: 224 passed (CP9.6 UI, browser, finance, Training Ground, app, Match
+  Lab, detail layout, match context, C3-B ratings).
+- PostgreSQL month boundary: 3 passed.
+- Lint and format are clean. No integrated CI.
+
+**Remaining limitations:**
+- At phone width the movement tables scroll sideways inside their box (five columns).
+- The full card needs a store with Engine 3.1.0 estimates for a league with at least 10 rated
+  teams.

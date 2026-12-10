@@ -18,10 +18,14 @@ from dash import dcc, html
 
 from diski9.screener import example_league as ex
 from diski9.screener import goal_model as gm
+from diski9.screener import ratings as rt
 
 from .. import power_tempo as pt
 
 HYPOTHETICAL = "Hypothetical example league: fictional teams and results, for learning only."
+# break-even example (formatting of exact arithmetic; no model involved)
+BREAK_EVEN = "83.333...%"  # 1 / 1.20 = 0.8333... recurring
+LOSS_AT_80 = f"{100 * (1 - 0.80 * 1.20):.0f}"  # 0.80 x 1.20 - 1 = -0.04 per unit staked
 
 
 # ------------------------------------------------------------------ formatting only
@@ -214,12 +218,22 @@ def topic_power() -> list:
                     "The standard deviation (SD) measures how spread out they are: "
                     "√(average of (raw Power − mean)²), dividing by the number of teams. "
                     "Subtracting the mean puts the average team at 0, dividing by the SD "
-                    "puts every league on the same scale, and 50 + 10 × ... turns that into "
-                    "a score where the league average is exactly 50 and one SD is 10 points."
+                    "puts every league on the same statistical scale, and 50 + 10 × ... turns "
+                    "that into a score where the league average is exactly 50 and one SD is "
+                    "10 points."
                 ),
                 _p(
-                    "Scores appear only when every team has played at least twice and at "
-                    "least 10 teams are rated; until then the Match Lab explains why."
+                    "A common statistical scale does not make leagues comparable: a 60 in one "
+                    "league and a 60 in another are each 'one SD above their own league', but "
+                    "the underlying football strength and scoring environments can differ a "
+                    "lot between the two leagues."
+                ),
+                _p(
+                    f"Ratings appear once the league has {gm.COMPETITION_MIN} eligible matches "
+                    f"this season and a team has played at least {gm.TEAM_MIN} of them. "
+                    "League-relative scores additionally need every team in the league to be "
+                    f"rated and at least {rt.SCORE_MIN_TEAMS} rated teams; until then the "
+                    "Match Lab explains why."
                 ),
                 cls="tg-level tg-level-3",
             ),
@@ -384,9 +398,11 @@ def topic_together() -> list:
         html.H4("Reading the league chart", className="tg-sub"),
         _p(
             "Higher up means more Power; further right means a higher-scoring environment. "
-            "The dashed lines mark the average of 50. Two teams far apart vertically suggest a "
-            "one-sided match; two teams on the right suggest a livelier one. Remember that "
-            "Tempo differences look bigger on the chart than their effect on goals."
+            "The dashed lines mark the average of 50. Two teams far apart vertically differ in "
+            "underlying scoring strength, but venue and the rest of the model can change the "
+            "actual matchup a lot, so check the estimated goals. Two teams on the right point "
+            "to a higher-scoring environment, but high Tempo scores are screening signals: "
+            "check the actual size of the effect, which is often small."
         ),
         scatter(),
         note(HYPOTHETICAL),
@@ -418,9 +434,11 @@ def topic_together() -> list:
         ),
         html.H4("A likely winner is not necessarily a good bet", className="tg-sub"),
         _p(
-            "At odds of 1.20 you need to win more than 83.3% of the time to break even. If "
-            "the true chance were 80%, every 100 staked would lose about 4 on average. A strong "
-            "team or an interesting scoring environment does not automatically mean value."
+            f"At decimal odds of 1.20 the break-even probability is 1 ÷ 1.20 = {BREAK_EVEN}: "
+            "at exactly that chance you break even, and only a higher true chance gives a "
+            f"positive expected value. If the true chance were 80%, every 100 staked would "
+            f"lose about {LOSS_AT_80} on average. A strong team or an interesting scoring "
+            "environment does not automatically mean value."
         ),
         html.H4("Why we don't add them to estimated goals", className="tg-sub"),
         _p(
@@ -517,11 +535,11 @@ def worked_example_section() -> html.Details:
                         ("E_for (expected scored)", lambda x: n(x["e_for"], 4)),
                         ("E_against (expected conceded)", lambda x: n(x["e_against"], 4)),
                         (
-                            "Attack, k = 12: (scored + 12g) ÷ (E_for + 12g)",
+                            "Attack, k = 12 (fixed parameter): (scored + 12g) ÷ (E_for + 12g)",
                             lambda x: n(x["a_s"], 6),
                         ),
                         ("Defence, k = 12", lambda x: n(x["d_s"], 6)),
-                        ("Attack, k = 96", lambda x: n(x["a_t"], 6)),
+                        ("Attack, k = 96 (fixed parameter)", lambda x: n(x["a_t"], 6)),
                         ("Defence, k = 96", lambda x: n(x["d_t"], 6)),
                     ]
                 ),
@@ -675,6 +693,10 @@ def worked_example_section() -> html.Details:
                 "Each team's goals follow a Poisson distribution with its estimated goals; "
                 "combining every scoreline gives the market probabilities."
             ),
+            note(
+                "The goals table stops at 5: higher scores carry the remaining probability, so "
+                "each row adds up to a little under 100%. The model uses every scoreline."
+            ),
             table(
                 ["Goals", "0", "1", "2", "3", "4", "5"],
                 [[ex.HOME, *[pc(x) for x in ph]], [ex.AWAY, *[pc(x) for x in pa]]],
@@ -689,6 +711,12 @@ def worked_example_section() -> html.Details:
                     ["Over 2.5 goals", pc(p["over"])],
                     ["Under 2.5 goals", pc(p["under"])],
                 ],
+            ),
+            note(
+                f"Home, draw and away add up to exactly 100% at full precision; rounded to one "
+                f"decimal place they show {pc(p['home'])} + {pc(p['draw'])} + {pc(p['away'])} = "
+                f"{sum(round(100 * p[k], 1) for k in ('home', 'draw', 'away')):.1f}%, which is "
+                "rounding only."
             ),
             _p(learn("Topic 7 explains how goals become probabilities", "tg-probabilities"), "."),
         ),
@@ -722,6 +750,13 @@ def worked_example_section() -> html.Details:
                         "Follow every step from the results to the probabilities. Each value is "
                         "calculated at full precision by the same code that powers the Match "
                         "Lab, and rounded only for display."
+                    ),
+                    note(
+                        "Intermediate values are shown to 4–6 decimal places. Recalculating a "
+                        "step from the rounded figures shown can differ in the last digit; "
+                        "the results shown come from the unrounded values. The only inputs "
+                        "not calculated from the results are the two fixed model parameters "
+                        "(k = 12 and k = 96), marked where they are used."
                     ),
                     *steps,
                 ],
