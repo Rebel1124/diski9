@@ -117,3 +117,16 @@ Tempo interface, app and detail-layout suites. Lint and format clean. Effort: CP
 (live model and LiveKit text 5–8 h, weekly persistence 8–12 h, assessment rounds and
 thread persistence 2–3 h); CP9.7 22–36 h; CP9.8 22–35 h; CP9.9 20–30 h; CP9.10 17–26 h;
 Power & Tempo items 11–19 h.
+
+## 8. Acceptance (10 Dec 2026, P9-CP96-E-ACCEPT)
+
+CP9.6-E is accepted by the owner **for its implemented offline scope** at commit `a38f705`
+(367 targeted tests). Offline acceptance is not acceptance of live research or live
+collaborative judgement. The outstanding integration items are **mandatory CP9.6-F
+deliverables**: structured collaborative judgement rounds from the workspace (paid
+assessment with confirmation, Lucy's independent assessment, revisions with quantitative
+implications and explicit owner approval), persistence of recorded agreements in their
+existing database storage, actual research progress (or a plain indicator), research age
+distinguished from evidence freshness, and live verification of the Challenge-data tools
+against a controlled local competition database. CP9.6-D is closed and accepted
+(P9-CP96-D-ACCEPT).
