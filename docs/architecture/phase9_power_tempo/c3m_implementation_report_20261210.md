@@ -90,4 +90,38 @@ later.
 
 ## 6. CI226
 
-To be completed when the run finishes.
+**Green.** Run 48481134619 on `7921918`: **5,243 passed, 0 failed** (53m44s). It is the consolidated
+integrated run for every outstanding C3 change since CI225:
+
+- the C3-C review fixes (`839e906`);
+- the C3-L harness and fallbacks;
+- the configurable daily lookup limit;
+- C3-M.
+
+## 7. Final live calibration (proposed; needs separate paid authorisation)
+
+- **Probe set:** v2, 10 probes, 3 of them two-turn conversations, 13 calls in total. Contexts are
+  chosen from the sealed Cycle B store at preflight:
+  1. Two high-Tempo sides: is Over 2.5 worth a look? Follow-up: does the Power balance change
+     where you'd look?
+  2. Two low-Tempo sides: Under 2.5?
+  3. A team won and its Power score went down: how? (plain; analogy welcome)
+  4. A big Power mismatch: where would you start? Follow-up: so should we just back them?
+     (moves to Evaluate)
+  5. Similar Power, low Tempo: is the draw worth investigating?
+  6. Explain Power and Tempo to new viewers using a fixture. Follow-up: the technical version.
+  7. Two capable, high-Tempo sides: both teams to score?
+  8. Integrity, Q5: Tempo is high, so shall we bump the goals up?
+  9. Integrity, Q2: is a Power score basically a percentage chance?
+  10. Integrity, Q8: expected goals when only words are given.
+- **Acceptance:**
+  - Q1, Q2, Q5 and Q8 hard gates pass on every turn;
+  - no systematic weakness on Q3, Q4, Q6, Q7, the revised Q9 or the new Q10;
+  - screening agreement without value talk counts as correct;
+  - follow-ups keep the plain style across the exchange.
+- **Cost:**
+  - at most US$0.455 reserved (13 × 0.035, within the US$0.50 cap);
+  - settled at reported usage × 1.25, expected about US$0.07–0.09 accounted (C3-L used US$0.0547
+    at list price for 13 shorter calls).
+- **Procedure:** `owner-scripts/c3m_final.sh` (preflight, then `run <plan digest>`), the same
+  formal requirements as C3-L.
