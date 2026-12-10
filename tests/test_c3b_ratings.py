@@ -168,7 +168,7 @@ def test_golden_matchup_brookvale_v_ashford(lg):
     assert d["fixture_total"]["category"] == "typical"
     assert m["summary_sentences"] == [
         "Ashford has a clear model-derived Power edge before venue, close to evenly matched.",
-        "With home advantage, the model expects Brookvale to score 1.10× as many goals as Ashford.",
+        "With venue taken into account, the model expects Brookvale to score 1.10× as many goals as Ashford.",
         "The combined Tempo effect is negligible (-0.1% goals for both teams compared with "
         "neutral Tempo).",
         "The model expects a typical match for this league (0.99× the league average of "
@@ -578,11 +578,11 @@ def test_tempo_position_word_always_carries_effect(lg):
     assert g["descriptors"]["tempo_effect"]["category"] == "negligible"  # from raw, not score
     assert g["descriptors"]["tempo_position"]["category"] == "well_above"
     for t in lg["teams"]:
-        assert "league average" in t["tempo_text"] and "on goals (" in t["tempo_text"]
+        assert "league average" in t["tempo_text"] and " goals (" in t["tempo_text"]
         assert t["descriptors"]["tempo_effect"] == rt.tempo_effect_descriptor(
             t["team_tempo_effect_pct"]
         )
-    assert rt.tempo_text(None, -5.2) == "Tempo has a notable decrease on goals (-5.2%)"
+    assert rt.tempo_text(None, -5.2) == "Tempo has a notable decrease in goals (-5.2%)"
 
 
 def test_display_rules():
@@ -653,3 +653,15 @@ def test_s22_performance_24_teams():
     rt.team_history(snap, 2, cut)
     elapsed = time.perf_counter() - t0
     assert elapsed < 0.5, elapsed  # design budget 50 ms; generous bound for shared CI hosts
+
+
+def test_guard_compares_cutoff_instants_not_strings(lg):
+    from datetime import timezone as tz
+
+    snap = snapshot()
+    h, a = ID["Brookvale"], ID["Ashford"]
+    p = payload_for(snap, END, h, a)
+    p["cutoff"] = END.astimezone(tz(timedelta(hours=2))).isoformat()  # same instant, SAST
+    assert rt.matchup(lg, h, a, p)["available"]
+    p["cutoff"] = "not a time"
+    assert rt.matchup(lg, h, a, p)["reason"] == "ratings_inconsistent"

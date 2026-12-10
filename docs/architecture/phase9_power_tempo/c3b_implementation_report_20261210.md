@@ -45,7 +45,7 @@ What the service provides (design §5.2–5.3):
 
 | Check | Result |
 |---|---|
-| `tests/test_c3b_ratings.py` | **78 passed** |
+| `tests/test_c3b_ratings.py` | **79 passed** (after the self-review fixes in §4A) |
 | Neighbouring suites (Goal Model, screener engine and calc, M5.3 screener, football tools incl. isolation and analytics) plus C3-B | **310 passed** |
 | Repository-wide `ruff check` and `ruff format --check` | Clean |
 
@@ -145,6 +145,25 @@ restored and verified identical.
 4. **Ranks without scores.** When scores are unavailable, ranks over the rated teams are still
    returned for the tool and technical details. Their display strings are suppressed with the
    scores in the primary view, as in the design.
+
+## 4A. Self-review fixes (10 Dec 2026, before owner acceptance)
+
+A line-by-line review found no mathematical defect. Four small robustness and wording fixes were
+made:
+
+1. **Guard cutoff comparison.** The guard compared the payload cutoff to the calculation cutoff as
+   text, so the same instant written differently (for example in SAST) would have been wrongly
+   flagged as inconsistent. It now compares instants; an unreadable cutoff is still
+   `ratings_inconsistent`. A test was added.
+2. **Venue sentence.** "With home advantage, …" now reads "With venue taken into account, …". It
+   stays correct in the rare league where away sides score more.
+3. **Tempo wording.** "a modest increase on goals" now reads "a modest increase in goals"; "a
+   negligible effect on goals" is unchanged.
+4. **Rank changes documented.** New minus old, so a positive value means the team moved down the
+   rating ranks. This matters for C3-C and UI wording.
+
+After the fixes: 79 tests pass, 15 of 15 mutations are caught, and the real-data guard still passes
+471 of 471 within 8.9e-16.
 
 ## 5. Outstanding issues
 

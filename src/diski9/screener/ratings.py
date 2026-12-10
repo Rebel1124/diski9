@@ -220,7 +220,9 @@ def similar_tempo(effect_a_pct: float, effect_b_pct: float) -> bool:
 def tempo_text(tempo_score: float | None, team_tempo_effect_pct: float) -> str:
     """A Tempo position word is NEVER emitted without the effect category (P1)."""
     eff = tempo_effect_descriptor(team_tempo_effect_pct)
-    effect = f"{_effect_words(eff)} on goals ({display(team_tempo_effect_pct, 'tempo_effect_pct')})"
+    prep = "on" if eff["category"] == "negligible" else "in"
+    pct = display(team_tempo_effect_pct, "tempo_effect_pct")
+    effect = f"{_effect_words(eff)} {prep} goals ({pct})"
     if tempo_score is None:
         return f"Tempo has a {effect}"
     pos = POSITION_WORDS[position_descriptor(tempo_score)["category"]]
@@ -697,7 +699,10 @@ def matchup(league: dict, home_id: int, away_id: int, payload: dict | None) -> d
         ("fixture_total_vs_league=identity", ftl, mult * stm),
     ]
     errors = [abs(x - y) for _, x, y in checks]
-    cutoff_ok = str(payload.get("cutoff")) == league["cutoff"].isoformat()
+    try:  # compare instants, not strings: equal times may be written differently
+        cutoff_ok = datetime.fromisoformat(str(payload.get("cutoff"))) == league["cutoff"]
+    except (TypeError, ValueError):
+        cutoff_ok = False
     consistency = {
         "checks": [c[0] for c in checks] + ["cutoff"],
         "max_abs_error": max(errors),
@@ -778,7 +783,7 @@ def summary_sentences(m: dict, home: str, away: str, lse: float) -> list[str]:
     if venue_side and (power_side is None or venue_side != power_side):
         x, y, ratio = (home, away, dv) if venue_side == "home" else (away, home, 1 / dv)
         out.append(
-            f"With home advantage, the model expects {x} to score "
+            f"With venue taken into account, the model expects {x} to score "
             f"{display(ratio, 'ratio')} as many goals as {y}."
         )
     te = d["matchup_tempo_effect"]
@@ -903,6 +908,8 @@ def team_history(snap: RatingsSnapshot, team_id: int, before: datetime, n: int =
 
 
 def _change(t0: dict, t1: dict, lg0: dict, lg1: dict) -> dict:
+    """Changes from the previous rated point. Rank changes are new minus old, so a
+    positive value means the team moved DOWN the rating ranks (e.g. 9th -> 10th = +1)."""
     c = {
         "raw_power": t1["raw_power"] - t0["raw_power"],
         "raw_tempo": t1["raw_tempo"] - t0["raw_tempo"],
