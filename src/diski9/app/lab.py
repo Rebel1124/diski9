@@ -2020,6 +2020,7 @@ def render_detail(
     notice: str | None = None,
     tab: str = stages.DEFAULT,
     identify_extra: Any = None,
+    investigate_extra: Any = None,
 ) -> Any:
     """``adj`` is the fixture's user state from the browser store (or None);
     ``notice`` explains earlier adjustments that no longer apply; ``tab`` is the stage
@@ -2046,7 +2047,8 @@ def render_detail(
             identify_extra,
             html.P(statistics_note(r, data), className="muted small"),
         ],
-        stages.INVESTIGATE: investigate_panel(r, market, official),
+        # CP9.6-D: "Ask Lucy" (owner only) leads the Investigate stage
+        stages.INVESTIGATE: [investigate_extra, *investigate_panel(r, market, official)],
         stages.EVALUATE: evaluate_panel(r, market, ov, state),
         stages.DECIDE: [html.Div(compare, id="lab-compare", className="ml-card decide-card")],
     }

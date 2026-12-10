@@ -2398,3 +2398,151 @@ details.tg-level { margin-top: 8px; }
 .inv-h2h .h2h-score { white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 600; }
 .inv-h2h .h2h-comp { margin-top: 1px; }
 .inv-h2h td { vertical-align: middle; }
+
+/* ===================== CP9.6-D: Lucy workspace, dock and Ask Lucy ===================== */
+:root { --lucy: #a78bfa; --lucy-dim: rgba(167, 139, 250, .14); --lucy-line: rgba(167, 139, 250, .35); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* the orb: Lucy's identity (idle breathes; thinking pulses with a turning ring) */
+.lucy-orb { position: relative; flex: none; width: 34px; height: 34px; border-radius: 50%; }
+.lucy-orb.sm { width: 26px; height: 26px; }
+.lucy-orb.lg { width: 52px; height: 52px; }
+.lucy-orb-core { position: absolute; inset: 0; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #e9ddff 0, #a78bfa 38%, #2dd4bf 100%);
+  box-shadow: 0 0 18px rgba(167, 139, 250, .45); animation: lucy-breathe 4.5s ease-in-out infinite; }
+.lucy-orb-ring { position: absolute; inset: -4px; border-radius: 50%; border: 2px solid transparent; }
+.lucy-orb.thinking .lucy-orb-core { animation: lucy-pulse 1.1s ease-in-out infinite; }
+.lucy-orb.thinking .lucy-orb-ring { border-top-color: var(--lucy); border-right-color: var(--accent);
+  animation: lucy-spin 1.2s linear infinite; }
+.lucy-orb.off .lucy-orb-core { filter: grayscale(.9) brightness(.6); animation: none; box-shadow: none; }
+@keyframes lucy-breathe { 0%, 100% { transform: scale(.94); opacity: .9; } 50% { transform: scale(1); opacity: 1; } }
+@keyframes lucy-pulse { 0%, 100% { transform: scale(.88); } 50% { transform: scale(1.04); } }
+@keyframes lucy-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .lucy-orb-core, .lucy-orb.thinking .lucy-orb-core, .lucy-orb.thinking .lucy-orb-ring { animation: none; }
+  .lucy-orb.thinking .lucy-orb-ring { border-color: var(--lucy); }
+}
+
+/* workspace */
+.lucy-page { max-width: 76rem; }
+.lucy-head { display: flex; align-items: center; gap: 14px; margin: 4px 0 14px; }
+.lucy-title { margin: 0; }
+.lucy-sub { color: var(--muted); font-size: 14px; }
+.lucy-head-end { margin-left: auto; }
+.lucy-demo { font-size: 12px; color: var(--lucy); border: 1px solid var(--lucy-line); border-radius: 999px; padding: 4px 10px; }
+.lucy-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: 14px; align-items: start; }
+.lucy-convo { display: flex; flex-direction: column; min-height: 560px; padding: 0; overflow: hidden;
+  border-top: 2px solid var(--lucy-line); }
+.lucy-side { display: flex; flex-direction: column; gap: 12px; }
+.lucy-card { margin: 0; }
+.lucy-card-k { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin-bottom: 8px; }
+.lucy-ctx { display: flex; align-items: baseline; gap: 8px; padding: 10px 16px; border-bottom: 1px solid var(--border);
+  background: var(--surface-2); font-size: 14px; }
+.lucy-ctx-k { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.lucy-ctx-none { color: var(--muted); }
+.lucy-ctx.small { padding: 0; border: 0; background: none; font-size: 12.5px; }
+
+/* the conversation */
+.lucy-transcript { flex: 1; overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px;
+  max-height: 62vh; min-height: 360px; scroll-behavior: smooth; }
+.lucy-msg { display: flex; gap: 10px; max-width: 86%; }
+.lucy-msg .lucy-text { white-space: pre-wrap; line-height: 1.5; font-size: 14.5px; }
+.lucy-msg.owner { align-self: flex-end; }
+.lucy-msg.owner .lucy-text { background: rgba(45, 212, 191, .12); border: 1px solid rgba(45, 212, 191, .3);
+  padding: 9px 13px; border-radius: 14px 14px 4px 14px; }
+.lucy-msg.owner.pending .lucy-text { opacity: .75; }
+.lucy-msg.lucy { align-self: flex-start; }
+.lucy-avatar { flex: none; width: 22px; height: 22px; border-radius: 50%; margin-top: 4px;
+  background: radial-gradient(circle at 35% 30%, #e9ddff 0, #a78bfa 40%, #2dd4bf 100%); }
+.lucy-body { background: var(--surface-2); border: 1px solid var(--lucy-line); padding: 9px 13px;
+  border-radius: 14px 14px 14px 4px; }
+.lucy-msg.welcome .lucy-body { background: var(--lucy-dim); }
+.lucy-checked { margin-top: 6px; font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 5px; }
+.lucy-notice { align-self: center; display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted);
+  background: var(--surface-2); border: 1px dashed var(--border); border-radius: 8px; padding: 6px 10px; max-width: 92%; }
+.lucy-notice.refused, .lucy-notice.failed { color: #f2b84b; border-color: rgba(242, 184, 75, .4); }
+.lucy-dots { color: var(--muted); font-size: 13.5px; }
+.lucy-dots::after { content: "…"; display: inline-block; width: 1.2em; animation: lucy-ellipsis 1.2s steps(4) infinite;
+  overflow: hidden; vertical-align: bottom; }
+@keyframes lucy-ellipsis { from { width: 0; } to { width: 1.2em; } }
+.lucy-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; padding-left: 32px; }
+.lucy-chip { background: var(--surface); color: var(--text); border: 1px solid var(--lucy-line); border-radius: 999px;
+  padding: 7px 12px; font: inherit; font-size: 13px; cursor: pointer; min-height: 36px; }
+.lucy-chip:hover, .lucy-chip:focus-visible { border-color: var(--lucy); color: var(--lucy); outline: none; }
+.lucy-composer { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--border); background: var(--surface); }
+.lucy-input { flex: 1; min-height: 44px; }
+.lucy-composer input.lucy-input, .lucy-composer .lucy-input input { width: 100%; min-height: 44px; box-sizing: border-box;
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; color: var(--text); padding: 0 12px; font: inherit; }
+.lucy-composer input:focus { outline: 2px solid var(--lucy); outline-offset: 0; border-color: transparent; }
+.lucy-send { width: 46px; min-height: 44px; border: 0; border-radius: 10px; cursor: pointer; font-size: 18px; color: #0b0f14;
+  background: linear-gradient(135deg, var(--accent), var(--lucy)); }
+.lucy-send:disabled { opacity: .45; cursor: progress; }
+.lucy-send:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+
+/* side cards */
+.lucy-state { display: inline-block; margin: 8px 0 4px; font-size: 12px; padding: 3px 9px; border-radius: 999px;
+  border: 1px solid var(--border); color: var(--muted); }
+.lucy-state.s-a { color: var(--accent); border-color: rgba(45, 212, 191, .4); }
+.lucy-state.s-b { color: #60a5fa; border-color: rgba(96, 165, 250, .4); }
+.lucy-state.s-c { color: #f2b84b; border-color: rgba(242, 184, 75, .4); }
+.lucy-egs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0 4px; }
+.lucy-eg { background: var(--surface-2); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; }
+.lucy-eg span { font-size: 12.5px; color: var(--muted); }
+.lucy-eg b { font-size: 20px; }
+.lucy-probs { display: flex; gap: 12px; flex-wrap: wrap; }
+.lucy-link { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; color: var(--accent); }
+.lucy-pick { margin-bottom: 6px; }
+.lucy-resumes { display: flex; flex-direction: column; gap: 6px; }
+.lucy-resume { text-align: left; background: var(--surface-2); color: var(--text); border: 1px solid var(--border);
+  border-radius: 8px; padding: 8px 10px; cursor: pointer; font: inherit; font-size: 13.5px; min-height: 38px; }
+.lucy-resume:hover, .lucy-resume:focus-visible { border-color: var(--lucy); outline: none; }
+.lucy-use { margin-bottom: 6px; }
+.lucy-bar { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; margin-bottom: 8px; }
+.lucy-bar-fill { height: 8px; background: linear-gradient(90deg, var(--accent), var(--lucy)); }
+.lucy-details summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+.lucy-kv > div { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; padding: 4px 0;
+  border-bottom: 1px solid var(--border); }
+.lucy-empty-state { text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; padding-top: 48px; }
+
+/* the dock and its button */
+.lucy-fab { position: fixed; right: 18px; bottom: 18px; z-index: 60; display: inline-flex; align-items: center; gap: 8px;
+  padding: 8px 14px 8px 8px; border-radius: 999px; border: 1px solid var(--lucy-line); background: var(--surface);
+  color: var(--text); cursor: pointer; font: inherit; font-weight: 600; box-shadow: 0 6px 24px rgba(0, 0, 0, .35); min-height: 44px; }
+.lucy-fab:hover, .lucy-fab:focus-visible { border-color: var(--lucy); outline: none; }
+.lucy-fab.hidden { display: none; }
+.lucy-dock { position: fixed; right: 18px; bottom: 78px; z-index: 61; width: 380px; max-height: min(620px, calc(100vh - 110px));
+  display: none; flex-direction: column; background: var(--surface); border: 1px solid var(--lucy-line);
+  border-radius: 14px; box-shadow: 0 16px 48px rgba(0, 0, 0, .5); overflow: hidden; }
+.lucy-dock.open { display: flex; }
+.lucy-dock-head { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--border);
+  background: var(--surface-2); }
+.lucy-dock-title { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.lucy-dock-open, .lucy-dock-close { color: var(--muted); background: none; border: 0; cursor: pointer; font-size: 16px;
+  min-width: 36px; min-height: 36px; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; }
+.lucy-dock-open:hover, .lucy-dock-close:hover { color: var(--text); background: var(--surface); }
+.lucy-dock .lucy-transcript { max-height: none; min-height: 240px; }
+.lucy-dock-unavail { padding: 16px; }
+
+/* Ask Lucy (Match Lab, Investigate) */
+.lucy-ask-card { display: flex; align-items: center; gap: 14px; border-color: var(--lucy-line);
+  background: linear-gradient(90deg, var(--lucy-dim), var(--surface) 55%); }
+.lucy-ask-card .ml-card-title { margin: 0 0 2px; }
+.lucy-ask-card p { margin: 0; }
+.lucy-ask { margin-left: auto; white-space: nowrap; }
+.nav-link.nav-lucy .nav-ic { color: var(--lucy); }
+
+@media (max-width: 960px) {
+  .lucy-grid { grid-template-columns: minmax(0, 1fr); }
+  .lucy-convo { min-height: 0; }
+}
+@media (max-width: 720px) {
+  .lucy-head .lucy-head-end { display: none; }
+  .lucy-transcript { max-height: 58vh; min-height: 300px; padding: 12px; }
+  .lucy-msg { max-width: 94%; }
+  .lucy-dock { right: 0; left: 0; bottom: 0; width: auto; max-height: 80vh; border-radius: 14px 14px 0 0; }
+  .lucy-fab { right: 12px; bottom: 12px; }
+  .lucy-fab-label { display: none; }
+  .lucy-fab { padding: 8px; }
+  .lucy-ask-card { flex-wrap: wrap; }
+  .lucy-ask { margin-left: 0; width: 100%; }
+}

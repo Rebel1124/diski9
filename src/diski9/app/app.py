@@ -188,10 +188,12 @@ def threshold_config(market: str, direction: str, preferred: float | None = 0) -
     }
 
 
-def create_app(data: ScreenerData, auth=None) -> Dash:
+def create_app(data: ScreenerData, auth=None, lucy=None) -> Dash:
     """The Dash app. With ``auth`` (an ``AuthRuntime``), sign-in, accounts and the
     account menu are enabled; without it the app runs exactly as before (guests
-    only, browser-session prototype)."""
+    only, browser-session prototype). ``lucy`` (a ``diski9.lucy.LucyService``) enables
+    the owner-only Lucy workspace (CP9.6-D); without it an entitled owner sees "Lucy is
+    unavailable" and nothing else changes."""
     app = Dash(
         __name__,
         assets_folder=str(ASSETS),
@@ -203,9 +205,16 @@ def create_app(data: ScreenerData, auth=None) -> Dash:
     app.server.config["DISKI9_DATA"] = data
     service = ChallengeService(data, backend=competition_backend(auth))
     app.server.config["DISKI9_CHALLENGE"] = service
+    app.server.config["DISKI9_LUCY"] = lucy
     app.layout = lambda: build_shell(data, service)
     register_callbacks(app, data, service)
     register_challenge(app, data, service)
+    from diski9.lucy.web import register as register_lucy_web
+
+    from . import lucy_ui
+
+    lucy_ui.register(app)
+    register_lucy_web(app.server, lambda: app.server.config.get("DISKI9_LUCY"))
     from .health import register_health
 
     register_health(app.server, data.engine, auth.engine if auth is not None else None)
@@ -298,8 +307,27 @@ def build_shell(data: ScreenerData, service: ChallengeService | None = None) -> 
             html.Div(id="adopt-root"),
             # Phase 8 CP6.2: the achievement celebration card (one per page session)
             *celebration_layout(),
+            # CP9.6-D: Lucy's dock (owner only; the stores are always present)
+            *lucy_shell(),
         ]
     )
+
+
+def lucy_entry(r):
+    """Investigate's "Ask Lucy" card for an entitled owner (CP9.6-D), else nothing."""
+    from . import lucy_ui
+
+    if not r or not lucy_ui.visible():
+        return None
+    f = r.get("fixture") or {}
+    fid = f.get("id") or f.get("fixture_id")
+    return lucy_ui.ask_card(int(fid), f"{f.get('home')} v {f.get('away')}") if fid else None
+
+
+def lucy_shell() -> list:
+    from . import lucy_ui
+
+    return [*lucy_ui.stores(), *lucy_ui.dock()]
 
 
 def account_menu() -> list:
@@ -908,7 +936,8 @@ def register_callbacks(app: Dash, data: ScreenerData, service=None) -> None:
         new_match = "lab-request" in trigger and _identity(want) != _identity(target)
         tab = stages.DEFAULT if new_match else stages.valid(tab)
         pt_card = power_tempo.section(getattr(data, "engine", None), r, data.clock())
-        detail = render_detail(r, ov, official, market, data, adj, notice, tab, pt_card)
+        detail = render_detail(r, ov, official, market, data, adj, notice, tab, pt_card,
+                               lucy_entry(r))  # fmt: skip
         body, ref = split_detail(detail)
         rendered = {"key": lc.key, "rev": revision(lab)}
         return (

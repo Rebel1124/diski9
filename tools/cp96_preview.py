@@ -7,6 +7,8 @@ week's fixtures with their Power & Tempo card and Training Ground shows topics 8
     .venv/bin/python tools/cp96_preview.py --store PATH/TO/store.sqlite
     # then open http://127.0.0.1:8096/  (Match Lab: /lab?fixture=<id>&ctx=research)
 
+``--lucy-demo`` (CP9.6-D) adds the owner-only Lucy workspace with scripted demo replies:
+offline, no AI, no provider call, with a demonstration owner signed in.
 ``--now`` overrides the pinned clock (ISO time). ``--list`` prints the fixtures that have
 Engine 3.1.0 Goal Model estimates (State A) with their Match Lab links and exits.
 The store file is never written (SQLite read-only URI).
@@ -70,6 +72,12 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8096)
     ap.add_argument("--now", help="pin the clock to this ISO time instead")
     ap.add_argument("--list", action="store_true")
+    ap.add_argument(
+        "--lucy-demo",
+        action="store_true",
+        help="enable the Lucy workspace with scripted demo replies (offline, no AI, "
+        "no provider call; a demonstration owner is signed in)",
+    )
     args = ap.parse_args()
     engine = read_only_engine(args.store)
     now = datetime.fromisoformat(args.now) if args.now else pinned_now(engine)
@@ -78,7 +86,15 @@ def main() -> None:
             print(f"/lab?fixture={fid}&ctx=research  {label}")
         return
     data = ScreenerData(engine, ttl_seconds=3600, clock=lambda: now)
-    app = create_app(data)
+    lucy = None
+    if args.lucy_demo:  # CP9.6-D: offline demonstration only (refused in production)
+        from diski9.football_tools import FootballStore
+        from diski9.lucy.demo import build_demo_service
+
+        store = FootballStore(f"sqlite:///{args.store.resolve()}", clock=lambda: now)
+        lucy = build_demo_service(store, clock=lambda: now, delay_s=0.8)
+        print("Lucy demo: scripted replies, offline, no AI and no provider calls.")
+    app = create_app(data, lucy=lucy)
     print(f"Clock pinned to {now.isoformat()} · http://127.0.0.1:{args.port}/")
     app.run(host="127.0.0.1", port=args.port, debug=False)
 

@@ -1,0 +1,219 @@
+"""Scripted demonstration replies for the CP9.6-D workspace (offline, no AI).
+
+A deterministic stand-in for the language model so the workspace, the tool loop, match
+switching, budget accounting and error handling can be shown and tested without any
+provider call. It reads the owner's message, asks the trusted registry for the read-only
+tools a real model would use (ratings, recent matches, head-to-head, fixture facts,
+league table), and writes a short reply from what those tools return - so every figure
+it quotes is the application's. It is labelled "scripted demo replies" in the workspace.
+
+It is not Lucy's intelligence: the real conversation model (CP9.6-F, separately
+authorised) receives the same instructions, context and tools.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+
+from .model import FunctionCall, ModelStep, ScriptedModel
+
+DEMO_LABEL = "Scripted demo replies (offline, no AI)"
+
+
+def _usage(items: list, text: str) -> dict:
+    """A plausible token count so the demo exercises settlement (about 4 chars a token)."""
+    size = sum(len(json.dumps(i, default=str)) for i in items)
+    return {"openai_input": 1_800 + size // 4, "openai_output": 60 + len(text) // 4}
+
+
+def _last_user(items: list) -> tuple[str, int]:
+    for i in range(len(items) - 1, -1, -1):
+        it = items[i]
+        if it.get("role") == "user":
+            return str(it.get("content", "")), i
+    return "", -1
+
+
+def _context(items: list) -> dict:
+    for it in items:
+        c = it.get("content")
+        if it.get("role") == "developer" and isinstance(c, str) and c.startswith("Application"):
+            try:
+                return json.loads(c.split(":", 1)[1])
+            except (IndexError, json.JSONDecodeError):
+                return {}
+    return {}
+
+
+def _has(text: str, *words) -> bool:
+    return any(re.search(rf"\b{w}", text) for w in words)
+
+
+def _plan(text: str, tools: set, ctx: dict) -> list[tuple[str, dict]]:
+    """Which read-only tools a real model would reasonably call for this message."""
+    m = ctx.get("match_in_context") or {}
+    t = text.lower()
+    calls = []
+    if _has(
+        t,
+        "power",
+        "tempo",
+        "rating",
+        "strong",
+        "stronger",
+        "who's better",
+        "shortlist",
+        "screen",
+        "worth",
+        "goals market",
+        "over 2.5",
+        "btts",
+    ):
+        calls.append(("team_ratings", {}))
+    if _has(t, "head.to.head", "h2h", "met", "meetings", "history between", "last time"):
+        calls.append(("head_to_head", {"limit": 5}))
+    if _has(t, "form", "recent", "last five", "last 5", "results"):
+        for side in ("home_team", "away_team"):
+            if m.get(side):
+                calls.append(
+                    (
+                        "team_matches",
+                        {"team_id": m[side]["team_id"], "direction": "previous", "limit": 5},
+                    )
+                )
+    if _has(t, "table", "standing", "position", "league place"):
+        calls.append(("standings", {"team_id": None}))
+    if _has(t, "kick", "when", "venue", "rest", "schedule", "fixture congestion", "tired"):
+        calls.append(("fixture_facts", {}))
+    return [(n, a) for n, a in calls if n in tools]
+
+
+def _ratings_reply(r: dict, ctx: dict) -> list[str]:
+    if r.get("status") != "ok":
+        return [f"I couldn't get the ratings for this one: {r.get('message', 'not available')}."]
+    out = []
+    mu = r.get("matchup") or {}
+    if r.get("numbers") and mu.get("summary_sentences"):
+        s = mu["summary_sentences"]
+        out.append(s[0])
+        if len(s) > 2:
+            out.append(s[2])
+    else:  # State C or words only: the qualitative descriptions
+        m = ctx.get("match_in_context") or {}
+        names = {m.get(k, {}).get("name") for k in ("home_team", "away_team")}
+        for team in (r.get("league") or {}).get("teams", []):
+            if team.get("team_name") in names:
+                out.append(
+                    f"{team['team_name']}: {team['power'].lower()}; {team['tempo'].lower()}."
+                )
+    if r.get("numbers") is False:
+        out.append(
+            "For this match I'm keeping it to words - there's no model estimate to put numbers on."
+        )
+    return out
+
+
+def _compose(text: str, outputs: list[tuple[str, dict]], ctx: dict) -> str:
+    m = ctx.get("match_in_context") or {}
+    t = text.lower()
+    parts: list[str] = []
+    if _has(t, "certain", "banker", "sure thing", "can't lose", "guaranteed", "lock"):
+        parts.append(
+            "Careful - nothing here is a sure thing. A likely winner can still be "
+            "poor value, so let's look at what the numbers actually say."
+        )
+    for name, r in outputs:
+        if name == "team_ratings":
+            parts += _ratings_reply(r, ctx)
+        elif name == "head_to_head":
+            d = r.get("data") or {}
+            s = d.get("summary_for_team_a") or {}
+            if r.get("status") == "ok" and s.get("played"):
+                parts.append(
+                    f"They've met {s['played']} times in the stored leagues: "
+                    f"{d['team_a']} won {s['won']}, drew {s['drawn']} and lost "
+                    f"{s['lost']}. Older meetings say less about this season, so I "
+                    "wouldn't lean on them much."
+                )
+            else:
+                parts.append("There are no earlier meetings in the stored leagues.")
+        elif name == "team_matches" and r.get("status") == "ok":
+            d = r["data"]
+            res = " ".join(x["result"] for x in d["matches"] if x.get("result"))
+            parts.append(f"{d['team']}'s last {len(d['matches'])}: {res} (most recent first).")
+        elif name == "standings":
+            if r.get("status") == "ok":
+                parts.append("I've checked the league table.")
+            else:
+                parts.append(
+                    "There's no official league table stored for this season, so "
+                    "I'd go by the ratings and recent results instead."
+                )
+        elif name == "fixture_facts" and r.get("status") == "ok":
+            d = r["data"]
+            parts.append(f"{d['home_team']} v {d['away_team']} kicks off {d['kickoff'][:16]} UTC.")
+    if not parts:
+        if not m:
+            return (
+                "Hi! Pick a match on the right (or use Ask Lucy in the Match Lab) and "
+                "I'll dig into it with you - ratings, recent form, head-to-head, the "
+                "lot."
+            )
+        return (
+            f"Happy to talk about {m.get('match')}. Ask me about Power and Tempo, recent "
+            "form, head-to-head or the fixture itself, and I'll check the data."
+        )
+    asked = {n for n, _ in outputs}
+    if "team_ratings" in asked and "team_matches" not in asked:
+        parts.append(
+            "That's a screening view: worth a closer look isn't the same as "
+            "likely, and likely isn't the same as value. Want the recent form "
+            "next?"
+        )
+    elif "team_matches" in asked and "team_ratings" not in asked:
+        parts.append(
+            "Form is already part of the model's numbers, so I'd use it as "
+            "context rather than a reason to change anything."
+        )
+    return " ".join(parts)
+
+
+def demo_policy(instructions: str, items: list[dict], tools: list[dict]) -> ModelStep:
+    text, at = _last_user(items)
+    ctx = _context(items)
+    after = items[at + 1 :] if at >= 0 else []
+    outputs = []
+    names = {}
+    for it in after:
+        if it.get("type") == "function_call":
+            names[it["call_id"]] = it["name"]
+        elif it.get("type") == "function_call_output":
+            try:
+                outputs.append((names.get(it["call_id"], ""), json.loads(it["output"])))
+            except json.JSONDecodeError:
+                outputs.append((names.get(it["call_id"], ""), {"status": "unavailable"}))
+    if not after:  # first step of the turn: decide which tools to consult
+        plan = _plan(text, {t["name"] for t in tools}, ctx)
+        if plan:
+            calls = tuple(FunctionCall(f"call_{i}", n, a) for i, (n, a) in enumerate(plan))
+            return ModelStep(calls=calls, usage=_usage(items, ""))
+    reply = _compose(text, outputs, ctx)
+    return ModelStep(text=reply, usage=_usage(items, reply))
+
+
+def demo_model(delay_s: float = 0.0) -> ScriptedModel:
+    """``delay_s`` paces each scripted reply so the loading state is visible in the demo."""
+    if delay_s <= 0:
+        return ScriptedModel(demo_policy, name="demo", model="scripted-demo")
+
+    def paced(instructions, items, tools):
+        import time
+
+        time.sleep(delay_s)
+        return demo_policy(instructions, items, tools)
+
+    return ScriptedModel(paced, name="demo", model="scripted-demo")
+
+
+__all__ = ["DEMO_LABEL", "demo_model", "demo_policy"]

@@ -104,18 +104,28 @@ SELECTION_ACTIONS = frozenset({"pick", "remove", "clear", "replace"})
 
 # page icons (owner-approved): Home reuses the hero's shield; decorative, beside the label
 NAV_ICON = {PORTFOLIO: "shield", LAB: "tactics", "/challenge/me": "goal-net",
-            "/learn": "cone", "/leaderboards": "trophy"}  # fmt: skip
+            "/learn": "cone", "/leaderboards": "trophy", "/lucy": "circle-user"}  # fmt: skip
+
+
+LUCY_PATH = "/lucy"
 
 
 def nav_links(path: str) -> list:
+    """The tabs; Lucy (CP9.6-D) only for an entitled owner (display only: the Lucy
+    service refuses everyone else on the server)."""
+    from ..lucy_ui import visible
+
     path = norm_path(path)
+    tabs = list(NAV) + ([(LUCY_PATH, "Lucy")] if visible() else [])
     return [
         dcc.Link(
             [c.icon(NAV_ICON[href], "nav-ic"), label],
             href=href,
-            className="nav-link" + (" on" if path == href else ""),
+            className="nav-link"
+            + (" on" if path == href else "")
+            + (" nav-lucy" if href == LUCY_PATH else ""),
         )  # fmt: skip
-        for href, label in NAV
+        for href, label in tabs
     ]
 
 
@@ -608,6 +618,10 @@ def register(app, data, service: ChallengeService) -> None:
             return None, pages.leaderboards(service), nav_links(path), None, path, *keep
         if path == "/learn":
             return None, pages.learn_page(), nav_links(path), None, path, *keep
+        if path == LUCY_PATH:  # CP9.6-D: owner only (the page itself refuses others)
+            from ..lucy_ui import page as lucy_page
+
+            return None, lucy_page(), nav_links(path), None, path, *keep
         return (
             None,
             html.Div(

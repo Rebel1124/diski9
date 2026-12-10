@@ -77,6 +77,26 @@ Open `http://127.0.0.1:8096/` and paste a link from the list after the address, 
 Old links still work: `#tg-power` (Understanding Power & Tempo), `#tg-tempo` (opens it at
 the Tempo part) and `#tg-power-tempo` (Using Power & Tempo together).
 
+## 4a. Lucy workspace (CP9.6-D demonstration)
+
+Add `--lucy-demo` to the start command:
+
+```bash
+uv run python tools/cp96_preview.py --store "$STORE" --lucy-demo
+```
+
+A demonstration owner is signed in, so the **Lucy** tab appears. Replies are **scripted
+demo replies (offline, no AI)**: they call the same read-only tools a real model would and
+quote the application's figures; nothing is sent to any provider and nothing is charged
+(the allowance shows the accounting a real turn would make).
+- `/lucy`: choose a match on the right, tap a suggestion or type a question (Enter sends).
+  Watch the orb and the "Lucy is checking the data" indicator while a turn runs.
+- Switch to another match: it has its own conversation; the first appears under "Earlier
+  this session" and can be resumed.
+- Match Lab → Investigate → **Ask Lucy**: the dock opens with that match in context and
+  stays available (Lucy button, bottom right) as you move between pages.
+- Without `--lucy-demo` the app runs as before: no Lucy tab for a guest.
+
 ## 5. Setting the US$20 ceiling for the Lucy runtime (when CP9.6-D needs it)
 
 Nothing in Match Lab or Training Ground reads this setting, and no running Lucy service uses it

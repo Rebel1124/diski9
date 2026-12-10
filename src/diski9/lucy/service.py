@@ -1,0 +1,161 @@
+"""The Lucy workspace service (CP9.6-D): the web layer's single entry point.
+
+It enforces, on the server, everything the interface merely reflects:
+
+* **Entitlement.** Only a signed-in, onboarded principal holding ``lucy.research`` may open
+  a session or send a message; guests and non-entitled accounts are refused (the tab and
+  the Ask Lucy button are hidden as well, but hiding is not the control). Every turn is
+  also re-authorised by the research runtime (the authoritative entitlement check in
+  production) before the turn's reservation and again before each dispatch.
+* **Sessions.** One active session per user, held in memory; a session id from the
+  browser only works for the user it belongs to.
+* **Match context.** Set by the owner (picker or Ask Lucy), resolved here; switching match
+  switches the conversation thread.
+* **Transport.** This service runs turns in-process only with an offline model (tests and
+  the CP9.6-D demonstration). Live conversation runs in the Lucy worker (one runtime for
+  text and, later, voice; design record: no LLM loop inside the web server) - building
+  this service with a model that can reach a provider is refused.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from decimal import Decimal
+
+from diski9.backend.auth.permissions import Forbidden, NotAuthenticated, require_feature
+from diski9.research_service.investigate import usage_summary
+from diski9.research_service.settings import TrustedOwner
+
+from .assistant import LUCY, Assistant
+from .context import ContextError, MatchContext, resolve_context
+from .engine import TurnResult, owner_message, run_turn
+from .model import is_offline
+from .sessions import Session, SessionStore, Turn
+
+
+class LucyRefused(Exception):
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+@dataclass
+class LucyService:
+    store: object  # read-only FootballStore
+    runtime: object  # ResearchRuntime (authoriser, ledger, budget, workers)
+    model: object  # an offline model (see module docstring)
+    principal: Callable[[], object]  # the request's server-side principal
+    assistant: Assistant = LUCY
+    sessions: SessionStore = field(default_factory=SessionStore)
+    demo: bool = False  # scripted demo replies are labelled in the interface
+
+    def __post_init__(self):
+        if not is_offline(self.model):
+            raise ValueError(
+                "the web process runs only offline models; live conversation "
+                "runs in the Lucy worker"
+            )
+
+    # ------------------------------------------------------------ entitlement
+    def entitlement(self, principal=None) -> str | None:
+        """``None`` when the principal may use Lucy, else the refusal reason."""
+        p = principal if principal is not None else self.principal()
+        try:
+            require_feature(p, self.assistant.feature)
+        except NotAuthenticated:
+            return "not_signed_in"
+        except Forbidden:
+            return "not_entitled"
+        if not getattr(p, "onboarded", False):
+            return "not_onboarded"
+        return None
+
+    def entitled(self, principal=None) -> bool:
+        return self.entitlement(principal) is None
+
+    def _owner(self) -> tuple[object, TrustedOwner]:
+        p = self.principal()
+        reason = self.entitlement(p)
+        if reason:
+            raise LucyRefused(reason)
+        return p, TrustedOwner(p.user_id, established_by="server_session")
+
+    # ---------------------------------------------------------------- sessions
+    def open(self) -> Session:
+        p, _ = self._owner()
+        return self.sessions.open(p.user_id, self.assistant.key)
+
+    def session(self, session_id: str | None) -> Session:
+        p, _ = self._owner()
+        s = self.sessions.get(session_id, p.user_id)
+        return s if s is not None else self.sessions.open(p.user_id, self.assistant.key)
+
+    def set_context(self, session_id: str | None, fixture_id) -> tuple[Session, MatchContext]:
+        s = self.session(session_id)
+        ctx = resolve_context(self.store, fixture_id)  # ContextError for an unknown match
+        with s.lock:
+            s.active = ctx.fixture_id
+        return s, ctx
+
+    def clear_context(self, session_id: str | None) -> Session:
+        s = self.session(session_id)
+        with s.lock:
+            s.active = None
+        return s
+
+    def context(self, session: Session) -> MatchContext | None:
+        if session.active is None:
+            return None
+        try:
+            return resolve_context(self.store, session.active)
+        except ContextError:
+            return None
+
+    # ------------------------------------------------------------------ turns
+    def send(self, session_id: str | None, text: str) -> tuple[Session, TurnResult]:
+        _, owner = self._owner()
+        s = self.session(session_id)
+        result = run_turn(
+            self.runtime,
+            owner,
+            s,
+            text,
+            model=self.model,
+            store=self.store,
+            assistant=self.assistant,
+        )
+        if result.status == "refused" and result.reason not in ("empty_message",):
+            with s.lock:  # the owner sees why, in the conversation
+                s.thread().add(
+                    Turn(
+                        "notice",
+                        owner_message(result.reason),
+                        self.runtime.clock(),
+                        status="refused",
+                    )
+                )
+        return s, result
+
+    # ------------------------------------------------------------------ usage
+    def usage(self) -> dict:
+        _, owner = self._owner()
+        u = usage_summary(self.runtime, owner=owner)
+        ceiling = Decimal(str(u.get("ceiling_usd") or self.runtime.config.monthly_ceiling_usd))
+        committed = Decimal(str(u.get("committed_usd") or 0))
+        open_res = Decimal(
+            str((u.get("open_lookup_reservations") or {}).get("usd") or 0)
+        ) + Decimal(str((u.get("open_investigation_reservations") or {}).get("usd") or 0))
+        settled = Decimal(str(u.get("buffered_cap_relevant_usd") or 0))
+        return {
+            "ceiling_usd": ceiling,
+            "used_usd": committed,  # settled plus open reservations (cap-relevant)
+            "settled_usd": settled,
+            "reserved_usd": open_res,
+            "estimated_usd": Decimal(str(u.get("settled_estimated_all_usd") or 0)),
+            "remaining_usd": max(Decimal(0), ceiling - committed),
+            "month_start": u.get("month_start"),
+        }
+
+
+__all__ = ["LucyRefused", "LucyService"]

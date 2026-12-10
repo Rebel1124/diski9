@@ -1,0 +1,780 @@
+"""The Lucy workspace in the Dash app (Phase 9 CP9.6-D).
+
+* ``/lucy`` - the owner-only workspace: conversation on the left; on the right the match in
+  context ("Talking about"), earlier matches of this session, and the AI allowance.
+* the dock - a compact conversation available on every other page (same session and
+  thread), opened from the Lucy button or from "Ask Lucy" in the Match Lab's Investigate
+  stage, which sets that match in context.
+
+Server-side control: every callback goes through :class:`~diski9.lucy.LucyService`, which
+refuses guests and accounts without ``lucy.research``; the tab, dock and Ask Lucy button
+are also not rendered for them. With no Lucy service configured an entitled owner sees
+"Lucy is unavailable"; the rest of Diski 9 is unaffected.
+
+Both views use pattern-matched ids (``{"type": ..., "w": "lw"|"ld"}``) so one callback
+updates whichever views are on screen. Turns are transcript-shaped; the orb has the
+idle, thinking and (CP9.6-E) researching states.
+"""
+
+from __future__ import annotations
+
+import json
+
+from dash import ALL, Input, Output, State, ctx, dcc, html, no_update
+from dash.exceptions import PreventUpdate
+
+from diski9.lucy.context import STATE_WORDS, ContextError, upcoming_fixtures
+from diski9.lucy.demo_model import DEMO_LABEL
+from diski9.lucy.service import LucyRefused
+
+from .icons import icon
+from .links import RESEARCH, lab_href
+
+PATH = "/lucy"
+WORKSPACE, DOCK = "lw", "ld"
+CHIPS = (
+    "Who's stronger on Power and Tempo?",
+    "How's the recent form?",
+    "Have they met before?",
+    "When is kick-off?",
+)
+USAGE_NOTE = (
+    "Viewing existing football data and ratings does not incur AI charges. Conversations, "
+    "web searches and new investigations use your AI allowance."
+)
+# the dock's own elements exist only for an entitled owner: pattern ids, so the callbacks
+# below simply match nothing for everyone else
+FAB, CLOSE, DOCKBOX = (
+    {"type": "lucy-fab", "k": 0},
+    {"type": "lucy-close", "k": 0},
+    {"type": "lucy-dockbox", "k": 0},
+)
+UNAVAILABLE = "Lucy is unavailable right now. The rest of Diski 9 works as usual."
+OWNER_ONLY = "Lucy is available to the owner only."
+
+
+# ----------------------------------------------------------------- access
+def service():
+    from flask import current_app, has_app_context
+
+    return current_app.config.get("DISKI9_LUCY") if has_app_context() else None
+
+
+def _principal():
+    from flask import current_app, has_request_context
+
+    svc = service()
+    if svc is not None:
+        return svc.principal()
+    if has_request_context() and "DISKI9_AUTH" in current_app.config:
+        from diski9.backend.auth.web import current_principal
+
+        return current_principal()
+    return None
+
+
+def visible() -> bool:
+    """Whether this request's principal may see Lucy (tab, dock, Ask Lucy). Display only:
+    the service refuses every action for anyone else."""
+    svc = service()
+    if svc is not None:
+        return svc.entitled()
+    p = _principal()
+    if p is None:
+        return False
+    from diski9.backend.auth.permissions import Forbidden, NotAuthenticated, require_feature
+
+    try:
+        require_feature(p, "lucy.research")
+    except (NotAuthenticated, Forbidden):
+        return False
+    return bool(getattr(p, "onboarded", False))
+
+
+# ------------------------------------------------------------- components
+def orb(w: str, size: str = "", state: str = "idle") -> html.Div:
+    return html.Div(
+        [html.Span(className="lucy-orb-core"), html.Span(className="lucy-orb-ring")],
+        id={"type": "lucy-orb", "w": w},
+        className=f"lucy-orb {size} {state}".strip(),
+        **{"aria-hidden": "true"},
+    )
+
+
+def _bubble(turn, w: str):
+    if turn.role == "owner":
+        return html.Div(html.Div(turn.text, className="lucy-text"), className="lucy-msg owner")
+    if turn.role == "notice":
+        return html.Div(
+            [icon("info", "ic-sm"), html.Span(turn.text)],
+            className=f"lucy-notice {turn.status}",
+            role="status",
+        )
+    kids = [html.Div(turn.text, className="lucy-text")]
+    if turn.checked:
+        kids.append(
+            html.Div(
+                [icon("check", "ic-sm"), "Checked " + ", ".join(turn.checked)],
+                className="lucy-checked",
+            )
+        )
+    return html.Div(
+        [html.Span(className="lucy-avatar"), html.Div(kids, className="lucy-body")],
+        className="lucy-msg lucy",
+    )
+
+
+def welcome(ctx_obj) -> html.Div:
+    if ctx_obj is None:
+        text = (
+            "Hi, I'm Lucy. Choose a match and ask me anything about it: Power and Tempo, "
+            "recent form, head-to-head or the fixture itself. I'll check the data first."
+        )
+    else:
+        text = (
+            f"We're on {ctx_obj.label}. Ask me what you'd like to know; I'll check the data "
+            "before I answer."
+        )
+    return html.Div(
+        [
+            html.Span(className="lucy-avatar"),
+            html.Div(html.Div(text, className="lucy-text"), className="lucy-body"),
+        ],
+        className="lucy-msg lucy welcome",
+    )
+
+
+def transcript(svc, w: str) -> list:
+    s = svc.open()
+    c = svc.context(s)
+    turns = s.thread().turns
+    out = [welcome(c), *[_bubble(t, w) for t in turns]]
+    if not turns:
+        out.append(
+            html.Div(
+                [
+                    html.Button(
+                        t,
+                        id={"type": "lucy-chip", "w": w, "i": i},
+                        n_clicks=0,
+                        className="lucy-chip",
+                        type="button",
+                    )
+                    for i, t in enumerate(CHIPS)
+                ]
+                if c is not None
+                else [],
+                className="lucy-chips",
+            )
+        )
+    return out
+
+
+def context_chip(c) -> list:
+    if c is None:
+        return [html.Span("No match selected", className="lucy-ctx-none")]
+    return [html.Span("Talking about", className="lucy-ctx-k"), html.B(c.label)]
+
+
+def composer(w: str) -> html.Div:
+    return html.Div(
+        [
+            dcc.Input(
+                id={"type": "lucy-input", "w": w},
+                type="text",
+                value="",
+                placeholder="Ask Lucy about this match…",
+                debounce=False,
+                autoComplete="off",
+                maxLength=2000,
+                className="lucy-input",
+            ),
+            html.Button(
+                [icon("send"), html.Span("Send", className="sr-only")],
+                id={"type": "lucy-send", "w": w},
+                n_clicks=0,
+                type="button",
+                className="lucy-send",
+                title="Send",
+            ),
+        ],
+        className="lucy-composer",
+    )
+
+
+def conversation(svc, w: str) -> list:
+    return [
+        html.Div(
+            transcript(svc, w),
+            id={"type": "lucy-transcript", "w": w},
+            className="lucy-transcript",
+            role="log",
+            **{"aria-live": "polite", "aria-label": "Conversation with Lucy"},
+        ),
+        composer(w),
+    ]
+
+
+def match_card(svc, c) -> list:
+    """The match in context, with the model's figures where the research state allows."""
+    data = None
+    from flask import current_app
+
+    data = current_app.config.get("DISKI9_DATA")
+    options = [
+        {
+            "label": f"{f['home_team']} v {f['away_team']} · {f['competition']}",
+            "value": f["fixture_id"],
+        }
+        for f in upcoming_fixtures(svc.store)
+    ]
+    picker = dcc.Dropdown(
+        id={"type": "lucy-pick", "w": WORKSPACE},
+        options=options,
+        value=c.fixture_id if c else None,
+        clearable=False,
+        placeholder="Choose a match",
+        className="lucy-pick",
+    )
+    kids = [html.Div("Talking about", className="lucy-card-k"), picker]
+    if c is None:
+        kids.append(
+            html.P(
+                "Choose a match, or use Ask Lucy in the Match Lab's Investigate stage.",
+                className="muted small",
+            )
+        )
+        return kids
+    kids.append(
+        html.Div(
+            [html.Span(c.competition), " · ", html.Span(c.kickoff[:16] + " UTC")],
+            className="muted small",
+        )
+    )
+    kids.append(
+        html.Span(
+            STATE_WORDS.get(c.state or "", "Research context unavailable"),
+            className=f"lucy-state s-{(c.state or 'x').lower()}",
+        )
+    )
+    if data is not None and c.state in ("A", "B"):
+        try:
+            from diski9.screener.starting_point import starting_point
+
+            r, _, _ = data.detail(c.fixture_id)
+            sp = starting_point(r) if r else None
+        except Exception:  # noqa: BLE001 - the card is informative, never blocking
+            sp = None
+        if sp:
+            eg, pr = sp["estimated_goals"], sp["probabilities"]
+            kids.append(
+                html.Div(
+                    [
+                        html.Div(
+                            [html.Span(c.home), html.B(f"{eg['home']:.2f}")], className="lucy-eg"
+                        ),
+                        html.Div(
+                            [html.Span(c.away), html.B(f"{eg['away']:.2f}")], className="lucy-eg"
+                        ),
+                    ],
+                    className="lucy-egs",
+                )
+            )
+            kids.append(
+                html.Div(
+                    [
+                        html.Span(f"Home {pr['home'] * 100:.1f}%"),
+                        html.Span(f"Draw {pr['draw'] * 100:.1f}%"),
+                        html.Span(f"Away {pr['away'] * 100:.1f}%"),
+                    ],
+                    className="lucy-probs muted small",
+                )
+            )
+            kids.append(
+                html.Div(
+                    "Estimated goals and match-result chances"
+                    + (" (market-implied)" if c.state == "B" else ""),
+                    className="muted small",
+                )
+            )
+    kids.append(
+        dcc.Link(
+            [icon("arrow-right", "ic-sm"), "Open in Match Lab"],
+            href=lab_href(c.fixture_id, RESEARCH),
+            className="lucy-link",
+        )
+    )
+    return kids
+
+
+def recent_card(svc) -> list:
+    s = svc.open()
+    ids = [f for f in s.recent_matches() if f != s.active]
+    if not ids:
+        return [
+            html.Div("Earlier this session", className="lucy-card-k"),
+            html.P(
+                "Matches you discuss stay here, each with its own conversation, until "
+                "the session ends.",
+                className="muted small",
+            ),
+        ]
+    labels = {
+        f["fixture_id"]: f"{f['home_team']} v {f['away_team']}"
+        for f in upcoming_fixtures(svc.store)
+    }
+    return [
+        html.Div("Earlier this session", className="lucy-card-k"),
+        html.Div(
+            [
+                html.Button(
+                    labels.get(f, f"Match {f}"),
+                    id={"type": "lucy-resume", "f": f},
+                    n_clicks=0,
+                    type="button",
+                    className="lucy-resume",
+                )
+                for f in ids
+            ],
+            className="lucy-resumes",
+        ),
+    ]
+
+
+def usage_card(svc) -> list:
+    try:
+        u = svc.usage()
+    except Exception:  # noqa: BLE001 - the allowance is informative only
+        return [
+            html.Div("AI allowance", className="lucy-card-k"),
+            html.P("Usage is unavailable right now.", className="muted small"),
+        ]
+    ceiling, used = u["ceiling_usd"], u["used_usd"]
+    pct = 0 if not ceiling else min(100.0, float(used / ceiling * 100))
+    return [
+        html.Div("AI allowance this month", className="lucy-card-k"),
+        html.Div(
+            [html.B(f"US${used:.2f}"), html.Span(f" of US${ceiling:.2f} used", className="muted")],
+            className="lucy-use",
+        ),
+        html.Div(
+            html.Div(className="lucy-bar-fill", style={"width": f"{pct:.1f}%"}),
+            className="lucy-bar",
+            role="img",
+            **{"aria-label": f"{pct:.0f}% of the monthly allowance used"},
+        ),
+        html.P(USAGE_NOTE, className="muted small"),
+        html.Details(
+            [
+                html.Summary("Details"),
+                html.Div(
+                    [
+                        html.Div(
+                            [html.Span("Settled usage"), html.B(f"US${u['settled_usd']:.4f}")]
+                        ),
+                        html.Div(
+                            [
+                                html.Span("Reserved now (temporary maximum)"),
+                                html.B(f"US${u['reserved_usd']:.4f}"),
+                            ]
+                        ),
+                        html.Div(
+                            [
+                                html.Span("Estimated provider cost"),
+                                html.B(f"US${u['estimated_usd']:.4f}"),
+                            ]
+                        ),
+                        html.Div(
+                            [
+                                html.Span("Remaining allowance"),
+                                html.B(f"US${u['remaining_usd']:.2f}"),
+                            ]
+                        ),
+                    ],
+                    className="lucy-kv",
+                ),
+            ],
+            className="lucy-details",
+        ),
+    ]
+
+
+def _shell_state(message: str, *, link=True) -> html.Div:
+    return html.Div(
+        [
+            orb(WORKSPACE, "lg", "off"),
+            html.H1("Lucy", className="ch-h1"),
+            html.P(message, className="muted"),
+            dcc.Link("Go to Home", href="/", className="ch-btn") if link else None,
+        ],
+        className="ch-page lucy-page lucy-empty-state",
+    )
+
+
+def page() -> html.Div:
+    """The ``/lucy`` workspace for this request's principal."""
+    svc = service()
+    if not visible():
+        return _shell_state(OWNER_ONLY)
+    if svc is None:
+        return _shell_state(UNAVAILABLE)
+    try:
+        s = svc.open()
+    except LucyRefused:
+        return _shell_state(OWNER_ONLY)
+    c = svc.context(s)
+    head = html.Div(
+        [
+            orb(WORKSPACE, "lg"),
+            html.Div(
+                [
+                    html.H1("Lucy", className="ch-h1 lucy-title"),
+                    html.Div("Your football research companion", className="lucy-sub"),
+                ]
+            ),
+            html.Div(html.Span(DEMO_LABEL, className="lucy-demo"), className="lucy-head-end")
+            if svc.demo
+            else None,
+        ],
+        className="lucy-head",
+    )
+    return html.Div(
+        [
+            head,
+            html.Div(
+                [
+                    html.Section(
+                        [
+                            html.Div(
+                                context_chip(c),
+                                id={"type": "lucy-ctx", "w": WORKSPACE},
+                                className="lucy-ctx",
+                            ),
+                            *conversation(svc, WORKSPACE),
+                        ],
+                        className="lucy-convo ml-card",
+                        **{"aria-label": "Conversation"},
+                    ),
+                    html.Aside(
+                        [
+                            html.Div(
+                                match_card(svc, c),
+                                id={"type": "lucy-match", "w": WORKSPACE},
+                                className="ml-card lucy-card",
+                            ),
+                            html.Div(
+                                recent_card(svc),
+                                id={"type": "lucy-recent", "w": WORKSPACE},
+                                className="ml-card lucy-card",
+                            ),
+                            html.Div(
+                                usage_card(svc),
+                                id={"type": "lucy-usage", "w": WORKSPACE},
+                                className="ml-card lucy-card",
+                            ),
+                        ],
+                        className="lucy-side",
+                    ),
+                ],
+                className="lucy-grid",
+            ),
+        ],
+        className="ch-page lucy-page",
+    )
+
+
+def stores() -> list:
+    """Always in the shell (harmless when Lucy is not available)."""
+    return [
+        dcc.Store(id="lucy-dock-open", storage_type="session", data=False),
+        dcc.Store(id="lucy-outbox", storage_type="memory"),
+    ]
+
+
+def dock() -> list:
+    """The dock and its button (rendered into the shell only for an entitled owner)."""
+    if not visible():
+        return []
+    svc = service()
+    if svc is None:
+        body = [html.P(UNAVAILABLE, className="muted small lucy-dock-unavail")]
+        c = None
+    else:
+        try:
+            s = svc.open()
+            c = svc.context(s)
+            body = conversation(svc, DOCK)
+        except LucyRefused:
+            return []
+    return [
+        html.Button(
+            [orb("fab", "sm"), html.Span("Lucy", className="lucy-fab-label")],
+            id=FAB,
+            n_clicks=0,
+            type="button",
+            className="lucy-fab",
+            title="Talk to Lucy",
+            **{"aria-expanded": "false"},
+        ),
+        html.Div(
+            [
+                html.Div(
+                    [
+                        orb(DOCK, "sm"),
+                        html.Div(
+                            [
+                                html.B("Lucy"),
+                                html.Div(
+                                    context_chip(c),
+                                    id={"type": "lucy-ctx", "w": DOCK},
+                                    className="lucy-ctx small",
+                                ),
+                            ],
+                            className="lucy-dock-title",
+                        ),
+                        dcc.Link(
+                            icon("arrow-right"),
+                            href=PATH,
+                            className="lucy-dock-open",
+                            title="Open the Lucy workspace",
+                        ),
+                        html.Button(
+                            icon("x"),
+                            id=CLOSE,
+                            n_clicks=0,
+                            type="button",
+                            className="lucy-dock-close",
+                            title="Close",
+                        ),
+                    ],
+                    className="lucy-dock-head",
+                ),
+                *body,
+            ],
+            id=DOCKBOX,
+            className="lucy-dock",
+            role="dialog",
+            **{"aria-label": "Lucy", "aria-modal": "false"},
+        ),
+    ]
+
+
+def ask_card(fixture_id: int, label: str) -> html.Div:
+    """Investigate's entry point to Lucy (owner only)."""
+    return html.Div(
+        [
+            orb(f"ask-{fixture_id}", "sm"),
+            html.Div(
+                [
+                    html.H3("Ask Lucy about this match", className="ml-card-title"),
+                    html.P(
+                        f"Talk through {label} with Lucy: form, Power and Tempo, "
+                        "head-to-head and the fixture itself.",
+                        className="muted small",
+                    ),
+                ]
+            ),
+            html.Button(
+                "Ask Lucy",
+                id={"type": "lucy-ask", "f": fixture_id},
+                n_clicks=0,
+                type="button",
+                className="ch-btn primary lucy-ask",
+            ),
+        ],
+        className="ml-card lucy-ask-card",
+    )
+
+
+# --------------------------------------------------------------- callbacks
+SEND_JS = """function(clicks, submits, chips, values, ids, chipIds, transcripts) {
+    const t = dash_clientside.callback_context.triggered_id;
+    const nu = dash_clientside.no_update;
+    const n = (ids || []).length;
+    const none = [nu, (ids || []).map(() => nu), (transcripts || []).map(() => nu),
+                  (ids || []).map(() => nu)];
+    if (!t || typeof t !== 'object') { return none; }
+    let text = '';
+    if (t.type === 'lucy-chip') {
+        const k = (chipIds || []).findIndex(c => c.w === t.w && c.i === t.i);
+        if (k < 0 || !(chips || [])[k]) { return none; }
+        text = CHIPS[t.i];
+    } else {
+        const k = ids.findIndex(i => i.w === t.w);
+        if (k < 0) { return none; }
+        const fired = (t.type === 'lucy-send' ? clicks[k] : submits[k]);
+        if (!fired) { return none; }
+        text = String(values[k] || '').trim();
+    }
+    if (!text) { return none; }
+    const bubble = {type: 'Div', namespace: 'dash_html_components',
+        props: {className: 'lucy-msg owner pending',
+                children: {type: 'Div', namespace: 'dash_html_components',
+                           props: {className: 'lucy-text', children: text}}}};
+    const typing = {type: 'Div', namespace: 'dash_html_components',
+        props: {className: 'lucy-msg lucy typing', children: [
+            {type: 'Span', namespace: 'dash_html_components', props: {className: 'lucy-avatar'}},
+            {type: 'Div', namespace: 'dash_html_components', props: {className: 'lucy-body',
+             children: {type: 'Div', namespace: 'dash_html_components',
+                        props: {className: 'lucy-dots',
+                                children: 'Lucy is checking the data'}}}}]}};
+    const keep = (x) => (Array.isArray(x) ? x : (x ? [x] : []))
+        .filter(c => !(c && c.props && c.props.className === 'lucy-chips'));
+    return [{text: text, w: t.w, at: Date.now()},
+            ids.map(i => i.w === t.w ? '' : nu),
+            (transcripts || []).map(x => keep(x).concat([bubble, typing])),
+            ids.map(() => true)];
+}""".replace("CHIPS", json.dumps(list(CHIPS)))
+
+
+def _all(svc, fn, ids) -> list:
+    return [fn(svc, i["w"]) for i in ids]
+
+
+def register(app) -> None:
+    app.clientside_callback(
+        SEND_JS,
+        Output("lucy-outbox", "data"),
+        Output({"type": "lucy-input", "w": ALL}, "value"),
+        Output({"type": "lucy-transcript", "w": ALL}, "children"),
+        Output({"type": "lucy-send", "w": ALL}, "disabled"),
+        Input({"type": "lucy-send", "w": ALL}, "n_clicks"),
+        Input({"type": "lucy-input", "w": ALL}, "n_submit"),
+        Input({"type": "lucy-chip", "w": ALL, "i": ALL}, "n_clicks"),
+        State({"type": "lucy-input", "w": ALL}, "value"),
+        State({"type": "lucy-input", "w": ALL}, "id"),
+        State({"type": "lucy-chip", "w": ALL, "i": ALL}, "id"),
+        State({"type": "lucy-transcript", "w": ALL}, "children"),
+        prevent_initial_call=True,
+    )
+    # the orb thinks while a turn is in flight
+    app.clientside_callback(
+        """function(out, ids) {
+        return (ids || []).map(i => 'lucy-orb ' + (i.w === 'lw' ? 'lg' : 'sm') + ' thinking');
+    }""",
+        Output({"type": "lucy-orb", "w": ALL}, "className"),
+        Input("lucy-outbox", "data"),
+        State({"type": "lucy-orb", "w": ALL}, "id"),
+        prevent_initial_call=True,
+    )
+
+    @app.callback(
+        Output({"type": "lucy-transcript", "w": ALL}, "children", allow_duplicate=True),
+        Output({"type": "lucy-send", "w": ALL}, "disabled", allow_duplicate=True),
+        Output({"type": "lucy-orb", "w": ALL}, "className", allow_duplicate=True),
+        Output({"type": "lucy-usage", "w": ALL}, "children"),
+        Input("lucy-outbox", "data"),
+        State({"type": "lucy-transcript", "w": ALL}, "id"),
+        State({"type": "lucy-send", "w": ALL}, "id"),
+        State({"type": "lucy-orb", "w": ALL}, "id"),
+        State({"type": "lucy-usage", "w": ALL}, "id"),
+        prevent_initial_call=True,
+    )
+    def lucy_turn(outbox, t_ids, s_ids, o_ids, u_ids):
+        svc = service()
+        if not outbox or svc is None:
+            raise PreventUpdate
+        try:
+            svc.send(None, outbox.get("text", ""))
+        except LucyRefused:
+            raise PreventUpdate from None
+        orb_cls = ["lucy-orb sm idle" if i["w"] != WORKSPACE else "lucy-orb lg idle" for i in o_ids]
+        return (
+            _all(svc, transcript, t_ids),
+            [False] * len(s_ids),
+            orb_cls,
+            [usage_card(svc) for _ in u_ids],
+        )
+
+    @app.callback(
+        Output({"type": "lucy-transcript", "w": ALL}, "children", allow_duplicate=True),
+        Output({"type": "lucy-ctx", "w": ALL}, "children"),
+        Output({"type": "lucy-match", "w": ALL}, "children"),
+        Output({"type": "lucy-recent", "w": ALL}, "children"),
+        Output("lucy-dock-open", "data", allow_duplicate=True),
+        Input({"type": "lucy-pick", "w": ALL}, "value"),
+        Input({"type": "lucy-ask", "f": ALL}, "n_clicks"),
+        Input({"type": "lucy-resume", "f": ALL}, "n_clicks"),
+        State({"type": "lucy-transcript", "w": ALL}, "id"),
+        State({"type": "lucy-ctx", "w": ALL}, "id"),
+        State({"type": "lucy-match", "w": ALL}, "id"),
+        State({"type": "lucy-recent", "w": ALL}, "id"),
+        prevent_initial_call=True,
+    )
+    def lucy_context(picks, asks, resumes, t_ids, c_ids, m_ids, r_ids):
+        """Set the match in context (picker, Ask Lucy, or an earlier match). Each match
+        has its own thread: nothing of one match's conversation reaches another."""
+        svc = service()
+        trig = ctx.triggered_id
+        if svc is None or not isinstance(trig, dict):
+            raise PreventUpdate
+        if trig["type"] == "lucy-pick":
+            fid = next((v for v in picks if v is not None), None)
+        else:
+            clicked = asks if trig["type"] == "lucy-ask" else resumes
+            if not any(clicked):
+                raise PreventUpdate  # rendered, not clicked
+            fid = trig["f"]
+        if fid is None:
+            raise PreventUpdate
+        try:
+            s, c = svc.set_context(None, fid)
+        except (LucyRefused, ContextError):
+            raise PreventUpdate from None
+        open_dock = True if trig["type"] == "lucy-ask" else no_update
+        return (
+            _all(svc, transcript, t_ids),
+            [context_chip(c) for _ in c_ids],
+            [match_card(svc, c) for _ in m_ids],
+            [recent_card(svc) for _ in r_ids],
+            open_dock,
+        )
+
+    app.clientside_callback(
+        """function(fab, close, open) {
+        const t = dash_clientside.callback_context.triggered_id;
+        if (!t || typeof t !== 'object') { return dash_clientside.no_update; }
+        if (t.type === 'lucy-fab' && (fab || []).some(Boolean)) { return !open; }
+        if (t.type === 'lucy-close' && (close || []).some(Boolean)) { return false; }
+        return dash_clientside.no_update;
+    }""",
+        Output("lucy-dock-open", "data"),
+        Input({"type": "lucy-fab", "k": ALL}, "n_clicks"),
+        Input({"type": "lucy-close", "k": ALL}, "n_clicks"),
+        State("lucy-dock-open", "data"),
+        prevent_initial_call=True,
+    )
+    app.clientside_callback(
+        """function(open, path, docks, fabs) {
+        const onPage = (path || '').replace(/\\/+$/, '') === '/lucy';
+        const show = !!open && !onPage;
+        setTimeout(function () {
+            const box = document.querySelector('.lucy-dock .lucy-transcript');
+            if (box) { box.scrollTop = box.scrollHeight; }
+        }, 50);
+        return [(docks || []).map(() => 'lucy-dock' + (show ? ' open' : '')),
+                (fabs || []).map(() => 'lucy-fab' + (onPage ? ' hidden' : '')),
+                (fabs || []).map(() => show ? 'true' : 'false')];
+    }""",
+        Output({"type": "lucy-dockbox", "k": ALL}, "className"),
+        Output({"type": "lucy-fab", "k": ALL}, "className"),
+        Output({"type": "lucy-fab", "k": ALL}, "aria-expanded"),
+        Input("lucy-dock-open", "data"),
+        Input("url", "pathname"),
+        State({"type": "lucy-dockbox", "k": ALL}, "id"),
+        State({"type": "lucy-fab", "k": ALL}, "id"),
+    )
+
+
+__all__ = [
+    "DOCK",
+    "PATH",
+    "WORKSPACE",
+    "ask_card",
+    "dock",
+    "page",
+    "register",
+    "service",
+    "stores",
+    "visible",
+]

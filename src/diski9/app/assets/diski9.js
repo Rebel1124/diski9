@@ -170,3 +170,18 @@ document.addEventListener('keydown', function (e) {
   tabs[i].focus();
   tabs[i].click();
 });
+
+/* CP9.6-D: Lucy's conversations follow the newest message (workspace and dock). */
+(function () {
+  function follow(box) { box.scrollTop = box.scrollHeight; }
+  const seen = new WeakSet();
+  new MutationObserver(function () {
+    document.querySelectorAll(".lucy-transcript").forEach(function (box) {
+      if (!seen.has(box)) {
+        seen.add(box);
+        new MutationObserver(function () { follow(box); }).observe(box, { childList: true });
+        follow(box);
+      }
+    });
+  }).observe(document.documentElement, { childList: true, subtree: true });
+})();
