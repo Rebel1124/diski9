@@ -254,6 +254,8 @@ def test_production_runtime_refuses_a_mismatched_configuration(store, monkeypatc
     from diski9.research_service.settings import runtime_from_env
 
     monkeypatch.setenv("LUCY_RESEARCH_ENABLED", "1")
+
+    monkeypatch.setenv("LUCY_MONTHLY_BUDGET_USD", "20")  # CP9.6 guard
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-a-real-key")
     monkeypatch.setattr(budget.BudgetConfig, "from_env",
                         classmethod(lambda cls: cls(abandon_after_s=300)))  # fmt: skip

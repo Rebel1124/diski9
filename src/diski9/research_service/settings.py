@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from uuid import UUID
 
-from diski9.match_research.budget import BudgetConfig
+from diski9.match_research.budget import BudgetConfig, require_authorised_ceiling
 from diski9.research_providers.workers import ProviderWorkers, utc_now
 
 
@@ -162,6 +162,8 @@ def runtime_from_env(store, repo_for, *, authorise, workers: ProviderWorkers | N
         raise TypeError("a production research runtime needs the authoritative "
                         "EntitlementAuthoriser for lucy.research")  # fmt: skip
     ResearchSettings.from_env().require()
+    # CP9.6 (P9-CEILING-20): explicit ceiling, no higher than the approved value
+    require_authorised_ceiling(os.environ.get("LUCY_MONTHLY_BUDGET_USD"))
     client = build_client()
     provider = OpenAIResponsesProvider(client, INVESTIGATION)
     fact_provider = OpenAIResponsesProvider(client, FACT_CHECK)

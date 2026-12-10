@@ -2045,3 +2045,109 @@ table.grid.sc-recon td:first-child { white-space: nowrap; }
 .lb-confirmed-more[open] .when-open { display: inline; }
 .lb-confirmed-more[open] .when-closed { display: none; }
 .lb-you-badge .ic { width: 12px; height: 12px; }  /* the same icon size as the Computer label */
+
+/* ---------------------------------------------------------------- CP9.6-B Power & Tempo */
+.pt-card { display: flex; flex-direction: column; gap: 14px; }
+.pt-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.pt-head h3 { margin: 0; font-size: 17px; display: flex; align-items: center; gap: 6px; }
+.pt-note { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--warn-dim); color: var(--text); font-size: 13px; }
+.pt-unavailable { margin: 0; }
+.pt-teams { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.pt-team { background: var(--surface-2); border-radius: var(--radius); padding: 14px 16px; border-top: 3px solid var(--out-home); }
+.pt-team.pt-away { border-top-color: var(--out-away); }
+.pt-team-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+.pt-team-name { font-weight: 700; font-size: 16px; }
+.pt-home .pt-team-name { color: var(--out-home); }
+.pt-away .pt-team-name { color: var(--out-away); }
+.pt-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.pt-metric { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.pt-metric-label { font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.pt-score { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.pt-rank { font-size: 13px; }
+.pt-influence { font-size: 12.5px; color: var(--muted); display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.pt-compare { background: var(--info-dim); border-radius: var(--radius); padding: 12px 16px; }
+.pt-compare p { margin: 4px 0 0; }
+.pt-kicker { font-size: 11.5px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--info); }
+.pt-story { font-size: 15px; line-height: 1.5; }
+.pt-story-unavailable { margin: 0; }
+.pt-charts { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 12px; }
+.pt-panel { background: var(--surface-2); border-radius: var(--radius); padding: 12px 14px; min-width: 0; }
+.pt-panel p { margin: 6px 0 0; }
+.pt-chart-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+.pt-chart-title { font-weight: 700; display: inline-flex; align-items: center; gap: 6px; }
+.pt-chart-sub { font-size: 12px; color: var(--muted); margin-top: 6px; }
+.pt-graph { width: 100%; }
+.pt-toggle { display: inline-flex; gap: 4px; font-size: 13px; }
+.pt-toggle label { display: inline-flex; align-items: center; gap: 4px; padding: 6px 10px; border-radius: 999px; background: var(--surface); cursor: pointer; min-height: 32px; }
+.pt-hist-grid { display: flex; flex-direction: column; gap: 4px; }
+.pt-chart-head .pt-toggle { display: none; }   /* desktop shows both history charts */
+.pt-more-list { display: flex; flex-direction: column; gap: 8px; }
+details.pt-more { background: var(--surface-2); border-radius: 8px; }
+details.pt-more > summary { cursor: pointer; font-weight: 600; padding: 12px 40px 12px 16px; list-style: none; position: relative; min-height: 20px; }
+details.pt-more > summary::-webkit-details-marker { display: none; }
+details.pt-more > summary::after { content: "+"; position: absolute; right: 16px; color: var(--muted); font-weight: 400; }
+details.pt-more[open] > summary::after { content: "−"; }
+details.pt-more > *:not(summary) { margin-left: 16px; margin-right: 16px; }
+details.pt-more > *:last-child { margin-bottom: 14px; }
+.pt-table-wrap { overflow-x: auto; }
+.pt-table { border-collapse: collapse; font-size: 13px; width: 100%; font-variant-numeric: tabular-nums; }
+.pt-table th, .pt-table td { padding: 6px 8px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.pt-table th { color: var(--muted); font-weight: 600; }
+.pt-row-home td:first-child { color: var(--out-home); font-weight: 700; }
+.pt-row-away td:first-child { color: var(--out-away); font-weight: 700; }
+.pt-table-wrap.sort-power .pt-sort-tempo, .pt-table-wrap.sort-tempo .pt-sort-power { display: none; }
+.pt-bar { position: relative; height: 12px; background: var(--surface); border-radius: 6px; margin: 8px 0; flex: 1; min-width: 80px; }
+.pt-bar-fill { height: 12px; border-radius: 6px; background: var(--accent); }
+.pt-bar-ref { position: absolute; top: -3px; width: 2px; height: 18px; background: var(--text); }
+.pt-env { display: flex; flex-direction: column; gap: 2px; }
+.pt-env-row { display: flex; align-items: center; gap: 10px; font-size: 13px; }
+.pt-env-name { width: 170px; flex: 0 0 auto; }
+.pt-env-value { width: 40px; text-align: right; font-variant-numeric: tabular-nums; }
+.pt-env-this .pt-env-name, .pt-env-this .pt-env-value { font-weight: 700; color: var(--accent); }
+.pt-kv-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 18px; margin: 6px 0 10px; }
+.pt-kv { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; border-bottom: 1px dashed var(--border); padding: 3px 0; }
+.pt-kv span:last-child { font-variant-numeric: tabular-nums; text-align: right; }
+@media (max-width: 960px) {
+  .pt-charts { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 720px) {
+  .pt-chart-head .pt-toggle { display: inline-flex; }
+  .pt-hist-grid.show-power .pt-hist-tempo, .pt-hist-grid.show-tempo .pt-hist-power { display: none; }
+  .pt-env-name { width: 110px; }
+}
+@media (max-width: 600px) {
+  .pt-teams { grid-template-columns: minmax(0, 1fr); }
+  .pt-score { font-size: 24px; }
+}
+
+/* ---------------------------------------------------------------- CP9.6-C Training Ground 8-10 */
+.tg-formula { display: flex; flex-direction: column; gap: 4px; background: var(--surface-2); border-radius: 8px; padding: 10px 12px; margin: 8px 0; overflow-x: auto; }
+.tg-formula code { font-size: 13px; white-space: pre-wrap; color: var(--text); background: none; }
+.tg-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 4px 0 10px; }
+.tg-step { background: var(--surface-2); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.tg-step span { color: var(--muted); }
+.tg-step-on { background: var(--accent-dim); }
+.tg-step-on strong { color: var(--accent); }
+.tg-hypo { margin: 0 0 8px; padding: 8px 12px; border-radius: 8px; background: var(--warn-dim); font-size: 13px; }
+.tg-table-wrap { overflow-x: auto; margin: 6px 0; }
+.tg-results p { margin: 2px 0; }
+.tg-graph { width: 100%; max-width: 620px; }
+details.tg-level { margin-top: 8px; }
+details.tg-worked { margin-top: 14px; border: 1px solid var(--border); }
+details.tg-worked > summary { color: var(--accent); }
+@media (max-width: 720px) {
+  .tg-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.tg-body { min-width: 0; }
+.tg-formula code { overflow-wrap: anywhere; }
+.tg-table-wrap td, .tg-table-wrap th { white-space: nowrap; }
+.tg-graph .js-plotly-plot, .tg-graph .plot-container, .pt-graph .js-plotly-plot { max-width: 100%; }
+.tg-body details, .tg-body .section-body { min-width: 0; max-width: 100%; box-sizing: border-box; }
+.tg-table-wrap, .tg-formula { max-width: 100%; box-sizing: border-box; }
+@media (max-width: 720px) {
+  .tg-worked details.more .section-body { padding: 0 8px 10px; }
+  .tg-worked details.more > summary { padding: 10px 32px 10px 10px; }
+  .tg-formula code { font-size: 12px; }
+}
+.tg-cards { grid-template-columns: minmax(0, 1fr); }
+.tg-table-wrap td:first-child { white-space: normal; min-width: 7.5em; }

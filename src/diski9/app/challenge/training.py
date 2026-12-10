@@ -26,6 +26,7 @@ from diski9.odds.value import edge_pp, expected_value
 
 from ..methodology import worked_example
 from . import components as c
+from . import training_pt
 
 # ---------------------------------------------------------------- worked numbers
 # The CP3B-0 illustrative portfolio (a valid A3 portfolio with one high-risk underdog)
@@ -549,7 +550,7 @@ TOPICS = (
     ("tg-probabilities", "From goals to match probabilities",
      "Goals become chances; comparing your chance with the market's gives edge and EV.",
      topic_probabilities),
-)  # fmt: skip
+) + training_pt.TOPICS  # CP9.6-C: topics 8-10, Power & Tempo  # fmt: skip
 
 
 def topic_card(i: int, anchor: str, title: str, takeaway: str, body) -> html.Details:

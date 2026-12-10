@@ -78,6 +78,8 @@ from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
+from diski9.match_research import budget as _budget
+
 # Cumulative C2 programme controls across C2a and C2b: single authority in
 # ``research_eval.programme`` (US$12 review threshold, US$15 ceiling since 8 Dec 2026)
 from diski9.research_eval.programme import (
@@ -102,8 +104,13 @@ TRUTHY = ("1", "true", "yes")
 # SDK settings that could silently redirect requests or bill another organisation/project
 PROVIDER_ROUTING_OVERRIDES = ("OPENAI_BASE_URL", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID")
 
-# CP9.5-C2a U6: the effective application monthly ceiling for C2a calibration (exact)
-C2A_APPLICATION_CEILING_USD = Decimal("10")
+# CP9.5-C2a U6: the effective application monthly ceiling for C2a calibration (exact).
+# CP9.6 (P9-CEILING-20): the C2/C3 calibration programme is closed; its runners (c2a,
+# c2b_run, c3l_run) keep the historical US$10 pin, now read from the single budget
+# authority, so they reproduce their records and are not reused for future verification
+# (which runs under the US$20 ceiling, a per-run owner cap and the informational review
+# point, ``budget.MONTHLY_REVIEW_POINT_USD``).
+C2A_APPLICATION_CEILING_USD = _budget.HISTORICAL_APPLICATION_CEILING_USD
 CONFIG_CHECK = ("configuration: investigation limits, reservation, abandonment threshold "
                 "and timeouts agree with the limits authority")  # fmt: skip
 RUNNING_CHECK = ("budget: no running research row for the owner (any period, legacy "

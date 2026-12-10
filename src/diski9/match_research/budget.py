@@ -67,6 +67,41 @@ ACTIVITIES = ("fact_check", "conversation")  # lookup activity types (C3-M)
 # old is treated as abandoned and charged in full.
 LOOKUP_ABANDON_AFTER_S = 300
 
+# CP9.6 (P9-CEILING-20, owner, 10 Dec 2026): the single authority for the approved monthly
+# application ceiling. Lucy runtimes must set ``LUCY_MONTHLY_BUDGET_USD`` explicitly to a
+# value no higher than this (``require_authorised_ceiling``); the ``BudgetConfig`` default
+# (US$50, P9-D7) can therefore never apply silently. Raising it needs a reviewed commit.
+APPLICATION_CEILING_USD = Decimal("20")
+# the US$10 ceiling that applied to C2a, C2b, C3-L and the final C3 calibration (records)
+HISTORICAL_APPLICATION_CEILING_USD = Decimal("10")
+# informational monthly review point (80 % of the ceiling): a notice, never a cutoff or gate
+MONTHLY_REVIEW_POINT_USD = Decimal("16")
+
+
+class CeilingNotAuthorised(TypeError):
+    """The configured monthly ceiling is missing, invalid or above the approved value."""
+
+
+def require_authorised_ceiling(raw: str | None) -> Decimal:
+    """Fail closed (P9-CEILING-20): the ceiling must be set explicitly, positive and no
+    higher than ``APPLICATION_CEILING_USD``. Returns the parsed value."""
+    try:
+        value = Decimal(str(raw).strip()) if raw not in (None, "") else None
+    except Exception:  # noqa: BLE001 - any unparsable value is refused
+        value = None
+    if value is None or not value.is_finite() or value <= 0:
+        raise CeilingNotAuthorised("LUCY_MONTHLY_BUDGET_USD must be set explicitly (no "
+                                   "implicit US$50 default)")  # fmt: skip
+    if value > APPLICATION_CEILING_USD:
+        raise CeilingNotAuthorised(f"LUCY_MONTHLY_BUDGET_USD {value} exceeds the authorised "
+                                   f"US${APPLICATION_CEILING_USD} application ceiling")  # fmt: skip
+    return value
+
+
+def review_point_reached(month_committed_usd: Decimal) -> bool:
+    """Informational only: whether month-to-date commitments reached the review point."""
+    return Decimal(month_committed_usd) >= MONTHLY_REVIEW_POINT_USD
+
 
 class BudgetRefused(RuntimeError):
     """A request refused before any provider call (reason code only)."""
@@ -580,7 +615,11 @@ def open_reserved(running) -> Decimal:
 
 
 __all__ = [
+    "APPLICATION_CEILING_USD",
     "CHARGE_BASES",
+    "CeilingNotAuthorised",
+    "HISTORICAL_APPLICATION_CEILING_USD",
+    "MONTHLY_REVIEW_POINT_USD",
     "LEGACY_INVESTIGATION_RESERVED_USD",
     "BudgetConfig",
     "BudgetRefused",
@@ -594,7 +633,9 @@ __all__ = [
     "classify_reservation",
     "open_reserved",
     "periods",
+    "require_authorised_ceiling",
     "reservation_record",
+    "review_point_reached",
     "sealed_reservation",
     "settle",
 ]

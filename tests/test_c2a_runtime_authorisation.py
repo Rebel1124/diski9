@@ -227,6 +227,7 @@ def test_synthetic_authoriser_is_offline_only(store):
 
 def test_production_construction_requires_the_authoritative_authoriser(store, monkeypatch):
     monkeypatch.setenv("LUCY_RESEARCH_ENABLED", "1")
+    monkeypatch.setenv("LUCY_MONTHLY_BUDGET_USD", "20")  # CP9.6 guard
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-never-used")
     for bad in (None, SyntheticAuthoriser(), lambda o: None):
         with pytest.raises(TypeError):
@@ -858,6 +859,7 @@ def test_authoriser_masquerading_as_the_authoritative_class_is_refused(store, mo
     assert both_operations(rt) == ["authoriser_not_configured"] * 2
     assert_nothing_happened(rt, client, repo)
     monkeypatch.setenv("LUCY_RESEARCH_ENABLED", "1")
+    monkeypatch.setenv("LUCY_MONTHLY_BUDGET_USD", "20")  # CP9.6 guard
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-never-used")
     with pytest.raises(TypeError):
         runtime_from_env(store, lambda o: None, authorise=fake)
@@ -869,6 +871,7 @@ def test_look_alike_authoriser_is_refused_everywhere(store, monkeypatch):
     assert both_operations(rt) == ["authoriser_not_configured"] * 2
     assert_nothing_happened(rt, client, repo)
     monkeypatch.setenv("LUCY_RESEARCH_ENABLED", "1")
+    monkeypatch.setenv("LUCY_MONTHLY_BUDGET_USD", "20")  # CP9.6 guard
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-never-used")
     with pytest.raises(TypeError):
         runtime_from_env(store, lambda o: None, authorise=LookAlike())
@@ -899,6 +902,7 @@ def test_research_feature_policy_is_enforced_at_every_operation(store, monkeypat
     assert both_operations(rt) == ["feature_not_research"] * 2
     assert_nothing_happened(rt, client, repo)
     monkeypatch.setenv("LUCY_RESEARCH_ENABLED", "1")
+    monkeypatch.setenv("LUCY_MONTHLY_BUDGET_USD", "20")  # CP9.6 guard
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-never-used")
     with pytest.raises(TypeError):
         runtime_from_env(store, lambda o: None, authorise=ent)

@@ -515,8 +515,12 @@ def summarise(rows: list[dict], running: list[dict], now: datetime, config) -> d
         and x["units"].get("kind") == "reservation"
         and not budget.is_usage_v2(x["units"])
     ]
-    settled_ids = {x["units"].get("lookup_id") for x in settle}
-    v2_open = [x for x in month if x["operation"] == "lookup"
+    # CP9.6 month-boundary review: an unsettled usage_v2 reservation counts as open in
+    # every month until it settles (exactly as ``budget.check`` enforces it), so the
+    # summary considers reservations of any age, not only this month's
+    settled_ids = {x["units"].get("lookup_id") for x in rows
+                   if x["units"].get("kind") == "settlement"}  # fmt: skip
+    v2_open = [x for x in rows if x["operation"] == "lookup"
                and x["units"].get("kind") == "reservation" and budget.is_usage_v2(x["units"])
                and x["units"].get("lookup_id") not in settled_ids]  # fmt: skip
     v2_open_usd = sum((Decimal(x["units"]["reserved_usd"]) for x in v2_open), Decimal(0))
@@ -553,6 +557,9 @@ def summarise(rows: list[dict], running: list[dict], now: datetime, config) -> d
         "committed_usd": cap + open_res,
         "headroom_usd": config.monthly_ceiling_usd - cap - open_res,
         "alerts_reached": [str(a) for a in config.alert_levels_usd if cap + open_res >= a],
+        # informational only (P9-CEILING-20): never a cutoff or an authorisation gate
+        "review_point_usd": budget.MONTHLY_REVIEW_POINT_USD,
+        "review_point_reached": budget.review_point_reached(cap + open_res),
     }
 
 

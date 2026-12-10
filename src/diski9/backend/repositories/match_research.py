@@ -454,6 +454,16 @@ class PostgresResearchRepository:
                 "SELECT * FROM match_research.usage_ledger WHERE user_id = :u AND at >= :a "
                 "AND at < :b"), {"u": self.user_id, "a": per.month_start,
                                  "b": per.month_end}).mappings()]  # fmt: skip
+            # CP9.6 month-boundary review: earlier-month usage_v2 reservations that are
+            # still unsettled count as open now (cap-relevant 0, so the month total is
+            # unchanged), matching the enforcement in ``_budget_state``
+            rows += [dict(r) for r in conn.execute(text(
+                "SELECT * FROM match_research.usage_ledger r WHERE r.user_id = :u AND "
+                "r.at < :a AND r.operation = 'lookup' AND r.units->>'kind' = 'reservation' "
+                "AND r.units->>'charge_model' = 'usage_v2' AND NOT EXISTS (SELECT 1 FROM "
+                "match_research.usage_ledger s WHERE s.user_id = :u AND s.units->>'kind' = "
+                "'settlement' AND s.units->>'lookup_id' = r.units->>'lookup_id')"),
+                {"u": self.user_id, "a": per.month_start}).mappings()]  # fmt: skip
             running = self._running_providers(conn)
         return summarise(rows, running, now, config)
 

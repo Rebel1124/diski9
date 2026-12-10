@@ -24,7 +24,7 @@ from dash.exceptions import PreventUpdate
 from diski9.screener import goal_model as gm
 from diski9.screener.rank import DEFAULT_DIRECTION, KICKOFF_DIRECTIONS, VALUE_DIRECTIONS
 
-from . import education, lab_context
+from . import education, lab_context, power_tempo
 from .challenge import lab_persist
 from .challenge.callbacks import (
     LAB,
@@ -686,6 +686,7 @@ def lab_update(r: dict, trigger, value, stored: dict | None) -> tuple[dict, list
 
 
 def register_callbacks(app: Dash, data: ScreenerData, service=None) -> None:
+    power_tempo.register(app)  # CP9.6-B client-side toggles
     service = service or ChallengeService(data)
 
     @app.callback(
@@ -1204,9 +1205,12 @@ def split_detail(detail):
     kids = getattr(detail, "children", None)
     if not isinstance(kids, list) or len(kids) < 3:
         return detail, None
+    kids = [k for k in kids if k is not None]
+    # CP9.6-B: the Power & Tempo card belongs with the analysis, before the selection panel
+    n = 3 if len(kids) > 3 and getattr(kids[2], "id", None) == power_tempo.CARD_ID else 2
     return (
-        html.Div(kids[:2], className=detail.className),
-        html.Div(kids[2:], className=f"{detail.className} detail-ref"),
+        html.Div(kids[:n], className=detail.className),
+        html.Div(kids[n:], className=f"{detail.className} detail-ref"),
     )
 
 

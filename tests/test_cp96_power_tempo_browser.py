@@ -1,0 +1,140 @@
+"""CP9.6-B/C in a real browser at 390, 768 and 1280 px (Playwright for Node).
+
+The full Power & Tempo card is rendered from the Example League view model in a small
+Dash page using the application's own stylesheets, scripts and client-side toggles
+(the synthetic test store is too small for league-relative scores; the integration
+with Match Lab is covered by ``test_cp96_power_tempo_ui``). Training Ground runs in the
+real application. ``DISKI9_SHOTS`` saves screenshots for review.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import threading
+
+import pytest
+from dash import Dash, html
+
+from diski9.app import power_tempo as pt
+from diski9.app.app import ASSETS
+
+from .test_app import _free_port, data, populated  # noqa: F401 - fixtures
+from .test_cp96_power_tempo_ui import vm_a  # noqa: F401 - fixture
+
+pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not available")
+
+BROWSER = r"""
+const { chromium } = require('playwright');
+(async () => {
+  const b = await chromium.launch();
+  const out = { errors: [], widths: {} };
+  for (const w of [390, 768, 1280]) {
+    const ctx = await b.newContext({ viewport: { width: w, height: 900 } });
+    const p = await ctx.newPage();
+    p.on('pageerror', e => out.errors.push(w + ': ' + e.message));
+    const r = {};
+    const shot = async (name, sel) => { if (!SHOTS) return;
+      if (sel) await (await p.$(sel)).screenshot({ path: `${SHOTS}/cp96_${name}_${w}.png` });
+      else await p.screenshot({ path: `${SHOTS}/cp96_${name}_${w}.png`, fullPage: true }); };
+    const overflow = () => p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    // ---- the card
+    await p.goto(CARD);
+    await p.waitForSelector('#pt-card .js-plotly-plot');
+    await p.waitForTimeout(500);
+    r.cardOverflow = await overflow();
+    r.teams = await p.locator('.pt-team').count();
+    r.graphs = await p.locator('#pt-card .js-plotly-plot').count();
+    const vis = (sel) => p.locator(sel).evaluate(e => e.offsetParent !== null);
+    r.tempoChartVisible = await vis('.pt-hist-tempo');
+    r.toggleVisible = await vis('#pt-history-metric');
+    if (r.toggleVisible) {
+      await p.locator('#pt-history-metric label', { hasText: 'Tempo' }).click();
+      await p.waitForFunction(() => document.getElementById('pt-history').className.includes('show-tempo'));
+      r.afterToggle = [await vis('.pt-hist-power'), await vis('.pt-hist-tempo')];
+    }
+    await shot('card', '#pt-card');
+    // help: keyboard opens the popover (no hover needed)
+    const help = p.locator('.pt-head details.info > summary');
+    await help.focus(); await p.keyboard.press('Enter');
+    r.helpOpen = await p.locator('.pt-head details.info').evaluate(d => d.open);
+    r.helpText = (await p.locator('.pt-head .info-pop').innerText()).slice(0, 60);
+    await shot('help', '#pt-card');
+    await p.keyboard.press('Enter');
+    // every level-3 section opens, table sort switches, nothing overflows
+    for (const s of await p.locator('details.pt-more > summary').all()) await s.click();
+    await p.locator('#pt-table-sort label', { hasText: 'Tempo' }).click();
+    await p.waitForFunction(() => document.getElementById('pt-table').className.includes('sort-tempo'));
+    r.firstByTempo = await p.locator('#pt-table .pt-sort-tempo tbody tr td').first().innerText();
+    r.openOverflow = await overflow();
+    await shot('card_open', '#pt-card');
+    // ---- Training Ground (real application)
+    await p.goto(BASE + 'learn#tg-power-tempo');
+    await p.waitForSelector('#tg-power-tempo');
+    r.cards = await p.locator('details.tg-card').count();
+    r.chips = await p.locator('.tg-chip').count();
+    r.opened = await p.evaluate(() => [...document.querySelectorAll('details.tg-card')].filter(d => d.open).map(d => d.id));
+    await p.locator('#tg-worked-example > summary').click();
+    for (const s of await p.locator('#tg-worked-example details > summary').all()) await s.click();
+    await p.waitForTimeout(400);
+    r.steps = await p.locator('#tg-worked-example details.tg-level').count();
+    r.tgOverflow = await overflow();
+    await shot('training_topic10', '#tg-power-tempo');
+    out.widths[w] = r;
+    await ctx.close();
+  }
+  await b.close();
+  console.log(JSON.stringify(out));
+})();
+"""
+
+
+def _card_server(vm):
+    app = Dash(__name__, assets_folder=str(ASSETS), title="CP9.6 card")
+    app.layout = html.Div(html.Div(pt.card(vm), className="detail"), className="page")
+    pt.register(app)
+    return app.server
+
+
+def test_card_and_training_ground_at_three_widths(data, vm_a):  # noqa: F811
+    if subprocess.run(["node", "-e", "require('playwright')"], capture_output=True).returncode:
+        pytest.skip("playwright for node not available")
+    from werkzeug.serving import make_server
+
+    from diski9.app import create_app
+
+    servers = []
+    ports = []
+    for wsgi in (create_app(data).server, _card_server(vm_a)):
+        port = _free_port()
+        srv = make_server("127.0.0.1", port, wsgi, threaded=True)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        servers.append(srv)
+        ports.append(port)
+    head = (f"const BASE = 'http://127.0.0.1:{ports[0]}/'; "
+            f"const CARD = 'http://127.0.0.1:{ports[1]}/'; "
+            f"const SHOTS = {json.dumps(os.environ.get('DISKI9_SHOTS', ''))};\n")  # fmt: skip
+    try:
+        res = subprocess.run(["node", "-e", head + BROWSER], capture_output=True, text=True,
+                             timeout=300)  # fmt: skip
+        assert res.returncode == 0, res.stderr
+        out = json.loads(res.stdout.strip().splitlines()[-1])
+    finally:
+        for s in servers:
+            s.shutdown()
+    assert out["errors"] == []
+    for w, r in out["widths"].items():
+        assert r["cardOverflow"] == r["openOverflow"] == r["tgOverflow"] == 0, (w, r)
+        assert r["teams"] == 2 and r["graphs"] == 3, (w, r)
+        assert r["helpOpen"] and "league-relative" in r["helpText"], (w, r)
+        assert r["firstByTempo"] == "Glenmoor", (w, r)  # highest Tempo in the Example League
+        assert r["cards"] == 10 and r["chips"] == 10, (w, r)
+        assert r["opened"] == ["tg-power-tempo"], (w, r)
+        assert r["steps"] >= 15, (w, r)
+        if w == "390":  # phone: one history chart at a time, switched by the toggle
+            assert r["toggleVisible"] and not r["tempoChartVisible"], r
+            assert r["afterToggle"] == [False, True], r
+        else:  # wider screens show both history charts and no toggle
+            assert not r["toggleVisible"] and r["tempoChartVisible"], (w, r)

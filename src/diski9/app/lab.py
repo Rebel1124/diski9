@@ -61,7 +61,7 @@ from diski9.screener.starting_point import (  # noqa: F401  (re-exported, D-A6)
     starting_point,
 )
 
-from . import education, scoreline
+from . import education, power_tempo, scoreline
 from .data import LEAGUE_SHORT, MARKET_KEYS, MARKET_OF, OddsView, ScreenerData, goals2, pct1
 from .views import (
     FORM_TOOLTIP,
@@ -2179,6 +2179,7 @@ def render_detail(
                 className="detail-header",
             ),
             lab,
+            power_tempo.section(getattr(data, "engine", None), r, data.clock()),
             bookmaker_card(r, ov, market, data, league, state if available else None),
             html.P(statistics_note(r, data), className="muted small"),
         ],

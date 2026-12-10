@@ -141,3 +141,14 @@ document.addEventListener("keydown", function (e) {
   }
   new MutationObserver(reveal).observe(document.documentElement, { childList: true, subtree: true });
 })();
+
+/* CP9.6-B/C: Plotly charts inside a collapsed <details> are laid out at a default width
+   while hidden. When any <details> opens, ask the responsive charts inside it to resize
+   to their real container ('toggle' does not bubble, so listen in the capture phase). */
+document.addEventListener("toggle", function (e) {
+  const d = e.target;
+  if (!d.open || !window.Plotly || !d.querySelectorAll) return;
+  d.querySelectorAll(".js-plotly-plot").forEach(function (g) {
+    try { window.Plotly.Plots.resize(g); } catch (err) { /* chart not ready yet */ }
+  });
+}, true);

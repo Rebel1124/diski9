@@ -8,6 +8,13 @@ Owner-approved cumulative controls across C2a and C2b and across calendar months
   the ceiling, as before). Reports produced before that decision (R5, R6) record the
   US$8 / US$10 values that applied at the time and are not rewritten.
 
+**Closed (CP9.6, P9-CEILING-20, owner, 10 Dec 2026).** The C2/C3 calibration programme is
+closed (P9-PT-C3-CLOSED). The US$12 / US$15 values are kept for the historical runners and
+for reading their records exactly as they were interpreted; they do not apply to future
+verification, which runs under the US$20 application ceiling, a separately authorised
+per-run cap and the informational US$16 monthly review point
+(``match_research.budget.MONTHLY_REVIEW_POINT_USD``).
+
 These are **preflight** controls (cumulative programme expenditure plus open
 reservations plus the next reservation must not pass them); they are not settlement
 ceilings, they do not authorise spending, and they never override the exact US$10 C2a

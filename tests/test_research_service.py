@@ -112,6 +112,7 @@ def test_disabled_by_default(env, monkeypatch):
     with pytest.raises(ResearchDisabled):
         runtime_from_env(env.store, lambda o: env.repo, authorise=EntitlementAuthoriser(object()))
     monkeypatch.setenv("LUCY_RESEARCH_ENABLED", "1")
+    monkeypatch.setenv("LUCY_MONTHLY_BUDGET_USD", "20")  # CP9.6 guard
     with pytest.raises(ResearchDisabled):  # enabled but no key: still refused
         runtime_from_env(env.store, lambda o: env.repo, authorise=EntitlementAuthoriser(object()))
     env.rt.enabled = False

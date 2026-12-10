@@ -45,9 +45,10 @@ def _find(node, pred, out=None):
 
 
 def test_seven_topics_in_the_approved_order_with_unique_anchors():
-    assert tuple(t[1] for t in training.TOPICS) == ORDER
+    # CP9.6-C appends topics 8-10 (Power & Tempo); the seven keep their order and anchors
+    assert tuple(t[1] for t in training.TOPICS)[:7] == ORDER and len(training.TOPICS) == 10
     anchors = [t[0] for t in training.TOPICS]
-    assert len(set(anchors)) == 7 and all(a.startswith("tg-") for a in anchors)
+    assert len(set(anchors)) == 10 and all(a.startswith("tg-") for a in anchors)
     cards = _find(
         training.page(), lambda n: "tg-card" in (getattr(n, "className", "") or "").split()
     )
@@ -154,10 +155,14 @@ def test_approved_wording_safeguards():
         "Virtual credits have no monetary value",
     ):
         assert phrase in text, phrase
-    lowered = text.lower()
+    # the portfolio-research ban applies to topics 1-7 (§15.50). CP9.6-C topics 8-10 explain
+    # the Power & Tempo standard deviation by owner instruction, but only in expandable
+    # Level 2/3 detail (checked in test_cp96_power_tempo_ui)
+    lowered = jtext([t[3]() for t in training.TOPICS[:7]]).lower()
     for banned in ("bankroll", "monte carlo", "copula", "standard deviation", "drawdown",
                    "risk-adjusted", "optimis", "5,231", "5,480", "10% a year", "lump"):  # fmt: skip
         assert banned not in lowered, banned  # research kept for Level 2 / 3 (§15.50)
+    assert "bankroll" not in text.lower() and "monte carlo" not in text.lower()
     assert "5,000" not in text  # no cumulative research balance in Training Ground
 
 
@@ -254,8 +259,8 @@ def test_training_ground_in_a_browser_at_three_widths(data):  # noqa: F811
         server.shutdown()
     assert out["errors"] == []
     for w, r in out["widths"].items():
-        assert r["cards"] == 7 and r["chips"] == 7, w
-        assert r["openAtStart"] == [] and r["takeawaysVisible"] == 7, (w, r)
+        assert r["cards"] == 10 and r["chips"] == 10, w  # CP9.6-C: topics 8-10 appended
+        assert r["openAtStart"] == [] and r["takeawaysVisible"] == 10, (w, r)
         assert r["afterChip"] == ["tg-diversify"] and r["hashAfterChip"] == "#tg-diversify", w
         assert r["direct"] == ["tg-probabilities"], (w, r["direct"])
         assert r["fromHome"] == {"path": "/learn", "open": ["tg-how-it-works"]}, (w, r)
