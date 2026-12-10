@@ -19,6 +19,7 @@ It enforces, on the server, everything the interface merely reflects:
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
@@ -34,6 +35,8 @@ from .engine import TURN_RESERVATION, TurnResult, owner_message, run_turn
 from .model import is_offline
 from .research import ResearchDesk
 from .sessions import Session, SessionStore, Turn
+
+_log = logging.getLogger(__name__)
 
 
 class LucyRefused(Exception):
@@ -126,6 +129,8 @@ class LucyService:
     def send(self, session_id: str | None, text: str) -> tuple[Session, TurnResult]:
         p, owner = self._owner()
         s = self.session(session_id)
+        fid = s.active
+        before = len(s.thread().turns)
         tools = None
         if self.owner_tools_factory is not None:
             try:
@@ -152,6 +157,11 @@ class LucyService:
                 last = turns[-1] if turns else None
                 if not (last and last.role == "notice" and last.text == text):
                     s.thread().add(Turn("notice", text, self.runtime.clock(), status="refused"))
+        thread = s.thread(fid)
+        try:  # the week's history (no-op without a store); a failure never loses the reply
+            self.sessions.persist(s, fid, thread.turns[before:])
+        except Exception:  # noqa: BLE001
+            _log.warning("lucy: weekly history not saved for this turn", exc_info=True)
         return s, result
 
     # --------------------------------------------------------------- research

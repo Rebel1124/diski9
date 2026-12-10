@@ -610,7 +610,7 @@ def test_upgrade_from_app_0013_with_research_and_downgrade_rules(fresh_url):
         uid = str(make_user(conn))
     seed = ResearchService(PostgresResearchRepository(eng, user_id=uid))
     _, run = J.sealed("A", svc=seed, user_id=uid)
-    migrate.upgrade(fresh_url)
+    migrate.upgrade(fresh_url, "app_0014")  # this step's migration (app_0015 follows)
     assert migrate.current(fresh_url) == "app_0014"
     assert seed.verify(run.id) == []  # existing research unchanged and verified
     with eng.connect() as conn:  # the purge now covers the judgement tables

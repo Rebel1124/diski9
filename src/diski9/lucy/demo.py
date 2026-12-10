@@ -36,7 +36,9 @@ from diski9.research_service.settings import ResearchRuntime
 from .collaboration import JudgementDesk
 from .demo_model import demo_model
 from .demo_research import DemoAssessmentClient, DemoResearchClient
+from .history import InMemoryConversationStore
 from .service import LucyService
+from .sessions import SessionStore
 
 DEMO_OWNER_ID = "00000000-0000-4000-8000-00000000d009"
 
@@ -102,7 +104,11 @@ def build_demo_service(
     principal: Callable[[], object] | None = None,
     delay_s: float = 0.0,
     research_delay_s: float = 0.0,
+    history=None,
 ) -> LucyService:
+    """Offline demonstration. ``history``: a weekly conversation store (CP9.6-F); by
+    default an in-memory one, so the demonstration shows "Earlier this week" behaviour
+    (it lasts as long as the process; production uses the database store)."""
     if os.environ.get("DISKI9_ENV", "").strip().lower() == "production":
         raise RuntimeError("the Lucy demonstration is never available in production")
     clock = clock or (lambda: datetime.now(UTC))
@@ -116,6 +122,7 @@ def build_demo_service(
         principal=principal or (lambda: demo_owner(clock())),
         demo=True,
         judge=JudgementDesk(rt, assessor),
+        sessions=SessionStore(clock, history=history or InMemoryConversationStore(clock)),
     )
 
 

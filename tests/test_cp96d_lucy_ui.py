@@ -123,7 +123,7 @@ def test_analyse_match_and_talk_are_placeholders_only(env):
         assert all(a in t for a in lucy_ui.RESEARCH_AREAS)
         modes = _by_type(page, "lucy-mode")
         assert [m.id["m"] for m in modes] == ["chat", "talk", "chat-back"]
-        assert lucy_ui.TALK_SOON in t and "Earlier this session" in t  # not relabelled
+        assert lucy_ui.TALK_SOON in t and "Earlier this week" in t  # CP9.6-F weekly history
     root = pathlib.Path(lucy_ui.__file__).parent
     code = "".join(p.read_text() for p in [*root.glob("assets/*.js"), root / "lucy_ui.py",
                                            root / "lucy_reference.py"])  # fmt: skip

@@ -452,11 +452,16 @@ def reference_view(c, market: str = "1X2") -> list:
 def recent_card(svc) -> list:
     s = svc.open()
     ids = [f for f in s.recent_matches() if f != s.active]
+    weekly = svc.sessions.persistent
+    title = "Earlier this week" if weekly else "Earlier this session"
     if not ids:
         return [
-            html.Div("Earlier this session", className="lucy-card-k"),
+            html.Div(title, className="lucy-card-k"),
             html.P(
-                "Matches you discuss stay here, each with its own conversation, until "
+                "Matches you discuss this week stay here, each with its own conversation, "
+                "until Monday 00:00 SAST."
+                if weekly
+                else "Matches you discuss stay here, each with its own conversation, until "
                 "the session ends.",
                 className="muted small",
             ),
@@ -466,7 +471,7 @@ def recent_card(svc) -> list:
         for f in upcoming_fixtures(svc.store)
     }
     return [
-        html.Div("Earlier this session", className="lucy-card-k"),
+        html.Div(title, className="lucy-card-k"),
         html.Div(
             [
                 html.Button(

@@ -89,12 +89,12 @@ def main() -> None:
     lucy = None
     if args.lucy_demo:  # CP9.6-D: offline demonstration only (refused in production)
         from diski9.football_tools import FootballStore
-        from diski9.lucy.demo import build_demo_service
+        from diski9.lucy.demo import build_demo_service, ticking
 
         store = FootballStore(f"sqlite:///{args.store.resolve()}", clock=lambda: now)
-        from diski9.lucy.demo import ticking
-
-        lucy = build_demo_service(store, clock=ticking(lambda: now), delay_s=0.8, research_delay_s=3.0)
+        lucy = build_demo_service(
+            store, clock=ticking(lambda: now), delay_s=0.8, research_delay_s=3.0
+        )
         print("Lucy demo: scripted replies, offline, no AI and no provider calls.")
     app = create_app(data, lucy=lucy)
     print(f"Clock pinned to {now.isoformat()} · http://127.0.0.1:{args.port}/")

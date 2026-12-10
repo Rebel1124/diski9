@@ -1,11 +1,16 @@
-"""Conversation sessions (CP9.6-D).
+"""Conversation sessions (CP9.6-D; weekly history CP9.6-F).
 
-Design record D-3: nothing of the conversation is stored in a database - it lives only in
-the session. A session belongs to one user and one assistant (one active session per
-user); it holds one thread per match, so switching the match in context switches the
-thread and nothing of one match's conversation reaches another. Earlier match threads
-can be resumed while the session lives (a week's multi-match session); sessions end after
-``IDLE_TTL`` without use or when the process restarts.
+Without a history store (demonstration default before CP9.6-F, tests) the conversation
+lives only in the session. With one (``lucy.history``; decision P9-CP96-WEEKLY, D-3a) each
+match thread is loaded from the current research week's history when a session opens,
+every new turn is persisted after the turn, and at the Monday 00:00 SAST boundary the
+session's threads are dropped and reloaded (the new week starts empty).
+
+A session belongs to one user and one assistant (one active session per user); it holds
+one thread per match, so switching the match in context switches the thread and nothing
+of one match's conversation reaches another. Earlier match threads can be resumed while
+the session lives; sessions end after ``IDLE_TTL`` without use or when the process
+restarts (with a history store, the week's threads are reloaded on the next session).
 
 Turns are transcript-shaped (role, text, time), the same shape a voice transcript will
 have at CP9.8.
@@ -67,6 +72,7 @@ class Session:
     threads: dict = field(default_factory=dict)  # fixture_id (or None) -> Thread
     active: int | None = None  # the match in context
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    week_start: datetime | None = None  # the research week the threads belong to
 
     def thread(self, fixture_id: int | None = None) -> Thread:
         key = self.active if fixture_id is None else fixture_id
@@ -75,16 +81,53 @@ class Session:
         return self.threads[key]
 
     def recent_matches(self) -> list[int]:
-        return [k for k, t in self.threads.items() if k is not None and t.turns]
+        """Matches discussed (this session, or this week with history), latest first."""
+        live = [(t.turns[-1].at, k) for k, t in self.threads.items() if k is not None and t.turns]
+        return [k for _, k in sorted(live, key=lambda x: x[0], reverse=True)]
+
+
+def _turn(row: dict) -> Turn:
+    return Turn(row["role"], row["body"], row["created_at"], tuple(row.get("checked") or ()),
+                row.get("status") or "ok")  # fmt: skip
 
 
 class SessionStore:
-    """In-process sessions keyed by an unguessable id and bound to one user."""
+    """In-process sessions keyed by an unguessable id and bound to one user, optionally
+    backed by the weekly history store."""
 
-    def __init__(self, clock: Callable[[], datetime] = lambda: datetime.now(UTC)):
+    def __init__(self, clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+                 history=None):  # fmt: skip
         self._clock = clock
         self._sessions: dict[str, Session] = {}
         self._lock = threading.Lock()
+        self.history = history
+
+    @property
+    def persistent(self) -> bool:
+        return self.history is not None
+
+    def _roll(self, s: Session, now: datetime) -> None:
+        """Load this week's threads; at a new research week, start again from history."""
+        if self.history is None:
+            return
+        from .history import week_start
+
+        wk = week_start(now)
+        if s.week_start == wk:
+            return
+        threads = {}
+        for fid, rows in self.history.bind(s.user_id, s.assistant).load_week().items():
+            t = Thread(fid)
+            for r in rows:
+                t.add(_turn(r))
+            threads[fid] = t
+        s.threads, s.week_start = threads, wk
+
+    def persist(self, s: Session, fixture_id: int | None, turns) -> None:
+        """Store new turns of a match thread in this week's history (no-op without one)."""
+        if self.history is None or fixture_id is None or not turns:
+            return
+        self.history.bind(s.user_id, s.assistant).append(fixture_id, turns)
 
     def _expire(self, now: datetime) -> None:
         for sid in [s for s, v in self._sessions.items() if now - v.last_used > IDLE_TTL]:
@@ -98,8 +141,10 @@ class SessionStore:
             for s in self._sessions.values():
                 if s.user_id == user_id and s.assistant == assistant:
                     s.last_used = now
+                    self._roll(s, now)
                     return s
             s = Session(secrets.token_urlsafe(24), user_id, assistant, now, now)
+            self._roll(s, now)
             self._sessions[s.session_id] = s
             return s
 
@@ -112,6 +157,7 @@ class SessionStore:
             if s is None or s.user_id != user_id:
                 return None
             s.last_used = now
+            self._roll(s, now)
             return s
 
     def end(self, session_id: str, user_id: str) -> None:
