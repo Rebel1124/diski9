@@ -44,6 +44,15 @@ ASSESSMENT_RESERVATION = {
     "openai_input": 4000,
     "openai_output": 6000,
 }
+# CP9.5-C3-L discussion probes (P9-PT-C3L-AUTH): one tool-free conversational reply per
+# probe over a compact, application-supplied ratings view. The input allowance covers the
+# DISCUSSION_PROBE pre-send budget (14,000 characters; measured probe requests 5,000 to
+# 8,600); the output ceiling includes reasoning. 0.025 estimated, 0.03125 reserved per
+# call: 13 probes reserve 0.40625 (owner cap 0.50).
+DISCUSSION_PROBE_RESERVATION = {
+    "openai_input": 4500,
+    "openai_output": 1600,
+}
 PRICING_VERSION = hashlib.sha256(
     json.dumps(
         {k: str(v) for k, v in PRICES.items()} | {"sf": str(SAFETY_FACTOR)}, sort_keys=True

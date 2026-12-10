@@ -102,6 +102,20 @@ ASSESSMENT = ProviderSettings(
     max_input_chars=24_000,
 )
 
+# CP9.5-C3-L discussion probes (P9-PT-C3L-AUTH): one conversational reply from Lucy over a
+# compact application-supplied Power & Tempo view. No tools, strict schema, store=false;
+# low reasoning (a conversational turn); the output ceiling includes reasoning.
+DISCUSSION_PROBE = ProviderSettings(
+    kind="discussion_probe",
+    reasoning_effort="low",
+    max_tool_calls=0,
+    max_output_tokens=1600,
+    deadline_s=90.0,
+    stream=False,
+    max_input_chars=14_000,
+)
+TOOL_FREE_SETTINGS = (ASSESSMENT, DISCUSSION_PROBE)
+
 
 @dataclass(frozen=True)
 class Timeouts:
@@ -482,10 +496,11 @@ def _assessment_payload(provider, instructions: str, user_input: str, schema: di
 
 
 def assess(provider, instructions: str, user_input: str, schema: dict, *, handle=None):
-    """One tool-free collaborative assessment (CP9.5-C2b). Refuses any provider not
-    configured with :data:`ASSESSMENT` and any input over its pre-send budget."""
-    if provider.cfg != ASSESSMENT:
-        raise ValueError("an assessment needs the ASSESSMENT provider settings")
+    """One tool-free structured call: a collaborative assessment (CP9.5-C2b) or a C3-L
+    discussion probe. Refuses any provider not configured with :data:`ASSESSMENT` or
+    :data:`DISCUSSION_PROBE` and any input over its pre-send budget."""
+    if provider.cfg not in TOOL_FREE_SETTINGS:
+        raise ValueError("an assessment needs the ASSESSMENT (or DISCUSSION_PROBE) settings")
     payload = _assessment_payload(provider, instructions, user_input, schema)
     provider._check_payload(payload)
     return provider._run(payload, handle)
@@ -506,6 +521,8 @@ def build_client(api_key_env: str = "OPENAI_API_KEY"):
 
 
 __all__ = [
+    "ASSESSMENT",
+    "DISCUSSION_PROBE",
     "FACT_CHECK",
     "INVESTIGATION",
     "MODEL",

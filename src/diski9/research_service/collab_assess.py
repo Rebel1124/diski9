@@ -27,7 +27,12 @@ from diski9.match_research import budget
 from diski9.match_research.lifecycle import ResearchService
 from diski9.match_research.provider import ProviderFailure
 from diski9.research_providers import pricing
-from diski9.research_providers.openai_responses import ASSESSMENT, InputTooLarge, assess
+from diski9.research_providers.openai_responses import (
+    ASSESSMENT,
+    DISCUSSION_PROBE,
+    InputTooLarge,
+    assess,
+)
 from diski9.research_providers.workers import CancelToken, ProviderBusy
 
 from .settings import (
@@ -40,6 +45,11 @@ from .settings import (
 )
 
 ASSISTANT = "lucy"
+# the tool-free call profiles and their pre-charged reservations (pinned prices)
+RESERVATIONS = {
+    ASSESSMENT: pricing.ASSESSMENT_RESERVATION,
+    DISCUSSION_PROBE: pricing.DISCUSSION_PROBE_RESERVATION,  # C3-L probes (P9-PT-C3L-AUTH)
+}
 
 
 @dataclass
@@ -64,14 +74,17 @@ def assess_once(
     request: dict,
     cancel: CancelToken | None = None,
 ) -> AssessmentCall:
-    """One budgeted collaborative assessment. Every refusal happens before any provider
-    request; nothing is retried."""
+    """One budgeted tool-free call (a collaborative assessment, or a C3-L discussion probe
+    with the ``DISCUSSION_PROBE`` settings and their smaller reservation). Every refusal
+    happens before any provider request; nothing is retried."""
     require_runtime(rt, owner)
     cancel = cancel or CancelToken()
-    if getattr(provider, "cfg", None) != ASSESSMENT:
+    cfg = getattr(provider, "cfg", None)
+    if cfg not in RESERVATIONS:
         return AssessmentCall("refused", reason="provider_not_assessment_configured")
+    units = RESERVATIONS[cfg]
     payload_size = len(request.get("instructions", "")) + len(request.get("input", ""))
-    if payload_size > ASSESSMENT.max_input_chars:
+    if payload_size > cfg.max_input_chars:
         return AssessmentCall("refused", reason="input_too_large")
     if cancel.cancelled:
         return AssessmentCall("refused", reason="cancelled")
@@ -86,11 +99,10 @@ def assess_once(
         slot.release_unused()
         raise
     svc = ResearchService(repo)
-    est, reserved = pricing.reservation_amounts(pricing.ASSESSMENT_RESERVATION)
+    est, reserved = pricing.reservation_amounts(units)
     reservation = budget.Reservation("lookup", reserved, est, rt.clock(), rt.config,
                                      pricing.PRICING_VERSION, "openai", provider.model,
-                                     dict(pricing.ASSESSMENT_RESERVATION),
-                                     pricing.SAFETY_FACTOR)  # fmt: skip
+                                     dict(units), pricing.SAFETY_FACTOR)  # fmt: skip
     lookup_id = str(uuid4())
     try:
         repo.reserve_lookup(lookup_id, reservation, user_id=owner.user_id,
@@ -108,7 +120,7 @@ def assess_once(
         return assess(provider, request["instructions"], request["input"], request["schema"],
                       handle=h)  # fmt: skip
 
-    out = slot.run(call, deadline_s=ASSESSMENT.deadline_s, cancel=cancel)
+    out = slot.run(call, deadline_s=cfg.deadline_s, cancel=cancel)
     h = out.handle
     usage = None
     if out.status == "completed":

@@ -1,0 +1,174 @@
+"""Power & Tempo in Lucy's conversation (CP9.5-C3-L; design c3a §7.2 to §7.6).
+
+Two pieces shared by the C3-L discussion probes and, later, the Lucy workspace wiring
+(CP9.6), so the live check validates what the product will use:
+
+* :data:`DISCUSSION_GUIDANCE` - the discussion rules for ratings (personality and
+  methodology specifications 01 and 03, Power & Tempo sections; limitations §7.5);
+* :func:`conversation_view` - the compact, model-facing form of a ``team_ratings``
+  result. It is a projection, never a calculation: every number in it is one of the
+  service's display strings, so Lucy quotes exactly what the Match Lab shows. Raw floats,
+  digests, rating ids and other provenance stay out of the model's view.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+
+from diski9.screener import ratings as rt
+
+from . import envelope as env
+
+DISCUSSION_GUIDANCE = (
+    "Power and Tempo (application-calculated; quote, never calculate). The ratings tool "
+    "gives display strings, ranks, descriptors and sentences: quote those, or round them "
+    "further when speaking. Never calculate a rating, score, rank, ratio, percentage, "
+    "multiplier, expected goals, probability or fair price from them, and never invent one.\n"
+    "- Scores are league-relative positions: 50 is the league average and 10 points is one "
+    "standard deviation. They are not percentages, chances or proportions: 60 against 50 is "
+    "not '20% stronger', and a 70 is not a 70% chance. Scores are never compared across "
+    "leagues.\n"
+    "- Raw values and effects (raw Power, the Tempo effect in goals, the Power ratio, the "
+    "matchup Tempo effect, the fixture total against the league) are model-derived "
+    "quantities; keep them distinct from the league-relative scores.\n"
+    "- Power is relative scoring strength before venue: a 'Power edge' or 'model-derived "
+    "Power advantage', never a bare 'edge'. It is not a win probability or betting value; "
+    "a likely winner can be poor value, and known strengths are usually priced in. Value "
+    "needs a properly sourced probability and the odds.\n"
+    "- Tempo describes how many goals a team's matches produce: a scoring environment, not "
+    "playing speed, pressing, possession or tactical style. Its effects on goals are "
+    "usually a few percent, so give the effect category with any Tempo position. Near-equal "
+    "or borderline values are near-equal; say so.\n"
+    "- The league's average goals, the fixture's estimated total and outcome probabilities "
+    "are different things. Average goals or Tempo alone never decide Over or Under 2.5.\n"
+    "- A score can move without a team's own rating moving, because the rest of the league "
+    "moved (the league reference effect). Separate the team's own change from the league's "
+    "when explaining a movement.\n"
+    "- With a valid model baseline (State A) the ratings are already in the estimated "
+    "goals: they are never a reason to adjust them and never independent evidence for an "
+    "adjustment. A striking figure may only prompt a look for a football cause.\n"
+    "- Without a valid model baseline, ratings are statistical context only: no expected "
+    "goals, probabilities, fair odds or value can be derived from them. When the tool gives "
+    "words only, use words only. Say plainly when a figure is unavailable or early-season.\n"
+    "- Limits: ratings summarise this season's league goals only; they know nothing of "
+    "injuries, transfers, managers, schedule or tactics, and early-season values sit close "
+    "to average.\n"
+    "Use the ratings naturally and selectively, with numbers spoken simply; explain more "
+    "technically when asked. Never recite the whole table."
+)
+
+
+def _team_line(t: dict) -> str:
+    d = t["display"]
+    if t.get("power_score") is None:
+        return (f"{t['team_name']}: scores unavailable; raw Power {d['raw_power']}, Tempo "
+                f"effect {d['team_tempo_effect_pct']}")  # fmt: skip
+    return (f"{t['team_name']}: Power {d['power_score']} ({d['power_rank']}), Tempo "
+            f"{d['tempo_score']} ({d['tempo_rank']}, "
+            f"effect {d['team_tempo_effect_pct']})")  # fmt: skip
+
+
+def _focus_team(t: dict) -> dict:
+    q = rt.qualitative_team(t)
+    out = {"team": t["team_name"], "played": t["played"], "early_season": t["early_season"],
+           "values": dict(t["display"]), "power_position": q.get("power"),
+           "tempo": t.get("tempo_text") or q.get("tempo")}  # fmt: skip
+    borderline = [k for k, v in (t.get("descriptors") or {}).items()
+                  if isinstance(v, dict) and v.get("borderline")]  # fmt: skip
+    if borderline:
+        out["borderline"] = borderline
+    return out
+
+
+def _league(lg: dict, focus: set[int] | None, table: bool) -> dict:
+    out = {k: lg[k] for k in ("competition", "season_label", "ratings_available", "reason",
+                              "league_early_season") if k in lg}  # fmt: skip
+    if lg.get("early_season_wording"):
+        out["early_season_wording"] = lg["early_season_wording"]
+    teams = lg.get("teams") or []
+    if "league_rates" not in lg:  # words only (numbers not permitted)
+        out["teams"] = [t for t in teams if focus is None or t["team_id"] in focus]
+        return out
+    rates = lg["league_rates"]
+    out["league_average_goals"] = (
+        {"per_match": rates["display"]["league_scoring_baseline"],
+         "home": rates["display"]["home_rate"], "away": rates["display"]["away_rate"],
+         "matches": rates["matches"], "note": rates.get("note")}
+        if rates.get("available") else {"available": False, "reason": rates.get("reason")}
+    )  # fmt: skip
+    out["rated"] = f"{lg['population']['rated_n']} of {lg['population']['members_m']} teams"
+    out["focus_teams"] = [_focus_team(t) for t in teams if focus and t["team_id"] in focus]
+    if table:
+        ordered = sorted(teams, key=lambda t: (t.get("power_rank") or 10**6, t["team_name"]))
+        out["table_by_power"] = [_team_line(t) for t in ordered]
+    if lg.get("not_rated"):
+        out["not_rated"] = [x.get("team_name", x) if isinstance(x, dict) else x
+                            for x in lg["not_rated"]]  # fmt: skip
+    return out
+
+
+def _matchup(m: dict) -> dict:
+    if not m.get("available"):
+        return {"available": False, "reason": m.get("reason")}
+    d = m["descriptors"]
+    return {
+        "available": True,
+        "values": dict(m["display"]),
+        "power_difference": d["power_difference"]["category"],
+        "favoured_before_venue": d["power_difference"].get("favoured"),
+        "matchup_tempo_effect": d["matchup_tempo_effect"]["category"],
+        "fixture_total": d["fixture_total"]["category"],
+        "borderline": [k for k, v in d.items() if v.get("borderline")],
+        "summary_sentences": list(m.get("summary_sentences") or ()),
+    }
+
+
+def _history(h: dict) -> dict:
+    if not h.get("available", True) or "points" not in h:
+        return {k: h.get(k) for k in ("team_name", "available", "reason")}
+    pts = []
+    for p in h["points"]:
+        q = {"date": str(p.get("kickoff", ""))[:10], "opponent": p.get("opponent"),
+             "venue": p.get("venue"), "score": p.get("score"), "result": p.get("result"),
+             "status": p.get("status")}  # fmt: skip
+        if p.get("display"):
+            q["after_match"] = dict(p["display"])
+        ch = p.get("change")
+        if ch:
+            q["change"] = dict(ch["display"])
+            q["movement"] = {k: v["text"] for k, v in (ch.get("movement") or {}).items()}
+        pts.append(q)
+    return {"team": h.get("team_name"), "points": pts, "label": h.get("label")}
+
+
+def conversation_view(result: env.ToolResult, *, focus: Iterable[int] | None = None,
+                      table: bool = False) -> dict:  # fmt: skip
+    """The compact model-facing form of a ``team_ratings`` (or qualitative) result.
+    ``focus``: the team ids discussed (the fixture's two teams); ``table``: add a one-line
+    table of every team. Only display strings and words are kept."""
+    if result.status != env.OK:
+        return {"status": result.status, "reason": result.reason, "message": result.message}
+    data = result.data
+    fset = set(focus) if focus is not None else None
+    out: dict = {"status": "ok", "mode": data["mode"], "numbers": data["numbers"]}
+    if data.get("research_state"):
+        out["research_state"] = data["research_state"]
+    if "league" in data:
+        out["league"] = _league(data["league"], fset, table)
+    if "matchup" in data:
+        out["matchup"] = _matchup(data["matchup"])
+    hist = data.get("history")
+    if hist is not None:
+        if "points" in hist or "team_id" in hist:
+            out["history"] = [_history(hist)]
+        elif all(isinstance(v, dict) for v in hist.values()):
+            out["history"] = [_history(v) for v in hist.values()]
+        else:
+            out["history"] = hist
+    if "scoring_environments" in data:
+        out["scoring_environments"] = data["scoring_environments"]
+    out["notes"] = list(result.notes)
+    return out
+
+
+__all__ = ["DISCUSSION_GUIDANCE", "conversation_view"]
