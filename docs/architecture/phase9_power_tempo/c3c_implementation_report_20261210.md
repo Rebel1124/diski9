@@ -106,7 +106,7 @@ refresh**. So the State A fixture carries a genuine cached Engine 3.1.0 payload.
 | Research, C2a, C2b, CP9.5, football tools, owner isolation | 1,731 passed (before the C3-C module was added) |
 | PostgreSQL backend: owner tools (with the new `research_ratings` test), research, judgement, CP9.5-D, authorisation, budget, C2a bindings | 173 passed |
 | Full local suite (PostgreSQL) | **5,114 passed, 58 skipped, 0 failed** in 53 min. One slow Weekly Challenge test (`test_backend_cp7_integration::test_computer_only_mixed_and_void_rounds_through_publication`) failed once in an earlier run that stops at the first failure, then passed on its own (2 min). It was deselected from the final run. It is timing-dependent and unrelated to C3 (no shared code) |
-| Integrated CI | see §6 |
+| Integrated CI (CI225) | **5,173 passed, 0 failed** (run 48460371464, `7f33fdc`, 53 min) |
 
 ## 5. Notes
 
@@ -135,4 +135,13 @@ Including the owner's CP9.6 Training Ground addition (P9-PT-TG-TOPICS):
 
 ## 6. Integrated CI
 
-To be completed after the single integrated CI run.
+**CI225 green:** run 48460371464 on `7f33fdc`. 5,173 passed, 0 failed (53 min 38 s), including
+lint and format checks. This was the only integrated CI run for C3 (P3). The Weekly Challenge test
+deselected locally passed in CI.
+
+**Readiness:**
+
+- **C3-L** (discussion probes only, maximum US$0.50) is ready, subject to separate paid-execution
+  authorisation.
+- **CP9.6** (the Match Lab panel plus Training Ground topics 8–10 as its first increment) is ready
+  to plan once C3-C is accepted.
