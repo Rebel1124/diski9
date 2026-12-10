@@ -15,6 +15,15 @@ P9-PT-LUCY-COMMS, P9-PT-LSE, P9-PT-EVAL and P9-PRODUCT-PRINCIPLES in the
 [Phase 9 decision register](../../product/phase9_decisions.md), with the earlier P9-PT-ACCEPT,
 P9-PT-C3A-ID and P9-PT-C3A-POISSON reconciled there.
 
+## C3-A detailed design (10 Dec 2026)
+
+[CP9.5-C3-A detailed design](c3a_detailed_design_20261210.md) — **proposed for owner acceptance**
+(design and documentation only, under the owner's C3-A authorisation). It adds detail to the
+accepted architecture without reopening it: data contracts and field names, the O4 descriptor
+thresholds with evidence, worked examples, the Match Lab view-model contract (implemented in
+CP9.6), Lucy integration, tests, live-validation scope and refreshed estimates. Owner decisions
+P1–P6 are in its §15. C3-B and later steps need separate authorisation.
+
 ## Authoritative records (byte-for-byte copies)
 
 The files in this directory are verbatim copies of the owner-reviewed records. Their SHA-256
