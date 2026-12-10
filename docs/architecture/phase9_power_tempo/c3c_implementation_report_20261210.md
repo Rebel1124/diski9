@@ -125,7 +125,7 @@ A line-by-line review found three genuine defects, now fixed (no mathematical ch
 - mutations: C3-C **16 of 16** (three added for these fixes), C3-B **15 of 15**;
 - lint clean.
 
-These changes are not yet covered by an integrated CI run (see §6).
+These changes are not yet covered by an integrated CI run. **Owner decision (10 Dec 2026): fold the coverage into the next code CI (start of CP9.6)**; no separate CI run now.
 
 ## 4. Test results
 
