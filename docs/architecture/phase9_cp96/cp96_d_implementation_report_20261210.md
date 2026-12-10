@@ -251,3 +251,11 @@ writes (CP9.7 boundaries unchanged).
 - **Accepted** (P9-CP96-D-ACCEPT). Remaining estimates: CP9.6-E 13–20 h (12–18 h, about
   2 h Challenge-data tools, 1–2 h research column in the reference, minus overlap),
   CP9.6-F 13–20 h (5–8 h plus weekly persistence 8–12 h); later checkpoints unchanged.
+- **Colour consistency across the app (owner, at close):** the dock, the floating Lucy
+  button, the Ask Lucy card and button, bubbles, suggestions, send button, orb (idle and
+  thinking) and status indicators all use the one shared Lucy stylesheet section, built
+  on the Training Ground blue and gold tokens. A browser check now reads the rendered
+  colours of the dock, button, Ask Lucy card, bubbles, send button and orb at every
+  width and fails on any legacy violet or Lucy teal. Semantic colours (warnings,
+  research-state badges, Model/Market tags) and the shared outlined Match Lab and Back to
+  Home buttons keep their application-wide styling.

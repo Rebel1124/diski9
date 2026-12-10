@@ -360,6 +360,12 @@ const { chromium } = require('playwright');
     await p.waitForFunction(() => document.querySelectorAll('.lucy-dock .lucy-msg.lucy:not(.welcome):not(.typing)').length >= 1, null, { timeout: 20000 });
     await p.waitForTimeout(300);
     r.dockReply = await p.locator('.lucy-dock .lucy-transcript').innerText();
+    r.colours = await p.evaluate(() => {
+      const cs = (sel, prop) => { const e = document.querySelector(sel); return e ? getComputedStyle(e)[prop] : ''; };
+      return [cs('.lucy-dock', 'borderTopColor'), cs('.lucy-fab', 'borderTopColor'),
+              cs('.lucy-ask-card', 'borderTopColor'), cs('.lucy-ask', 'backgroundColor'),
+              cs('.lucy-dock .lucy-body', 'borderTopColor'), cs('.lucy-dock .lucy-msg.owner .lucy-text', 'borderTopColor'),
+              cs('.lucy-dock .lucy-send', 'backgroundImage'), cs('.lucy-dock .lucy-orb-core', 'backgroundImage')].join(' | '); });
     r.overflow.lab = await overflow();
     await shot('dock', false);
     // the dock closes, and survives navigation (same session)
@@ -463,6 +469,11 @@ def test_browser_workspace_dock_and_switching(env):
         assert r["fabVisible"] and "Glenmoor v Carrow" in r["dockCtx"], (w, r)
         assert "met" in r["dockReply"] or "earlier meetings" in r["dockReply"], (w, r["dockReply"])
         assert r["dockClosed"] and "Glenmoor" in r["dockAfterNav"], w
+        # Lucy's blue and gold everywhere (dock, button, Ask Lucy, bubbles, send, orb);
+        # no legacy violet or Lucy teal
+        col = r["colours"]
+        assert col.count("96, 165, 250") >= 5 and "242, 184, 75" in col, (w, col)
+        assert "167, 139, 250" not in col and "45, 212, 191" not in col, (w, col)
         assert all(v <= 0 for v in r["overflow"].values()), (w, r["overflow"])
 
 
