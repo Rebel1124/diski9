@@ -24,6 +24,9 @@ thresholds with evidence, worked examples, the Match Lab view-model contract (im
 CP9.6), Lucy integration, tests, live-validation scope and refreshed estimates. Owner decisions
 P1–P6 are recorded in its §15. C3-B is authorised; C3-C and later steps need separate authorisation.
 
+**C3-B (10 Dec 2026):** the ratings service is delivered for owner review —
+[implementation and acceptance report](c3b_implementation_report_20261210.md).
+
 ## Authoritative records (byte-for-byte copies)
 
 The files in this directory are verbatim copies of the owner-reviewed records. Their SHA-256
