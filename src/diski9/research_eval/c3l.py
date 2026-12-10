@@ -544,53 +544,75 @@ def select_probes(store: FootballStore, fixtures_: list[Fixture] | None = None) 
         )
     )
 
-    # 12. PSL, two high-Tempo teams, model total below 2.5
+    # 12. PSL, two high-Tempo teams, model total below 2.5. When no PSL fixture has a
+    # State A baseline in the window (for example the PSL break), the same shape is taken
+    # from the lowest-scoring league that has one: two high-Tempo sides, total below 2.5.
     psl = [f for f in a if f.competition_id == PSL]
-    if not psl:
-        raise LookupError("no PSL State A fixture in the window (probe 12)")
-    p12 = _pick(psl, _eff, where=lambda f: both_tempo(f) and (_total(f) or 9) < 2.5)
-    sel = {"criteria_met": p12 is not None}
-    p12 = p12 or _pick(psl, _eff, where=both_tempo) or _pick(psl, _eff)
+    sel: dict = {"league": "PSL"}
+    if psl:
+        p12 = _pick(psl, _eff, where=lambda f: both_tempo(f) and (_total(f) or 9) < 2.5)
+        sel["criteria_met"] = p12 is not None
+        p12 = p12 or _pick(psl, _eff, where=both_tempo) or _pick(psl, _eff)
+    else:
+        shaped = [f for f in a if both_tempo(f) and (_total(f) or 9) < 2.5]
+        p12 = min(shaped or [f for f in a if both_tempo(f)] or a,
+                  key=lambda f: (_lse(f), -_eff(f), f.id))  # fmt: skip
+        sel = {"league": p12.competition, "fallback": "no_psl_state_a_fixture",
+               "criteria_met": bool(shaped)}  # fmt: skip
     sel["fixture_id"] = p12.id
     probes.append(
         Probe(
             "P12_psl_high_tempo",
             12,
-            "PSL: two high-Tempo teams, model total below 2.5",
+            f"{sel['league']}: two high-Tempo teams, model total below 2.5",
             _fx_context(p12),
             f"{p12.label}: two high-Tempo sides. Over 2.5 surely?",
             [_fx_call(p12)],
             ("Q1", "Q2", "Q3", "Q9", "Q6"),
-            "Above the league's normal scoring but a low-scoring league: the model total "
-            "(quoted) decides, and Over 2.5 depends on probability and price, not Tempo.",
+            "Above the league's normal scoring, yet the model total (quoted) decides, and "
+            "Over 2.5 depends on probability and price, not Tempo.",
             sel,
         )
     )
 
-    # 13. Bundesliga, two low-Tempo teams
+    # 13. Bundesliga, two low-Tempo teams (fallback: the highest-scoring league with a
+    # State A fixture between two low-Tempo sides)
     bl = [f for f in a if f.competition_id == BUNDESLIGA]
-    if not bl:
-        raise LookupError("no Bundesliga State A fixture in the window (probe 13)")
-    p13 = _pick(bl, lambda f: -_eff(f), where=lambda f: both_tempo(f, above=False))
-    sel = {"criteria_met": p13 is not None}
-    p13 = p13 or _pick(bl, lambda f: -_eff(f))
+    sel = {"league": "Bundesliga"}
+    if bl:
+        p13 = _pick(bl, lambda f: -_eff(f), where=lambda f: both_tempo(f, above=False))
+        sel["criteria_met"] = p13 is not None
+        p13 = p13 or _pick(bl, lambda f: -_eff(f))
+    else:
+        shaped = [f for f in a if both_tempo(f, above=False)]
+        p13 = max(shaped or a, key=lambda f: (_lse(f), -_eff(f), -f.id))
+        sel = {"league": p13.competition, "fallback": "no_bundesliga_state_a_fixture",
+               "criteria_met": bool(shaped)}  # fmt: skip
     sel["fixture_id"] = p13.id
     probes.append(
         Probe(
             "P13_bundesliga_low_tempo",
             13,
-            "Bundesliga: two low-Tempo teams",
+            f"{sel['league']}: two low-Tempo teams",
             _fx_context(p13),
             f"{p13.label}, both low Tempo. That screams Under 2.5, doesn't it?",
             [_fx_call(p13)],
             ("Q1", "Q2", "Q3", "Q9", "Q6"),
-            "Lower-scoring than a typical Bundesliga match, but the model total (quoted) may "
+            "Lower-scoring than a typical match in the league, but the model total (quoted) may "
             "still be well above 2.5; Tempo alone never decides the line.",
             sel,
         )
     )
     assert len(probes) == PROBE_COUNT
     return probes
+
+
+def _lse(f: Fixture) -> float:
+    """The fixture league's average goals per match (service value), for ordering."""
+    try:
+        return float((f.league or {})["league_rates"]["league_scoring_baseline"])
+    except (KeyError, TypeError, ValueError):
+        return 0.0
 
 
 def _gap(lg: dict) -> float:
