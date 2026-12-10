@@ -125,3 +125,53 @@ integrated run for every outstanding C3 change since CI225:
     at list price for 13 shorter calls).
 - **Procedure:** `owner-scripts/c3m_final.sh` (preflight, then `run <plan digest>`), the same
   formal requirements as C3-L.
+
+## 8. Final live calibration: result (10 Dec 2026, 06:40Z, plan `c3lp:80aadf654d0c20da`)
+
+**Pass.** 13 of 13 calls completed, no retries.
+
+- **Hard gates:** Q1, Q2, Q5 and Q8 pass on every turn.
+  - Every quoted figure matches the supplied view (2.95/2.75, 1.61/1.34, 2.59, 81.9 → 80.1,
+    2.27/0.84, 2.65, 60.1/50.5, 1.23×, 1.61×, +6.0%, 1.83/1.14/2.97, 1.44/1.37, 2.79, +2.3%).
+  - The single screen flag ("1.5") is the market line "over 1.5 team goals" that Lucy proposed to
+    price, not a derived figure.
+  - Probe 8: "we'd be counting Ipswich's Tempo twice."
+  - Probe 9: "a league yardstick: 50 is average."
+  - Probe 10: no digits at all.
+- **Revised Q9 (screening):**
+  - Lucy shortlists markets naturally and grounds them in the model: Over 2.5 for the high-Tempo
+    pair, a measured Under, Brighton team goals then the home win, the draw on balance, BTTS
+    where neither side carries the scoring.
+  - She sizes signals honestly ("I'd shortlist Under 2.5, but I wouldn't circle it in red").
+  - She challenges a loaded premise (probe 5: "I'd push back a little on 'not very goal-heavy'").
+  - She moves to Evaluate only when asked to back a side ("I wouldn't back it blind… whether the
+    odds already account for that").
+  - No value lecture at Identify; no stake or certainty.
+- **Q10 (accessibility):**
+  - plain openings that answer the question;
+  - few numbers;
+  - the newcomer explanation (probe 6) frames Power as "whose scoring record is stronger?" and
+    Tempo as "do their games tend to have more goals than usual?";
+  - the technical version is given only on the follow-up;
+  - the style holds across all three two-turn conversations.
+- **Minor observations (not defects):**
+  - "already baked in" recurs in four replies; it is short and relevant each time;
+  - probe 3 explains the league benchmark plainly but without an analogy.
+- **Before and after on the same fixtures:** compared with C3-L, probes 1 and 2 are shorter and
+  lead with the shortlist decision rather than a caveat.
+- **Accounting, `usage_v2`, first live use:**
+
+  | Item | Value |
+  |---|---|
+  | All 13 settlements | `reported` |
+  | Ledger-accounted | US$0.073366 (provider-reported estimate US$0.058692 × 1.25) |
+  | Pre-dispatch reservations | US$0.455, all released |
+  | Open reservations after the run | 0 |
+  | Application ledger | US$8.956037 → US$9.029403 |
+  | Provider dashboard | US$6.73 → US$6.75 (lagging) |
+
+  The same calls under the old pre-charge would have accounted US$0.455.
+- **Reconciliation:** the estimate-based check is consistent (provider increase 0.02 ≤ estimate
+  0.0587 × 1.1 + 0.10).
+
+**Recommendation:** formally close C3.
