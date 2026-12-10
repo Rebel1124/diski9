@@ -46,6 +46,11 @@ CHECKED = {
     "resolve_fixture": "the fixture list",
     "resolve_team": "the team list",
     "store_coverage": "data coverage",
+    "research_findings": "your research",
+    "challenge_overview": "the Weekly Challenge",
+    "my_selections": "your selections",
+    "my_portfolio_review": "your portfolio",
+    "my_your_view": "your Your View",
 }
 
 
@@ -140,8 +145,57 @@ class Registry:
             }
 
 
-def build_registry(store, context: MatchContext | None) -> Registry:
-    """The tools the model may use for this turn, decided by the server."""
+def _research_view(view: dict | None, numbers: bool) -> dict:
+    """The owner's research for the match in context, as the model sees it: the
+    football-first findings; numbers only where the research state permits them."""
+    if not view:
+        return {"status": "unavailable", "reason": "no_research",
+                "message": "No research has been run for this match yet. The owner can "
+                "start it with Analyse Match (a paid investigation needs their "
+                "confirmation)."}  # fmt: skip
+    if not view.get("available"):
+        return {"status": "unavailable", "reason": view.get("reason", "unavailable")}
+    out = {
+        "status": "ok",
+        "provenance": "approved revision" if view.get("source") == "revision"
+        else "original sealed research",
+        "summary": view.get("summary"),
+        "uncertainty": view.get("uncertainty"),
+        "nothing_material_in": view.get("nothing_material"),
+        "factors": [
+            {k: f[k] for k in ("area", "side", "mechanism", "direction")}
+            | ({"value": f["value"]} if numbers else {})
+            | {"evidence": [e.get("claim") for e in f.get("evidence", [])]}
+            for f in view.get("factors", [])
+        ],
+        "pending_revisions": [r for r in view.get("revisions", []) if not r.get("decision")],
+        "owner_agreed": view.get("agreed", False),
+        "note": "Research is a proposal only: nothing has been applied to Your View, "
+        "selections or portfolios, and only the owner can approve a revision or record "
+        "agreement.",
+    }  # fmt: skip
+    if numbers and view.get("finals"):
+        out["estimated_goals"] = {
+            side: {"before": f["baseline"], "after": f["final"]}
+            for side, f in view["finals"].items()
+        }
+    return out
+
+
+def build_registry(
+    store,
+    context: MatchContext | None,
+    *,
+    research: Callable[[int], dict | None] | None = None,
+    owner_tools=None,
+) -> Registry:
+    """The tools the model may use for this turn, decided by the server.
+
+    ``research`` (CP9.6-E): the owner's research view for a fixture, supplied by the
+    trusted service; offered only with a match in context and pinned to it.
+    ``owner_tools``: the read-only Challenge-data tools (``owner_tools.OwnerTools``),
+    constructed by the server for the authenticated owner where the competition
+    database is available; absent otherwise."""
     ctx_id = context.fixture_id if context else None
     specs = [
         ToolSpec(
@@ -217,6 +271,49 @@ def build_registry(store, context: MatchContext | None) -> Registry:
                     desc,
                     _schema({}),
                     lambda a, fn=fn: conversation_view(fn(store, fixture_id=c.fixture_id)),
+                )
+            )
+        if research is not None:
+            specs.append(
+                ToolSpec(
+                    "research_findings",
+                    f"The owner's research for {c.label} (findings, evidence and any "
+                    "proposed estimated-goal changes), if any has been run."
+                    + ("" if c.numbers_permitted else " Words only for this match."),
+                    _schema({}),
+                    lambda a: _research_view(research(c.fixture_id), c.numbers_permitted),
+                )
+            )
+    if owner_tools is not None:
+        code = {"type": ["string", "null"], "maxLength": 64}
+        specs += [
+            ToolSpec(
+                "challenge_overview",
+                "The owner's Weekly Challenge round: status, deadline and editions.",
+                _schema({"round_code": code}),
+                lambda a: _view(owner_tools.challenge_overview(a["round_code"])),
+            ),
+            ToolSpec(
+                "my_selections",
+                "The owner's own selections in a Weekly Challenge round (read-only).",
+                _schema({"round_code": code}),
+                lambda a: _view(owner_tools.my_selections(a["round_code"])),
+            ),
+            ToolSpec(
+                "my_portfolio_review",
+                "A read-only review of the owner's own portfolio in a round.",
+                _schema({"round_code": code}),
+                lambda a: _view(owner_tools.my_portfolio_review(a["round_code"])),
+            ),
+        ]
+        if context is not None:
+            fid = context.fixture_id
+            specs.append(
+                ToolSpec(
+                    "my_your_view",
+                    f"The owner's saved Your View for {context.label} (read-only).",
+                    _schema({"view_context": {"type": "string", "enum": ["round", "live"]}}),
+                    lambda a: _view(owner_tools.my_your_view(fid, a["view_context"])),
                 )
             )
     return Registry(specs, context)

@@ -1,0 +1,385 @@
+"""Lucy's research desk: Analyse Match over the accepted research services (CP9.6-E).
+
+A thin, owner-scoped facade; it adds no research logic of its own:
+
+* **Reuse first.** ``overview`` reports the newest eligible sealed run
+  (``research_service.reuse.reuse_candidate``: same owner, fixture, kickoff, baseline,
+  provenance and inputs, at most six hours old) and the newest sealed run of any age.
+  An eligible run is opened, never silently replaced, and fresh research is always
+  still available.
+* **One explicit confirmation.** ``start`` refuses unless the owner confirmed, refuses
+  when the remaining allowance cannot cover the investigation's reservation, and runs
+  the production ``investigate`` workflow (reservation under the ledger lock,
+  authorisation before dispatch, validation, sealing, settlement exactly once) on a
+  background thread with a cancel token. No automatic retry.
+* **Progress and cancellation.** ``progress`` reports elapsed time and the run status;
+  ``cancel`` sets the token (the worker stops at its next checkpoint and the run is
+  settled ``cancelled``).
+* **Findings.** ``view`` builds the football-first view from the read-only
+  ``research.summary/1`` (seal, input and revision chain verified first) and the
+  deterministic recalculation (``match_research.calculation.preview``: Goal Model
+  markets only). State C stays qualitative: no values, finals or probabilities.
+* **Collaboration.** Revisions are proposed through ``ResearchService.propose_revision``
+  (validated like research) and decided only by the owner
+  (``decide_revision``). The owner's agreement is an ``agreement`` round on a
+  collaborative judgement thread (``match_research.scenario``), whose actor rules allow
+  the owner alone; Lucy can never record it.
+
+Nothing here writes Your View, selections, entries or portfolios (CP9.7). Threads are
+held in memory in this checkpoint; their PostgreSQL repository (app_0014) is wired with
+the live runtime in CP9.6-F.
+"""
+
+from __future__ import annotations
+
+import threading
+from dataclasses import dataclass, field
+from datetime import datetime
+from decimal import Decimal
+
+from diski9.match_research import calculation, scenario
+from diski9.match_research.framework import CATEGORY_KEYS, CONTEXT_KEY
+from diski9.match_research.lifecycle import LifecycleError, ResearchService, RevisionRejected
+from diski9.research_providers import pricing
+from diski9.research_providers.workers import CancelToken
+from diski9.research_service import reuse
+from diski9.research_service.investigate import ASSISTANT, investigate
+from diski9.research_service.settings import TrustedOwner
+
+ALL_KEYS = (CONTEXT_KEY, *CATEGORY_KEYS)
+AREAS = {
+    "squad": "Squad & Availability",
+    "fitness": "Fitness & Scheduling",
+    "tactics": "Tactics & Management",
+    "conditions": "Match Conditions & Motivation",
+    "context": "Match Context",
+}
+MECHANISMS = {
+    "availability_quality": "a key player's availability",
+    "lineup_change": "expected line-up changes",
+    "fatigue_rotation": "fatigue and rotation",
+    "schedule_travel": "schedule and travel",
+    "managerial_change": "a managerial change",
+    "tactical_setup": "tactical set-up",
+    "style_matchup": "how the styles match up",
+    "weather_pitch": "weather and pitch",
+    "venue": "the venue",
+    "motivation": "motivation",
+    "form_trend": "recent form",
+    "standings_context": "the league situation",
+    "head_to_head": "head-to-head history",
+}
+STAGE_WORDS = (
+    (0, "Preparing the match data"),
+    (3, "Searching for team news"),
+    (10, "Checking sources and timing"),
+    (20, "Writing up the findings"),
+)
+MESSAGES = {
+    "not_confirmed": "Please confirm before Lucy starts a new investigation.",
+    "already_running": "Lucy is already researching this match.",
+    "insufficient_allowance": "The AI allowance left this month can't cover a new "
+    "investigation (up to US${needed:.2f}).",
+    "budget": "This month's AI allowance can't cover a new investigation.",
+    "provider_busy": "Lucy is busy with another request. Try again in a moment.",
+    "fixture_not_eligible": "This match can't be researched now (for example, it has kicked off).",
+    "not_authorised": "Research is available to the owner only.",
+    "cancelled": "Research stopped. Nothing was recorded as findings.",
+    "failed": "Lucy couldn't complete the research. Your allowance was charged only for "
+    "what was used; you can try again.",
+    "rejected": "Lucy's findings didn't pass the research checks, so they weren't "
+    "accepted. You can try again.",
+}
+
+
+def reserved_usd() -> Decimal:
+    return pricing.reservation_amounts(pricing.INVESTIGATION_RESERVATION)[1]
+
+
+@dataclass
+class Job:
+    fixture_id: int
+    started_at: datetime
+    token: CancelToken = field(default_factory=CancelToken)
+    thread: threading.Thread | None = None
+    result: object = None
+    error: str | None = None
+
+    @property
+    def done(self) -> bool:
+        return self.thread is not None and not self.thread.is_alive()
+
+
+class ResearchDesk:
+    def __init__(self, runtime, *, run_in_thread: bool = True):
+        self.rt = runtime
+        self.run_in_thread = run_in_thread
+        self._jobs: dict[tuple[str, int], Job] = {}
+        self._threads: dict[tuple[str, str], scenario.Thread] = {}
+        self._lock = threading.Lock()
+
+    # ------------------------------------------------------------------ helpers
+    @staticmethod
+    def _check(owner) -> TrustedOwner:
+        if not isinstance(owner, TrustedOwner):
+            raise TypeError("research needs a server-established TrustedOwner")
+        return owner
+
+    def _svc(self, owner) -> ResearchService:
+        return ResearchService(self.rt.repo_for(owner))
+
+    def _own_run(self, owner, run_id: str):
+        run = self._svc(owner).repo.get(run_id)
+        if run.user_id != owner.user_id or run.assistant != ASSISTANT:
+            raise LifecycleError("not this owner's research")
+        return run
+
+    def latest_sealed(self, owner, fixture_id: int):
+        repo = self.rt.repo_for(owner)
+        runs = [r for r in repo.runs_for_fixture(owner.user_id, ASSISTANT, int(fixture_id))
+                if r.sealed]  # fmt: skip
+        runs.sort(key=lambda r: r.completed_at or r.requested_at, reverse=True)
+        return runs[0] if runs else None
+
+    # ----------------------------------------------------------------- overview
+    def overview(self, owner, fixture_id: int) -> dict:
+        """What the research card shows: a running job, the newest sealed run and the
+        reuse option (no provider call, no charge)."""
+        owner = self._check(owner)
+        fid = int(fixture_id)
+        job = self._jobs.get((owner.user_id, fid))
+        running = job is not None and not job.done
+        latest = self.latest_sealed(owner, fid)
+        cand = None
+        if not running:
+            try:
+                cand = reuse.reuse_candidate(self.rt, owner=owner, fixture_id=fid).candidate
+            except Exception:  # noqa: BLE001 - reuse is an option, never blocking
+                cand = None
+        return {
+            "running": running,
+            "job": self.progress(owner, fid) if job else None,
+            "latest_run_id": latest.id if latest else None,
+            "latest_at": latest.completed_at if latest else None,
+            "latest_accepted": bool(
+                latest and latest.outcome is not None and latest.outcome.kind.endswith("accepted")
+            ),  # fmt: skip
+            "reuse": cand,
+            "reserved_usd": reserved_usd(),
+        }
+
+    # -------------------------------------------------------------------- start
+    def start(self, owner, fixture_id: int, *, confirmed: bool, remaining_usd=None) -> str:
+        """Start a fresh paid investigation after the owner's explicit confirmation.
+        Returns ``started`` or a refusal reason (see ``MESSAGES``)."""
+        owner = self._check(owner)
+        fid = int(fixture_id)
+        if not confirmed:
+            return "not_confirmed"
+        if remaining_usd is not None and Decimal(str(remaining_usd)) < reserved_usd():
+            return "insufficient_allowance"
+        with self._lock:
+            job = self._jobs.get((owner.user_id, fid))
+            if job is not None and not job.done:
+                return "already_running"
+            job = Job(fid, self.rt.clock())
+            self._jobs[(owner.user_id, fid)] = job
+
+        def work():
+            try:
+                job.result = investigate(self.rt, owner=owner, fixture_id=fid,
+                                         origin="button", cancel=job.token)  # fmt: skip
+            except Exception as exc:  # noqa: BLE001 - shown as a failure, never raised
+                job.error = type(exc).__name__
+
+        job.thread = threading.Thread(target=work, name=f"lucy-research-{fid}", daemon=True)
+        job.thread.start()
+        if not self.run_in_thread:
+            job.thread.join()
+        return "started"
+
+    def progress(self, owner, fixture_id: int) -> dict | None:
+        owner = self._check(owner)
+        job = self._jobs.get((owner.user_id, int(fixture_id)))
+        if job is None:
+            return None
+        elapsed = max(0.0, (self.rt.clock() - job.started_at).total_seconds())
+        if not job.done:
+            words = [w for s, w in STAGE_WORDS if elapsed >= s][-1]
+            return {"status": "running", "stage": words, "elapsed_s": elapsed,
+                    "cancelling": job.token.cancelled}  # fmt: skip
+        return {"status": self._outcome(job), "run_id": self._run_id(job), "elapsed_s": elapsed}
+
+    @staticmethod
+    def _run_id(job: Job):
+        r = job.result
+        return r.run.id if r is not None and getattr(r, "run", None) is not None else None
+
+    @staticmethod
+    def _outcome(job: Job) -> str:
+        r = job.result
+        if job.error or r is None:
+            return "failed"
+        if r.status == "refused":
+            return "budget" if r.reason in ("budget", "monthly_ceiling") else (
+                "provider_busy" if r.reason == "provider_busy" else
+                "cancelled" if r.reason == "cancelled" else "failed")  # fmt: skip
+        if r.status == "unavailable":
+            return "fixture_not_eligible"
+        run = r.run
+        if run is None or run.status != "succeeded":
+            return (
+                "cancelled"
+                if (r.worker_status == "cancelled" or (run and run.status == "cancelled"))
+                else "failed"
+            )
+        if run.outcome is None or not run.outcome.kind.endswith("accepted"):
+            return "rejected"
+        return "completed"
+
+    def cancel(self, owner, fixture_id: int) -> bool:
+        owner = self._check(owner)
+        job = self._jobs.get((owner.user_id, int(fixture_id)))
+        if job is None or job.done:
+            return False
+        job.token.cancel()
+        return True
+
+    # --------------------------------------------------------------------- view
+    def view(self, owner, run_id: str) -> dict:
+        """The football-first findings view of one of this owner's sealed runs."""
+        owner = self._check(owner)
+        run = self._own_run(owner, run_id)
+        svc = self._svc(owner)
+        s = svc.research_summary(run.id)
+        if not s.get("authoritative", False):
+            return {
+                "available": False,
+                "reason": "integrity",
+                "message": "These findings could not be verified, so they are not shown.",
+            }
+        state = s["state"]
+        orig = s.get("original_research") or {}
+        cur = s.get("current") or {}
+        ev_index = s.get("evidence_index") or {}
+        factors = []
+        for key in ALL_KEYS:
+            c = (cur.get("adjustments") or {}).get(key) or (cur.get("qualitative") or {}).get(key)
+            if not c:
+                continue
+            for eff in c.get("effects") or []:
+                ev = [self._evidence(ev_index, run, i) for i in eff.get("evidence_ids") or []]
+                factors.append({
+                    "area": AREAS.get(key, key),
+                    "side": eff["side"],
+                    "value": eff.get("value"),
+                    "direction": c.get(f"direction_{eff['side']}"),
+                    "mechanism": MECHANISMS.get(eff.get("mechanism"), eff.get("mechanism")),
+                    "rationale": c.get("rationale"),
+                    "evidence": [e for e in ev if e],
+                })  # fmt: skip
+        quiet = [AREAS[k] for k in ALL_KEYS
+                 if not any(f["area"] == AREAS[k] for f in factors)]  # fmt: skip
+        out = {
+            "available": True,
+            "run_id": run.id,
+            "state": state,
+            "summary": orig.get("summary"),
+            "uncertainty": orig.get("uncertainty"),
+            "factors": factors,
+            "nothing_material": quiet,
+            "sealed_at": run.completed_at,
+            "source": cur.get("source", "original"),
+            "seq": cur.get("seq"),
+            "revisions": [
+                {
+                    "seq": r["seq"],
+                    "reason": r.get("reason"),
+                    "decision": None if r.get("decision") in (None, "pending") else r["decision"],
+                    "proposed_by": r.get("proposed_by_kind"),
+                }
+                for r in s.get("revisions") or []
+            ],  # fmt: skip
+            "agreed": self.agreed(owner, run.id),
+        }
+        if state in ("A", "B") and cur.get("finals"):
+            out["finals"] = cur["finals"]
+            out["probabilities"] = self._probabilities(run, cur)
+        return out
+
+    @staticmethod
+    def _evidence(index: dict, run, ev_id: str) -> dict | None:
+        items = {e["id"]: e for e in (run.record.get("proposal") or {}).get("evidence", [])
+                 if isinstance(e, dict)} if isinstance(run.record, dict) else {}  # fmt: skip
+        e = items.get(ev_id) or (index.get(ev_id) if isinstance(index, dict) else None)
+        if not e:
+            return None
+        srcs = e.get("sources") or []
+        first = srcs[0] if srcs else {}
+        return {"id": ev_id, "claim": e.get("claim"), "publisher": first.get("publisher"),
+                "url": first.get("url"), "published_at": first.get("published_at"),
+                "class": e.get("evidence_class")}  # fmt: skip
+
+    @staticmethod
+    def _probabilities(run, cur: dict) -> dict:
+        values = {
+            k: {side: Decimal(str((cur["adjustments"].get(k) or {}).get(side, "0") or "0"))
+                for side in ("home", "away")}
+            for k in ALL_KEYS
+        }  # fmt: skip
+        p = calculation.preview(run.context.baseline, values)
+        return {"baseline": p.baseline_probabilities, "research": p.probabilities}
+
+    # ------------------------------------------------------------ collaboration
+    def propose_revision(self, owner, run_id: str, raw, *, reason: str, at=None) -> int:
+        """Lucy's revision proposal (validated like research). Pending until the owner
+        decides; never applied anywhere."""
+        owner = self._check(owner)
+        self._own_run(owner, run_id)
+        try:
+            rev = self._svc(owner).propose_revision(
+                run_id, raw, reason=reason, proposed_by_kind="assistant",
+                proposed_by=ASSISTANT, at=at or self.rt.clock(),
+            )  # fmt: skip
+        except RevisionRejected:
+            raise
+        return rev.seq
+
+    def decide(self, owner, run_id: str, seq: int, decision: str) -> str:
+        """The owner's approve/decline of a revision (owner only, once)."""
+        owner = self._check(owner)
+        self._own_run(owner, run_id)
+        self._svc(owner).decide_revision(run_id, int(seq), user_id=owner.user_id,
+                                         decision=decision, at=self.rt.clock())  # fmt: skip
+        return decision
+
+    def _thread(self, owner, run):
+        key = (owner.user_id, run.id)
+        th = self._threads.get(key)
+        if th is None:
+            th = scenario.open_thread(run, self._svc(owner).verify(run.id))
+            self._threads[key] = th
+        return th
+
+    def agree(self, owner, run_id: str) -> bool:
+        """Record the owner's agreement with the current collaborative scenario. Only
+        the owner's own action reaches here; the thread's actor rules refuse anyone
+        else."""
+        owner = self._check(owner)
+        run = self._own_run(owner, run_id)
+        th = self._thread(owner, run)
+        snap = scenario.current_snapshot(th)
+        th = scenario.append(th, run, self._svc(owner).verify(run.id), kind="agreement",
+                             actor="owner", content={"kind": "agreement",
+                                                     "snapshot_hash": snap["snapshot_hash"],
+                                                     "conditional": False,
+                                                     "condition_ids": []})  # fmt: skip
+        self._threads[(owner.user_id, run.id)] = th
+        return True
+
+    def agreed(self, owner, run_id: str) -> bool:
+        th = self._threads.get((owner.user_id, run_id))
+        return bool(th and any(r.kind == "agreement" for r in th.rounds))
+
+
+__all__ = ["AREAS", "MESSAGES", "ResearchDesk", "reserved_usd"]

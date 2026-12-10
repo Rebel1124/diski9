@@ -46,7 +46,6 @@ RESEARCH_AREAS = (
     "Match Conditions & Motivation",
     "Match Context",
 )
-ANALYSE_SOON = "Analyse Match is not available yet. It arrives in the next step (CP9.6-E)."
 TALK_SOON = (
     "Talking to Lucy is coming in a later step. When it arrives you'll be able to switch "
     "between typing and speaking about the same match, and this conversation will carry on."
@@ -416,40 +415,16 @@ def match_card(svc, c) -> list:
 
 
 def research_card(c) -> list:
-    """Analyse Match: placement only in CP9.6-D. CP9.6-E connects it to the existing
-    research service (reuse first, one confirmation for a new paid investigation,
-    findings, suggested estimated-goal adjustments and discussion). Nothing here starts
-    research or calls a provider."""
-    return [
-        html.Div(
-            ["Match research", html.Span("Coming next", className="lucy-soon")],
-            className="lucy-card-k",
-        ),
-        html.Button(
-            [icon("search", "ic-sm"), "Analyse Match"],
-            id={"type": "lucy-analyse", "w": WORKSPACE},
-            type="button",
-            disabled=True,
-            className="lucy-analyse",
-            title=ANALYSE_SOON,
-            **{"aria-describedby": "lucy-analyse-note"},
-        ),
-        html.P(
-            "Lucy will research this match across five areas, then talk you through her "
-            "findings, the evidence and any suggested changes to the estimated goals. "
-            + ("" if c is not None else "Choose a match first. ")
-            + "Not available yet.",
-            id="lucy-analyse-note",
-            className="muted small",
-        ),
-        html.Details(
-            [
-                html.Summary("What Lucy will research"),
-                html.Ul([html.Li(a) for a in RESEARCH_AREAS], className="lucy-areas"),
-            ],
-            className="lucy-details",
-        ),
-    ]
+    """The Match research card (CP9.6-E: ``lucy_research_ui``)."""
+    from .lucy_research_ui import research_card as card
+
+    return card(service(), c)
+
+
+def findings_view(c) -> list:
+    from .lucy_research_ui import findings
+
+    return findings(service(), c)
 
 
 def _data():
@@ -460,10 +435,18 @@ def _data():
 
 def reference_view(c, market: str = "1X2") -> list:
     """The Match Reference below the workspace (re-rendered whole on every match change,
-    so no figure of the previous match can remain)."""
+    so no figure of the previous match can remain). CP9.6-E: with Lucy's research view
+    (original or approved revision) as its own labelled column."""
     from .lucy_reference import reference
 
-    return reference(_data(), c.fixture_id if c else None, market)
+    research = None
+    svc = service()
+    if c is not None and svc is not None:
+        try:
+            research = svc.research_view(c.fixture_id)
+        except LucyRefused:
+            research = None
+    return reference(_data(), c.fixture_id if c else None, market, research=research)
 
 
 def recent_card(svc) -> list:
@@ -580,6 +563,15 @@ def _shell_state(message: str, *, link=True) -> html.Div:
     )
 
 
+def _running(svc, c) -> bool:
+    if svc is None or c is None:
+        return False
+    try:
+        return bool((svc.research_progress(c.fixture_id) or {}).get("status") == "running")
+    except LucyRefused:
+        return False
+
+
 def page() -> html.Div:
     """The ``/lucy`` workspace for this request's principal."""
     svc = service()
@@ -659,6 +651,17 @@ def page() -> html.Div:
                     ),
                 ],
                 className="lucy-grid",
+            ),
+            html.Section(
+                findings_view(c),
+                id={"type": "lucy-findings", "w": WORKSPACE},
+                className="lucy-findings",
+                **{"aria-label": "Lucy's research", "aria-live": "polite"},
+            ),
+            dcc.Interval(
+                id={"type": "lucy-r-poll", "w": WORKSPACE},
+                interval=1000,
+                disabled=not _running(svc, c),
             ),
             html.Section(
                 reference_view(c),
@@ -776,7 +779,8 @@ def ask_card(fixture_id: int, label: str) -> html.Div:
 
 
 # --------------------------------------------------------------- callbacks
-SEND_JS = """function(clicks, submits, chips, values, ids, chipIds, transcripts) {
+SEND_JS = (
+    """function(clicks, submits, chips, values, ids, chipIds, transcripts) {
     const t = dash_clientside.callback_context.triggered_id;
     const nu = dash_clientside.no_update;
     const n = (ids || []).length;
@@ -787,7 +791,7 @@ SEND_JS = """function(clicks, submits, chips, values, ids, chipIds, transcripts)
     if (t.type === 'lucy-chip') {
         const k = (chipIds || []).findIndex(c => c.w === t.w && c.i === t.i);
         if (k < 0 || !(chips || [])[k]) { return none; }
-        text = CHIPS[t.i];
+        text = t.i === DISCUSS_I ? DISCUSS_T : CHIPS[t.i];
     } else {
         const k = ids.findIndex(i => i.w === t.w);
         if (k < 0) { return none; }
@@ -814,6 +818,9 @@ SEND_JS = """function(clicks, submits, chips, values, ids, chipIds, transcripts)
             (transcripts || []).map(x => keep(x).concat([bubble, typing])),
             ids.map(() => true)];
 }""".replace("CHIPS", json.dumps(list(CHIPS)))
+    .replace("DISCUSS_I", "99")
+    .replace("DISCUSS_T", json.dumps("Let's discuss your research findings."))
+)
 
 
 def _all(svc, fn, ids) -> list:
@@ -896,6 +903,8 @@ def register(app) -> None:
         Output({"type": "lucy-recent", "w": ALL}, "children"),
         Output({"type": "lucy-research", "w": ALL}, "children"),
         Output({"type": "lucy-ref", "w": ALL}, "children"),
+        Output({"type": "lucy-findings", "w": ALL}, "children"),
+        Output({"type": "lucy-r-poll", "w": ALL}, "disabled", allow_duplicate=True),
         Output("lucy-dock-open", "data", allow_duplicate=True),
         Input({"type": "lucy-pick", "w": ALL}, "value"),
         Input({"type": "lucy-ask", "f": ALL}, "n_clicks"),
@@ -906,9 +915,12 @@ def register(app) -> None:
         State({"type": "lucy-recent", "w": ALL}, "id"),
         State({"type": "lucy-research", "w": ALL}, "id"),
         State({"type": "lucy-ref", "w": ALL}, "id"),
+        State({"type": "lucy-findings", "w": ALL}, "id"),
+        State({"type": "lucy-r-poll", "w": ALL}, "id"),
         prevent_initial_call=True,
     )
-    def lucy_context(picks, asks, resumes, t_ids, c_ids, m_ids, r_ids, rs_ids, ref_ids):
+    def lucy_context(picks, asks, resumes, t_ids, c_ids, m_ids, r_ids, rs_ids, ref_ids,
+                     f_ids, p_ids):  # fmt: skip
         """Set the match in context (picker, Ask Lucy, or an earlier match). Each match
         has its own thread: nothing of one match's conversation reaches another."""
         svc = service()
@@ -937,8 +949,18 @@ def register(app) -> None:
             [recent_card(svc) for _ in r_ids],
             [research_card(c) for _ in rs_ids],
             [reference_view(c) for _ in ref_ids],
+            [findings_view(c) for _ in f_ids],
+            [not _running(svc, c) for _ in p_ids],
             open_dock,
         )
+
+    from . import lucy_research_ui
+
+    def _current():
+        svc = service()
+        return svc.context(svc.open()) if svc is not None else None
+
+    lucy_research_ui.register(app, service, _current, reference_view)
 
     @app.callback(
         Output({"type": "lucy-ref-probs", "w": ALL}, "children"),
@@ -964,7 +986,7 @@ def register(app) -> None:
         r, ov, _ = _context(data, c.fixture_id)
         if r is None:
             raise PreventUpdate
-        return [probabilities_block(data, r, ov, market)]
+        return [probabilities_block(data, r, ov, market, research=svc.research_view(c.fixture_id))]
 
     # Chat | Talk: the choice persists for the browser session; both modes show the same
     # conversation (Talk only replaces the composer with the voice placeholder)

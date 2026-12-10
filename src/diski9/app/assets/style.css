@@ -2586,6 +2586,46 @@ details.tg-level { margin-top: 8px; }
 .ch-btn.primary.lucy-ask:hover { background: #7db6fb; }
 .ch-btn.primary.lucy-ask:focus-visible { outline-color: var(--lucy-gold); }
 
+/* CP9.6-E: Analyse Match card and Lucy's research panel */
+.lucy-r-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 4px; }
+.ch-btn.lucy-r-go { background: var(--lucy); border-color: var(--lucy); color: #0b1220; }
+.lucy-analyse:not(:disabled) { cursor: pointer; opacity: 1; }
+.lucy-analyse:not(:disabled):hover { filter: brightness(1.08); }
+.lucy-r-confirm { border: 1px solid var(--lucy-gold-line); background: var(--lucy-gold-dim); border-radius: 10px;
+  padding: 10px 12px; }
+.lucy-r-confirm p { margin: 6px 0; }
+.lucy-r-progress { display: flex; align-items: center; gap: 10px; padding: 8px 0; }
+.lucy-r-spin { width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--lucy-line);
+  border-top-color: var(--lucy-gold); animation: lucy-spin 1s linear infinite; flex: none; }
+@media (prefers-reduced-motion: reduce) { .lucy-r-spin { animation: none; } }
+.lucy-r-msg { margin: 6px 0; font-size: 13px; color: var(--warn); }
+.lucy-r-when { margin: 4px 0; }
+.lucy-findings:empty { display: none; }
+.lucy-findings { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--border); }
+.lucy-prov { font-size: 12.5px; border: 1px solid var(--lucy-line); color: var(--lucy); border-radius: 999px; padding: 2px 9px; }
+.lucy-prov.muted { color: var(--muted); border-color: var(--border); }
+.lucy-f-body { display: flex; flex-direction: column; gap: 12px; margin-top: 10px; }
+.lucy-f-summary { font-size: 15.5px; line-height: 1.55; margin: 0; padding: 12px 14px; border-radius: 10px;
+  background: var(--lucy-dim); border: 1px solid var(--lucy-line); }
+.lucy-f-card { margin: 0; border-top: 2px solid var(--lucy-line); }
+.lucy-f-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; margin: 6px 0; }
+.lucy-f { background: var(--surface-2); border-radius: 8px; padding: 10px 12px; border-left: 3px solid var(--lucy-gold); }
+.lucy-f-head { display: flex; justify-content: space-between; gap: 8px; }
+.lucy-f-area { font-weight: 650; }
+.lucy-f-effect { margin: 4px 0; }
+.lucy-f-evidence { margin: 6px 0 0; padding-left: 18px; font-size: 13.5px; }
+.lucy-f-evidence li { margin: 4px 0; }
+.lucy-f-unc { margin: 0; color: var(--muted); }
+.lucy-impact-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.lucy-impact .strong, .ref-table .strong { font-weight: 650; }
+.ref-table .col-lucy { color: var(--lucy); }
+.role-tag.role-lucy { background: var(--lucy-dim); color: var(--lucy); border: 1px solid var(--lucy-line); }
+.lucy-revs:empty { display: none; }
+.lucy-rev { border: 1px solid var(--lucy-gold-line); background: var(--lucy-gold-dim); border-radius: 10px; padding: 10px 12px; }
+.lucy-rev p { margin: 6px 0; }
+.lucy-agreed { display: inline-flex; align-items: center; gap: 4px; color: var(--lucy); font-size: 13.5px; }
+@media (max-width: 720px) { .lucy-impact-grid { grid-template-columns: minmax(0, 1fr); } }
+
 /* Match Reference (below the workspace; the Match Lab's own components, compact) */
 .lucy-ref { margin-top: 22px; padding-top: 14px; border-top: 1px solid var(--border); }
 .ref-top { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
@@ -2629,4 +2669,10 @@ details.tg-level { margin-top: 8px; }
   .lucy-fab { padding: 8px; }
   .lucy-ask-card { flex-wrap: wrap; }
   .lucy-ask { margin-left: 0; width: 100%; }
+}
+/* CP9.6-E: comparison tables stay inside their card on phones */
+.ref-card, .lucy-f-card { min-width: 0; overflow-x: auto; }
+@media (max-width: 720px) {
+  .ref-table th, .ref-table td { padding: 5px 4px; font-size: 12.5px; }
+  .ref-table thead th { font-size: 11px; white-space: normal; }
 }

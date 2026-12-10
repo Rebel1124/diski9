@@ -88,7 +88,21 @@ def _market_goals(data, r: dict):
     return p["estimated_goals"], p.get("freshness"), p.get("seen_latest"), None
 
 
-def goals_card(data, r: dict) -> html.Div:
+def _research_goals(research: dict | None):
+    """Lucy's research estimated goals (original or approved revision), or None."""
+    if not research or not research.get("available") or not research.get("finals"):
+        return None
+    f = research["finals"]
+    return {"home": float(f["home"]["final"]), "away": float(f["away"]["final"])}
+
+
+def research_label(research: dict) -> str:
+    src = ("approved revision " + str(research.get("seq"))
+           if research.get("source") == "revision" else "original research")  # fmt: skip
+    return f"Lucy's research ({src})"
+
+
+def goals_card(data, r: dict, research: dict | None = None) -> html.Div:
     from .lab import role_tag
 
     f = r["fixture"]
@@ -128,6 +142,20 @@ def goals_card(data, r: dict) -> html.Div:
                 [
                     row("Diski 9 model", role_tag("Model", "model"), model, no_model + "."),
                     row("Market-implied", role_tag("Market", "market"), market, why or ""),
+                    *(
+                        [
+                            row(
+                                "Lucy's research",
+                                role_tag("Lucy", "lucy"),
+                                _research_goals(research),
+                                "Words only for this match (no model estimate)."
+                                if research.get("state") == "C"
+                                else "",
+                            )
+                        ]
+                        if research and research.get("available")
+                        else []
+                    ),
                 ]
             ),
         ],
@@ -138,6 +166,10 @@ def goals_card(data, r: dict) -> html.Div:
         when = f" · prices seen {data.local(seen)} {data.tz_label}" if seen else ""
         hist = " Historical prices (no fresh consensus)." if freshness == "historical" else ""
         notes.append(html.P(MARKET_GOALS_HELP + hist + when, className="muted small"))
+    if research and research.get("available"):
+        notes.append(html.P(
+            f"{research_label(research)}: a proposal only, not applied to Your View.",
+            className="muted small ref-research-note"))  # fmt: skip
     if model is not None and market is not None:
         dm, dk = model["home"] + model["away"], market["home"] + market["away"]
         word = (
@@ -150,7 +182,7 @@ def goals_card(data, r: dict) -> html.Div:
 
 
 # ---------------------------------------------------------- probabilities and odds
-def probabilities_block(data, r: dict, ov, market: str) -> list:
+def probabilities_block(data, r: dict, ov, market: str, research: dict | None = None) -> list:
     """Model (or market-implied fit) against margin-removed market probabilities and the
     observed odds, for one market. No edge, EV or recommendation."""
     from diski9.screener.starting_point import starting_point
@@ -168,9 +200,13 @@ def probabilities_block(data, r: dict, ov, market: str) -> list:
     mv = market_value(market, ov, probs or {k: 0.0 for k, _ in keys})
     model_head = "Market-implied (fitted)" if implied else "Diski 9 model"
     show_model = probs is not None
+    lucy = ((research or {}).get("probabilities") or {}).get("research") if (
+        research and research.get("available")) else None  # fmt: skip
     head = [html.Th("")]
     if show_model:
         head.append(html.Th(model_head, className="num col-model"))
+    if lucy:
+        head.append(html.Th("Lucy's research", className="num col-lucy"))
     head += [
         html.Th("Market", className="num", title="Margin removed"),
         html.Th("Odds", className="num"),
@@ -182,6 +218,8 @@ def probabilities_block(data, r: dict, ov, market: str) -> list:
             cells = [html.Th(labels[o.key], scope="row")]
             if show_model:
                 cells.append(html.Td(pct1(o.probability), className="num col-model"))
+            if lucy:
+                cells.append(html.Td(pct1(lucy[o.key]), className="num col-lucy"))
             cells += [
                 html.Td(pct1(o.market_probability) if o.market_probability is not None else "—",
                         className="num"),
@@ -195,6 +233,7 @@ def probabilities_block(data, r: dict, ov, market: str) -> list:
                     [
                         html.Th(label, scope="row"),
                         html.Td(pct1(probs[k]), className="num col-model"),
+                        *([html.Td(pct1(lucy[k]), className="num col-lucy")] if lucy else []),
                         html.Td("—", className="num"),
                         html.Td("—", className="num"),
                     ]
@@ -229,11 +268,19 @@ def probabilities_block(data, r: dict, ov, market: str) -> list:
         )
     elif not show_model:
         out.append(_unavailable("No model or market-implied estimate for this match."))
+    if lucy:
+        out.append(
+            html.P(
+                f"{research_label(research)}: the Goal Model calculation applied to "
+                "her estimated goals; a proposal only.",
+                className="muted small",
+            )
+        )
     out.append(html.P(ODDS_NOTE, className="muted small"))
     return out
 
 
-def probabilities_card(data, r: dict, ov, market: str = "1X2") -> html.Div:
+def probabilities_card(data, r: dict, ov, market: str = "1X2", research=None) -> html.Div:
     selector = dcc.RadioItems(
         id={"type": "lucy-ref-market", "w": "lw"},
         options=[{"label": t, "value": k} for k, t in MARKETS],
@@ -245,7 +292,7 @@ def probabilities_card(data, r: dict, ov, market: str = "1X2") -> html.Div:
         "Probabilities and odds",
         selector,
         html.Div(
-            probabilities_block(data, r, ov, market),
+            probabilities_block(data, r, ov, market, research=research),
             id={"type": "lucy-ref-probs", "w": "lw"},
         ),
         cls="ref-probs-card",
@@ -282,7 +329,7 @@ def power_tempo_card(data, r: dict) -> html.Div:
 
 
 # --------------------------------------------------------------------- assembly
-def reference(data, fixture_id, market: str = "1X2") -> list:
+def reference(data, fixture_id, market: str = "1X2", research: dict | None = None) -> list:
     """The Match Reference children for ``fixture_id`` (or a prompt when none)."""
     head = html.Div(
         [html.H2("Match Reference", className="ref-title"),
@@ -300,7 +347,7 @@ def reference(data, fixture_id, market: str = "1X2") -> list:
         head,
         context_line(r, data, ov, market),
         html.Div(
-            [goals_card(data, r), probabilities_card(data, r, ov, market),
+            [goals_card(data, r, research), probabilities_card(data, r, ov, market, research),
              power_tempo_card(data, r)],
             className="ref-grid",
         ),

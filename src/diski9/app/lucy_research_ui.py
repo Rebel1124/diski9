@@ -1,0 +1,491 @@
+"""Analyse Match and Lucy's research in the workspace (CP9.6-E).
+
+* the **Match research** card (right column): reuse first (open the existing research),
+  then one explicit confirmation for a new paid investigation, progress with a Stop
+  button, and plain outcomes for failure, cancellation and refusal;
+* the **Lucy's research** panel (below the conversation): the football interpretation
+  first, then what changed with its evidence, the impact on estimated goals and
+  probabilities, the uncertainty, revisions (approve or decline, owner only) and the
+  owner's agreement. "Discuss further" continues in the conversation.
+
+Every action goes through :class:`~diski9.lucy.service.LucyService` (owner checks on the
+server). Nothing here writes Your View, selections or portfolios: applying a view is
+CP9.7. State C shows words only.
+"""
+
+from __future__ import annotations
+
+from dash import ALL, Input, Output, State, ctx, html, no_update
+from dash.exceptions import PreventUpdate
+
+from diski9.lucy.research import AREAS, MESSAGES, reserved_usd
+from diski9.lucy.service import LucyRefused
+
+from .data import MARKET_KEYS, pct1
+from .icons import icon
+
+WORKSPACE = "lw"
+DISCUSS_INDEX = 99  # the "Discuss further" chip (sent as a conversation turn)
+DISCUSS_TEXT = "Let's discuss your research findings."
+NOT_APPLIED = "Not applied to Your View, selections or portfolios"
+
+
+def _local(dt) -> str:
+    from .lucy_ui import local_kickoff
+
+    return local_kickoff(dt) if dt is not None else "—"
+
+
+def _ago(minutes: float) -> str:
+    if minutes < 1:
+        return "just now"
+    if minutes < 60:
+        return f"{int(minutes)} min ago"
+    return f"{minutes / 60:.1f} h ago"
+
+
+def _btn(label, kind, cls="ch-btn small", **kw):
+    return html.Button(label, id={"type": kind, "w": WORKSPACE}, n_clicks=0, type="button",
+                       className=cls, **kw)  # fmt: skip
+
+
+# ------------------------------------------------------------------- the card
+def research_card(svc, c, *, mode: str | None = None, message: str | None = None) -> list:
+    head = html.Div("Match research", className="lucy-card-k")
+    areas = html.Details(
+        [html.Summary("What Lucy researches"),
+         html.Ul([html.Li(a) for a in AREAS.values()], className="lucy-areas")],
+        className="lucy-details",
+    )  # fmt: skip
+    if c is None or svc is None:
+        return [
+            head,
+            html.Button(
+                [icon("search", "ic-sm"), "Analyse Match"],
+                type="button",
+                disabled=True,
+                className="lucy-analyse",
+            ),  # fmt: skip
+            html.P("Choose a match first.", className="muted small"),
+            areas,
+        ]
+    try:
+        ov = svc.research_overview(c.fixture_id)
+    except LucyRefused:
+        return [head, html.P("Research is available to the owner only.", className="muted small")]
+    note = html.P(message, className="lucy-r-msg", role="status") if message else None
+    need = reserved_usd()
+    if ov["running"]:
+        job = ov["job"] or {}
+        return [
+            head,
+            html.Div(
+                [
+                    html.Div(className="lucy-r-spin", **{"aria-hidden": "true"}),
+                    html.Div(
+                        [
+                            html.B("Lucy is researching this match"),
+                            html.Div(job.get("stage", "Working"), className="muted small"),
+                        ]
+                    ),
+                ],
+                className="lucy-r-progress",
+                role="status",
+            ),  # fmt: skip
+            _btn(
+                "Stopping…" if job.get("cancelling") else "Stop research",
+                "lucy-r-stop",
+                disabled=bool(job.get("cancelling")),
+            ),  # fmt: skip
+            html.P("You can keep chatting while she works.", className="muted small"),
+        ]
+    if mode == "confirm":
+        return [
+            head,
+            html.Div(
+                [
+                    html.B("Start a new investigation?"),
+                    html.P(
+                        f"Lucy will search for team news and check all five areas. This uses "
+                        f"up to US${need:.2f} of your AI allowance (usually less).",
+                        className="small",
+                    ),
+                    html.Div(
+                        [
+                            _btn("Start research", "lucy-r-go", cls="ch-btn small lucy-r-go"),
+                            _btn("Cancel", "lucy-r-back"),
+                        ],
+                        className="lucy-r-actions",
+                    ),  # fmt: skip
+                ],
+                className="lucy-r-confirm",
+                role="dialog",
+                **{"aria-label": "Confirm a new investigation"},
+            ),
+        ]
+    kids = [head, note]
+    cand = ov.get("reuse")
+    if ov.get("latest_run_id"):
+        if cand:
+            when = f"Lucy researched this match {_ago(cand['age_minutes'])}."
+        else:
+            when = f"Lucy's last research: {_local(ov['latest_at'])}."
+        kids += [
+            html.P(when, className="small lucy-r-when"),
+            html.Div(
+                [_btn("Run fresh research", "lucy-r-analyse", cls="ch-btn small")],
+                className="lucy-r-actions",
+            ),
+            html.P(
+                "Her findings are shown below."
+                if ov.get("latest_accepted")
+                else "Her last attempt didn't produce accepted findings.",
+                className="muted small",
+            ),  # fmt: skip
+        ]
+        if cand:
+            kids.append(html.P(cand["freshness_note"], className="muted small"))
+    else:
+        kids += [
+            html.Button(
+                [icon("search", "ic-sm"), "Analyse Match"],
+                id={"type": "lucy-r-analyse", "w": WORKSPACE},
+                n_clicks=0,
+                type="button",
+                className="lucy-analyse",
+            ),  # fmt: skip
+            html.P(
+                "Lucy checks team news and other factors across five areas, then talks you "
+                "through what she finds and any change to the estimated goals.",
+                className="muted small",
+            ),
+        ]
+    kids.append(areas)
+    return kids
+
+
+# --------------------------------------------------------------- the findings
+def _team(c, side: str) -> str:
+    return c.home if side == "home" else c.away
+
+
+def _effect_words(f: dict, c, numbers: bool) -> str:
+    team = _team(c, f["side"])
+    if numbers and f.get("value") not in (None, ""):
+        v = float(f["value"])
+        word = "Lowers" if v < 0 else "Raises"
+        return f"{word} {team}'s estimated goals by {abs(v):.2f}"
+    d = f.get("direction")
+    return {"down": f"Works against {team}", "up": f"Works in {team}'s favour"}.get(
+        d, f"Affects {team}"
+    )
+
+
+def _factor(f: dict, c, numbers: bool) -> html.Div:
+    ev = f.get("evidence") or []
+    return html.Div(
+        [
+            html.Div(
+                [
+                    html.Span(f["area"], className="lucy-f-area"),
+                    html.Span(_team(c, f["side"]), className="muted small"),
+                ],
+                className="lucy-f-head",
+            ),  # fmt: skip
+            html.Div(_effect_words(f, c, numbers), className="lucy-f-effect"),
+            html.Div(f"Why: {f['mechanism']}", className="muted small"),
+            html.Details(
+                [
+                    html.Summary(f"Evidence ({len(ev)})"),
+                    html.Ul(
+                        [
+                            html.Li(
+                                [
+                                    html.Span(e.get("claim") or ""),
+                                    html.Br(),
+                                    html.Span(
+                                        [
+                                            e.get("publisher") or "",
+                                            " · ",
+                                            _local(e.get("published_at")),
+                                        ],
+                                        className="muted small",
+                                    ),
+                                    " ",
+                                    html.A(
+                                        "source",
+                                        href=e.get("url"),
+                                        target="_blank",
+                                        rel="noopener noreferrer",
+                                        className="small",
+                                    )
+                                    if e.get("url")
+                                    else None,
+                                ]
+                            )
+                            for e in ev
+                        ],
+                        className="lucy-f-evidence",
+                    ),  # fmt: skip
+                ],
+                className="lucy-details",
+            )
+            if ev
+            else None,
+        ],
+        className="lucy-f",
+    )
+
+
+def _impact(v: dict, c) -> list:
+    fin = v["finals"]
+    rows = []
+    for side in ("home", "away"):
+        b, f = float(fin[side]["baseline"]), float(fin[side]["final"])
+        rows.append(html.Tr([html.Th(_team(c, side), scope="row"),
+                             html.Td(f"{b:.2f}", className="num"),
+                             html.Td(f"{f:.2f}", className="num strong"),
+                             html.Td(f"{f - b:+.2f}", className="num")]))  # fmt: skip
+    tb = sum(float(fin[s]["baseline"]) for s in fin)
+    tf = sum(float(fin[s]["final"]) for s in fin)
+    rows.append(html.Tr([html.Th("Total", scope="row"), html.Td(f"{tb:.2f}", className="num"),
+                         html.Td(f"{tf:.2f}", className="num strong"),
+                         html.Td(f"{tf - tb:+.2f}", className="num")],
+                        className="ref-total"))  # fmt: skip
+    start = "Market-implied" if v["state"] == "B" else "Diski 9 model"
+    goals = html.Table(
+        [html.Thead(html.Tr([html.Th("Estimated goals"), html.Th(start, className="num"),
+                             html.Th("Lucy's research", className="num"),
+                             html.Th("Change", className="num")])),
+         html.Tbody(rows)],
+        className="grid compact ref-table lucy-impact",
+    )  # fmt: skip
+    pr = v["probabilities"]
+
+    def table(market):
+        return html.Table(
+            [html.Thead(html.Tr([html.Th(""), html.Th(start, className="num"),
+                                 html.Th("Lucy's research", className="num")])),
+             html.Tbody([html.Tr([html.Th(lbl, scope="row"),
+                                  html.Td(pct1(pr["baseline"][k]), className="num"),
+                                  html.Td(pct1(pr["research"][k]), className="num strong")])
+                         for k, lbl in MARKET_KEYS[market]])],
+            className="grid compact ref-table",
+        )  # fmt: skip
+
+    return [
+        html.Div([goals, table("1X2")], className="lucy-impact-grid"),
+        html.Details(
+            [
+                html.Summary("Both Teams to Score and Over/Under 2.5"),
+                html.Div([table("BTTS"), table("OU25")], className="lucy-impact-grid"),
+            ],
+            className="lucy-details",
+        ),  # fmt: skip
+        html.P(
+            "Probabilities come from the same Goal Model calculation applied to Lucy's "
+            "estimated goals. Market odds are not part of her research.",
+            className="muted small",
+        ),  # fmt: skip
+    ]
+
+
+def _revisions(v: dict) -> list:
+    out = []
+    for r in v.get("revisions", []):
+        if r.get("decision"):
+            out.append(html.P(f"Revision {r['seq']}: {r['decision']}.", className="muted small"))
+            continue
+        out.append(
+            html.Div(
+                [
+                    html.B(f"Lucy proposes revision {r['seq']}"),
+                    html.P(r.get("reason") or "", className="small"),
+                    html.Div(
+                        [
+                            html.Button(
+                                "Approve",
+                                id={"type": "lucy-r-decide", "seq": r["seq"], "d": "approved"},
+                                n_clicks=0,
+                                type="button",
+                                className="ch-btn small lucy-r-go",
+                            ),
+                            html.Button(
+                                "Decline",
+                                id={"type": "lucy-r-decide", "seq": r["seq"], "d": "declined"},
+                                n_clicks=0,
+                                type="button",
+                                className="ch-btn small",
+                            ),
+                        ],
+                        className="lucy-r-actions",
+                    ),  # fmt: skip
+                    html.P(
+                        "Approving updates Lucy's research view only. Nothing is applied "
+                        "to Your View.",
+                        className="muted small",
+                    ),  # fmt: skip
+                ],
+                className="lucy-rev",
+            )
+        )
+    return out
+
+
+def findings(svc, c) -> list:
+    """The "Lucy's research" panel for the match in context (empty without research)."""
+    if svc is None or c is None:
+        return []
+    try:
+        v = svc.research_view(c.fixture_id)
+    except LucyRefused:
+        return []
+    if not v:
+        return []
+    if not v.get("available"):
+        return [html.H2("Lucy's research", className="ref-title"),
+                html.P(v.get("message", "Research unavailable."), className="muted")]  # fmt: skip
+    numbers = v["state"] in ("A", "B") and bool(v.get("finals"))
+    source = (f"Approved revision {v['seq']}" if v.get("source") == "revision"
+              else "Original research")  # fmt: skip
+    head = html.Div(
+        [html.H2("Lucy's research", className="ref-title"),
+         html.Span(f"{source} · sealed {_local(v['sealed_at'])}", className="lucy-prov"),
+         html.Span(NOT_APPLIED, className="lucy-prov muted")],
+        className="ref-top",
+    )  # fmt: skip
+    factors = v.get("factors") or []
+    body = [
+        html.P(v.get("summary") or "", className="lucy-f-summary"),
+        html.Div(
+            [
+                html.H3("What changed", className="ml-card-title"),
+                html.Div([_factor(f, c, numbers) for f in factors], className="lucy-f-list")
+                if factors
+                else html.P("Nothing material changed the picture.", className="muted"),
+                html.P(
+                    "Nothing material found in: " + ", ".join(v.get("nothing_material") or []),
+                    className="muted small",
+                )
+                if v.get("nothing_material")
+                else None,
+            ],
+            className="ml-card lucy-f-card",
+        ),  # fmt: skip
+    ]
+    if numbers:
+        body.append(html.Div([html.H3("Impact", className="ml-card-title"), *_impact(v, c)],
+                             className="ml-card lucy-f-card"))  # fmt: skip
+    else:
+        body.append(html.P("No model estimate for this match, so Lucy describes the effects in "
+                           "words rather than numbers.", className="muted small"))  # fmt: skip
+    if v.get("uncertainty"):
+        body.append(html.P(["What could change this: ", v["uncertainty"]],
+                           className="small lucy-f-unc"))  # fmt: skip
+    collab = [
+        html.Button(
+            "Discuss further",
+            id={"type": "lucy-chip", "w": WORKSPACE, "i": DISCUSS_INDEX},
+            n_clicks=0,
+            type="button",
+            className="ch-btn small",
+        ),  # fmt: skip
+    ]
+    if v.get("agreed"):
+        collab.append(html.Span([icon("check", "ic-sm"), " You agreed with this view"],
+                                className="lucy-agreed"))  # fmt: skip
+    else:
+        collab.append(_btn("I agree with this view", "lucy-r-agree"))
+    body += [
+        html.Div(_revisions(v), className="lucy-revs"),
+        html.Div(collab, className="lucy-r-actions lucy-collab"),
+        html.P("Only you can approve a revision or record agreement. Applying a view to Your "
+               "View comes later and always needs your action.", className="muted small"),
+    ]  # fmt: skip
+    return [head, html.Div(body, className="lucy-f-body")]
+
+
+# ------------------------------------------------------------------- callbacks
+def register(app, service, current_context, refresh_reference) -> None:
+    """``current_context()`` -> the match in context; ``refresh_reference(c)`` -> the
+    Match Reference children (so the research column follows every change)."""
+
+    @app.callback(
+        Output({"type": "lucy-research", "w": ALL}, "children", allow_duplicate=True),
+        Output({"type": "lucy-findings", "w": ALL}, "children", allow_duplicate=True),
+        Output({"type": "lucy-ref", "w": ALL}, "children", allow_duplicate=True),
+        Output({"type": "lucy-r-poll", "w": ALL}, "disabled"),
+        Input({"type": "lucy-r-analyse", "w": ALL}, "n_clicks"),
+        Input({"type": "lucy-r-go", "w": ALL}, "n_clicks"),
+        Input({"type": "lucy-r-back", "w": ALL}, "n_clicks"),
+        Input({"type": "lucy-r-stop", "w": ALL}, "n_clicks"),
+        Input({"type": "lucy-r-poll", "w": ALL}, "n_intervals"),
+        Input({"type": "lucy-r-decide", "seq": ALL, "d": ALL}, "n_clicks"),
+        Input({"type": "lucy-r-agree", "w": ALL}, "n_clicks"),
+        State({"type": "lucy-research", "w": ALL}, "id"),
+        State({"type": "lucy-findings", "w": ALL}, "id"),
+        State({"type": "lucy-ref", "w": ALL}, "id"),
+        State({"type": "lucy-r-poll", "w": ALL}, "id"),
+        prevent_initial_call=True,
+    )
+    def lucy_research(analyse, go, back, stop, ticks, decide, agree, r_ids, f_ids, ref_ids,
+                      p_ids):  # fmt: skip
+        svc = service()
+        trig = ctx.triggered_id
+        if svc is None or not isinstance(trig, dict):
+            raise PreventUpdate
+        kind = trig["type"]
+        clicked = {"lucy-r-analyse": analyse, "lucy-r-go": go, "lucy-r-back": back,
+                   "lucy-r-stop": stop, "lucy-r-decide": decide, "lucy-r-agree": agree}  # fmt: skip
+        if kind in clicked and not any(clicked[kind]):
+            raise PreventUpdate  # rendered, not clicked
+        try:
+            c = current_context()
+        except LucyRefused:
+            raise PreventUpdate from None
+        if c is None:
+            raise PreventUpdate
+        mode = message = None
+        refresh = False
+        try:
+            if kind == "lucy-r-analyse":
+                mode = "confirm"
+            elif kind == "lucy-r-go":
+                res = svc.research_start(c.fixture_id, confirmed=True)
+                if res != "started":
+                    message = MESSAGES.get(res, MESSAGES["failed"]).format(needed=reserved_usd())
+            elif kind == "lucy-r-stop":
+                svc.research_cancel(c.fixture_id)
+            elif kind == "lucy-r-poll":
+                pr = svc.research_progress(c.fixture_id)
+                if pr and pr["status"] == "running":
+                    return ([research_card(svc, c) for _ in r_ids], [no_update] * len(f_ids),
+                            [no_update] * len(ref_ids), [False] * len(p_ids))  # fmt: skip
+                if pr and pr["status"] != "completed":
+                    message = MESSAGES.get(pr["status"], MESSAGES["failed"]).format(
+                        needed=reserved_usd()
+                    )
+                refresh = True
+            elif kind == "lucy-r-decide":
+                v = svc.research_view(c.fixture_id)
+                svc.research_decide(v["run_id"], trig["seq"], trig["d"])
+                refresh = True
+            elif kind == "lucy-r-agree":
+                v = svc.research_view(c.fixture_id)
+                svc.research_agree(v["run_id"])
+                refresh = True
+        except LucyRefused:
+            raise PreventUpdate from None
+        except Exception:  # noqa: BLE001 - shown plainly, never a crash
+            message = MESSAGES["failed"]
+        running = bool((svc.research_progress(c.fixture_id) or {}).get("status") == "running")
+        return (
+            [research_card(svc, c, mode=mode, message=message) for _ in r_ids],
+            [findings(svc, c) for _ in f_ids] if refresh or kind != "lucy-r-analyse"
+            else [no_update] * len(f_ids),
+            [refresh_reference(c) for _ in ref_ids] if refresh else [no_update] * len(ref_ids),
+            [not running] * len(p_ids),
+        )  # fmt: skip
+
+
+__all__ = ["DISCUSS_INDEX", "DISCUSS_TEXT", "findings", "register", "research_card"]

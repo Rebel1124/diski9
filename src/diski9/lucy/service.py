@@ -32,6 +32,7 @@ from .assistant import LUCY, Assistant
 from .context import ContextError, MatchContext, resolve_context
 from .engine import TURN_RESERVATION, TurnResult, owner_message, run_turn
 from .model import is_offline
+from .research import ResearchDesk
 from .sessions import Session, SessionStore, Turn
 
 
@@ -50,8 +51,15 @@ class LucyService:
     assistant: Assistant = LUCY
     sessions: SessionStore = field(default_factory=SessionStore)
     demo: bool = False  # scripted demo replies are labelled in the interface
+    # CP9.6-E: the read-only Challenge-data tools for the authenticated owner, built by
+    # the server where the competition database exists (``owner_tools.OwnerTools``);
+    # ``None`` leaves them out of the registry
+    owner_tools_factory: Callable[[object], object] | None = None
+    desk: ResearchDesk | None = None
 
     def __post_init__(self):
+        if self.desk is None:
+            self.desk = ResearchDesk(self.runtime)
         if not is_offline(self.model):
             raise ValueError(
                 "the web process runs only offline models; live conversation "
@@ -115,8 +123,14 @@ class LucyService:
 
     # ------------------------------------------------------------------ turns
     def send(self, session_id: str | None, text: str) -> tuple[Session, TurnResult]:
-        _, owner = self._owner()
+        p, owner = self._owner()
         s = self.session(session_id)
+        tools = None
+        if self.owner_tools_factory is not None:
+            try:
+                tools = self.owner_tools_factory(p)
+            except Exception:  # noqa: BLE001 - refused or unavailable: tools left out
+                tools = None
         result = run_turn(
             self.runtime,
             owner,
@@ -125,6 +139,8 @@ class LucyService:
             model=self.model,
             store=self.store,
             assistant=self.assistant,
+            research=lambda fid: self._research_view(owner, fid),
+            owner_tools=tools,
         )
         if result.status == "refused" and result.reason not in ("empty_message",):
             text = owner_message(result.reason)
@@ -136,6 +152,44 @@ class LucyService:
                 if not (last and last.role == "notice" and last.text == text):
                     s.thread().add(Turn("notice", text, self.runtime.clock(), status="refused"))
         return s, result
+
+    # --------------------------------------------------------------- research
+    def _research_view(self, owner, fixture_id) -> dict | None:
+        run = self.desk.latest_sealed(owner, fixture_id)
+        return self.desk.view(owner, run.id) if run is not None else None
+
+    def research_overview(self, fixture_id) -> dict:
+        _, owner = self._owner()
+        return self.desk.overview(owner, fixture_id)
+
+    def research_start(self, fixture_id, *, confirmed: bool) -> str:
+        _, owner = self._owner()
+        try:
+            remaining = self.usage()["remaining_usd"]
+        except Exception:  # noqa: BLE001 - the ledger reservation still decides
+            remaining = None
+        return self.desk.start(owner, fixture_id, confirmed=confirmed, remaining_usd=remaining)
+
+    def research_progress(self, fixture_id) -> dict | None:
+        _, owner = self._owner()
+        return self.desk.progress(owner, fixture_id)
+
+    def research_cancel(self, fixture_id) -> bool:
+        _, owner = self._owner()
+        return self.desk.cancel(owner, fixture_id)
+
+    def research_view(self, fixture_id) -> dict | None:
+        """The current findings for the match (latest sealed run of this owner)."""
+        _, owner = self._owner()
+        return self._research_view(owner, fixture_id)
+
+    def research_decide(self, run_id: str, seq: int, decision: str) -> str:
+        _, owner = self._owner()
+        return self.desk.decide(owner, run_id, seq, decision)
+
+    def research_agree(self, run_id: str) -> bool:
+        _, owner = self._owner()
+        return self.desk.agree(owner, run_id)
 
     # ------------------------------------------------------------------ usage
     def usage(self) -> dict:

@@ -162,8 +162,11 @@ def run_turn(
     store,
     assistant: Assistant = LUCY,
     cancel: CancelToken | None = None,
+    research=None,
+    owner_tools=None,
 ) -> TurnResult:
-    """Run one turn and record it in the session's current thread."""
+    """Run one turn and record it in the session's current thread. ``research`` and
+    ``owner_tools`` (CP9.6-E) are supplied by the trusted service for this owner."""
     text = (text or "").strip()
     if not text:
         return TurnResult("refused", reason="empty_message")
@@ -180,18 +183,28 @@ def run_turn(
         return TurnResult("refused", reason="model_not_offline")
     with session.lock:  # one turn at a time per session (no interleaved threads)
         return _locked_turn(
-            rt, owner, session, text, model, store, assistant, cancel or CancelToken()
+            rt,
+            owner,
+            session,
+            text,
+            model,
+            store,
+            assistant,
+            cancel or CancelToken(),
+            research,
+            owner_tools,
         )
 
 
-def _locked_turn(rt, owner, session, text, model, store, assistant, cancel) -> TurnResult:
+def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
+                 research=None, owner_tools=None) -> TurnResult:  # fmt: skip
     context = None
     if session.active is not None:
         try:
             context = resolve_context(store, session.active)
         except ContextError:
             context = None  # e.g. the match kicked off: facts-only conversation
-    registry = build_registry(store, context)
+    registry = build_registry(store, context, research=research, owner_tools=owner_tools)
     tools = registry.describe()
     thread = session.thread()
     items = _items(assistant, context, session, text, registry)

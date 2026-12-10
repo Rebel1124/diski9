@@ -24,11 +24,13 @@ from diski9.backend.auth.permissions import Principal
 from diski9.match_research.budget import APPLICATION_CEILING_USD, LIMITS_PROFILES, BudgetConfig
 from diski9.match_research.lifecycle import InMemoryRepository
 from diski9.match_research.provider import FakeProvider
+from diski9.research_providers.openai_responses import INVESTIGATION, OpenAIResponsesProvider
 from diski9.research_providers.workers import ProviderWorkers
 from diski9.research_service.authorisation import SyntheticAuthoriser
 from diski9.research_service.settings import ResearchRuntime
 
 from .demo_model import demo_model
+from .demo_research import DemoResearchClient
 from .service import LucyService
 
 DEMO_OWNER_ID = "00000000-0000-4000-8000-00000000d009"
@@ -50,7 +52,7 @@ def demo_owner(now: datetime | None = None) -> Principal:
 
 
 def demo_runtime(
-    store, clock: Callable[[], datetime], repo=None, *, decide=None
+    store, clock: Callable[[], datetime], repo=None, *, decide=None, research_delay_s: float = 0.0
 ) -> ResearchRuntime:
     p = LIMITS_PROFILES["private"]
     config = BudgetConfig(
@@ -65,7 +67,10 @@ def demo_runtime(
     return ResearchRuntime(
         store=store,
         repo_for=lambda owner: repo,
-        provider=FakeProvider(),
+        # CP9.6-E: the production research adapter over the scripted offline transport
+        provider=OpenAIResponsesProvider(
+            DemoResearchClient(research_delay_s), INVESTIGATION, clock=clock
+        ),
         fact_provider=FakeProvider(),
         workers=ProviderWorkers(max_active=2, clock=clock),
         config=config,
@@ -81,13 +86,14 @@ def build_demo_service(
     *,
     principal: Callable[[], object] | None = None,
     delay_s: float = 0.0,
+    research_delay_s: float = 0.0,
 ) -> LucyService:
     if os.environ.get("DISKI9_ENV", "").strip().lower() == "production":
         raise RuntimeError("the Lucy demonstration is never available in production")
     clock = clock or (lambda: datetime.now(UTC))
     return LucyService(
         store=store,
-        runtime=demo_runtime(store, clock),
+        runtime=demo_runtime(store, clock, research_delay_s=research_delay_s),
         model=demo_model(delay_s),
         principal=principal or (lambda: demo_owner(clock())),
         demo=True,

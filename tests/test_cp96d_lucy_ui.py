@@ -108,7 +108,7 @@ def test_identity_palette_and_navigation_icon_follow_the_conventions():
 
 
 def test_analyse_match_and_talk_are_placeholders_only(env):
-    """Analyse Match is placed and disabled (CP9.6-E); Talk is a visual placeholder with
+    """Analyse Match is live from CP9.6-E (confirmation first); Talk is a visual placeholder with
     no microphone, voice session, speech recognition or synthesis anywhere."""
     import pathlib
 
@@ -117,10 +117,10 @@ def test_analyse_match_and_talk_are_placeholders_only(env):
     with app.server.test_request_context("/lucy"):
         svc.set_context(None, D.MAIN)
         page = lucy_ui.page()
-        btn = _by_type(page, "lucy-analyse")[0]
-        assert btn.disabled is True and "Analyse Match" in _text(btn)
+        btn = _by_type(page, "lucy-r-analyse")[0]  # CP9.6-E: live (confirmation first)
+        assert not getattr(btn, "disabled", False) and "Analyse Match" in _text(btn)
         t = _text(page)
-        assert all(a in t for a in lucy_ui.RESEARCH_AREAS) and "Not available yet" in t
+        assert all(a in t for a in lucy_ui.RESEARCH_AREAS)
         modes = _by_type(page, "lucy-mode")
         assert [m.id["m"] for m in modes] == ["chat", "talk", "chat-back"]
         assert lucy_ui.TALK_SOON in t and "Earlier this session" in t  # not relabelled

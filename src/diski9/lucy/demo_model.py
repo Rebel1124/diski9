@@ -84,6 +84,9 @@ def _plan(text: str, tools: set, ctx: dict) -> list[tuple[str, dict]]:
                         {"team_id": m[side]["team_id"], "direction": "previous", "limit": 5},
                     )
                 )
+    if _has(t, "research", "finding", "discuss", "team news", "injur", "what did you find",
+            "news"):  # fmt: skip
+        calls.append(("research_findings", {}))
     if _has(t, "table", "standing", "position", "league place"):
         calls.append(("standings", {"team_id": None}))
     if _has(t, "kick", "when", "venue", "rest", "schedule", "fixture congestion", "tired"):
@@ -180,6 +183,35 @@ def _ratings_reply(r: dict, ctx: dict) -> list[str]:
     return out
 
 
+def _research_reply(r: dict, ctx: dict) -> list[str]:
+    """Discuss the owner's research: the football first, then the change, then an
+    invitation to challenge it (agreement is the owner's own action)."""
+    if r.get("status") != "ok":
+        return [
+            "I haven't researched this match yet. If you'd like me to, use Analyse Match - "
+            "it's a paid investigation, so I'll ask you to confirm first."
+        ]
+    out = [r.get("summary") or "Here's what my research found."]
+    eg = r.get("estimated_goals")
+    home, away = _names(ctx)
+    if eg:
+        moved = [
+            f"{home if side == 'home' else away} from {v['before']} to {v['after']}"
+            for side, v in eg.items()
+            if v["before"] != v["after"]
+        ]
+        if moved:
+            out.append("That moves the estimated goals for " + " and ".join(moved) + ".")
+    pending = r.get("pending_revisions") or []
+    if pending:
+        out.append("There's a revision waiting for your decision in the research panel.")
+    out.append(
+        "Does that match what you're seeing? If you think I've over- or under-played it, "
+        "tell me why and we can look again."
+    )
+    return out
+
+
 def _unavailable_ratings(ctx: dict) -> str:
     """Asked about Power and Tempo where the research state offers no ratings: say so,
     plainly, and what can still be discussed (never invent ratings)."""
@@ -237,6 +269,8 @@ def _compose(text: str, outputs: list[tuple[str, dict]], ctx: dict) -> str:
                     "There's no official league table stored for this season, so "
                     "I'd go by the ratings and recent results instead."
                 )
+        elif name == "research_findings":
+            parts += _research_reply(r, ctx)
         elif name == "fixture_facts" and r.get("status") == "ok":
             d = r["data"]
             parts.append(
