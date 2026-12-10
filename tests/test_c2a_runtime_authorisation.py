@@ -322,10 +322,10 @@ def test_direct_fact_check_refused_at_entry(store):
     assert client.responses.calls == [] and repo.ledger == [] and rt.workers.active == 0
 
 
-def test_fact_check_revoked_after_precharge_is_not_sent_and_keeps_the_precharge(store):
-    """Existing, documented lookup semantics (P9-CP95B-FINAL-ACCEPT, live plan): the
-    pre-charge stays cap-relevant; the never-sent settlement adds nothing and records no
-    provider expenditure."""
+def test_fact_check_revoked_after_reservation_is_not_sent_and_costs_nothing(store):
+    """C3-M usage_v2 (P9-C3M-SETTLE; supersedes the historical pre-charge semantics of
+    P9-CP95B-FINAL-ACCEPT for new calls): a request refused before dispatch is settled
+    ``not_sent`` at 0 and its reservation released; no provider expenditure recorded."""
     rt, client, repo = runtime(store, SyntheticAuthoriser(Scripted(None, "entitlement_absent")))
     r = fc.fact_check(rt, owner=owner(), question="Who won the 2025 FA Cup final?")
     assert client.responses.calls == [] and r.reason == "not_authorised"
@@ -333,13 +333,15 @@ def test_fact_check_revoked_after_precharge_is_not_sent_and_keeps_the_precharge(
     kinds = [x["units"]["kind"] for x in rows]
     assert kinds == ["reservation", "settlement"]
     res, st = rows
-    assert (res["estimated_usd"], res["cap_relevant_usd"]) == (FEST, FRES)
+    assert (res["estimated_usd"], res["cap_relevant_usd"]) == (FEST, 0)
+    assert res["units"]["reserved_usd"] == str(FRES)
     assert st["units"]["charge_basis"] == "not_sent"
     assert (st["estimated_usd"], st["cap_relevant_usd"]) == (0, 0)
     s = repo.usage_summary(S.NOW, BudgetConfig(), user_id=rows[0]["user_id"])
-    assert Decimal(s["committed_usd"]) == FRES  # the retained internal pre-charge
+    assert Decimal(s["committed_usd"]) == 0  # reservation released, nothing sent
     assert Decimal(s["settled_estimated_provider_usd"]) == 0  # no provider expenditure
-    assert s["fact_check_precharges"]["count"] == 1
+    assert s["fact_check_precharges"]["count"] == 0  # usage_v2 rows are not pre-charges
+    assert s["open_lookup_reservations"]["count"] == 0  # settled not_sent
 
 
 # ============================================================ G2: unreserved execution

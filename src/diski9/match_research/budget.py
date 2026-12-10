@@ -14,7 +14,18 @@ Approved architecture (D-5B-1 to D-5B-3, D-5B-7), migration-free:
   worst-case cap-relevant amount is inserted under the lock before any request. Its
   settlement row (``kind = "settlement"``) is inserted at most once per ``lookup_id``,
   under the lock, only when the reservation exists; it is cap-relevant only for usage
-  above the pre-charge.
+  above the pre-charge. This is the historical ``precharge`` policy.
+* **Lookups, usage-based (C3-M, P9-C3M-SETTLE, prospective).** New lookup reservations
+  carry ``charge_model = "usage_v2"`` and a cap-relevant amount of 0; while unsettled,
+  their sealed ``reserved_usd`` counts against the ceiling as an open reservation (as a
+  running investigation does). The single settlement carries the whole charge: reported
+  usage x safety factor (the unused reservation is released), the full reservation when
+  usage is unreported or the call was abandoned, 0 when nothing was sent. An unsettled
+  ``usage_v2`` reservation older than ``lookup_abandon_after_s`` is settled ``abandoned``
+  at its full reservation under the lock; a late settlement then finds it settled and
+  adds nothing. Rows without the marker keep their ``precharge`` meaning exactly; no
+  historical row is rewritten and no counter changes (the daily count still counts
+  reservation rows).
 * **Abandoned runs.** A run still ``running`` ``abandon_after_s`` after it was requested
   is finalised as ``failed`` / ``research_failed`` (reason ``abandoned``) and charged its
   full **sealed** reservation, without any provider call. ``abandon_after_s`` is derived
@@ -50,6 +61,11 @@ from .limits import INVESTIGATION_LIMITS
 
 CENTS6 = Decimal("0.000001")
 CHARGE_BASES = ("reported", "unreported_reservation", "abandoned", "not_sent")
+PRECHARGE, USAGE_V2 = "precharge", "usage_v2"  # lookup charge models (rows without: precharge)
+ACTIVITIES = ("fact_check", "conversation")  # lookup activity types (C3-M)
+# Lookup deadlines are at most 120 s (assessment); an unsettled usage_v2 reservation this
+# old is treated as abandoned and charged in full.
+LOOKUP_ABANDON_AFTER_S = 300
 
 
 class BudgetRefused(RuntimeError):
@@ -130,16 +146,52 @@ class BudgetConfig:
     abandon_after_s: int = INVESTIGATION_LIMITS.abandon_after_s
     fact_check_inflight_s: int = 120
     alert_levels_usd: tuple = (Decimal("25"), Decimal("40"))
+    # C3-M (P9-C3M-LIMITS). Defaults keep the historical behaviour exactly; trusted
+    # server-side profiles (``LIMITS_PROFILES``, env ``LUCY_LIMITS_PROFILE``) set them.
+    profile: str = "dev"
+    count_conversation_lookups: bool = True  # private: conversation not day-counted
+    runaway_max_calls: int | None = None  # rolling cap on paid lookups (None: off)
+    runaway_window_s: int = 600
+    lookup_abandon_after_s: int = LOOKUP_ABANDON_AFTER_S
 
     @classmethod
     def from_env(cls) -> BudgetConfig:
         d = cls()
         ceiling = os.environ.get("LUCY_MONTHLY_BUDGET_USD")
+        profile = limits_profile(os.environ.get("LUCY_LIMITS_PROFILE"))
+        p = LIMITS_PROFILES[profile]
         return cls(
             monthly_ceiling_usd=Decimal(ceiling) if ceiling else d.monthly_ceiling_usd,
             daily_investigations=_env_int("LUCY_DAILY_INVESTIGATIONS", d.daily_investigations),
             daily_fact_checks=_env_int("LUCY_DAILY_FACT_CHECKS", d.daily_fact_checks),
+            max_inflight_fact_checks=p["max_inflight_fact_checks"],
+            profile=profile,
+            count_conversation_lookups=p["count_conversation_lookups"],
+            runaway_max_calls=_env_int("LUCY_RUNAWAY_MAX_CALLS", p["runaway_max_calls"]),
+            runaway_window_s=_env_int("LUCY_RUNAWAY_WINDOW_S", p["runaway_window_s"]),
         )
+
+
+# Activity-limit profiles (C3-M, P9-C3M-LIMITS). Selected only by trusted server-side
+# configuration; a user can never choose one. ``private`` is refused at runtime unless the
+# authoriser requires the owner role (``research_service.settings``). ``beta`` is never
+# looser than ``dev``. Financial ceilings are not part of a profile.
+LIMITS_PROFILES = {
+    "dev": {"max_inflight_fact_checks": 1, "count_conversation_lookups": True,
+            "runaway_max_calls": 30, "runaway_window_s": 600},
+    "private": {"max_inflight_fact_checks": 2, "count_conversation_lookups": False,
+                "runaway_max_calls": 30, "runaway_window_s": 600},
+    "beta": {"max_inflight_fact_checks": 1, "count_conversation_lookups": True,
+             "runaway_max_calls": 30, "runaway_window_s": 600},
+}  # fmt: skip
+
+
+def limits_profile(value: str | None) -> str:
+    """The configured profile name (default ``dev``); an unknown name fails closed."""
+    name = (value or "dev").strip().lower()
+    if name not in LIMITS_PROFILES:
+        raise ValueError(f"unknown LUCY_LIMITS_PROFILE {value!r}")
+    return name
 
 
 @dataclass(frozen=True)
@@ -176,6 +228,11 @@ class Reservation:
     model: str
     units: dict = field(default_factory=dict)  # the reserved units
     safety_factor: Decimal = Decimal("1.25")
+    # lookups only (C3-M): activity type and charge model. The production callers
+    # (fact-check, collaborative assessment, discussion probe) pass USAGE_V2; the
+    # dataclass default keeps the historical policy for any other construction.
+    activity: str = "fact_check"
+    charge_model: str = PRECHARGE
     # CP9.5-C2a U1: the monotonic reading taken with ``now``; the local execution
     # budget of an investigation counts from here (None: from worker start)
     started_monotonic: float | None = None
@@ -190,8 +247,12 @@ class BudgetState:
     open_reserved: Decimal = Decimal(0)  # running investigations (any period)
     running_investigations: int = 0
     investigations_today: int = 0
-    fact_checks_today: int = 0
+    fact_checks_today: int = 0  # every lookup reservation today (the historical count)
     inflight_fact_checks: int = 0
+    # C3-M
+    open_lookup_reserved: Decimal = Decimal(0)  # unsettled usage_v2 lookup reservations
+    conversation_lookups_today: int = 0
+    recent_lookups: int = 0  # lookup reservations within the runaway window
 
 
 def check(state: BudgetState, r: Reservation) -> None:
@@ -203,13 +264,25 @@ def check(state: BudgetState, r: Reservation) -> None:
         if state.investigations_today >= cfg.daily_investigations:
             raise BudgetRefused("daily_limit", f"{cfg.daily_investigations} investigations a day")
     elif r.kind == "lookup":
+        if r.activity not in ACTIVITIES or r.charge_model not in (PRECHARGE, USAGE_V2):
+            raise ValueError("unknown lookup activity or charge model")
         if state.inflight_fact_checks >= cfg.max_inflight_fact_checks:
-            raise BudgetRefused("fact_check_running", "one fact-check at a time")
-        if state.fact_checks_today >= cfg.daily_fact_checks:
+            raise BudgetRefused("fact_check_running",
+                                f"{cfg.max_inflight_fact_checks} lookup(s) at a time")  # fmt: skip
+        if cfg.runaway_max_calls is not None and state.recent_lookups >= cfg.runaway_max_calls:
+            raise BudgetRefused("runaway_guard", f"{cfg.runaway_max_calls} paid calls in "
+                                f"{cfg.runaway_window_s // 60} minutes")  # fmt: skip
+        if cfg.count_conversation_lookups:
+            counted = state.fact_checks_today
+        elif r.activity == "conversation":
+            counted = None  # private profile: conversation is not day-counted
+        else:
+            counted = state.fact_checks_today - state.conversation_lookups_today
+        if counted is not None and counted >= cfg.daily_fact_checks:
             raise BudgetRefused("daily_limit", f"{cfg.daily_fact_checks} fact-checks a day")
     else:
         raise ValueError(f"unknown reservation kind {r.kind!r}")
-    committed = state.month_cap_used + state.open_reserved
+    committed = state.month_cap_used + state.open_reserved + state.open_lookup_reserved
     if committed + r.reserved_usd > cfg.monthly_ceiling_usd:
         raise BudgetRefused(
             "budget",
@@ -232,6 +305,7 @@ class Settlement:
     provider: str
     model: str
     lookup_id: str | None = None
+    charge_model: str | None = None  # lookups: precharge or usage_v2
 
     def ledger_units(self) -> dict:
         out = {
@@ -244,6 +318,8 @@ class Settlement:
         }
         if self.lookup_id is not None:
             out["lookup_id"] = self.lookup_id
+        if self.charge_model is not None:
+            out["charge_model"] = self.charge_model
         return out
 
 
@@ -263,13 +339,16 @@ def settle(
     provider: str,
     model: str,
     lookup_id: str | None = None,
+    charge_model: str = PRECHARGE,
 ) -> Settlement:
     """Conservative settlement of one request.
 
     Reported usage is charged in full (estimate x safety factor), even above the
     reservation; unknown usage after sending, and abandoned runs, are charged the
     full reservation; a request never sent costs nothing. For a pre-charged
-    fact-check only usage above the pre-charge is cap-relevant at settlement."""
+    fact-check only usage above the pre-charge is cap-relevant at settlement
+    (``precharge``); a ``usage_v2`` lookup settlement carries the whole charge (its
+    reservation row carried none)."""
     sf = Decimal(str(pricing.SAFETY_FACTOR))
     if abandoned:
         basis, est, cap, units = "abandoned", r_estimated_usd, r_reserved_usd, None
@@ -281,10 +360,16 @@ def settle(
     else:
         basis, est, cap, units = "unreported_reservation", r_estimated_usd, r_reserved_usd, None
     exceeded = basis == "reported" and q6(cap) > q6(r_reserved_usd)
-    if operation == "lookup":  # the reservation row already carries the pre-charge
-        cap = max(Decimal(0), cap - r_reserved_usd) if basis == "reported" else Decimal(0)
+    model_tag = None
+    if operation == "lookup":
+        if charge_model not in (PRECHARGE, USAGE_V2):
+            raise ValueError(f"unknown lookup charge model {charge_model!r}")
+        model_tag = charge_model
+        if charge_model == PRECHARGE:  # the reservation row already carries the pre-charge
+            cap = max(Decimal(0), cap - r_reserved_usd) if basis == "reported" else Decimal(0)
     return Settlement(operation, basis, q6(est), q6(cap), sf, q6(r_reserved_usd), units,
-                      exceeded, pricing.PRICING_VERSION, provider, model, lookup_id)  # fmt: skip
+                      exceeded, pricing.PRICING_VERSION, provider, model, lookup_id,
+                      model_tag)  # fmt: skip
 
 
 def reservation_metadata(r: Reservation) -> dict:
@@ -299,13 +384,47 @@ def reservation_metadata(r: Reservation) -> dict:
 
 
 def lookup_reservation_units(lookup_id: str, r: Reservation) -> dict:
-    return {
+    out = {
         "kind": "reservation",
         "lookup_id": lookup_id,
         "reserved": dict(r.units),
         "reserved_usd": str(r.reserved_usd),
         "pricing_version": r.pricing_version,
     }
+    if r.charge_model == USAGE_V2:  # rows without the marker are historical precharge rows
+        out["charge_model"] = USAGE_V2
+        out["activity"] = r.activity
+    return out
+
+
+def lookup_reservation_cap(r: Reservation) -> Decimal:
+    """Cap-relevant amount of a lookup reservation row: the pre-charge (historical
+    policy) or 0 (usage_v2: the open reservation counts until its settlement)."""
+    return r.reserved_usd if r.charge_model == PRECHARGE else Decimal(0)
+
+
+def is_usage_v2(units: dict) -> bool:
+    return (units or {}).get("charge_model") == USAGE_V2
+
+
+def require_matching_charge_model(reservation_units: dict, settlement: Settlement) -> None:
+    """A settlement must use its reservation's charge model: a precharge settlement of a
+    usage_v2 reservation would charge nothing, a usage_v2 settlement of a precharge one
+    would charge twice. Raises ``ValueError`` before anything is written."""
+    want = USAGE_V2 if is_usage_v2(reservation_units) else PRECHARGE
+    got = settlement.charge_model or PRECHARGE
+    if got != want:
+        raise ValueError(f"settlement charge model {got} does not match its reservation ({want})")
+
+
+def abandoned_lookup_settlement(row: dict) -> Settlement:
+    """Full-reservation charge for an unsettled usage_v2 lookup reservation row."""
+    u = row["units"]
+    reserved = Decimal(str(u["reserved_usd"]))
+    return Settlement("lookup", "abandoned", q6(Decimal(row["estimated_usd"])), q6(reserved),
+                      Decimal(row["safety_factor"]), q6(reserved), None, False,
+                      u["pricing_version"], row["provider"], row["model"], u["lookup_id"],
+                      USAGE_V2)  # fmt: skip
 
 
 def abandoned_settlement(provider: dict | None) -> Settlement:

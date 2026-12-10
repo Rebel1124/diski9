@@ -16,7 +16,10 @@ import pytest
 
 from diski9.football_tools import FootballStore
 from diski9.football_tools import ratings_tool as rtool
-from diski9.football_tools.ratings_discussion import DISCUSSION_GUIDANCE, conversation_view
+from diski9.football_tools.ratings_discussion import (
+    DISCUSSION_GUIDANCE_V1 as DISCUSSION_GUIDANCE,  # the C3-L (v1) record
+)
+from diski9.football_tools.ratings_discussion import conversation_view
 from diski9.match_research.budget import BudgetConfig
 from diski9.match_research.lifecycle import InMemoryRepository
 from diski9.research_eval import c3l, c3l_run
@@ -193,9 +196,10 @@ class Env:
 
 def test_reservation_constants_fit_the_owner_cap():
     est, reserved = pricing.reservation_amounts(pricing.DISCUSSION_PROBE_RESERVATION)
-    assert (est, reserved) == (Decimal("0.025000"), Decimal("0.031250"))
+    # widened for C3-M follow-up turns (C3-L ran at 0.03125 per call; its rows are sealed)
+    assert (est, reserved) == (Decimal("0.028000"), Decimal("0.035000"))
     per, total = c3l_run.probe_reservation()
-    assert total == Decimal("0.40625") and total <= c3l_run.APPROVED_MAX_USD == Decimal("0.50")
+    assert total == Decimal("0.455") and total <= c3l_run.APPROVED_MAX_USD == Decimal("0.50")
     # the assessment profile is unchanged (C2b)
     assert pricing.reservation_amounts(pricing.ASSESSMENT_RESERVATION)[1] == Decimal("0.085000")
 
@@ -207,8 +211,9 @@ def test_probe_call_reserves_the_smaller_amount_and_writes_only_ledger_rows(stor
     r = ca.assess_once(env.rt, owner=env.owner, provider=env.provider, request=req)
     assert r.status == "completed" and r.output == {"reply": "Hello"}
     res = [x for x in env.repo.ledger if x["units"]["kind"] == "reservation"]
-    assert res[0]["cap_relevant_usd"] == Decimal("0.031250")
-    assert r.cap_relevant_usd == "0.031250"  # usage 0.01225 x 1.25 below the pre-charge
+    # usage_v2: the reservation is open, the settlement carries usage x 1.25 only
+    assert res[0]["cap_relevant_usd"] == 0 and res[0]["units"]["reserved_usd"] == "0.035000"
+    assert r.cap_relevant_usd == "0.015250"  # 2600 in, 700 out: 0.0122 x 1.25
     sent = env.client.responses.calls[0]
     assert "tools" not in sent and sent["store"] is False
     assert sent["max_output_tokens"] == DISCUSSION_PROBE.max_output_tokens
@@ -254,7 +259,7 @@ def _pf(t, st, **kw):
                 git_state={"clean": True, "head": "abc", "runner_committed": True},
                 approved_total_usd="0.50", provider_month_to_date_usd="4.18",
                 provider_limit_usd="15", other_project_usage="none", now=S.NOW,
-                probes=_probes())  # fmt: skip
+                probes=_probes(), probe_set="v1")  # fmt: skip
     args.update(kw)
     return c3l_run.preflight(**args)
 
@@ -298,7 +303,7 @@ def _run(env, store, tmp_path, **kw):
                 expected_fingerprint=pf.facts["credential_fingerprint"],
                 expected_ledger=LEDGER, expected_plan=pf.facts["plan_digest"],
                 probe_ledger=lambda: LEDGER, approved_total=Decimal("0.50"),
-                probes=_probes())  # fmt: skip
+                probes=_probes(), probe_set="v1")  # fmt: skip
     args.update(kw)
     return c3l_run.run_probes(**args)
 
@@ -309,9 +314,8 @@ def test_offline_run_writes_reports_and_only_ledger_rows(store, tmp_path, probes
     rep = _run(env, store, tmp_path)
     assert rep["error"] is None and len(rep["rows"]) == 4
     assert all(r["reply"] and "screens" in r for r in rep["rows"])
-    assert rep["cost"]["calls"] == 4 and Decimal(rep["cost"]["cap_relevant_usd"]) == Decimal(
-        "0.125"
-    )
+    assert rep["cost"]["calls"] == 4
+    assert Decimal(rep["cost"]["cap_relevant_usd"]) == Decimal("0.061")  # 4 x 0.01525
     assert env.repo._rows == {} and len(env.repo.ledger) == 8
     assert {r["operation"] for r in env.repo.ledger} == {"lookup"}
     md = (tmp_path / "out" / "c3l-probes.md").read_text()
@@ -327,7 +331,8 @@ def test_running_stop_never_exceeds_the_approved_total(store, tmp_path, probes13
     _scripted(env, 4)
     rep = _run(env, store, tmp_path, approved_total=Decimal("0.07"))
     started = [c for c in rep["calls"] if c["status"] != "not_started"]
-    assert len(started) == 2 and len(env.client.responses.calls) == 2
+    # usage_v2: settled 0.01525 each; a call starts only while used + 0.035 <= 0.07
+    assert len(started) == 3 and len(env.client.responses.calls) == 3
     assert rep["calls"][-1]["reason"] == "approved_total_reached"
     assert Decimal(rep["cost"]["cap_relevant_usd"]) <= Decimal("0.07")
 

@@ -287,7 +287,39 @@ class PostgresResearchRepository:
                 "s.user_id = :u AND s.units->>'kind' = 'settlement' AND s.units->>'lookup_id' "
                 "= r.units->>'lookup_id')", u=u,
                 since=r.now - timedelta(seconds=r.config.fact_check_inflight_s)),
+            # C3-M: unsettled usage_v2 reservations count against the ceiling (any age)
+            open_lookup_reserved=Decimal(one(
+                "SELECT coalesce(sum((r.units->>'reserved_usd')::numeric), 0) FROM "
+                "match_research.usage_ledger r WHERE r.user_id = :u AND r.operation = "
+                "'lookup' AND r.units->>'kind' = 'reservation' AND r.units->>'charge_model' "
+                "= 'usage_v2' AND NOT EXISTS (SELECT 1 FROM match_research.usage_ledger s "
+                "WHERE s.user_id = :u AND s.units->>'kind' = 'settlement' AND "
+                "s.units->>'lookup_id' = r.units->>'lookup_id')", u=u)),
+            conversation_lookups_today=one(
+                "SELECT count(*) FROM match_research.usage_ledger WHERE user_id = :u AND "
+                "operation = 'lookup' AND units->>'kind' = 'reservation' AND "
+                "units->>'activity' = 'conversation' AND at >= :a AND at < :b", u=u,
+                a=per.day_start, b=per.day_end),
+            recent_lookups=one(
+                "SELECT count(*) FROM match_research.usage_ledger WHERE user_id = :u AND "
+                "operation = 'lookup' AND units->>'kind' = 'reservation' AND at > :since",
+                u=u, since=r.now - timedelta(seconds=r.config.runaway_window_s)),
         )  # fmt: skip
+
+    def _sweep_lookups(self, conn: Connection, now, cfg) -> list[str]:
+        """Settle unsettled usage_v2 lookup reservations older than the lookup abandon
+        threshold at their full reservation, under the owner lock (C3-M)."""
+        rows = [dict(m) for m in conn.execute(text(
+            "SELECT * FROM match_research.usage_ledger r WHERE r.user_id = :u AND "
+            "r.operation = 'lookup' AND r.units->>'kind' = 'reservation' AND "
+            "r.units->>'charge_model' = 'usage_v2' AND r.at <= :t AND NOT EXISTS (SELECT 1 "
+            "FROM match_research.usage_ledger s WHERE s.user_id = :u AND s.units->>'kind' = "
+            "'settlement' AND s.units->>'lookup_id' = r.units->>'lookup_id') ORDER BY r.at"),
+            {"u": self.user_id,
+             "t": now - timedelta(seconds=cfg.lookup_abandon_after_s)}).mappings()]  # fmt: skip
+        for row in rows:
+            self._settle_row(conn, None, budget.abandoned_lookup_settlement(row), now)
+        return [row["units"]["lookup_id"] for row in rows]
 
     def _settle_row(self, conn: Connection, run_id, settlement, at) -> None:
         record_usage(
@@ -375,6 +407,7 @@ class PostgresResearchRepository:
             if used:
                 raise LifecycleError("fact-check identifier already used")
             self._reconcile(conn, reservation.now, reservation.config, reconcile)
+            self._sweep_lookups(conn, reservation.now, reservation.config)
             budget.check(self._budget_state(conn, reservation), reservation)
             record_usage(
                 conn, user_id=self.user_id, assistant=assistant, run_id=None,
@@ -382,7 +415,8 @@ class PostgresResearchRepository:
                 units=budget.lookup_reservation_units(lookup_id, reservation),
                 estimated_usd=reservation.estimated_usd,
                 safety_factor=reservation.safety_factor,
-                cap_relevant_usd=reservation.reserved_usd, at=reservation.now,
+                cap_relevant_usd=budget.lookup_reservation_cap(reservation),
+                at=reservation.now,
             )  # fmt: skip
 
     def settle_lookup(self, lookup_id, settlement, *, user_id, assistant, at) -> bool:
@@ -390,13 +424,17 @@ class PostgresResearchRepository:
         self._owner(user_id)
         with self._tx() as conn:
             self._lock(conn)
-            kinds = set(conn.execute(
-                text("SELECT units->>'kind' FROM match_research.usage_ledger "
-                     "WHERE units->>'lookup_id' = :i"), {"i": lookup_id}).scalars())  # fmt: skip
+            rows = conn.execute(
+                text("SELECT units FROM match_research.usage_ledger "
+                     "WHERE units->>'lookup_id' = :i"),
+                {"i": lookup_id}).scalars().all()  # fmt: skip
+            kinds = {u.get("kind") for u in rows}
             if "reservation" not in kinds:
                 raise LifecycleError("no reservation for this fact-check")
             if "settlement" in kinds:
                 return False
+            res = next(u for u in rows if u.get("kind") == "reservation")
+            budget.require_matching_charge_model(res, settlement)
             self._settle_row(conn, None, settlement, at)
             return True
 
@@ -404,7 +442,9 @@ class PostgresResearchRepository:
         self._owner(user_id)
         with self._tx() as conn:
             self._lock(conn)
-            return self._reconcile(conn, now, config, reconcile)
+            done = self._reconcile(conn, now, config, reconcile)
+            self._sweep_lookups(conn, now, config)  # usage_v2 lookups (C3-M)
+            return done
 
     def usage_summary(self, now, config, *, user_id) -> dict:
         self._owner(user_id)

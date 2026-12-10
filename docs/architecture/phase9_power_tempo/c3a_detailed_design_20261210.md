@@ -114,6 +114,32 @@ worked examples, labelled hypothetical.
 
 ---
 
+## 0.3 Owner addition: communication, screening purpose and voice accounting (10 Dec 2026, C3-M)
+
+Applies to CP9.6 and later surfaces (decisions P9-C3M-COMMS, P9-C3M-LIMITS):
+
+- **Match Lab panel (CP9.6):** plain-first copy; the summary sentence leads, figures sit behind
+  it; screening wording ("worth a closer look for goals") is allowed, recommendation wording is
+  not; the four stages (worth investigating, likely, positive expected value, selection) are kept
+  distinct.
+- **Training Ground topics 8–10:** written for newcomers with everyday analogies (the running-time
+  analogy for league reference movement); topic 10 teaches screening at Identify and the hand-off
+  to Evaluate and Decide.
+- **Presenter (CP9.9) and voice (CP9.8):** the version 2 shared guidance
+  (`ratings_discussion.DISCUSSION_GUIDANCE`) and `conversation_view` are used unchanged.
+- **Voice and presenter accounting (CP9.6/CP9.8):** the OpenAI application ledger covers only
+  OpenAI calls made through the application. Deepgram (speech to text), Cartesia (text to speech)
+  and LiveKit (transport) are tracked today only by the spike's local ledger
+  (`spikes/lucy/lucy_spike/budget.py`) and must not be described as covered by the application
+  ledger. Before regular voice use: per-provider session monitoring, a combined monthly view, and
+  provider-specific limits; a natural voice turn may make several underlying paid calls, so the
+  runaway guard (initially 30 paid calls in 10 minutes) is reviewed during CP9.6 workspace and
+  voice integration.
+- **Lucy workspace wiring (CP9.6):** ordinary conversation and collaborative discussion are
+  lookups of activity `conversation`; fact-checks with web search are `fact_check`; internal
+  read-only ratings and data tools make no paid call and use no allowance. The deployment
+  selects the limits profile by trusted server configuration (`LUCY_LIMITS_PROFILE`).
+
 ## 0. Summary
 
 | Topic | Design |

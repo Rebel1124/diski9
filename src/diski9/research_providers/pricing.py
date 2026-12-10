@@ -44,13 +44,16 @@ ASSESSMENT_RESERVATION = {
     "openai_input": 4000,
     "openai_output": 6000,
 }
-# CP9.5-C3-L discussion probes (P9-PT-C3L-AUTH): one tool-free conversational reply per
-# probe over a compact, application-supplied ratings view. The input allowance covers the
-# DISCUSSION_PROBE pre-send budget (14,000 characters; measured probe requests 5,000 to
-# 8,600); the output ceiling includes reasoning. 0.025 estimated, 0.03125 reserved per
-# call: 13 probes reserve 0.40625 (owner cap 0.50).
+# CP9.5-C3-L discussion probes (P9-PT-C3L-AUTH; widened for C3-M follow-up turns): one
+# tool-free conversational reply per turn over a compact, application-supplied ratings
+# view. The input allowance covers the DISCUSSION_PROBE pre-send budget (18,000
+# characters; first turns measured 5,000 to 9,200, a follow-up adds the earlier exchange);
+# the output ceiling includes reasoning. 0.028 estimated, 0.035 reserved per call: 13
+# calls reserve 0.455 (owner cap 0.50). C3-L ran with 4,500 input units (0.03125 per call;
+# its ledger rows carry their own reserved units). Under usage_v2 settlement the settled
+# charge is reported usage x 1.25; the reservation only bounds the pre-dispatch check.
 DISCUSSION_PROBE_RESERVATION = {
-    "openai_input": 4500,
+    "openai_input": 6000,
     "openai_output": 1600,
 }
 PRICING_VERSION = hashlib.sha256(

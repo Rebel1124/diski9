@@ -6,9 +6,10 @@ fact-check pattern exactly:
 
 * the owner's research authorisation is checked before anything else and again
   immediately before dispatch (refusal there is settled ``not_sent``);
-* a pre-charged ``lookup`` reservation (``pricing.ASSESSMENT_RESERVATION``: 0.085
-  cap-relevant) is committed under the per-owner lock on the authoritative ledger before
-  any provider request (daily limit, one in flight, monthly ceiling);
+* a ``lookup`` reservation (``pricing.ASSESSMENT_RESERVATION``: 0.085) is committed under
+  the per-owner lock on the authoritative ledger before any provider request (activity
+  limits, monthly ceiling); since C3-M it is a ``usage_v2`` reservation of activity
+  ``conversation``, settled at reported usage x 1.25 (full reservation if unknown);
 * the request is tool-free (no web search, no research or football-data call), strict
   schema, ``store=false``;
 * settlement happens at most once per ``lookup_id``.
@@ -102,7 +103,9 @@ def assess_once(
     est, reserved = pricing.reservation_amounts(units)
     reservation = budget.Reservation("lookup", reserved, est, rt.clock(), rt.config,
                                      pricing.PRICING_VERSION, "openai", provider.model,
-                                     dict(units), pricing.SAFETY_FACTOR)  # fmt: skip
+                                     dict(units), pricing.SAFETY_FACTOR,
+                                     activity="conversation",
+                                     charge_model=budget.USAGE_V2)  # fmt: skip
     lookup_id = str(uuid4())
     try:
         repo.reserve_lookup(lookup_id, reservation, user_id=owner.user_id,
@@ -128,14 +131,16 @@ def assess_once(
     elif out.status == "failed" and isinstance(out.error, ProviderFailure):
         usage = out.error.usage
     st = budget.settle(pricing, reserved, est, operation="lookup", sent=h.sent, usage=usage,
-                       provider="openai", model=provider.model, lookup_id=lookup_id)  # fmt: skip
+                       provider="openai", model=provider.model, lookup_id=lookup_id,
+                       charge_model=reservation.charge_model)  # fmt: skip
     repo.settle_lookup(lookup_id, st, user_id=owner.user_id, assistant=ASSISTANT,
                        at=out.ended_at or rt.clock())  # fmt: skip
     common = {
         "lookup_id": lookup_id,
         "charge_basis": st.charge_basis,
         "estimated_usd": str(st.estimated_usd),
-        "cap_relevant_usd": str(reserved + st.cap_relevant_usd),
+        # the whole cap-relevant charge of this call under its charge model
+        "cap_relevant_usd": str(budget.lookup_reservation_cap(reservation) + st.cap_relevant_usd),
         "usage": usage,
     }
     if out.status != "completed":

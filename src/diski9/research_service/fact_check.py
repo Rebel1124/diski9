@@ -230,7 +230,8 @@ def fact_check(
     reservation = budget.Reservation("lookup", reserved, est, now, rt.config,
                                      pricing.PRICING_VERSION, "openai", rt.fact_provider.model,
                                      dict(pricing.FACT_CHECK_RESERVATION),
-                                     pricing.SAFETY_FACTOR)  # fmt: skip
+                                     pricing.SAFETY_FACTOR, activity="fact_check",
+                                     charge_model=budget.USAGE_V2)  # fmt: skip
     lookup_id = str(uuid4())
     try:
         repo.reserve_lookup(lookup_id, reservation, user_id=owner.user_id,
@@ -256,7 +257,7 @@ def fact_check(
         usage = out.error.usage
     st = budget.settle(pricing, reserved, est, operation="lookup", sent=h.sent, usage=usage,
                        provider="openai", model=rt.fact_provider.model,
-                       lookup_id=lookup_id)  # fmt: skip
+                       lookup_id=lookup_id, charge_model=reservation.charge_model)  # fmt: skip
     repo.settle_lookup(lookup_id, st, user_id=owner.user_id, assistant=ASSISTANT,
                        at=out.ended_at or rt.clock())  # fmt: skip
     if out.status != "completed":

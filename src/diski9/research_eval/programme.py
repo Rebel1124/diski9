@@ -134,9 +134,46 @@ def live_reconciliation(*, provider_month_to_date, other_usage, programme, now: 
     }
 
 
+# C3-M (P9-C3M-RECONCILE): estimate-based reconciliation for usage-based settlement. It
+# compares the provider's increase over a period with the ledger's best estimate of
+# provider cost over the same period (settlement list estimates, before the safety factor),
+# so historical conservative charges give no tolerance for a new discrepancy. Provider
+# reporting lags (the provider figure can trail; never the reverse), so only a provider
+# increase above the estimate by more than the tolerance is material.
+ESTIMATE_TOLERANCE_PCT = Decimal("10")
+ESTIMATE_TOLERANCE_USD = Decimal("0.10")
+
+
+def estimate_reconciliation(*, provider_increase, ledger_estimated_increase,
+                            tolerance_pct=ESTIMATE_TOLERANCE_PCT,
+                            tolerance_usd=ESTIMATE_TOLERANCE_USD) -> dict:  # fmt: skip
+    """Material discrepancy check for one period (a run, or a month from a recorded pair):
+    ``provider_increase <= estimate x (1 + pct) + usd``. Informational for routine use;
+    the formal calibration gate remains :func:`live_reconciliation`."""
+    try:
+        p = Decimal(str(provider_increase))
+        e = Decimal(str(ledger_estimated_increase))
+        if not (p.is_finite() and e.is_finite()) or e < 0:
+            raise ValueError
+    except (ValueError, ArithmeticError):
+        return {"ok": False, "result": "readings missing or malformed"}
+    allowed = e * (1 + Decimal(tolerance_pct) / 100) + Decimal(tolerance_usd)
+    ok = p <= allowed
+    return {
+        "rule": "provider increase <= ledger estimate x (1 + tolerance) + allowance",
+        "provider_increase_usd": p, "ledger_estimated_increase_usd": e,
+        "allowed_usd": allowed.quantize(Decimal("0.000001")), "ok": ok,
+        "result": ("consistent: provider cost within the ledger's estimate" if ok else
+                   "material discrepancy: provider cost exceeds the ledger's estimate; "
+                   "review before further paid use"),
+        "note": "provider figures lag; a lower provider figure is expected shortly after use",
+    }  # fmt: skip
+
+
 __all__ = [
     "RECONCILIATION_BASELINE",
     "live_reconciliation",
+    "estimate_reconciliation",
     "C2_HISTORICAL_PROGRAMME_CEILING_USD",
     "C2_HISTORICAL_REVIEW_THRESHOLD_USD",
     "C2_PROGRAMME_CEILING_USD",

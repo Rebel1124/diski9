@@ -8,11 +8,12 @@ Commands (``python -m diski9.research_eval.c3l_run <cmd>``):
 
 * ``preflight``: read-only. No provider request, no ledger row, no write. Selects the 13
   probe contexts from the (sealed, read-only) football store and prints their digest.
-* ``run``: the probes, once, after the preflight passes and the owner confirms. Each probe
+* ``run``: the probes, once, after the preflight passes and the owner confirms. Each turn
   is one tool-free call through ``research_service.collab_assess.assess_once`` with the
-  ``DISCUSSION_PROBE`` settings (pre-charged ``lookup`` reservation of US$0.03125 on the
-  authoritative ledger, one settlement): 13 calls reserve at most US$0.40625 against the
-  owner's US$0.50 cap.
+  ``DISCUSSION_PROBE`` settings: a ``usage_v2`` lookup reservation of US$0.035 on the
+  authoritative ledger before dispatch, settled at reported usage x 1.25 (C3-M). 13 calls
+  reserve at most US$0.455 against the owner's US$0.50 cap. ``--probe-set v1`` reproduces
+  the accepted C3-L set; ``v2`` (default) is the C3-M final calibration.
 
 Safeguards: the probe plan run is the one the preflight printed (``--expected-plan-
 digest``); a running stop refuses a call when the cap-relevant amount used plus one
@@ -81,12 +82,28 @@ def daily_lookup_limit(env) -> int | None:
         return None
 
 
-def probe_reservation() -> tuple[Decimal, Decimal]:
-    """(per-call reservation, all-probes reservation) from the pinned prices."""
+# Probe sets: v1 = the accepted C3-L set (frozen, reproducible); v2 = the C3-M final
+# calibration (10 probes, 3 with a follow-up turn). Both make 13 paid calls.
+PROBE_SETS = ("v1", "v2")
+FOLLOW_UP_ALLOWANCE_CHARS = 3000  # pre-send estimate per earlier exchange in a follow-up
+
+
+def select(store, probe_set: str):
+    if probe_set not in PROBE_SETS:
+        raise C2aRefused(f"unknown probe set {probe_set!r}")
+    return c3l.select_probes(store) if probe_set == "v1" else c3l.select_probes_v2(store)
+
+
+def expected_calls(probe_set: str) -> int:
+    return c3l.PROBE_COUNT if probe_set == "v1" else c3l.PROBE_CALLS_V2
+
+
+def probe_reservation(probe_set: str = "v2") -> tuple[Decimal, Decimal]:
+    """(per-call reservation, all-calls reservation) from the pinned prices."""
     from diski9.research_providers import pricing
 
     _, per_call = pricing.reservation_amounts(pricing.DISCUSSION_PROBE_RESERVATION)
-    return per_call, per_call * c3l.PROBE_COUNT
+    return per_call, per_call * expected_calls(probe_set)
 
 
 def probe_configuration() -> dict:
@@ -104,7 +121,7 @@ def probe_configuration() -> dict:
         "harness": c3l.HARNESS_VERSION, "pricing_version": pricing.PRICING_VERSION,
         "reserved_units": dict(pricing.DISCUSSION_PROBE_RESERVATION),
         "per_call_estimated_usd": est, "per_call_reservation_usd": reserved,
-        "probes_reservation_usd": reserved * c3l.PROBE_COUNT,
+        "probes_reservation_usd": reserved * c3l.PROBE_CALLS_V2,
         "ledger_operation": "lookup (pre-charge plus any settled excess)",
     }  # fmt: skip
 
@@ -114,7 +131,7 @@ def preflight(*, env, store=None, research_repo=None, migration_current=None,
               research_role=None, ledger_identity=None, key_source="absent", git_state=None,
               approved_total_usd=None, provider_month_to_date_usd=None,
               provider_limit_usd=None, other_project_usage=None, now=None,
-              probes=None) -> Preflight:  # fmt: skip
+              probes=None, probe_set="v2") -> Preflight:  # fmt: skip
     """Readiness without any provider request or write (dependencies passed in)."""
     from diski9.match_research.budget import BudgetConfig, BudgetRefused, classify_reservation
     from diski9.research_service.settings import TrustedOwner
@@ -122,8 +139,9 @@ def preflight(*, env, store=None, research_repo=None, migration_current=None,
     p = Preflight()
     now = now or datetime.now(UTC)
     cfg = probe_configuration()
-    per_call, total = probe_reservation()
-    n = c3l.PROBE_COUNT
+    per_call, total = probe_reservation(probe_set)
+    n = expected_calls(probe_set)
+    p.facts["probe_set"] = probe_set
     p.facts["configuration"] = cfg
     if git_state is not None:
         p.facts["code"] = git_state
@@ -228,19 +246,21 @@ def preflight(*, env, store=None, research_repo=None, migration_current=None,
     p.add("football store: configured and opened read-only", store is not None)
     if probes is None and store is not None:
         try:
-            probes = c3l.select_probes(store)
+            probes = select(store, probe_set)
         except Exception as exc:  # noqa: BLE001 - reported as a failed check
-            p.add("probes: 13 contexts selected from the store", False,
+            p.add(f"probes: {n} calls planned from the store", False,
                   f"{type(exc).__name__}: {exc}")  # fmt: skip
             probes = None
     if probes is not None:
-        p.add(f"probes: {n} contexts selected from the store", len(probes) == n,
-              f"{len(probes)} probes")  # fmt: skip
+        calls = c3l.call_count(probes)
+        p.add(f"probes: {n} calls planned from the store", calls == n,
+              f"{len(probes)} probes, {calls} calls")  # fmt: skip
         sizes = {}
         try:
             for pr in probes:
                 req = c3l.build_request(store, pr)
-                sizes[pr.key] = len(req["instructions"]) + len(req["input"])
+                sizes[pr.key] = (len(req["instructions"]) + len(req["input"])
+                                 + FOLLOW_UP_ALLOWANCE_CHARS * len(pr.follow_ups))  # fmt: skip
         except Exception as exc:  # noqa: BLE001
             p.add("probes: every request builds", False, f"{type(exc).__name__}: {exc}")
         else:
@@ -305,7 +325,8 @@ def _acquire_lock(out_dir: Path) -> Path:
 
 def run_probes(*, rt, owner, provider, store, confirm: str, pf: Preflight, out_dir: Path,
                expected_fingerprint: str, expected_ledger: str, expected_plan: str,
-               probe_ledger, approved_total: Decimal, probes=None) -> dict:  # fmt: skip
+               probe_ledger, approved_total: Decimal, probes=None,
+               probe_set: str = "v2") -> dict:  # fmt: skip
     """The paid probes, once. Every refusal happens before the first provider request."""
     from diski9.research_providers.openai_responses import DISCUSSION_PROBE
 
@@ -327,7 +348,9 @@ def run_probes(*, rt, owner, provider, store, confirm: str, pf: Preflight, out_d
         raise C2aRefused("the provider is not configured for discussion probes")
     if not (approved_total is not None and approved_total <= APPROVED_MAX_USD):
         raise C2aRefused(f"the approved total must be at most US${APPROVED_MAX_USD}")
-    probes = probes if probes is not None else c3l.select_probes(store)
+    if probe_set != pf.facts.get("probe_set"):
+        raise C2aRefused("the probe set differs from the reviewed preflight")
+    probes = probes if probes is not None else select(store, probe_set)
     if c3l.plan_digest(probes) != expected_plan or expected_plan != pf.facts.get("plan_digest"):
         raise C2aRefused("the probe plan differs from the reviewed preflight (run the "
                          "preflight again)")  # fmt: skip
@@ -346,12 +369,13 @@ def run_probes(*, rt, owner, provider, store, confirm: str, pf: Preflight, out_d
     after = repo.usage_summary(rt.clock(), rt.config, user_id=owner.user_id)
     prog = c2a.programme_spend(repo, owner.user_id, start=C2_PROGRAMME_START)
     report = build_report(pf, rows, calls, error, before, after, prog, started, lock,
-                          expected_plan)  # fmt: skip
+                          expected_plan, probe_set)  # fmt: skip
     write_report(report, out_dir)
     return report
 
 
-def build_report(pf, rows, calls, error, before, after, prog, started, lock, plan) -> dict:
+def build_report(pf, rows, calls, error, before, after, prog, started, lock, plan,
+                 probe_set="v2") -> dict:  # fmt: skip
     est = sum((Decimal(c["estimated_usd"]) for c in calls if c.get("estimated_usd")), Decimal(0))
     cap = sum((Decimal(c["cap_relevant_usd"]) for c in calls if c.get("cap_relevant_usd")),
               Decimal(0))  # fmt: skip
@@ -368,7 +392,9 @@ def build_report(pf, rows, calls, error, before, after, prog, started, lock, pla
                  "basis": "application estimates from provider-reported usage; not invoices"},
         "application_ledger_before": before, "application_ledger_after": after,
         "programme_after": prog,
-        "criteria": c3l.CRITERIA, "hard_gates": list(c3l.HARD_GATES),
+        "probe_set": probe_set,
+        "criteria": c3l.CRITERIA if probe_set == "v1" else c3l.CRITERIA_V2,
+        "hard_gates": list(c3l.HARD_GATES),
         "preflight": pf.as_dict(),
         "rows": rows,
         "lock": str(lock),
@@ -411,6 +437,7 @@ def main(argv=None) -> int:
         )
         s.add_argument("--credentials-file", default=str(DEFAULT_CREDENTIALS))
         s.add_argument("--out-dir", default="c3l-output")
+        s.add_argument("--probe-set", choices=PROBE_SETS, default="v2")
         if name == "run":
             s.add_argument("--confirm", required=True, help=f'exactly "{CONFIRM}"')
             s.add_argument("--expected-credential-fingerprint", required=True)
@@ -428,7 +455,8 @@ def main(argv=None) -> int:
                        git_state=_git_state(root), approved_total_usd=args.approved_total_usd,
                        provider_month_to_date_usd=args.provider_month_to_date_usd,
                        provider_limit_usd=args.provider_limit_usd,
-                       other_project_usage=args.project_other_usage)  # fmt: skip
+                       other_project_usage=args.project_other_usage,
+                       probe_set=args.probe_set)  # fmt: skip
         if args.cmd == "preflight":
             print(json.dumps(pf.as_dict(), indent=1))
             return 0 if pf.ready else 2
@@ -451,6 +479,7 @@ def main(argv=None) -> int:
                          expected_ledger=args.expected_ledger_identity,
                          expected_plan=args.expected_plan_digest,
                          probe_ledger=lambda: c2a.ledger_identity_of(repo),
+                         probe_set=args.probe_set,
                          approved_total=_decimal(args.approved_total_usd))  # fmt: skip
         print(json.dumps({k: rep[k] for k in ("cost", "error", "plan_digest")}, indent=1,
                          default=str))  # fmt: skip

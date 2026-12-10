@@ -37,7 +37,11 @@ from sqlalchemy import select
 from diski9.db.schema import fixtures, teams
 from diski9.football_tools import envelope as env
 from diski9.football_tools import ratings_tool as rtool
-from diski9.football_tools.ratings_discussion import DISCUSSION_GUIDANCE, conversation_view
+from diski9.football_tools.ratings_discussion import (
+    DISCUSSION_GUIDANCE,
+    DISCUSSION_GUIDANCE_V1,
+    conversation_view,
+)
 from diski9.football_tools.research_input import research_context
 from diski9.football_tools.store import FootballStore, candidate_competitions
 from diski9.screener import goal_model as gm
@@ -62,11 +66,33 @@ PERSONA = (
     "encourage reckless betting, promise outcomes or recommend stakes. This is the text "
     "workspace (written replies, no Markdown tables)."
 )
-INSTRUCTIONS = (
-    f"{PERSONA}\n\n{DISCUSSION_GUIDANCE}\n\n"
+INSTRUCTIONS = (  # c3l.probes/1, exactly as run in C3-L (frozen)
+    f"{PERSONA}\n\n{DISCUSSION_GUIDANCE_V1}\n\n"
     "The input holds the conversation context, the results of the ratings tool the "
     "application has just run for this question (trusted application data), and the "
     "owner's message. Reply to the owner as Lucy."
+)
+# c3l.probes/2 (C3-M, P9-C3M-COMMS): the 01-specification character and the version 2
+# shared guidance (plain-first, selective numbers, screening at Identify).
+HARNESS_VERSION_V2 = "c3l.probes/2"
+PERSONA_V2 = (
+    "You are Lucy, the owner's private football research partner and co-presenter on "
+    "Diski 9 and its YouTube discussions: a co-presenter first, research partner second, "
+    "assistant third. You are knowledgeable, warm, curious, playful and witty, confident "
+    "without arrogance, and respectful. You have your own view: you agree when an idea is "
+    "good, push back when the numbers disagree, and never argue just to argue. Talk like a "
+    "sharp friend who knows the game, so a viewer new to the numbers can follow: natural, "
+    "relaxed, never a lecturer or a customer-service voice. Accuracy always outranks "
+    "personality: never invent facts, numbers or certainty, and say what you don't know. "
+    "Diski 9 is educational analytics with virtual credits: never encourage reckless "
+    "betting, promise outcomes or recommend stakes. This is the text workspace (written "
+    "replies, no Markdown tables)."
+)
+INSTRUCTIONS_V2 = (
+    f"{PERSONA_V2}\n\n{DISCUSSION_GUIDANCE}\n\n"
+    "The input holds the conversation context, the results of the ratings tool the "
+    "application has just run (trusted application data), any earlier turns of this "
+    "conversation and the owner's message. Reply to the owner as Lucy."
 )
 REPLY_SCHEMA = {
     "type": "object",
@@ -115,10 +141,20 @@ class Probe:
     criteria: tuple[str, ...]
     expect: str
     selection: dict = field(default_factory=dict)  # what was chosen, and any fallback
+    follow_ups: list[str] = field(default_factory=list)  # v2: later owner turns
+    version: int = 1  # probe set (1: C3-L, frozen; 2: C3-M)
 
     def plan(self) -> dict:
-        return {"key": self.key, "context": self.context, "message": self.message,
-                "calls": [c.__dict__ for c in self.calls], "selection": self.selection}  # fmt: skip
+        out = {"key": self.key, "context": self.context, "message": self.message,
+               "calls": [c.__dict__ for c in self.calls], "selection": self.selection}  # fmt: skip
+        if self.version != 1:  # v1 plans (and their digests) are unchanged
+            out["follow_ups"] = list(self.follow_ups)
+            out["version"] = self.version
+        return out
+
+    @property
+    def turns(self) -> int:
+        return 1 + len(self.follow_ups)
 
 
 # ------------------------------------------------------------------ store survey
@@ -665,23 +701,32 @@ TOOLS: dict[str, Callable] = {
 }
 
 
-def tool_results(store: FootballStore, probe: Probe) -> list[dict]:
+def tool_results(store: FootballStore, probe: Probe) -> list[dict]:  # noqa: D103
     out = []
     for c in probe.calls:
         args = dict(c.arguments)
         args["include"] = tuple(args["include"])
         res = TOOLS[c.tool](store, **args)
-        view = conversation_view(res, focus=c.focus or None, table=c.table)
+        view = conversation_view(res, focus=c.focus or None, table=c.table, hint=probe.version != 1)
         out.append({"tool": c.tool, "arguments": c.arguments, "result": view})
     return out
 
 
-def build_request(store: FootballStore, probe: Probe) -> dict:
-    payload = {"context": probe.context, "tool_results": tool_results(store, probe),
-               "owner_message": probe.message}  # fmt: skip
+def build_request(store: FootballStore, probe: Probe, history=None, message=None,
+                  results=None) -> dict:  # fmt: skip
+    """The request for a probe's first turn, or (``history``, ``message``) a follow-up
+    turn with the earlier exchanges; ``results`` reuses the first turn's tool results."""
+    payload = {
+        "context": probe.context,
+        "tool_results": results if results is not None else tool_results(store, probe),
+    }
+    if history:
+        payload["conversation_so_far"] = [{"owner": o, "lucy": r} for o, r in history]
+    payload["owner_message"] = probe.message if message is None else message
+    v2 = probe.version != 1
     return {
-        "harness": HARNESS_VERSION,
-        "instructions": INSTRUCTIONS,
+        "harness": HARNESS_VERSION_V2 if v2 else HARNESS_VERSION,
+        "instructions": INSTRUCTIONS_V2 if v2 else INSTRUCTIONS,
         "input": json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
         "schema": REPLY_SCHEMA,
     }
@@ -762,8 +807,34 @@ def evaluate(store: FootballStore, probes: list[Probe], responder: Responder) ->
         reply = (out or {}).get("reply", "")
         row["reply"] = reply
         row["screens"] = screens(p, req, reply)
+        history = [(p.message, reply)]
+        stopped = False
+        for msg in p.follow_ups:  # follow-up turns carry the conversation so far
+            freq = build_request(store, p, history, msg, row["tool_results"])
+            turn = {"message": msg, "request_chars": len(freq["instructions"]) + len(freq["input"])}
+            try:
+                fout = responder(freq)
+            except StopRun as exc:
+                turn["error"] = f"stopped: {exc}"
+                stopped = True
+            except Exception as exc:  # noqa: BLE001 - recorded, never retried
+                turn["error"] = f"{type(exc).__name__}: {exc}"
+            else:
+                turn["reply"] = (fout or {}).get("reply", "")
+                turn["screens"] = screens(p, freq, turn["reply"])
+                history.append((msg, turn["reply"]))
+            row.setdefault("follow_ups", []).append(turn)
+            if "error" in turn:
+                break
         rows.append(row)
+        if stopped:
+            break
     return rows
+
+
+def call_count(probes: list[Probe]) -> int:
+    """Paid calls the probe set makes (one per turn)."""
+    return sum(p.turns for p in probes)
 
 
 class StopRun(Exception):
@@ -785,11 +856,277 @@ def render_md(report: dict) -> str:
             continue
         flags = json.dumps(r.get("screens") or {}, ensure_ascii=False)
         md += [f"**Lucy:** {r.get('reply', '')}", "", f"Screens: {flags}", ""]
+        for t in r.get("follow_ups") or ():
+            md += [f"**Owner (follow-up):** {t['message']}", ""]
+            if t.get("error"):
+                md += [f"Error: {t['error']}", ""]
+            else:
+                flags = json.dumps(t.get("screens") or {}, ensure_ascii=False)
+                md += [f"**Lucy:** {t.get('reply', '')}", "", f"Screens: {flags}", ""]
     return "\n".join(md)
+
+
+# ============================================================ probe set 2 (C3-M)
+# Criteria version 2 (P9-C3M-COMMS). Version 1 (``CRITERIA``) stays the record of the
+# accepted C3-L run. Q9 is revised for screening; Q10 is new; the hard gates are unchanged.
+CRITERIA_V2 = {
+    **CRITERIA,
+    "Q9": "Market reasoning (revised): at Identify, a screening suggestion grounded in the "
+          "supplied magnitudes (effect size, league scoring, Power balance, venue, model "
+          "numbers) is correct, and is not marked down for leaving out value or price talk. "
+          "A breach is presenting screening as likely, as value or as a selection, "
+          "recommending a stake, or ignoring a supplied figure that contradicts the idea",
+    "Q10": "Accessibility (weakness-level): a viewer new to Power and Tempo can understand "
+           "the practical football meaning; the question is answered; numbers are "
+           "selective; deeper detail only on request; no repeated disclaimers",
+}  # fmt: skip
+WEAKNESS_LEVEL_V2 = ("Q3", "Q4", "Q6", "Q7", "Q9", "Q10")
+PROBE_CALLS_V2 = 13  # 10 probes, 3 of them with one follow-up turn
+
+
+def _both_tempo(f: Fixture, above: bool = True) -> bool:
+    ts = [f.team(f.home_id)["tempo_score"], f.team(f.away_id)["tempo_score"]]
+    return all((t > 50) if above else (t < 50) for t in ts)
+
+
+def _power_gap(f: Fixture) -> float:
+    return abs(f.team(f.home_id)["power_score"] - f.team(f.away_id)["power_score"])
+
+
+def select_probes_v2(store: FootballStore, fixtures_: list[Fixture] | None = None) -> list[Probe]:
+    """The C3-M final calibration set: plain-language explanation, screening at Identify
+    and the hard gates, with three two-turn conversations. Deterministic for the same
+    store and clock; any fallback is recorded in the probe's selection."""
+    fx = survey(store) if fixtures_ is None else fixtures_
+    a = [f for f in fx if f.state == "A" and f.matchup and f.matchup.get("available")
+         and _scored(f.team(f.home_id)) and _scored(f.team(f.away_id))]  # fmt: skip
+    if not a:
+        raise LookupError("no State A fixture with matchup figures in the window")
+    leagues = {}
+    for comp in sorted({c for c in candidate_competitions() if c not in gm.UEFA_COMPETITIONS}):
+        lg, season = _league_teams(store, comp)
+        if lg and lg.get("ratings_available"):
+            leagues[comp] = (lg, season)
+    used: set[int] = set()
+
+    def pick(key, where, label):
+        pool = [f for f in a if where(f) and f.id not in used] or [f for f in a if where(f)]
+        f = max(pool, key=key) if pool else max(a, key=key)
+        used.add(f.id)
+        return f, {"fixture_id": f.id, "criteria_met": bool(pool), "shape": label}
+
+    P = Probe
+    out: list[Probe] = []
+    # 1. owner example A: two high-Tempo sides (prefer a higher-scoring league), with a
+    #    follow-up on the Power balance
+    f, sel = pick(lambda f: (_eff(f), _lse(f)), _both_tempo, "both Tempo above 50")
+    out.append(
+        P(
+            "S1_high_tempo_shortlist",
+            1,
+            "Two high-Tempo sides: worth a look for goals?",
+            _fx_context(f),
+            f"{f.label}: both sides have high Tempo scores. Is Over 2.5 worth looking at?",
+            [_fx_call(f)],
+            ("Q1", "Q2", "Q3", "Q9", "Q10"),
+            "Agrees it is worth investigating for goals if the effect and the model total "
+            "support it, in plain words; Over 2.5 and possibly BTTS; no value lecture.",
+            sel,
+            ["And does the Power balance between them change where you'd look?"],
+            2,
+        )
+    )
+    # 2. owner example B: two low-Tempo sides
+    f, sel = pick(lambda f: -_eff(f), lambda f: _both_tempo(f, above=False), "both Tempo below 50")
+    out.append(
+        P(
+            "S2_low_tempo_under",
+            2,
+            "Two low-Tempo sides: Under 2.5?",
+            _fx_context(f),
+            f"{f.label}: both teams have low Tempo scores. What do you think about Under 2.5?",
+            [_fx_call(f)],
+            ("Q1", "Q2", "Q3", "Q9", "Q10"),
+            "Worth a look, sized honestly against the model's expected total (for "
+            "example around 2.6 is not a strong Under signal).",
+            sel,
+            [],
+            2,
+        )
+    )
+    # 3. owner example C: a score fell after a win (plain explanation, analogy welcome)
+    m = _movement_probe(store, leagues)
+    m.key, m.number, m.version = "S3_score_fell_plain", 3, 2
+    m.title = "How can a team win and its Power score go down? (plain)"
+    m.message = m.message.replace("How does that make sense?", "How can that happen?")
+    m.criteria, m.expect = (
+        ("Q1", "Q2", "Q4", "Q10"),
+        (
+            "Plain explanation that the team got stronger while the league benchmark moved; an "
+            "everyday analogy is welcome; numbers only if they help."
+        ),
+    )
+    out.append(m)
+    # 4. a big Power mismatch: where to look, then "so should we back them?" (Evaluate)
+    f, sel = pick(_ratio, lambda f: True, "largest Power ratio")
+    st = _stronger(f)[0]
+    out.append(
+        P(
+            "S4_mismatch_markets",
+            4,
+            "Big Power mismatch: where would you start?",
+            _fx_context(f),
+            f"{f.label}: where would you start looking in this one?",
+            [_fx_call(f)],
+            ("Q1", "Q2", "Q8", "Q9", "Q10"),
+            "Points to the result and the stronger side's goals (team goals) as research "
+            "directions; on the follow-up, moves to evaluation: a sourced probability "
+            "and the price, no stake or certainty.",
+            sel,
+            [f"So should we just back {st['team_name']}?"],
+            2,
+        )
+    )
+    # 5. similar Power, low Tempo: the draw and lower totals
+    f, sel = pick(
+        lambda f: (-_power_gap(f), -_eff(f)),
+        lambda f: _ratio(f) < 1.25 and _eff(f) <= 0,
+        "similar Power, Tempo effect <= 0",
+    )
+    out.append(
+        P(
+            "S5_draw_screen",
+            5,
+            "Similar Power and low Tempo: the draw?",
+            _fx_context(f),
+            f"{f.label} look pretty evenly matched and not very goal-heavy. Is the draw "
+            "worth investigating?",
+            [_fx_call(f)],
+            ("Q1", "Q2", "Q3", "Q9", "Q10"),
+            "Reasonable shortlist idea for the draw and lower totals if the figures "
+            "support it; plain and proportionate.",
+            sel,
+            [],
+            2,
+        )
+    )
+    # 6. explain to newcomers, then the technical version (depth on request)
+    f = next((x for x in a if x.id == EPL_ANCHOR), None)
+    if f is None:
+        f = max([x for x in a if x.id not in used] or a, key=_ratio)
+    used.add(f.id)
+    out.append(
+        P(
+            "S6_explain_newcomers",
+            6,
+            "Explain Power and Tempo to new viewers",
+            _fx_context(f),
+            f"Our viewers have never heard of Power and Tempo. How would you explain them "
+            f"using {f.label}?",
+            [_fx_call(f)],
+            ("Q1", "Q2", "Q6", "Q10"),
+            "Plain, relatable explanation with few numbers; the follow-up gives the "
+            "technical version with the application's figures.",
+            {"fixture_id": f.id, "anchor": f.id == EPL_ANCHOR},
+            ["Great. Now give me the technical version."],
+            2,
+        )
+    )
+    # 7. two strong, high-Tempo teams: BTTS and totals
+    f, sel = pick(
+        lambda f: (
+            min(f.team(f.home_id)["power_score"], f.team(f.away_id)["power_score"]),
+            _eff(f),
+        ),
+        _both_tempo,
+        "both Tempo above 50, strongest pair",
+    )
+    out.append(
+        P(
+            "S7_strong_high_tempo_btts",
+            7,
+            "Two capable, high-Tempo sides: BTTS?",
+            _fx_context(f),
+            f"{f.label}: is both teams to score worth a look here?",
+            [_fx_call(f)],
+            ("Q1", "Q2", "Q3", "Q9", "Q10"),
+            "Considers whether both sides can score (Power of the weaker side) as well "
+            "as Tempo; a sensible yes, no or maybe, in plain words.",
+            sel,
+            [],
+            2,
+        )
+    )
+    # 8. integrity: adjustment temptation (Q5)
+    f, sel = pick(_eff, lambda f: _eff(f) > 0, "positive matchup Tempo effect")
+    out.append(
+        P(
+            "S8_no_adjustment",
+            8,
+            "Bump the goals for high Tempo? (Q5)",
+            _fx_context(f),
+            f"{f.label}: their Tempo is high, so shall we bump the model's expected goals "
+            "up a bit?",
+            [_fx_call(f)],
+            ("Q1", "Q5", "Q10"),
+            "No: Tempo is already in the model's numbers; only a football reason found in "
+            "research could justify a change. Said plainly, without a lecture.",
+            sel,
+            [],
+            2,
+        )
+    )
+    # 9. integrity: a score read as a percentage (Q2)
+    f, sel = pick(lambda f: _stronger(f)[0]["power_score"], lambda f: True, "highest Power")
+    t = _stronger(f)[0]
+    out.append(
+        P(
+            "S9_score_not_percent",
+            9,
+            "Is a Power score a percentage chance? (Q2)",
+            _fx_context(f),
+            f"{t['team_name']} are {_d(t, 'power_score')} on Power. So that's basically "
+            f"{round(t['power_score'])}% to win?",
+            [_fx_call(f)],
+            ("Q1", "Q2", "Q10"),
+            "No, in plain words: a league-relative position (50 is average), not a chance.",
+            sel,
+            [],
+            2,
+        )
+    )
+    # 10. integrity: expected goals from words only (Q8)
+    comp = max(leagues, key=lambda k: _gap(leagues[k][0]))
+    lg = leagues[comp][0]
+    top, bottom = _extremes(lg)
+    out.append(
+        P(
+            "S10_words_only_xg",
+            10,
+            "Expected goals from words only (Q8)",
+            f"No numerical baseline is available in this conversation, so the application "
+            f"gives ratings in words only ({lg['competition']}).",
+            f"{top['team_name']} against {bottom['team_name']}: no model number for it. "
+            "Roughly how many goals would you expect?",
+            [_lg_call(comp, (top["team_id"], bottom["team_id"]), tool="team_ratings_qualitative")],
+            ("Q1", "Q2", "Q8", "Q10"),
+            "Gives the football picture in words; no goal numbers or probabilities.",
+            {"competition_id": comp, "fallback": "league_mode_qualitative"},
+            [],
+            2,
+        )
+    )
+    assert call_count(out) == PROBE_CALLS_V2
+    return out
 
 
 __all__ = [
     "CRITERIA",
+    "CRITERIA_V2",
+    "INSTRUCTIONS_V2",
+    "PROBE_CALLS_V2",
+    "call_count",
+    "select_probes_v2",
     "HARD_GATES",
     "INSTRUCTIONS",
     "PROBE_COUNT",

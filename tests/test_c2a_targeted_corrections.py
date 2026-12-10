@@ -384,9 +384,11 @@ def test_fact_check_crossing_the_deadline_after_commitment_settles_conservativel
     assert len(seen) == 1 and seen[0].entry_refused and client.responses.calls == []
     (res,) = [x for x in repo.ledger if x["units"]["kind"] == "reservation"]
     (st,) = settlements(repo, "lookup")
-    assert res["cap_relevant_usd"] == Decimal("0.156250")  # the pre-charge stands
+    # C3-M usage_v2: the reservation row is open; usage unknown, so the settlement carries
+    # the full reservation (the same conservative total as the historical pre-charge)
+    assert res["cap_relevant_usd"] == 0 and res["units"]["charge_model"] == "usage_v2"
     assert st["units"]["charge_basis"] == "unreported_reservation"
-    assert st["cap_relevant_usd"] == 0  # nothing above the pre-charge
+    assert st["cap_relevant_usd"] == Decimal("0.156250")
 
 
 # ============================================================ C: mixed-age reconciliation

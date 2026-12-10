@@ -75,6 +75,16 @@ def investigation_config_problems(provider, fact_provider, config) -> list[str]:
     return out
 
 
+def require_profile_authorisation(config, authorise) -> None:
+    """C3-M (P9-C3M-LIMITS): the activity-limits profile is trusted server-side
+    configuration. The ``private`` profile (no day count on conversation, two lookups in
+    flight) is refused unless the authoritative authoriser requires the owner role, so a
+    non-owner account can never run under it."""
+    if config.profile == "private" and getattr(authorise, "require_role", None) != "owner":
+        raise TypeError("the private limits profile needs an authoriser that requires the "
+                        "owner role")  # fmt: skip
+
+
 def require_investigation_config(provider, fact_provider, config) -> None:
     problems = investigation_config_problems(provider, fact_provider, config)
     if problems:
@@ -157,6 +167,7 @@ def runtime_from_env(store, repo_for, *, authorise, workers: ProviderWorkers | N
     fact_provider = OpenAIResponsesProvider(client, FACT_CHECK)
     config = BudgetConfig.from_env()
     require_investigation_config(provider, fact_provider, config)  # CP9.5-C2a, fail closed
+    require_profile_authorisation(config, authorise)  # C3-M, fail closed
     return ResearchRuntime(
         store=store,
         repo_for=repo_for,

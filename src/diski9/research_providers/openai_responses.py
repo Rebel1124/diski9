@@ -112,7 +112,7 @@ DISCUSSION_PROBE = ProviderSettings(
     max_output_tokens=1600,
     deadline_s=90.0,
     stream=False,
-    max_input_chars=14_000,
+    max_input_chars=18_000,
 )
 TOOL_FREE_SETTINGS = (ASSESSMENT, DISCUSSION_PROBE)
 

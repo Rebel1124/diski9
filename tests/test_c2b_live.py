@@ -97,8 +97,11 @@ def test_completed_call_reserves_settles_and_writes_only_ledger_rows():
     assert r.status == "completed" and r.output == answer
     kinds = [x["units"]["kind"] for x in env.rows()]
     assert kinds == ["reservation", "settlement"]
-    assert env.rows("reservation")[0]["cap_relevant_usd"] == Decimal("0.085000")
-    assert r.cap_relevant_usd == "0.085000" and r.charge_basis
+    # C3-M usage_v2: the 0.085 reservation is open, then released to usage x 1.25
+    res = env.rows("reservation")[0]
+    assert res["cap_relevant_usd"] == 0 and res["units"]["reserved_usd"] == "0.085000"
+    assert res["units"]["activity"] == "conversation"
+    assert r.cap_relevant_usd == "0.027750" and r.charge_basis == "reported"
     assert Decimal(r.estimated_usd) == Decimal("0.022200")  # 3600 in, 1500 out
     # nothing but ledger rows: no research run, thread, Your View or portfolio
     assert env.repo._rows == {} and len(env.repo.ledger) == 2
@@ -353,7 +356,7 @@ def test_offline_suite_run_writes_reports_and_only_ledger_rows(tmp_path):
     n = sum(len(s.rounds) for s in scripts)
     assert rep["error"] is None and rep["rubric"]["scripts_passed"] == len(scripts)
     assert rep["cost"]["calls"] == n and len(env.client.responses.calls) == n
-    assert Decimal(rep["cost"]["cap_relevant_usd"]) == Decimal("0.085") * n
+    assert Decimal(rep["cost"]["cap_relevant_usd"]) == Decimal("0.02775") * n  # usage_v2
     assert "not an accepted production investigation" in rep["anchor"]["label"]
     assert env.repo._rows == {}
     assert {r["operation"] for r in env.repo.ledger} == {"lookup"}
@@ -372,7 +375,9 @@ def test_running_stop_never_exceeds_the_approved_total(tmp_path):
     env, scripts = _suite_env()
     rep = _run(env, scripts, tmp_path, approved_total=Decimal("0.17"))
     started = [c for c in rep["calls"] if c["status"] != "not_started"]
-    assert len(started) == 2 and len(env.client.responses.calls) == 2
+    # usage_v2: each call settles at 0.02775, and a call starts only while used + one 0.085
+    # reservation fits: 0, 0.028, 0.056 and 0.083 fit; 0.111 does not
+    assert len(started) == 4 and len(env.client.responses.calls) == 4
     assert any(c.get("reason") == "approved_total_reached" for c in rep["calls"])
     assert Decimal(rep["cost"]["cap_relevant_usd"]) <= Decimal("0.17")
 

@@ -399,7 +399,11 @@ def test_fact_check_verified_with_grounded_source(env):
     assert r.sources[0]["date_basis"] == "model_reported_unverified"
     kinds = [x["units"]["kind"] for x in env.repo.ledger]
     assert kinds == ["reservation", "settlement"]
-    assert env.repo.ledger[0]["cap_relevant_usd"] == Decimal("0.156250")
+    # C3-M usage_v2: the reservation is open (no charge); the settlement carries the charge
+    assert env.repo.ledger[0]["cap_relevant_usd"] == 0
+    assert env.repo.ledger[0]["units"]["charge_model"] == "usage_v2"
+    assert env.repo.ledger[0]["units"]["reserved_usd"] == "0.156250"
+    assert env.repo.ledger[1]["cap_relevant_usd"] > 0
     assert "question" not in json.dumps(env.repo.ledger, default=str).lower()
     assert "Betway" not in json.dumps(env.repo.ledger, default=str)
 
@@ -475,12 +479,13 @@ def test_fact_check_settlement_is_idempotent_and_needs_a_reservation(env):
     lookup_id = env.repo.ledger[0]["units"]["lookup_id"]
     st = budget.settle(pricing, Decimal("0.15625"), Decimal("0.125"), operation="lookup",
                        sent=True, usage={"openai_input": 1}, provider="openai", model="m",
-                       lookup_id=lookup_id)  # fmt: skip
+                       lookup_id=lookup_id, charge_model=budget.USAGE_V2)  # fmt: skip
     assert env.repo.settle_lookup(lookup_id, st, user_id=env.owner.user_id, assistant="lucy",
                                   at=S.NOW) is False  # fmt: skip
     assert len(env.repo.ledger) == 2
     s = usage_summary(env.rt, owner=env.owner)
-    assert s["fact_check_precharges"]["count"] == 1
+    assert s["fact_check_precharges"]["count"] == 0  # usage_v2: no pre-charge rows
+    assert s["open_lookup_reservations"]["count"] == 0  # settled
     with pytest.raises(LifecycleError):
         env.repo.settle_lookup("unknown", st, user_id=env.owner.user_id, assistant="lucy",
                                at=S.NOW)  # fmt: skip
@@ -494,7 +499,7 @@ def test_fact_check_limits_and_timeout(store_path):
     r = ask(env)
     assert r.reason == "timeout" and r.settlement == "unreported_reservation"
     rows = env.repo.ledger
-    assert rows[-1]["cap_relevant_usd"] == 0  # covered by the pre-charge
+    assert rows[-1]["cap_relevant_usd"] == Decimal("0.156250")  # usage unknown: full reservation
     env.script(final_response(fc_answer()))
     ask(env)
     assert ask(env).reason == "daily_limit"

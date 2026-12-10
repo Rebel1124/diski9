@@ -359,7 +359,37 @@ class InMemoryRepository:
                 and x["at"] > now - timedelta(seconds=cfg.fact_check_inflight_s)
                 for x in rows
             ),
+            open_lookup_reserved=sum((Decimal(x["units"]["reserved_usd"]) for x in rows
+                                      if x["operation"] == "lookup"
+                                      and x["units"].get("kind") == "reservation"
+                                      and budget.is_usage_v2(x["units"])
+                                      and x["units"].get("lookup_id") not in settled),
+                                     Decimal(0)),
+            conversation_lookups_today=sum(
+                x["operation"] == "lookup" and x["units"].get("kind") == "reservation"
+                and x["units"].get("activity") == "conversation"
+                and per.day_start <= x["at"] < per.day_end for x in rows),
+            recent_lookups=sum(
+                x["operation"] == "lookup" and x["units"].get("kind") == "reservation"
+                and x["at"] > now - timedelta(seconds=cfg.runaway_window_s) for x in rows),
         )  # fmt: skip
+
+    def _sweep_lookups_locked(self, user_id, now, cfg) -> list[str]:
+        """Settle unsettled usage_v2 lookup reservations older than the lookup abandon
+        threshold at their full reservation (C3-M; precharge rows need no sweep)."""
+        rows = [x for x in self.ledger if x["user_id"] == user_id]
+        settled = {x["units"].get("lookup_id") for x in rows
+                   if x["units"].get("kind") == "settlement"}  # fmt: skip
+        due = [x for x in rows if x["operation"] == "lookup"
+               and x["units"].get("kind") == "reservation" and budget.is_usage_v2(x["units"])
+               and x["units"].get("lookup_id") not in settled
+               and (now - x["at"]).total_seconds() >= cfg.lookup_abandon_after_s]  # fmt: skip
+        for x in due:
+            st = budget.abandoned_lookup_settlement(x)
+            self._ledger_row(user_id, x["assistant"], None, "lookup", st.provider, st.model,
+                             st.ledger_units(), st.estimated_usd, st.safety_factor,
+                             st.cap_relevant_usd, now)  # fmt: skip
+        return [x["units"]["lookup_id"] for x in due]
 
     def _running_locked(self, user_id) -> list:
         return [x for x in self._rows.values() if x.user_id == user_id and x.status == "running"]
@@ -426,21 +456,25 @@ class InMemoryRepository:
             if any(x["units"].get("lookup_id") == lookup_id for x in self.ledger):
                 raise LifecycleError("fact-check identifier already used")
             self._reconcile_locked(user_id, reservation.now, reservation.config, reconcile)
+            self._sweep_lookups_locked(user_id, reservation.now, reservation.config)
             budget.check(self._budget_state(user_id, reservation), reservation)
             units = budget.lookup_reservation_units(lookup_id, reservation)
             self._ledger_row(user_id, assistant, None, "lookup", reservation.provider,
                              reservation.model, units, reservation.estimated_usd,
-                             reservation.safety_factor, reservation.reserved_usd,
+                             reservation.safety_factor,
+                             budget.lookup_reservation_cap(reservation),
                              reservation.now)  # fmt: skip
 
     def settle_lookup(self, lookup_id, settlement, *, user_id, assistant, at) -> bool:
         with self._lock:
             mine = [x for x in self.ledger if x["user_id"] == user_id
                     and x["units"].get("lookup_id") == lookup_id]  # fmt: skip
-            if not any(x["units"].get("kind") == "reservation" for x in mine):
+            res = [x for x in mine if x["units"].get("kind") == "reservation"]
+            if not res:
                 raise LifecycleError("no reservation for this fact-check")
             if any(x["units"].get("kind") == "settlement" for x in mine):
                 return False  # idempotent: already settled
+            budget.require_matching_charge_model(res[0]["units"], settlement)
             self._ledger_row(user_id, assistant, None, "lookup", settlement.provider,
                              settlement.model, settlement.ledger_units(),
                              settlement.estimated_usd, settlement.safety_factor,
@@ -449,7 +483,9 @@ class InMemoryRepository:
 
     def reconcile_abandoned(self, now, config, *, user_id, reconcile) -> list[str]:
         with self._lock:
-            return self._reconcile_locked(user_id, now, config, reconcile)
+            done = self._reconcile_locked(user_id, now, config, reconcile)
+            self._sweep_lookups_locked(user_id, now, config)  # usage_v2 lookups (C3-M)
+            return done
 
     def usage_summary(self, now, config, *, user_id) -> dict:
         with self._lock:
@@ -472,9 +508,19 @@ def summarise(rows: list[dict], running: list[dict], now: datetime, config) -> d
     settle = [x for x in month if x["units"].get("kind") == "settlement"]
     by = lambda b: [x for x in settle if x["units"].get("charge_basis") == b]  # noqa: E731
     total = lambda xs, k: sum((Decimal(x[k]) for x in xs), Decimal(0))  # noqa: E731
-    pre = [x for x in month if x["operation"] == "lookup"
-           and x["units"].get("kind") == "reservation"]  # fmt: skip
-    open_res = budget.open_reserved(running)  # sealed reservations (legacy rows: 0.60)
+    pre = [
+        x
+        for x in month
+        if x["operation"] == "lookup"
+        and x["units"].get("kind") == "reservation"
+        and not budget.is_usage_v2(x["units"])
+    ]
+    settled_ids = {x["units"].get("lookup_id") for x in settle}
+    v2_open = [x for x in month if x["operation"] == "lookup"
+               and x["units"].get("kind") == "reservation" and budget.is_usage_v2(x["units"])
+               and x["units"].get("lookup_id") not in settled_ids]  # fmt: skip
+    v2_open_usd = sum((Decimal(x["units"]["reserved_usd"]) for x in v2_open), Decimal(0))
+    open_res = budget.open_reserved(running) + v2_open_usd  # sealed reservations
     cap = total(month, "cap_relevant_usd")
     lookup_unreported = [x for x in by("unreported_reservation") if x["operation"] == "lookup"]
     research_unreported = [x for x in by("unreported_reservation") if x["operation"] == "research"]
@@ -485,8 +531,14 @@ def summarise(rows: list[dict], running: list[dict], now: datetime, config) -> d
         "ceiling_usd": config.monthly_ceiling_usd,
         "settled_estimated_provider_usd": total(by("reported"), "estimated_usd"),
         "buffered_cap_relevant_usd": cap,
-        "open_investigation_reservations": {"count": len(running), "usd": open_res},
+        "open_investigation_reservations": {"count": len(running), "usd": open_res - v2_open_usd},
         "fact_check_precharges": {"count": len(pre), "usd": total(pre, "cap_relevant_usd")},
+        "open_lookup_reservations": {"count": len(v2_open), "usd": v2_open_usd},
+        # best estimate of provider cost: every settlement's list estimate (reported usage,
+        # else the reservation's); used by the estimate-based reconciliation (C3-M)
+        "settled_estimated_all_usd": sum(
+            (Decimal(x.get("estimated_usd") or 0) for x in settle), Decimal(0)
+        ),
         "unreported_charged_at_reservation": {
             "investigations": len(research_unreported),
             "investigations_usd": total(research_unreported, "cap_relevant_usd"),
