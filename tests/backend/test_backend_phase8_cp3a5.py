@@ -448,11 +448,15 @@ const openLabFor = async (p, fid) => {
   await link().first().click();
   await p.waitForURL(/ctx=challenge/); await until(p, 'frozen:');
 };
+// CP9.6-B/C: the match context box is in the Evaluate stage (no accordion)
 const ctxHome = async (p) => {
-  const acc = p.locator('.ctx-acc').first();
-  if (!(await acc.evaluate(e => e.open))) await acc.locator('summary').click();
+  await p.locator('.lab-tab.t-evaluate').click();
+  await p.locator('#ctx-home').waitFor({ state: 'visible' });
   return p.locator('#ctx-home').inputValue();
 };
+// the Weekly Challenge panel (#lab-challenge) is shown with the Decide stage only; the
+// Match Lab keeps the last stage, so read or use the panel after opening Decide
+const decide = async (p) => { await p.locator('.lab-tab.t-decide').click(); await p.waitForTimeout(150); };
 const setHome = async (p, v, shown) => {
   await ctxHome(p); await p.locator('#ctx-home').fill(v); await p.locator('#ctx-home').press('Tab');
   await p.waitForFunction((s) => document.querySelector('#ctx-home').value === s, shown); await idle(p, 800);
@@ -499,7 +503,7 @@ GUEST = r"""
     // a challenge match: frozen first, then the latest data (research only), then back
     const link = p.locator('.ch-lab-link:visible').first();
     r.link = await link.getAttribute('href');
-    await link.click(); await p.waitForURL(/ctx=challenge/); await until(p, 'frozen:');
+    await link.click(); await p.waitForURL(/ctx=challenge/); await until(p, 'frozen:'); await decide(p);
     r.toggleShown = await p.locator('#lab-latest-wrap').isVisible();
     r.toggleOff = !(await latest(p).isChecked());
     await p.waitForFunction(() => document.querySelector('#lab-challenge').innerText.trim().length > 0, null, { timeout: 15000 }).catch(() => {});
@@ -581,7 +585,7 @@ ACCOUNT = r"""
   await p.waitForFunction(() => document.querySelector('#lab-market input:checked').value === 'BTTS');
   await until(p, 'model calculated');
   out.stillLatest = await latest(p).isChecked();
-  out.latestPanel = await txt(p, '#lab-challenge');
+  await decide(p); out.latestPanel = await txt(p, '#lab-challenge');
   out.totalInLatest = await txt(p, '#ch-strip');
   await shot(p, 'lab_latest_signed_in', w);
   await latest(p).click(); await until(p, 'frozen:');
@@ -590,7 +594,7 @@ ACCOUNT = r"""
   await shot(p, 'lab_frozen_signed_in', w);
   // a selection made from the frozen Match Lab
   await p.locator('#lab-back').click(); await homeReady(p);
-  await openLabFor(p, fid(KEYS[2]));
+  await openLabFor(p, fid(KEYS[2])); await decide(p);
   await p.locator(sel({ k: KEYS[2], t: 'labpick' })).click(); await idle(p, 1000);
   out.stripAfterLabPick = await txt(p, '#ch-strip');
   // back to Portfolio Build on page 2: the page is kept across the Match Lab
@@ -677,7 +681,7 @@ AFTER = r"""
   out.builderHidden = await p.locator('#ch-root').isHidden();
   await shot(p, 'home_' + MODE, 1280);
   if (MODE === 'locked') {
-    await p.goto(BASE + `lab?fixture=${FID}&ctx=challenge&round=${ROUND}`); await until(p, 'frozen:');
+    await p.goto(BASE + `lab?fixture=${FID}&ctx=challenge&round=${ROUND}`); await until(p, 'frozen:'); await decide(p);
     await p.waitForFunction(() => document.querySelector('#lab-challenge').innerText.trim().length > 0, null, { timeout: 15000 }).catch(() => {});
     out.panel = await txt(p, '#lab-challenge');
     out.labPicks = await p.locator(`#lab-challenge button[id*='"t":"labpick"']:not([disabled])`).count();

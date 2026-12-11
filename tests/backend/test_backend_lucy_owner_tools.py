@@ -55,8 +55,27 @@ def statements(engine):
     return seen, lambda: sa.event.remove(engine, "before_cursor_execute", listen)
 
 
+def _earliest_close(engine):
+    """A close for this module's round that makes it the current round (the open round
+    with the earliest deadline ahead), whatever open rounds other modules left in the
+    shared session database: a day ahead, or a minute before the earliest open deadline,
+    never sooner than two hours (after the synthetic first kickoff)."""
+    from datetime import timedelta
+
+    with engine.connect() as conn:
+        now, first = conn.execute(sa.text(
+            "SELECT now(), min(deadline_at) FROM app.rounds "
+            "WHERE status = 'open' AND deadline_at > now()")).one()  # fmt: skip
+    close = now + timedelta(days=1)
+    if first is not None:
+        close = min(close, first - timedelta(minutes=1))
+    assert close >= now + timedelta(hours=2), "another open round closes too soon"
+    return close
+
+
 def test_owner_and_match_isolation_through_the_registry(engine, store, op):
-    p, view, _, _ = _rolling_submission(engine, op, store, 5611)
+    # my_your_view reads the current round (Lucy is pinned to the match, not a round)
+    p, view, _, _ = _rolling_submission(engine, op, store, 5611, close_at=_earliest_close(engine))
     other = lucy(engine)
     mine = registry(engine, store, p)
     theirs = registry(engine, store, other)

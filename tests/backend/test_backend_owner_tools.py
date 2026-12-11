@@ -366,11 +366,12 @@ def test_development_rounds_follow_the_deployment_visibility(engine, store, op):
 
 
 # ------------------------------------------------------------------ selections and provenance
-def _rolling_submission(engine, op, store, seed):
+def _rolling_submission(engine, op, store, seed, **publish):
     """A rolling round: the owner saves a round view on FIX_A (edition 2 baseline), then
-    confirms on edition 3; a newer edition 4 follows the confirmation."""
+    confirms on edition 3; a newer edition 4 follows the confirmation. ``publish`` is
+    passed to :func:`publish_rolling` (e.g. ``close_at``)."""
     p = lucy(engine)
-    view, snap, _ = publish_rolling(engine, op, seed=seed, transform=remap(WORLD_MAP))
+    view, snap, _ = publish_rolling(engine, op, seed=seed, transform=remap(WORLD_MAP), **publish)
     ed = lambda c: editions.publish_edition(engine, svc.SYSTEM, view.id, c,  # noqa: E731
                                             source="development")  # fmt: skip
     ed(reprice(snap, now_of(engine)))
