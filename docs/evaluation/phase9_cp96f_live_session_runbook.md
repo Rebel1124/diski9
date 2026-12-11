@@ -147,7 +147,15 @@ so it is normally a little higher).
 
 - Keep `~/Diski9-Phase9-eval/lucy-live/session-*.json` and the reconcile output for the
   review. They hold no keys, no conversation text and no research content.
-- Weekly cleanup: expired conversation turns are deleted the first time a session enters a
-  new research week, and by `uv run diski9 lucy-purge-conversations` (the deployment's
-  daily timer `deploy/systemd/diski9-lucy-purge.timer`; on the Mac run it manually if you
-  wish). Access to a previous week ends at Monday 00:00 SAST regardless.
+- Weekly cleanup differs by environment:
+  - **Linux deployment (production host):** the systemd timer
+    `deploy/systemd/diski9-lucy-purge.timer` runs `diski9 lucy-purge-conversations` daily
+    at 00:15 SAST. It must be enabled and verified at deployment
+    (`docs/operations_hosting.md`, install step 4); this is a deployment requirement,
+    not part of this session.
+  - **Mac evaluation environment:** there is no systemd and nothing to install. The
+    application deletes expired turns itself the first time a Lucy session enters a new
+    research week, and you can run `uv run diski9 lucy-purge-conversations` at any time
+    (idempotent; it prints the number deleted). No launchd job is needed.
+  - In both, access to a previous week ends at Monday 00:00 SAST regardless of whether
+    cleanup has run; cleanup only frees the storage.

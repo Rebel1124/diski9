@@ -56,6 +56,9 @@ def test_no_look_ahead_a_later_snapshot_is_never_used(eng):
     st, _ = standings(eng, S.NOW - timedelta(days=2))
     assert st["available"] and st["source"] == "calculated"
     assert st["cutoff"] == S.NOW - timedelta(days=2)
+    lead = text_of(pt._standings_section(vm_with(st, S.ARSENAL, S.LEEDS)))
+    assert "Calculated table (not official): results before" in lead  # named in the heading
+    assert "Official standings" not in lead and "points deductions" in lead
     early, _ = standings(eng, S.NOW - timedelta(days=400))  # before any result
     assert not early["available"] and "No league results" in early["reason"]
 
@@ -156,6 +159,10 @@ def test_section_highlights_sorts_and_is_collapsed(eng):
     assert orders["team"] == "Arsenal"  # alphabetical
     txt = text_of(sec)
     assert "Official standings as retrieved" in txt and "results before" in txt
+    assert "Calculated table" not in txt
+    cells = find(tables[0], lambda n: isinstance(n, html.Td)
+                 and getattr(n, "className", "") == "lt-team")  # fmt: skip
+    assert cells and all(c.title == text_of(c) for c in cells)  # full name if truncated
     assert "does not change the estimated goals" in txt
     assert pt.STANDINGS_TOGGLE_JS.count("lt-by-") == 1
 

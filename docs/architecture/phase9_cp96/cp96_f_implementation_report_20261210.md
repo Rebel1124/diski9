@@ -409,3 +409,94 @@ started.
 - Ruff check and format: clean.
 
 The full suite was not rerun after this test-only change. The other 5,442 tests passed in this run. An integrated CI run needs owner authorisation.
+
+## 14. Owner review before CI 228 (11 Dec 2026)
+
+### 14.1 Lucy owner-tools isolation test: deterministic, no real-time wait in practice
+
+**Options considered.**
+- *Controlled time.* `rounds.current_round` reads the database clock
+  (`transaction_timestamp()`), so the test cannot control it without a production change.
+  Rejected.
+- *Cleanup of other modules' rounds.* This would change other modules' data in the shared
+  session database. Rejected as unsafe.
+- *Isolated fixtures.* A separate database per module would be an infrastructure
+  redesign. Rejected.
+- *The product's own tie-break.* When several open rounds share the earliest deadline,
+  `current_round` shows the most recently published one. **Adopted.**
+
+**Solution.**
+- The test's round closes at the same second as the earliest other open deadline (a day
+  ahead when there is none).
+- Publication truncates to the second, so the test's round never closes later than that
+  deadline. Being published last, it is the current round under the product rule.
+- No production change. All isolation assertions are unchanged.
+- The one residual wait: if another round closes within 20 s (too soon for any round to
+  publish and confirm), the test waits for that deadline to pass.
+  - **Maximum wait: 21 s**, and only in that case.
+  - Waits seen so far: 0 s in every observed CI and local ordering.
+  - The previous version could wait up to about 6 minutes.
+
+**Targeted results.**
+- Leftover round closing 90 min ahead (the CI 227 condition): passed, 1 s, no wait.
+- Leftover round closing 8 s ahead: passed after a 9 s wait.
+- Mutation (test round 1 s after the leftover): failed as expected. The tie-break is
+  what makes the test pass.
+- `test_backend_locked_entry` + Lucy owner tools + owner tools: 42 passed.
+
+### 14.2 Current league table
+
+**Concrete issues found and corrected.**
+- A calculated table was only identified in the note below it. The heading now reads
+  "Calculated table (not official): results before …"; official tables keep "Official
+  standings as retrieved …".
+- Team names cut short on mobile now carry the full name as a tooltip.
+
+**Confirmed unchanged.**
+- The calculated table's note on tie-breakers, awarded results and points deductions.
+- The cutoff: official snapshots retrieved at or before the cutoff only, results with
+  kickoff before the cutoff only, no look-ahead (tested).
+- Mobile readability at 390 px: 12.5 px text, aligned numerals, all ten columns, no
+  horizontal scroll (browser-tested).
+
+**Tests and screenshots.**
+- New assertions in the existing tests. League table module: 8 passed.
+- CP9.6 modules: 177 passed. Ruff clean.
+- Screenshots refreshed.
+
+### 14.3 Deployment cleanup timer
+
+- **Linux hosting guide (`docs/operations_hosting.md`):**
+  - Install step 4 now enables `diski9-lucy-purge.timer` and verifies it
+    (`list-timers`, one manual run, journal).
+  - The database-restore freeze now stops it as well.
+- **Mac runbook:** states there is no systemd timer on the Mac. In-process cleanup runs
+  once per new week, and the manual command is optional.
+
+### 14.4 LiveKit token test in CI
+
+**Why it skips.**
+- `test_token_dispatches_the_worker_with_signed_metadata_and_no_tracks` needs
+  `livekit-api`.
+- That package is only in the optional `lucy-live` extra (`livekit-agents` 1.9.1,
+  `livekit-api` 2.0.1). CI installs `server` and `lucy` only, so the token test skips.
+
+**Coverage.**
+- *Locally:* it runs against the same pinned `livekit-api` 2.0.1 and passed in the §13
+  CI-equivalent run (0 skips). It checks the signed claims: identity, metadata, no
+  publishing, data channel only, and agent dispatch.
+- *Not offline-verifiable:* acceptance of the token by a real LiveKit server, worker
+  dispatch, and text both ways. These are live acceptance steps.
+- Adding the extra to CI would pull the LiveKit agent runtime into every run, for one
+  test. CI configuration is unchanged.
+
+### 14.5 CI 228 pre-start confirmation
+- HEAD is pushed with `[skip ci]`; the tree is clean and in sync with origin.
+- **Expected:** 5,443 tests (collected locally), 1 skip (the LiveKit token test above).
+- **Includes:** every CP9.6-F correction and the league table.
+- **Expected runtime:** about 57–60 min against a 90-minute job limit, leaving about 30
+  min of headroom. The job limit was raised from 60 in an earlier phase. There is no
+  step-level timeout.
+- No paid calls, production access or data refresh. CI uses its own disposable
+  PostgreSQL and local Auth.
+

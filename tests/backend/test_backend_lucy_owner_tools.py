@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import dataclasses
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 import sqlalchemy as sa
@@ -35,6 +36,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # the repository r
 
 from tests import football_tools_store as S  # noqa: E402
 
+MIN_CLOSE = timedelta(seconds=20)  # publish + confirm need ~1 s
 OWNER_TOOLS = ("challenge_overview", "my_selections", "my_portfolio_review", "my_your_view")
 
 
@@ -56,28 +58,28 @@ def statements(engine):
 
 
 def _earliest_close(engine):
-    """A close for this module's round that makes it the current round (the open round
-    with the earliest deadline ahead), whatever open rounds other modules left in the
-    shared session database: a day ahead, or a minute before the earliest open deadline.
-    The module needs only a few seconds, so five minutes ahead is enough; should another
-    round close sooner than that, wait for its deadline to pass (it then stops being the
-    current round) rather than race it."""
+    """A close that makes this module's round the current round under the product's own
+    rule (``rounds.current_round``: the open round with the earliest deadline ahead; on a
+    shared earliest deadline, the most recently published), whatever open rounds other
+    modules left in the shared session database. The round closes at the same second as
+    the earliest other open deadline (or a day ahead when there is none); being published
+    after it, it wins the tie, so no waiting is needed. Only when that deadline is under
+    ``MIN_CLOSE`` away (too soon for any round to publish and confirm) does the test wait
+    for it to pass: at most ``MIN_CLOSE`` plus a second."""
     import time
-    from datetime import timedelta
 
-    floor = timedelta(minutes=5)
     query = sa.text("SELECT now(), min(deadline_at) FROM app.rounds "
                     "WHERE status = 'open' AND deadline_at > now()")  # fmt: skip
-    while True:
+    with engine.connect() as conn:
+        now, first = conn.execute(query).one()
+    if first is not None and first - now < MIN_CLOSE:
+        time.sleep((first - now).total_seconds() + 1)  # bounded: under MIN_CLOSE + 1 s
         with engine.connect() as conn:
             now, first = conn.execute(query).one()
-        if first is None or first - now >= floor + timedelta(minutes=1):
-            break
-        time.sleep((first - now).total_seconds() + 1)
     close = now + timedelta(days=1)
-    if first is not None:
-        close = min(close, first - timedelta(minutes=1))
-    assert close >= now + floor, "another open round closes too soon"
+    if first is not None:  # truncated to the second, as publication does: never later
+        close = min(close, first.replace(microsecond=0))
+    assert close - now >= MIN_CLOSE - timedelta(seconds=1), "another open round closes too soon"
     return close
 
 

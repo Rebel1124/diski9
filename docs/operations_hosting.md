@@ -55,7 +55,13 @@ Contents: [1 Host hardening](#1-host-hardening) · [2 Installing the app](#2-ins
    `diski9.wsgi` refuses a relative SQLite path in production.
 3. `diski9 app-db upgrade`, `diski9 app-db check` (head `app_0007`).
 4. Install the units from `deploy/systemd/`; `systemctl enable --now diski9-web
-   diski9-tick.timer diski9-backup.timer`.
+   diski9-tick.timer diski9-backup.timer`. With Lucy deployed (Phase 9, `app_0015`
+   applied), also `systemctl enable --now diski9-lucy-purge.timer` (daily 22:15 UTC =
+   00:15 SAST: deletes previous research weeks' conversation turns only; access to them
+   already ends at Monday 00:00 SAST without it). Verify: `systemctl list-timers
+   diski9-lucy-purge.timer` shows a next run; `systemctl start diski9-lucy-purge.service`
+   then `journalctl -u diski9-lucy-purge.service -n 5` shows a successful run and the
+   number of turns deleted (0 on a new host).
 5. Install the proxy from `deploy/caddy/Caddyfile.example` with the real site name
    and allowlist.
 6. Check: `curl -s http://127.0.0.1:8050/readyz`, `diski9 ops status`, `diski9 ops
@@ -201,7 +207,8 @@ scheduler or provider-capable process connects to it; the old database's hold st
 does not count):
 
 1. **Freeze the host:** create the pause file; `systemctl disable --now
-   diski9-tick.timer diski9-backup.timer`; `systemctl stop diski9-tick.service
+   diski9-tick.timer diski9-backup.timer` (and `diski9-lucy-purge.timer` where Lucy is
+   deployed: it deletes rows in the application database); `systemctl stop diski9-tick.service
    diski9-web`; all `inactive`; no `diski9` process left. Do **not** edit
    `/etc/diski9/diski9.env` yet. Provider calls and refresh stay off.
 2. **Restore the target:** Supabase daily backup in place, Supabase restore to a new

@@ -721,7 +721,10 @@ def _standings_table(st: dict, ids: dict, sort: str) -> html.Table:
               "Goals against", "Goal difference", "Points")  # fmt: skip
     body = [
         html.Tr(
-            [html.Td(str(r["pos"]), className="num"), html.Td(r["team"], className="lt-team")]
+            [
+                html.Td(str(r["pos"]), className="num"),
+                html.Td(r["team"], className="lt-team", title=r["team"]),
+            ]
             + [
                 html.Td(str(r[k]) if k != "gd" else f"{r[k]:+d}", className="num")
                 for k in ("p", "w", "d", "l", "gf", "ga", "gd", "pts")
@@ -751,7 +754,7 @@ def _standings_section(vm: dict) -> html.Details:
         lead = (f"Official standings as retrieved {st['retrieved_at']:%d %b %Y}, using "
                 f"results before {cutoff:%d %b %Y %H:%M} UTC.")  # fmt: skip
     else:
-        lead = f"Results before {cutoff:%d %b %Y %H:%M} UTC."
+        lead = f"Calculated table (not official): results before {cutoff:%d %b %Y %H:%M} UTC."
     kids += [
         html.P(lead, className="pt-goals-lead"),
         dcc.RadioItems(
