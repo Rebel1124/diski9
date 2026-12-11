@@ -58,18 +58,26 @@ def statements(engine):
 def _earliest_close(engine):
     """A close for this module's round that makes it the current round (the open round
     with the earliest deadline ahead), whatever open rounds other modules left in the
-    shared session database: a day ahead, or a minute before the earliest open deadline,
-    never sooner than two hours (after the synthetic first kickoff)."""
+    shared session database: a day ahead, or a minute before the earliest open deadline.
+    The module needs only a few seconds, so five minutes ahead is enough; should another
+    round close sooner than that, wait for its deadline to pass (it then stops being the
+    current round) rather than race it."""
+    import time
     from datetime import timedelta
 
-    with engine.connect() as conn:
-        now, first = conn.execute(sa.text(
-            "SELECT now(), min(deadline_at) FROM app.rounds "
-            "WHERE status = 'open' AND deadline_at > now()")).one()  # fmt: skip
+    floor = timedelta(minutes=5)
+    query = sa.text("SELECT now(), min(deadline_at) FROM app.rounds "
+                    "WHERE status = 'open' AND deadline_at > now()")  # fmt: skip
+    while True:
+        with engine.connect() as conn:
+            now, first = conn.execute(query).one()
+        if first is None or first - now >= floor + timedelta(minutes=1):
+            break
+        time.sleep((first - now).total_seconds() + 1)
     close = now + timedelta(days=1)
     if first is not None:
         close = min(close, first - timedelta(minutes=1))
-    assert close >= now + timedelta(hours=2), "another open round closes too soon"
+    assert close >= now + floor, "another open round closes too soon"
     return close
 
 

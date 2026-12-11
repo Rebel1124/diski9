@@ -358,3 +358,54 @@ No integrated CI had run since CP9.6-B/C, so these had not been seen before.
 `test_backend_phase8_cp3a5` still refers to the retired accordion. It runs only against
 a real Supabase Auth server and is skipped locally and in CI, so it is noted here rather
 than changed.
+
+## 12. Integrated CI 227 (authorised single run, 11 Dec 2026)
+
+**Run.** Run 48705961277, CI 227, `workflow_dispatch` on `feature/phase-9-lucy` at
+ae9e847. CI configuration was unchanged. Ran 03:27:49–04:25:57 UTC (58 min job; pytest
+56 min 28 s). There were no paid calls, no production access, no data refresh, and no
+concurrent run.
+
+**Outcome: failed.** 5,440 passed, 2 failed and 1 skipped, out of 5,443. CI was not
+rerun.
+
+| Test | Root cause | Correction (e263895) |
+|---|---|---|
+| `test_backend_lucy_owner_tools::test_owner_and_match_isolation_through_the_registry` (new in CP9.6-F) | Test isolation. Lucy's `my_your_view` is pinned to the match, not a round, so it reads the current round: the open round with the earliest deadline ahead. `test_backend_locked_entry` runs just before it in the shared session database and leaves an open round closing 3 h ahead. That round displaced this test's round, which closed a day ahead. The local run also showed this; I wrongly put it down to interference. | The test's round now closes a minute before any other open round, so the product's own current-round rule selects it. If another round closes within six minutes, the test waits for it to pass. (A first version also required at least 2 h; §13 corrects that.) Assertions unchanged. The product rule is unchanged. |
+| `test_backend_phase8_cp3a5::test_cp3a_integrated_journeys` (runs only with a real Supabase Auth server, so it was skipped locally) | Not updated for the accepted four-stage Match Lab. It opened the retired context accordion, and the Weekly Challenge panel is shown only with Decide. | Match context is set via Evaluate, and Decide is opened before the Weekly Challenge panel is read or used, so "empty" checks cannot pass merely because the panel is hidden. Assertions unchanged. |
+
+**Local verification.** Both corrections pass locally. The full local suite was then
+rerun under CI-equivalent conditions, using the official Supabase Auth v2.198.0 release
+binary (the version CI uses) against the disposable PostgreSQL, so the CI-only
+auth/browser tests also ran. Its result is recorded in §13.
+
+**CI status.** A further integrated CI run needs owner authorisation; none has been
+started.
+
+## 13. CI-equivalent local rerun (11 Dec 2026)
+
+**Conditions.**
+- Full suite at e263895 against the disposable PostgreSQL (port 55432).
+- Real Supabase Auth: the official v2.198.0 release binary, prepared by `tools/local_auth/local_auth.py`.
+- `DISKI9_REQUIRE_SUPABASE_AUTH=1` and `DISKI9_REQUIRE_BROWSER=1`, so nothing that CI runs could skip.
+- No paid calls, no production access and no data refresh.
+
+**Result: 5,442 passed, 1 failed, 0 skipped (5,443), 1 h 08 min 50 s.**
+- The cp3a5 integrated journeys passed with real auth.
+- The one failure was the owner-tools isolation test.
+  - Its first correction refused to run when another open round closed within 2 h.
+  - Here a round left by `test_backend_locked_entry` closed 1 h 34 min ahead, so the guard failed.
+  - The 2 h floor was arbitrary: the module needs only seconds, and a round closing 12 minutes ahead publishes and passes.
+
+**Second correction.**
+- The test's round closes a minute before the earliest other open deadline.
+- If that deadline is within six minutes, the test waits for it to pass, then re-checks.
+- Assertions are unchanged.
+
+**Verification of the second correction.**
+- With a leftover round closing 90 min ahead (the failing condition): passed.
+- With a leftover round closing 3 min ahead: passed after its 181 s wait.
+- `test_backend_locked_entry` + Lucy owner tools + owner tools: 42 passed.
+- Ruff check and format: clean.
+
+The full suite was not rerun after this test-only change. The other 5,442 tests passed in this run. An integrated CI run needs owner authorisation.
