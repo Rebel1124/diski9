@@ -180,7 +180,12 @@ def test_state_c_findings_stay_in_words(env):
         svc.research_view = lambda fid: view
         t = _text(findings(svc, c))
     assert "Works against Brookvale" in t and "words rather than numbers" in t
-    assert "Impact" not in t and not any(ch.isdigit() for ch in t.split("sealed")[0])
+    # no numbers in words-only research; the saved-research date (CP9.6 Stage 1) is a
+    # completion time, not an estimate, so it is left out of the check
+    from diski9.app.lucy_research_ui import saved_line
+
+    words = t.replace(saved_line(view.get("sealed_at")), "")
+    assert "Impact" not in t and not any(ch.isdigit() for ch in words.split("sealed")[0])
 
 
 # ----------------------------------------------------- revisions and agreement
@@ -246,11 +251,14 @@ def test_card_states_confirmation_and_reuse(env):
         t = _text(research_card(svc, c))
         assert "Analyse Match" in t and "five areas" in t
         t = _text(research_card(svc, c, mode="confirm"))
-        assert "Start a new investigation?" in t and "US$0.78" in t
+        # CP9.6 Stage 1: the confirmation names the match being authorised
+        assert "Start a new investigation of Brookvale v Ashford?" in t and "US$0.78" in t
         assert svc.research_start(D.MAIN, confirmed=True) == "started"
         svc.desk._jobs[(demo_owner().user_id, D.MAIN)].thread.join(10)
         t = _text(research_card(svc, c))
-        assert "Lucy researched this match" in t and "Run fresh research" in t
+        # CP9.6 Stage 1: stored research is labelled as saved and free to view
+        assert "Saved research · Completed" in t and "Run fresh research" in t
+        assert "does not use your AI allowance" in t
         f = _text(findings(svc, c))
         assert "Lucy's research" in f and "Original research" in f
         assert "Not applied to Your View" in f and "I agree with this view" in f
@@ -436,7 +444,7 @@ def test_browser_analyse_match_journey(env):
         assert out["errors"] == [], out["errors"]
         widths.update(out["widths"])
     for w, r in widths.items():
-        assert "Start a new investigation?" in r["confirm"] and "US$0.78" in r["confirm"], w
+        assert "Start a new investigation of" in r["confirm"] and "US$0.78" in r["confirm"], w
         assert "Lucy is researching this match" in r["progress"], (w, r["progress"])
         assert "Run fresh research" in r["card"], (w, r["card"])
         f = r["findings"]

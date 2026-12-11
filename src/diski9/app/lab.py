@@ -1893,12 +1893,21 @@ def context_line(r: dict, data, ov=None, market: str | None = None) -> html.Div 
 
 
 def _observed(ov, market):
-    """When the market's displayed bookmaker prices were retrieved, or None."""
+    """When Diski 9 last observed the displayed bookmaker prices, or None.
+
+    CP9.6 Stage 1 (owner-approved D2): this is the consensus's ``latest_observation``,
+    the same time the Probabilities and Odds card shows as "seen by Diski 9". It was the
+    displayed market's ``snapshot_at``, which for current prices is when the page's data
+    snapshot was loaded (effectively the page time), not when the odds were seen. The
+    provider's own update time stays separate (``provider_updated_at``, shown on the
+    card); freshness rules are unchanged."""
     try:
         dm = ov.markets[MARKET_OF[market]]
     except (AttributeError, KeyError, TypeError):
         return None
-    return dm.snapshot_at if dm is not None and dm.consensus is not None else None
+    if dm is None or dm.consensus is None:
+        return None
+    return getattr(dm.consensus, "latest_observation", None)
 
 
 def statistics_note(r: dict, data) -> str:

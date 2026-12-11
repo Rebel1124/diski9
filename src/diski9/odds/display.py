@@ -59,7 +59,10 @@ class DisplayedMarket:
     status: Status
     consensus: MarketConsensus | None  # the consensus being displayed (None if unavailable)
     implied: ImpliedProbabilities | None
-    snapshot_at: datetime | None  # retrieval time of the displayed snapshot
+    # when the displayed snapshot was evaluated: for current prices the evaluation time
+    # (``now``), for stale ones the retrieval of the stale snapshot. Not the odds
+    # observation time: that is ``consensus.latest_observation`` (CP9.6 Stage 1).
+    snapshot_at: datetime | None
     age_hours: float | None  # now - latest verified observation of the displayed prices
     reason: str | None = None  # why unavailable / why stale
     # Option 1B: includes an observation made at or before the last recorded fixture change

@@ -19,16 +19,24 @@ idle, thinking and (CP9.6-E) researching states.
 from __future__ import annotations
 
 import json
+import logging
 
-from dash import ALL, Input, Output, State, ctx, dcc, html, no_update
+from dash import ALL, Input, Output, State, dcc, html, no_update
 from dash.exceptions import PreventUpdate
 
-from diski9.lucy.context import STATE_WORDS, ContextError, upcoming_fixtures
+from diski9.lucy.context import (
+    STATE_WORDS,
+    ContextError,
+    resolve_context,
+    upcoming_fixtures,
+)
 from diski9.lucy.demo_model import DEMO_LABEL
-from diski9.lucy.service import LucyRefused
+from diski9.lucy.service import LucyRefused, StaleContext
 
 from .icons import icon
 from .links import RESEARCH, lab_href
+
+log = logging.getLogger(__name__)
 
 PATH = "/lucy"
 WORKSPACE, DOCK = "lw", "ld"
@@ -691,7 +699,24 @@ def stores() -> list:
         dcc.Store(id="lucy-live-cfg", storage_type="memory", data={"transport": live_mode()}),
         dcc.Store(id="lucy-live-in", storage_type="memory"),
         dcc.Store(id="lucy-live-loaded", storage_type="memory"),
+        # CP9.6 Stage 1 match-context binding: the (match, generation) the screen is
+        # drawn for (every action sends it back and is refused if it is no longer
+        # current), and the latest ordered request to change it
+        dcc.Store(id="lucy-ctx-cur", storage_type="memory", data=_binding()),
+        dcc.Store(id="lucy-ctx-req", storage_type="memory"),
+        dcc.Store(id="lucy-ctx-drawn", storage_type="memory"),
     ]
+
+
+def _binding() -> dict | None:
+    """The current (match, generation) for the signed-in owner, or None."""
+    svc = service()
+    if svc is None:
+        return None
+    try:
+        return svc.binding()
+    except LucyRefused:
+        return None
 
 
 def live_mode() -> str:
@@ -801,14 +826,57 @@ def ask_card(fixture_id: int, label: str) -> html.Div:
 
 
 # --------------------------------------------------------------- callbacks
+# CP9.6 Stage 1: one ordered request per change of match. Clicks are detected by their
+# counts (a button not seen before counts from zero), the picker by its value; nothing is
+# requested when the match is already the one drawn. While a request is out the page is
+# marked as loading (actions wait); the binding's arrival clears it (``lucy-ctx-drawn``).
+# The server ignores a request older than one it has applied and never draws a change
+# that a newer one overtook (see ``lucy_context``).
+CTX_CAPTURE_JS = """function(picks, asks, resumes, cur, askIds, resumeIds) {
+    const nu = dash_clientside.no_update;
+    const trig = (dash_clientside.callback_context.triggered || []).map(t => t.prop_id || '');
+    const seen = window.__lucyCtxSeen = window.__lucyCtxSeen || {};
+    const current = cur && cur.f !== undefined ? cur.f : null;
+    let fid = null, ask = false;
+    const scan = (ids, counts, kind) => {
+        let hit = null;
+        (ids || []).forEach((id, k) => {
+            // buttons are drawn with no clicks; one not seen before counts from zero, and
+            // a count below the one seen means it was drawn again
+            const key = kind + ':' + id.f, n = (counts || [])[k] || 0;
+            const was = seen[key] === undefined ? 0 : seen[key];
+            if (n < was) { seen[key] = n; return; }
+            if (n > was) { seen[key] = n; hit = id.f; }
+        });
+        return hit;
+    };
+    const a = scan(askIds, asks, 'ask'), r = scan(resumeIds, resumes, 'resume');
+    if (a !== null) { fid = a; ask = true; }
+    else if (r !== null) { fid = r; }
+    else if (trig.some(p => p.indexOf('lucy-pick') >= 0)) {
+        fid = (picks || []).find(v => v !== null && v !== undefined);
+        if (fid === undefined) { fid = null; }
+    }
+    if (ask) { dash_clientside.set_props('lucy-dock-open', {data: true}); }
+    // no change if the match is the one drawn, or the one already requested and loading
+    const target = document.body.dataset.lucyLoading === '1' ? window.__lucyCtxWant : current;
+    if (fid === null || fid === target) { return nu; }
+    window.__lucyCtxN = ((window.__lucyCtxN || 0) + 1) % 1000;
+    window.__lucyCtxWant = fid;
+    document.body.dataset.lucyLoading = '1';
+    return {f: fid, seq: Date.now() * 1000 + window.__lucyCtxN};
+}"""
+
 SEND_JS = (
-    """function(clicks, submits, chips, values, ids, chipIds, transcripts) {
+    """function(clicks, submits, chips, values, ids, chipIds, transcripts, cur) {
     const t = dash_clientside.callback_context.triggered_id;
     const nu = dash_clientside.no_update;
     const n = (ids || []).length;
     const none = [nu, (ids || []).map(() => nu), (transcripts || []).map(() => nu),
                   (ids || []).map(() => nu)];
     if (!t || typeof t !== 'object') { return none; }
+    // a match is loading: nothing is sent against an ambiguous match (the text stays)
+    if (document.body.dataset.lucyLoading === '1') { return none; }
     let text = '';
     if (t.type === 'lucy-chip') {
         const k = (chipIds || []).findIndex(c => c.w === t.w && c.i === t.i);
@@ -835,7 +903,7 @@ SEND_JS = (
                                 children: 'Lucy is checking the data'}}}}]}};
     const keep = (x) => (Array.isArray(x) ? x : (x ? [x] : []))
         .filter(c => !(c && c.props && c.props.className === 'lucy-chips'));
-    return [{text: text, w: t.w, at: Date.now()},
+    return [{text: text, w: t.w, at: Date.now(), ctx: cur || null},
             ids.map(i => i.w === t.w ? '' : nu),
             (transcripts || []).map(x => keep(x).concat([bubble, typing])),
             ids.map(() => true)];
@@ -868,6 +936,7 @@ def register(app) -> None:
         State({"type": "lucy-input", "w": ALL}, "id"),
         State({"type": "lucy-chip", "w": ALL, "i": ALL}, "id"),
         State({"type": "lucy-transcript", "w": ALL}, "children"),
+        State("lucy-ctx-cur", "data"),
         prevent_initial_call=True,
     )
     # CP9.6-F: in live mode load the text client (served only when LiveKit is configured)
@@ -893,12 +962,27 @@ def register(app) -> None:
         """function(out, cfg) {
         if (!out || !cfg || cfg.transport !== 'livekit') { return dash_clientside.no_update; }
         const live = window.diski9LucyLive;
+        // the match the composer was drawn for (never read back from the page later)
+        const fid = out.ctx && out.ctx.f !== undefined ? out.ctx.f
+                                                         : (live ? live.fixture() : null);
         const done = (m) => dash_clientside.set_props('lucy-live-in',
-            {data: Object.assign({at: Date.now()}, m || {})});
-        if (!live) { done({status: 'failed', text: 'Lucy is still connecting. Try again.'}); }
-        else {
-            live.send(out.text, live.fixture()).then(done)
-                .catch((e) => done({status: 'failed', text: String(e && e.message || e)}));
+            {data: Object.assign({at: Date.now(), w: out.w, asked: fid}, m || {})});
+        // nothing was sent at these stages: the message goes back into the box
+        const unsent = ['session', 'connect', 'join'];
+        if (!live) {
+            done({status: 'failed', stage: 'connect', unsent: out.text,
+                  text: "Lucy is still connecting. Nothing was sent and nothing was " +
+                        "charged. Your message is still in the box: try again in a moment."});
+        } else {
+            live.send(out.text, fid).then(done).catch((e) => {
+                const stage = (e && e.stage) || 'unknown';
+                done({status: 'failed', stage: stage,
+                      unsent: unsent.indexOf(stage) >= 0 ? out.text : null,
+                      // never a raw parser or network message on screen
+                      text: e && e.stage ? e.message
+                            : "Something went wrong talking to Lucy. Check the " +
+                              "conversation before asking again."});
+            });
         }
         return dash_clientside.no_update;
     }""",
@@ -926,6 +1010,7 @@ def register(app) -> None:
         Output({"type": "lucy-status", "w": ALL}, "children"),
         Output({"type": "lucy-orb", "w": ALL}, "className", allow_duplicate=True),
         Output({"type": "lucy-usage", "w": ALL}, "children"),
+        Output({"type": "lucy-input", "w": ALL}, "value", allow_duplicate=True),
         Input("lucy-outbox", "data"),
         State({"type": "lucy-transcript", "w": ALL}, "id"),
         State({"type": "lucy-send", "w": ALL}, "id"),
@@ -939,11 +1024,27 @@ def register(app) -> None:
         svc = service()
         if not outbox or svc is None or live_mode() == "livekit":
             raise PreventUpdate  # live mode: the worker answers (see lucy_live_reply)
+        bound = outbox.get("ctx") if "ctx" in outbox else None
         try:
-            svc.send(None, outbox.get("text", ""))
+            _, res = svc.send(None, outbox.get("text", ""), bound=bound or {})
         except LucyRefused:
             raise PreventUpdate from None
-        return _after_turn(svc, t_ids, s_ids, i_ids, st_ids, o_ids, u_ids)
+        except Exception:  # noqa: BLE001 - the owner sees a plain message, never a crash
+            log.exception("lucy: a local turn failed")
+            res = None
+        out = _after_turn(svc, t_ids, s_ids, i_ids, st_ids, o_ids, u_ids)
+        back = [no_update] * len(i_ids)
+        if res is None or res.reason == "context_changed":
+            from diski9.lucy.engine import owner_message
+
+            text = (owner_message("context_changed") if res is not None else
+                    "Something went wrong and Lucy didn't answer. Your message is back in "
+                    "the box.")  # fmt: skip
+            note = html.P(text, className="lucy-r-msg", role="status")
+            out = ([list(t) + [note] for t in out[0]], *out[1:])
+            back = [outbox.get("text", "") if i["w"] == outbox.get("w") else no_update
+                    for i in i_ids]  # fmt: skip
+        return (*out, back)
 
     @app.callback(
         Output({"type": "lucy-transcript", "w": ALL}, "children", allow_duplicate=True),
@@ -952,6 +1053,7 @@ def register(app) -> None:
         Output({"type": "lucy-status", "w": ALL}, "children", allow_duplicate=True),
         Output({"type": "lucy-orb", "w": ALL}, "className", allow_duplicate=True),
         Output({"type": "lucy-usage", "w": ALL}, "children", allow_duplicate=True),
+        Output({"type": "lucy-input", "w": ALL}, "value", allow_duplicate=True),
         Input("lucy-live-in", "data"),
         State({"type": "lucy-transcript", "w": ALL}, "id"),
         State({"type": "lucy-send", "w": ALL}, "id"),
@@ -973,11 +1075,28 @@ def register(app) -> None:
             raise PreventUpdate from None
         svc.sessions.reload(s)
         out = _after_turn(svc, t_ids, s_ids, i_ids, st_ids, o_ids, u_ids)
+        notes = []
         if reply.get("status") == "failed" and not reply.get("reason"):
-            note = html.P(reply.get("text") or "Lucy is unavailable.", className="lucy-r-msg",
-                          role="status")  # fmt: skip
-            out = ([list(t) + [note] for t in out[0]], *out[1:])
-        return out
+            notes.append(reply.get("text") or "Lucy is unavailable.")
+        asked = reply.get("fixture_id", reply.get("asked"))
+        if (reply.get("status") == "completed" and isinstance(asked, int)
+                and asked != s.active):  # fmt: skip
+            # the owner switched match while Lucy was answering: the reply is in that
+            # match's conversation, never shown as an answer about this one
+            notes.append(f"Lucy answered your question about {_label(svc, asked)}. Choose "
+                         "it under Talking About to read her reply.")  # fmt: skip
+        if notes:
+            extra = [html.P(n, className="lucy-r-msg", role="status") for n in notes]
+            out = ([list(t) + extra for t in out[0]], *out[1:])
+        unsent = reply.get("unsent")
+        back = [unsent if unsent and i["w"] == reply.get("w") else no_update for i in i_ids]
+        return (*out, back)
+
+    def _label(svc, fixture_id) -> str:
+        try:
+            return resolve_context(svc.store, fixture_id).label
+        except ContextError:
+            return "another match"
 
     def _after_turn(svc, t_ids, s_ids, i_ids, st_ids, o_ids, u_ids):
         a = allowance(svc)
@@ -992,6 +1111,22 @@ def register(app) -> None:
             [usage_card(svc) for _ in u_ids],
         )
 
+    # CP9.6 Stage 1: a change of match (the picker, Ask Lucy in Match Lab, or an earlier
+    # match) becomes one ordered request (clicks are counted, not read from Dash's trigger
+    # list). Every request is sent at once; the server applies them in the order they were
+    # made and draws only the newest, so A -> B -> A ends on A.
+    app.clientside_callback(
+        CTX_CAPTURE_JS,
+        Output("lucy-ctx-req", "data"),
+        Input({"type": "lucy-pick", "w": ALL}, "value"),
+        Input({"type": "lucy-ask", "f": ALL}, "n_clicks"),
+        Input({"type": "lucy-resume", "f": ALL}, "n_clicks"),
+        State("lucy-ctx-cur", "data"),
+        State({"type": "lucy-ask", "f": ALL}, "id"),
+        State({"type": "lucy-resume", "f": ALL}, "id"),
+        prevent_initial_call=True,
+    )
+
     @app.callback(
         Output({"type": "lucy-transcript", "w": ALL}, "children", allow_duplicate=True),
         Output({"type": "lucy-ctx", "w": ALL}, "children"),
@@ -1001,10 +1136,8 @@ def register(app) -> None:
         Output({"type": "lucy-ref", "w": ALL}, "children"),
         Output({"type": "lucy-findings", "w": ALL}, "children"),
         Output({"type": "lucy-r-poll", "w": ALL}, "disabled", allow_duplicate=True),
-        Output("lucy-dock-open", "data", allow_duplicate=True),
-        Input({"type": "lucy-pick", "w": ALL}, "value"),
-        Input({"type": "lucy-ask", "f": ALL}, "n_clicks"),
-        Input({"type": "lucy-resume", "f": ALL}, "n_clicks"),
+        Output("lucy-ctx-cur", "data"),
+        Input("lucy-ctx-req", "data"),
         State({"type": "lucy-transcript", "w": ALL}, "id"),
         State({"type": "lucy-ctx", "w": ALL}, "id"),
         State({"type": "lucy-match", "w": ALL}, "id"),
@@ -1015,40 +1148,59 @@ def register(app) -> None:
         State({"type": "lucy-r-poll", "w": ALL}, "id"),
         prevent_initial_call=True,
     )
-    def lucy_context(picks, asks, resumes, t_ids, c_ids, m_ids, r_ids, rs_ids, ref_ids,
-                     f_ids, p_ids):  # fmt: skip
+    def lucy_context(req, t_ids, c_ids, m_ids, r_ids, rs_ids, ref_ids, f_ids, p_ids):
         """Set the match in context (picker, Ask Lucy, or an earlier match). Each match
-        has its own thread: nothing of one match's conversation reaches another."""
+        has its own thread: nothing of one match's conversation reaches another. Every
+        accepted change starts a new context generation; a late, older request changes
+        nothing (the screen keeps the newer match)."""
         svc = service()
-        trig = ctx.triggered_id
-        if svc is None or not isinstance(trig, dict):
-            raise PreventUpdate
-        if trig["type"] == "lucy-pick":
-            fid = next((v for v in picks if v is not None), None)
-        else:
-            clicked = asks if trig["type"] == "lucy-ask" else resumes
-            if not any(clicked):
-                raise PreventUpdate  # rendered, not clicked
-            fid = trig["f"]
-        if fid is None:
+        if svc is None or not isinstance(req, dict) or req.get("f") is None:
             raise PreventUpdate
         try:
-            s, c = svc.set_context(None, fid)
-        except (LucyRefused, ContextError):
+            s, c = svc.set_context(None, req["f"], seq=req.get("seq"))
+        except (StaleContext, ContextError):
+            # an older request than one already applied (or an unknown match): nothing
+            # changes, and the screen is drawn for the match that is current
+            try:
+                s = svc.open()
+            except LucyRefused:
+                raise PreventUpdate from None
+            c = svc.context(s)
+        except LucyRefused:
             raise PreventUpdate from None
-        open_dock = True if trig["type"] == "lucy-ask" else no_update
-        blocked = allowance(svc).get("state", "ok") != "ok"
-        return (
-            [transcript(svc, i["w"], blocked) for i in t_ids],
-            [context_chip(c) for _ in c_ids],
-            [match_card(svc, c) for _ in m_ids],
-            [recent_card(svc) for _ in r_ids],
-            [research_card(c) for _ in rs_ids],
-            [reference_view(c) for _ in ref_ids],
-            [findings_view(c) for _ in f_ids],
-            [not _running(svc, c) for _ in p_ids],
-            open_dock,
-        )
+        for _ in range(3):
+            # draw exactly the (match, generation) that is current; if a newer change (this
+            # tab or another) lands while drawing, draw again for it, so the screen and the
+            # binding the actions carry always describe the same match
+            bound = svc.binding(s)
+            c = c if c is not None and c.fixture_id == bound["f"] else svc.context(s)
+            blocked = allowance(svc).get("state", "ok") != "ok"
+            out = (
+                [transcript(svc, i["w"], blocked) for i in t_ids],
+                [context_chip(c) for _ in c_ids],
+                [match_card(svc, c) for _ in m_ids],
+                [recent_card(svc) for _ in r_ids],
+                [research_card(c) for _ in rs_ids],
+                [reference_view(c) for _ in ref_ids],
+                [findings_view(c) for _ in f_ids],
+                [not _running(svc, c) for _ in p_ids],
+                bound,
+            )
+            if svc.binding(s) == bound:
+                return out
+        raise PreventUpdate
+
+    # the binding's arrival means the new match is drawn: actions may proceed again (a
+    # separate callback, because Dash does not re-run the capture from its own chain)
+    app.clientside_callback(
+        """function(cur) {
+        document.body.dataset.lucyLoading = '0';
+        return Date.now();
+    }""",
+        Output("lucy-ctx-drawn", "data"),
+        Input("lucy-ctx-cur", "data"),
+        prevent_initial_call=True,
+    )
 
     from . import lucy_research_ui
 

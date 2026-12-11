@@ -1,11 +1,46 @@
-/* Lucy live text client (CP9.6-F). Text only: no microphone, no camera, no tracks. */
+/* Lucy live text client (CP9.6-F; error handling CP9.6 Stage 1).
+   Text only: no microphone, no camera, no tracks.
+
+   Every failure is a plain message with a stage, so the page can say what happened:
+   - session, connect, join: nothing was sent and nothing was charged (the typed message
+     is given back to the composer);
+   - send, reply: the message may have reached Lucy, so the page never implies there was no
+     charge and never retries by itself.
+   Replies are matched to their message by a request id; a late reply with no waiting
+   message is ignored here (the worker has already saved it to the week's history). */
 (function () {
   "use strict";
   var room = null;
   var connecting = null;
-  var waiting = [];
+  var waiting = {};
+  var counter = 0;
   var AGENT_WAIT_MS = 20000;
   var REPLY_WAIT_MS = 120000;
+
+  var MSG = {
+    session: "Lucy couldn't start the conversation. Nothing was sent and nothing was " +
+      "charged. Your message is still in the box: try again in a moment.",
+    refused: "Lucy is available to the signed-in owner only. Nothing was sent. " +
+      "Sign in again, then try once more.",
+    unavailable: "Lucy is unavailable at the moment. Nothing was sent and nothing was " +
+      "charged. Your message is still in the box.",
+    connect: "Lucy couldn't connect. Nothing was sent and nothing was charged. Your " +
+      "message is still in the box: try again in a moment.",
+    join: "Lucy didn't join the conversation in time. Nothing was sent and nothing was " +
+      "charged. Your message is still in the box.",
+    send: "Your message may not have reached Lucy. If she answers it, any charge will " +
+      "show in your allowance, so check the conversation before sending it again.",
+    reply: "Lucy hasn't replied yet. Your message was sent, so she may still answer it " +
+      "and any charge will show in your allowance. Check the conversation before " +
+      "asking again."
+  };
+
+  function fail(stage, text, sent) {
+    var e = new Error(text);
+    e.stage = stage;
+    e.sent = !!sent;
+    return e;
+  }
 
   function agentPresent(r) {
     return r && r.remoteParticipants && r.remoteParticipants.size > 0;
@@ -16,11 +51,39 @@
     return new Promise(function (resolve, reject) {
       var done = false;
       var t = setTimeout(function () {
-        if (!done) { done = true; reject(new Error("Lucy did not join in time.")); }
+        if (!done) { done = true; reject(fail("join", MSG.join)); }
       }, AGENT_WAIT_MS);
       r.on(LivekitClient.RoomEvent.ParticipantConnected, function () {
         if (!done) { done = true; clearTimeout(t); resolve(); }
       });
+    });
+  }
+
+  /* The session answer is read only when it is JSON; an HTML error page, a proxy page
+     or an empty body is never parsed (the cause of the live "Unexpected token '<'"). */
+  function readSession(resp) {
+    var type = (resp.headers.get("Content-Type") || "").toLowerCase();
+    if (type.indexOf("application/json") < 0) {
+      return Promise.reject(fail("session", MSG.session));
+    }
+    return resp.json().then(function (s) {
+      if (resp.status === 401 || resp.status === 403) { throw fail("session", MSG.refused); }
+      if (resp.status === 503) { throw fail("session", MSG.unavailable); }
+      if (!resp.ok || !s || s.status !== "ok" || s.transport !== "livekit" ||
+          !s.token || !s.url) {
+        throw fail("session", MSG.session);
+      }
+      return s;
+    }, function () { throw fail("session", MSG.session); });
+  }
+
+  function onReply(reader) {
+    reader.readAll().then(function (raw) {
+      var msg;
+      try { msg = JSON.parse(raw); } catch (e) { msg = null; }
+      if (!msg || typeof msg !== "object") { return; }
+      var w = msg.rid ? waiting[msg.rid] : null;
+      if (w) { delete waiting[msg.rid]; w(msg); }
     });
   }
 
@@ -30,38 +93,39 @@
     connecting = fetch("/lucy/session", {
       method: "POST", credentials: "same-origin",
       headers: {"Content-Type": "application/json"}, body: "{}"
-    }).then(function (resp) {
-      return resp.json().then(function (s) {
-        if (!resp.ok || s.transport !== "livekit" || !s.token || !s.url) {
-          throw new Error(s.message || "Lucy is unavailable.");
-        }
-        var r = new LivekitClient.Room({adaptiveStream: false, dynacast: false});
-        r.registerTextStreamHandler("lucy.reply", function (reader) {
-          reader.readAll().then(function (raw) {
-            var msg;
-            try { msg = JSON.parse(raw); } catch (e) { msg = {status: "failed", text: raw}; }
-            var next = waiting.shift();
-            if (next) { next(msg); }
-          });
-        });
-        r.on(LivekitClient.RoomEvent.Disconnected, function () { room = null; });
-        return r.connect(s.url, s.token).then(function () {
-          room = r;
-          return waitForAgent(r);
-        }).then(function () { return r; });
-      });
+    }).then(readSession, function () {
+      throw fail("session", MSG.session);
+    }).then(function (s) {
+      var r = new LivekitClient.Room({adaptiveStream: false, dynacast: false});
+      r.registerTextStreamHandler("lucy.reply", onReply);
+      r.on(LivekitClient.RoomEvent.Disconnected, function () { room = null; });
+      return r.connect(s.url, s.token).then(function () {
+        room = r;
+        return waitForAgent(r);
+      }, function () {
+        throw fail("connect", MSG.connect);
+      }).then(function () { return r; });
     }).finally(function () { connecting = null; });
     return connecting;
   }
 
   function send(text, fixtureId) {
     return connect().then(function (r) {
+      return waitForAgent(r).then(function () { return r; });
+    }).then(function (r) {
       return new Promise(function (resolve, reject) {
-        var t = setTimeout(function () { reject(new Error("No reply from Lucy.")); }, REPLY_WAIT_MS);
-        waiting.push(function (msg) { clearTimeout(t); resolve(msg); });
-        var body = JSON.stringify({text: text, fixture_id: fixtureId || null});
-        r.localParticipant.sendText(body, {topic: "lk.chat"}).catch(function (e) {
-          clearTimeout(t); waiting.pop(); reject(e);
+        counter += 1;
+        var rid = Date.now().toString(36) + "-" + counter;
+        var t = setTimeout(function () {
+          delete waiting[rid];
+          reject(fail("reply", MSG.reply, true));
+        }, REPLY_WAIT_MS);
+        waiting[rid] = function (msg) { clearTimeout(t); resolve(msg); };
+        var body = JSON.stringify({text: text, fixture_id: fixtureId || null, rid: rid});
+        r.localParticipant.sendText(body, {topic: "lk.chat"}).catch(function () {
+          clearTimeout(t);
+          delete waiting[rid];
+          reject(fail("send", MSG.send, true));
         });
       });
     });
@@ -73,5 +137,5 @@
     return isNaN(v) ? null : v;
   }
 
-  window.diski9LucyLive = {send: send, fixture: fixture};
+  window.diski9LucyLive = {send: send, fixture: fixture, messages: MSG};
 })();

@@ -2524,7 +2524,7 @@ details.tg-level { margin-top: 8px; }
 /* side cards (research-state badges keep their meaning colours) */
 .lucy-state { display: inline-block; margin: 8px 0 4px; font-size: 12px; padding: 3px 9px; border-radius: 999px;
   border: 1px solid var(--border); color: var(--muted); }
-.lucy-state.s-a { color: var(--accent); border-color: rgba(45, 212, 191, .4); }
+.lucy-state.s-a { color: var(--lucy-gold); border-color: var(--lucy-gold-line); }  /* CP9.6 S1: owner-approved gold */
 .lucy-state.s-b { color: #60a5fa; border-color: rgba(96, 165, 250, .4); }
 .lucy-state.s-c { color: #f2b84b; border-color: rgba(242, 184, 75, .4); }
 .lucy-egs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0 4px; }
@@ -2534,6 +2534,22 @@ details.tg-level { margin-top: 8px; }
 .lucy-probs { display: flex; gap: 12px; flex-wrap: wrap; }
 .lucy-open-lab { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; font-size: 13px; padding: 5px 12px; }
 .lucy-pick { margin-bottom: 6px; }
+/* CP9.6 Stage 1 (owner-approved, final): only the Talking About match selector takes
+   Lucy's gold - border, a faint warm tint and the chevron; the match name stays light,
+   the size and placement are unchanged. Existing Lucy tokens only. */
+.dash-dropdown.lucy-pick { border: 1px solid var(--lucy-gold-line); color: var(--text);
+  background: color-mix(in srgb, var(--lucy-gold) 7%, var(--surface)); }
+.dash-dropdown.lucy-pick .dash-dropdown-trigger-icon { color: var(--lucy-gold); }
+.dash-dropdown.lucy-pick:hover { border-color: color-mix(in srgb, var(--lucy-gold) 70%, transparent); }
+.dash-dropdown.lucy-pick:focus-visible { outline: 2px solid var(--lucy-gold); outline-offset: 2px; }
+.dash-dropdown.lucy-pick[data-state="open"] { border-color: var(--lucy-gold);
+  box-shadow: 0 0 0 3px var(--lucy-gold-dim); }
+/* CP9.6 Stage 1: while a match is loading, actions wait (nothing is sent against an
+   ambiguous match); the full "Loading match data" indicator is Stage 2 */
+body[data-lucy-loading="1"] .lucy-composer, body[data-lucy-loading="1"] .lucy-chips,
+body[data-lucy-loading="1"] .lucy-research .lucy-r-actions,
+body[data-lucy-loading="1"] .lucy-findings button {
+  opacity: .55; pointer-events: none; }
 /* Analyse Match (placement only in CP9.6-D; research arrives in CP9.6-E) */
 .lucy-research .lucy-card-k { display: flex; align-items: center; gap: 8px; }
 .lucy-analyse { width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 8px;

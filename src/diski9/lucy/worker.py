@@ -28,6 +28,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -144,6 +145,20 @@ def parse_message(payload: str) -> tuple[str, int | None]:
     return str(data.get("text") or "")[:MAX_TEXT], fid
 
 
+_RID = re.compile(r"[A-Za-z0-9-]{1,40}")
+
+
+def request_id(payload: str) -> str | None:
+    """The browser's id for a message (CP9.6 Stage 1), echoed on the reply so a late reply
+    is never taken for the answer to a newer message; anything else is ignored."""
+    try:
+        data = json.loads(payload)
+    except (TypeError, ValueError):
+        return None
+    rid = data.get("rid") if isinstance(data, dict) else None
+    return rid if isinstance(rid, str) and _RID.fullmatch(rid) else None
+
+
 @dataclass
 class TextBridge:
     """The room side of one text session. ``send(text, topic)`` publishes to the room
@@ -160,10 +175,11 @@ class TextBridge:
 
     async def on_message(self, sender_identity: str, payload: str) -> dict:
         owner = self.owner_id()
+        rid = request_id(payload)
         if owner is None or sender_identity != owner:
             # only the participant the handoff names may talk to Lucy in this room
             out = {"status": "refused", "reason": "not_authorised",
-                   "text": owner_message("not_authorised")}  # fmt: skip
+                   "text": owner_message("not_authorised"), "rid": rid}  # fmt: skip
             await self.send(json.dumps(out), REPLY_TOPIC)
             return out
         text, fid = parse_message(payload)
@@ -176,6 +192,7 @@ class TextBridge:
             "text": res.reply if res.status == "completed" else owner_message(res.reason),
             "checked": list(res.checked or ()),
             "fixture_id": fid,
+            "rid": rid,
         }
         await self.send(json.dumps(out, default=str), REPLY_TOPIC)
         return out

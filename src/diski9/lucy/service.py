@@ -45,6 +45,11 @@ class LucyRefused(Exception):
         self.reason = reason
 
 
+class StaleContext(Exception):
+    """A request to change the match in context that is older than one already applied
+    (a delayed or out-of-order response); it changes nothing."""
+
+
 @dataclass
 class LucyService:
     store: object  # read-only FootballStore
@@ -104,18 +109,44 @@ class LucyService:
         s = self.sessions.get(session_id, p.user_id)
         return s if s is not None else self.sessions.open(p.user_id, self.assistant.key)
 
-    def set_context(self, session_id: str | None, fixture_id) -> tuple[Session, MatchContext]:
+    def set_context(self, session_id: str | None, fixture_id, *,
+                    seq: int | None = None) -> tuple[Session, MatchContext]:  # fmt: skip
+        """Make ``fixture_id`` the match in context and start a new context generation.
+        ``seq`` (the browser's request order) makes a late, older request a no-op
+        (``StaleContext``)."""
         s = self.session(session_id)
         ctx = resolve_context(self.store, fixture_id)  # ContextError for an unknown match
         with s.lock:
+            if seq is not None:
+                if int(seq) <= s.ctx_seq:
+                    raise StaleContext(fixture_id)
+                s.ctx_seq = int(seq)
             s.active = ctx.fixture_id
+            s.ctx_gen += 1
         return s, ctx
 
     def clear_context(self, session_id: str | None) -> Session:
         s = self.session(session_id)
         with s.lock:
             s.active = None
+            s.ctx_gen += 1
         return s
+
+    def binding(self, session: Session | None = None) -> dict:
+        """The (match, generation) the screen is drawn for; actions send it back."""
+        s = session if session is not None else self.open()
+        return {"f": s.active, "g": s.ctx_gen}
+
+    def is_current(self, bound) -> bool:
+        """True only when ``bound`` (from the screen) names the match in context and its
+        current generation: anything drawn before a switch, or for another match, or for
+        an earlier selection of the same match, is not current."""
+        if not isinstance(bound, dict):
+            return False
+        s = self.open()
+        f, g = bound.get("f"), bound.get("g")
+        return (isinstance(g, int) and not isinstance(g, bool) and g == s.ctx_gen
+                and f == s.active)  # fmt: skip
 
     def context(self, session: Session) -> MatchContext | None:
         if session.active is None:
@@ -126,9 +157,16 @@ class LucyService:
             return None
 
     # ------------------------------------------------------------------ turns
-    def send(self, session_id: str | None, text: str) -> tuple[Session, TurnResult]:
+    def send(self, session_id: str | None, text: str, *,
+             bound: dict | None = None) -> tuple[Session, TurnResult]:  # fmt: skip
+        """A turn for the match in context. ``bound`` - the (match, generation) the
+        composer was drawn for - refuses the turn, before any reservation, when the match
+        has changed since (a stale screen, a suggestion chip or a message typed during a
+        switch); ``None`` keeps the earlier behaviour for callers without a screen."""
         p, owner = self._owner()
         s = self.session(session_id)
+        if bound is not None and not self.is_current(bound):
+            return s, TurnResult("refused", reason="context_changed")
         fid = s.active
         before = len(s.thread().turns)
         tools = None
@@ -283,4 +321,10 @@ ALLOWANCE_INSUFFICIENT = (
     "and ratings are still available."
 )
 
-__all__ = ["ALLOWANCE_EXHAUSTED", "ALLOWANCE_INSUFFICIENT", "LucyRefused", "LucyService"]
+__all__ = [
+    "ALLOWANCE_EXHAUSTED",
+    "ALLOWANCE_INSUFFICIENT",
+    "LucyRefused",
+    "LucyService",
+    "StaleContext",
+]

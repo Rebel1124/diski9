@@ -797,3 +797,71 @@ refresh is required.
 no tests run, §19) and CI 231 (success, §19) remain recorded, together with the defect
 reproduction evidence (`evidence/builder_rapid_tap_probe.py`, design document) and the
 before-and-after results (§18).
+
+## 21. Second live attempt (11 Dec 2026) and Stage 1 corrective work
+
+### 21.1 Second live attempt: evidence
+
+The Mac ran the approved CI 231 commit `677d449c483622a2c1e4d9e840bf91109e560a5f`.
+Preflight, the offline build check, worker initialisation, LiveKit registration and the
+launcher's READY state (about nine seconds after start) all succeeded. The owner signed in,
+the Lucy workspace rendered and both live scripts loaded. Selecting a match showed the
+existing research and the Match Reference figures.
+
+All three attempts to send Lucy a message failed (typed and suggested questions). The
+browser showed `Unexpected token '<', "<!doctype "... is not valid JSON`. The Terminal log
+recorded `POST /lucy/session` returning HTTP 500 with `TypeError: Object of type UUID is
+not JSON serializable` at `lucy/web.py` (`signed_metadata`, called from line 127).
+
+The session was stopped; no matching processes remained. Application reconciliation:
+`RECONCILED`, with 0 lookups reserved or settled, 0 research settlements, 0 overruns,
+US$0.000000 charged, no research runs, 0 conversation turns, session cap US$3.00 (owner
+accepted). **Outstanding:** independent post-session verification of the OpenAI dashboard.
+
+### 21.2 Root cause and why CI 231 missed it
+
+A signed-in account's id is a `UUID` (`backend/auth/permissions.py`). The session store
+passed it through and `signed_metadata` placed it in JSON. The worker side already
+canonicalises identities (`TrustedOwner`). Every test used the demonstration owner, whose
+id is text, and the endpoint test ran only on the local transport; the real LiveKit
+token test passed text and is skipped in CI (the optional package is not installed).
+Reproduced offline at the CI 231 code with the locked `livekit-api` 2.0.1: both
+`signed_metadata` and `livekit_token` raised the same `TypeError`.
+
+### 21.3 Stage 1 (owner-authorised; implemented offline, report pending owner review)
+
+- **Identity boundary:** `web.owner_identity` converts the account id to its canonical
+  text through `TrustedOwner` (strict; anything else raises), applied to the signed
+  handoff and the LiveKit participant identity. `verify_metadata` also rejects malformed or
+  non-canonical payloads. No general JSON fallback.
+- **Structured errors:** any failure preparing the session answers JSON (500, "Nothing was
+  sent and nothing was charged"), logging the failing step without tokens, secrets or
+  message text.
+- **Browser recovery:** `lucy_live.js` reads the session answer only when it is JSON and
+  maps every failure to a plain message with a stage. Session, connection and join
+  failures give the typed message back; send and reply failures say the message may have
+  reached Lucy, never imply there was no charge, and never retry. Replies carry a request
+  id echoed by the worker, so a late reply is never taken for a newer message's answer.
+- **Match-context binding:** every accepted change of match starts a new generation
+  (`ctx_gen`), so A -> B -> A is not the old A; requests are ordered (`ctx_seq`) and an
+  older one changes nothing; the screen is always drawn for the current generation.
+  Chat turns, suggestion chips, research start/stop, revision decisions, agreement and
+  reassessment carry the (match, generation) they were drawn for and are refused before
+  any reservation when it is no longer current. Actions wait while a match loads. The
+  confirmation names the match. A reply about another match is reported as such, never
+  shown as an answer about the current one.
+- **Saved research:** labelled "Saved research · Completed <time> SAST" with "Viewing
+  saved research does not use your AI allowance." Verified: selecting or viewing a match
+  cannot start a paid investigation (only the confirmed Start control can).
+- **Odds time (shared with Match Lab, owner decision D2):** the header now shows the
+  consensus's latest observation (the time the card calls "seen by Diski 9"), not the
+  data-snapshot load time. Provider update time stays separate; freshness rules are
+  unchanged.
+- **Styling (owner-approved final):** gold match selector (border, faint warm tint,
+  chevron; hover, focus and open states) and gold "Model estimate available" badge from the
+  existing Lucy tokens. Team cards, Open in Match Lab and Power & Tempo unchanged.
+- **Access points:** the Lucy tab, Ask Lucy in Match Lab and the floating assistant share
+  one server-side session per owner, one conversation per match and one service, so every
+  correction above applies to all three without entry-point-specific code.
+
+No migration, dependency or provider call. Not yet pushed; no CI run started.

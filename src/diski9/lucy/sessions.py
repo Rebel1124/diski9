@@ -73,6 +73,13 @@ class Session:
     active: int | None = None  # the match in context
     lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     week_start: datetime | None = None  # the research week the threads belong to
+    # CP9.6 Stage 1 match-context binding: every accepted change of the match in context
+    # bumps ``ctx_gen`` (so A -> B -> A is a new generation, not the old A again), and
+    # ``ctx_seq`` is the browser's ordering of the request that made it (an older request
+    # arriving late is ignored). Actions carry the (match, generation) they were drawn
+    # for and are refused when it is no longer current.
+    ctx_gen: int = 0
+    ctx_seq: int = 0
 
     def thread(self, fixture_id: int | None = None) -> Thread:
         key = self.active if fixture_id is None else fixture_id

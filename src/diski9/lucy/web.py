@@ -21,6 +21,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import time
 from datetime import timedelta
@@ -28,9 +29,26 @@ from pathlib import Path
 
 SESSION_TTL_S = 600  # join window for a transport session (design record: about 10 min)
 
+log = logging.getLogger(__name__)
+
+
+def owner_identity(user_id) -> str:
+    """The canonical text form of an account id at the transport boundary (signed
+    handoff, LiveKit participant identity): the same strict conversion as
+    ``TrustedOwner`` (a ``UUID`` from the signed-in session, or its text). Anything that
+    is not a valid account id raises ``ValueError``; there is no general fallback."""
+    from ..research_service.settings import TrustedOwner
+
+    return TrustedOwner(user_id, established_by="server_session").user_id
+
 
 class LucyUnavailable(Exception):
     pass
+
+
+FAILED_TO_PREPARE = (
+    "Lucy couldn't start the conversation. Nothing was sent and nothing was charged."
+)
 
 
 def _secret() -> bytes:
@@ -75,7 +93,10 @@ def signed_metadata(
 ) -> str:
     """Compact signed metadata ``payload.signature`` (HMAC-SHA256) for the worker."""
     now = time.time() if now is None else now
-    payload = {"u": user_id, "s": session_id, "a": assistant, "exp": int(now) + SESSION_TTL_S}
+    if not isinstance(session_id, str) or not isinstance(assistant, str):
+        raise TypeError("session and assistant must be text")
+    payload = {"u": owner_identity(user_id), "s": session_id, "a": assistant,
+               "exp": int(now) + SESSION_TTL_S}  # fmt: skip
     body = base64.urlsafe_b64encode(json.dumps(payload, sort_keys=True).encode()).rstrip(b"=")
     sig = hmac.new(secret or _secret(), body, hashlib.sha256).digest()
     return body.decode() + "." + base64.urlsafe_b64encode(sig).rstrip(b"=").decode()
@@ -92,7 +113,14 @@ def verify_metadata(token: str, *, now: float | None = None, secret: bytes | Non
     if not hmac.compare_digest(want, base64.urlsafe_b64decode(sig + pad)):
         raise ValueError("bad signature")
     payload = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
-    if (time.time() if now is None else now) > payload.get("exp", 0):
+    exp = payload.get("exp") if isinstance(payload, dict) else None
+    if not isinstance(exp, int) or isinstance(exp, bool):
+        raise ValueError("malformed")
+    if not all(isinstance(payload.get(k), str) for k in ("u", "s", "a")):
+        raise ValueError("malformed")
+    if payload["u"] != owner_identity(payload["u"]):
+        raise ValueError("malformed")  # only the canonical account id is ever signed
+    if (time.time() if now is None else now) > exp:
         raise ValueError("expired")
     return payload
 
@@ -114,6 +142,10 @@ def register(server, get_service) -> None:
         except LucyRefused as exc:
             code = 401 if exc.reason == "not_signed_in" else 403
             return jsonify({"status": "refused", "reason": exc.reason}), code
+        except Exception:  # noqa: BLE001 - JSON for the browser, the cause in the log
+            log.exception("lucy: the conversation session could not be opened")
+            return jsonify({"status": "failed", "stage": "session",
+                            "message": FAILED_TO_PREPARE}), 500  # fmt: skip
         mode = "local" if svc.demo else transport()  # the demonstration is always local
         out = {
             "status": "ok",
@@ -124,11 +156,17 @@ def register(server, get_service) -> None:
         }
         if mode == "livekit":
             try:
-                out["metadata"] = signed_metadata(s.user_id, s.session_id, svc.assistant.key)
-                out["token"] = livekit_token(s.user_id, out["metadata"])
+                owner = owner_identity(s.user_id)
+                out["metadata"] = signed_metadata(owner, s.session_id, svc.assistant.key)
+                out["token"] = livekit_token(owner, out["metadata"])
                 out["url"] = livekit_url()
             except LucyUnavailable:
                 return jsonify({"status": "unavailable", "message": "Lucy is unavailable."}), 503
+            except Exception:  # noqa: BLE001 - nothing was dispatched: say so, log the cause
+                # The traceback names the failing step only (no token, secret or message).
+                log.exception("lucy: the conversation session could not be prepared")
+                return jsonify({"status": "failed", "stage": "session",
+                                "message": FAILED_TO_PREPARE}), 500  # fmt: skip
         return jsonify(out)
 
     @server.get("/lucy/ready")
@@ -196,7 +234,7 @@ def livekit_token(user_id: str, metadata: str) -> str:
     )
     return (
         api.AccessToken(key, secret)
-        .with_identity(user_id)
+        .with_identity(owner_identity(user_id))
         .with_metadata(metadata)
         .with_ttl(timedelta(seconds=SESSION_TTL_S))
         .with_grants(grants)
@@ -210,6 +248,7 @@ __all__ = [
     "LucyUnavailable",
     "livekit_token",
     "livekit_url",
+    "owner_identity",
     "register",
     "signed_metadata",
     "transport",

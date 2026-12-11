@@ -83,6 +83,10 @@ class TurnResult:
 # owner-facing wording for refusals and failures (no codes, no diagnostics)
 MESSAGES = {
     "empty_message": "Type a question for Lucy first.",
+    "context_changed": (
+        "The match changed before your message was sent, so Lucy didn't answer it. "
+        "Nothing was charged. Your message is back in the box."
+    ),
     "message_too_long": "That message is too long; please shorten it.",
     "not_authorised": "Lucy is available to the owner only.",
     "disabled": "Lucy is switched off at the moment.",

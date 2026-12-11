@@ -74,6 +74,19 @@ def age_line(v: dict, now) -> str:
     return " · ".join(parts)
 
 
+SAVED_FREE = "Viewing saved research does not use your AI allowance."
+CONTEXT_CHANGED = (
+    "The match changed while this was open, so nothing was done. Check the match below "
+    "and try again."
+)
+
+
+def saved_line(sealed) -> str:
+    """CP9.6 Stage 1: a stored investigation is labelled as saved, with when it was
+    completed, so it is never mistaken for new work started by opening the match."""
+    return f"Saved research · Completed {_local(sealed)}"
+
+
 def _btn(label, kind, cls="ch-btn small", **kw):
     return html.Button(label, id={"type": kind, "w": WORKSPACE}, n_clicks=0, type="button",
                        className=cls, **kw)  # fmt: skip
@@ -138,7 +151,7 @@ def research_card(svc, c, *, mode: str | None = None, message: str | None = None
             head,
             html.Div(
                 [
-                    html.B("Start a new investigation?"),
+                    html.B(f"Start a new investigation of {c.label}?"),
                     html.P(
                         f"Lucy will search for team news and check all five areas. This uses "
                         f"up to US${need:.2f} of your AI allowance (usually less).",
@@ -160,12 +173,12 @@ def research_card(svc, c, *, mode: str | None = None, message: str | None = None
     kids = [head, note]
     cand = ov.get("reuse")
     if ov.get("latest_run_id"):
+        when = saved_line(ov["latest_at"])
         if cand:
-            when = f"Lucy researched this match {_ago(cand['age_minutes'])}."
-        else:
-            when = f"Lucy's last research: {_local(ov['latest_at'])}."
+            when += f" ({_ago(cand['age_minutes'])})"
         kids += [
-            html.P(when, className="small lucy-r-when"),
+            html.P(when, className="small lucy-r-when lucy-saved"),
+            html.P(SAVED_FREE, className="muted small lucy-saved-free"),
             html.Div(
                 [_btn("Run fresh research", "lucy-r-analyse", cls="ch-btn small")],
                 className="lucy-r-actions",
@@ -518,6 +531,8 @@ def findings(svc, c, *, confirm: dict | None = None) -> list:
     numbers = v["state"] in ("A", "B") and bool(v.get("finals"))
     head = html.Div(
         [html.H2("Lucy's research", className="ref-title"),
+         html.Span(saved_line(v.get("sealed_at")), className="lucy-saved"),
+         html.Span(SAVED_FREE, className="lucy-prov muted"),
          html.Span(age_line(v, svc.runtime.clock()), className="lucy-prov",
                    title=f"Sealed {_local(v['sealed_at'])}"),
          html.Span(NOT_APPLIED, className="lucy-prov muted")],
@@ -603,10 +618,11 @@ def register(app, service, current_context, refresh_reference) -> None:
         State({"type": "lucy-findings", "w": ALL}, "id"),
         State({"type": "lucy-ref", "w": ALL}, "id"),
         State({"type": "lucy-r-poll", "w": ALL}, "id"),
+        State("lucy-ctx-cur", "data"),
         prevent_initial_call=True,
     )
     def lucy_research(analyse, go, back, stop, ticks, decide, agree, r_ids, f_ids, ref_ids,
-                      p_ids):  # fmt: skip
+                      p_ids, bound):  # fmt: skip
         svc = service()
         trig = ctx.triggered_id
         if svc is None or not isinstance(trig, dict):
@@ -622,6 +638,16 @@ def register(app, service, current_context, refresh_reference) -> None:
             raise PreventUpdate from None
         if c is None:
             raise PreventUpdate
+        if kind != "lucy-r-poll" and not svc.is_current(bound):
+            # drawn for another match, or an earlier selection of this one (a dialog left
+            # open across a switch, a stale Approve button): nothing is started, decided
+            # or agreed; the panels are redrawn for the match actually in context
+            running = bool((svc.research_progress(c.fixture_id) or {}).get("status")
+                           == "running")  # fmt: skip
+            return ([research_card(svc, c, message=CONTEXT_CHANGED) for _ in r_ids],
+                    [findings(svc, c) for _ in f_ids],
+                    [refresh_reference(c) for _ in ref_ids],
+                    [not running] * len(p_ids))  # fmt: skip
         mode = message = None
         refresh = False
         try:
@@ -682,9 +708,10 @@ def register(app, service, current_context, refresh_reference) -> None:
         State({"type": "lucy-j-source", "w": ALL}, "value"),
         State({"type": "lucy-findings", "w": ALL}, "id"),
         State({"type": "lucy-r-poll", "w": ALL}, "id"),
+        State("lucy-ctx-cur", "data"),
         prevent_initial_call=True,
     )
-    def lucy_judge(ask, go, back, texts, targets, kinds, sources, f_ids, p_ids):
+    def lucy_judge(ask, go, back, texts, targets, kinds, sources, f_ids, p_ids, bound):
         """Ask Lucy to reassess: confirm the paid check, then run it (polled)."""
         svc = service()
         trig = ctx.triggered_id
@@ -700,6 +727,8 @@ def register(app, service, current_context, refresh_reference) -> None:
             raise PreventUpdate from None
         if not v or not v.get("available"):
             raise PreventUpdate
+        if trig["type"] != "lucy-j-back" and not svc.is_current(bound):
+            return [findings(svc, c) for _ in f_ids], [no_update] * len(p_ids)
         text = (texts or [""])[0] or ""
         target = (targets or ["general"])[0] or "general"
         kind = (kinds or ["auto"])[0] or "auto"
