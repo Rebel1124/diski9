@@ -1,3 +1,5 @@
+# ruff: noqa: E501
+# fmt: off
 """Evidence (CI 229 investigation, 11 Dec 2026): rapid builder taps with a slowed selection
 callback. Not collected by pytest. To rerun: copy into tests/ as test_zz_probe.py and run
 `pytest -s tests/test_zz_probe.py`; delete it afterwards."""
