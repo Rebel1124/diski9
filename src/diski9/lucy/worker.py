@@ -181,48 +181,89 @@ class TextBridge:
         return out
 
 
+# ------------------------------------------------------------------ LiveKit agent
+# Module level, not inside ``run``: LiveKit starts each job process with ``spawn`` (macOS)
+# or a forkserver (Linux), which pickles the entrypoint *by its importable name*. A
+# function defined inside ``run`` cannot be pickled, and the pool then retries without
+# end (the CP9.6-F failed start: 1,880 initialisation errors in 19 s).
+_HANDLERS: dict[int, TextHandler] = {}
+
+
+def handler_here() -> TextHandler:
+    """This process's handler, built on first use inside the job process (no database
+    pool or HTTP client crosses a fork)."""
+    if os.getpid() not in _HANDLERS:
+        from .production import worker_handler
+
+        _HANDLERS[os.getpid()] = worker_handler()
+    return _HANDLERS[os.getpid()]
+
+
+async def entrypoint(ctx) -> None:  # pragma: no cover - runs inside a LiveKit job process
+    from livekit.agents import AutoSubscribe
+
+    metadata = ctx.job.metadata or ""
+    handler = handler_here()
+    if isinstance(handler.verify(metadata), TurnResult):
+        log.warning("lucy worker: refused a job without valid signed metadata")
+        return
+    await ctx.connect(auto_subscribe=AutoSubscribe.SUBSCRIBE_NONE)  # text only
+
+    async def send(text: str, topic: str) -> None:
+        await ctx.room.local_participant.send_text(text, topic=topic)
+
+    bridge = TextBridge(handler, metadata, send)
+
+    def on_stream(reader, participant_identity):
+        async def go():
+            await bridge.on_message(participant_identity, await reader.read_all())
+
+        asyncio.create_task(go())
+
+    ctx.room.register_text_stream_handler(CHAT_TOPIC, on_stream)
+
+
+def _spawn_probe(fn) -> None:
+    """Target of the spawn self-check: receiving ``fn`` proves it unpickled by name."""
+    if not callable(fn):
+        raise SystemExit(3)
+
+
+def require_spawnable(fn=None) -> None:
+    """Fail fast (``LucyUnavailable``) unless the entrypoint pickles by its importable
+    name, exactly as LiveKit's process pool will pickle it. Checked before the pool
+    starts, so this class of failure can never become a respawn loop."""
+    import pickle
+    from multiprocessing.reduction import ForkingPickler
+
+    fn = entrypoint if fn is None else fn
+    if fn.__module__ == "__main__" or "<locals>" in fn.__qualname__:
+        raise LucyUnavailable(f"the worker entrypoint is not importable ({fn.__qualname__})")
+    try:
+        back = pickle.loads(ForkingPickler.dumps(fn))
+    except Exception as exc:  # noqa: BLE001
+        raise LucyUnavailable(
+            f"the worker entrypoint cannot be pickled ({type(exc).__name__})"
+        ) from None
+    if back is not fn:
+        raise LucyUnavailable("the worker entrypoint does not round-trip by name")
+
+
 def run() -> None:  # pragma: no cover - needs the optional LiveKit packages and live config
     """Start the text worker (``python -m diski9.lucy.worker start``). Refuses unless the
-    production configuration is present; never enables audio."""
+    production configuration is present and the entrypoint is spawn-safe; never enables
+    audio."""
     try:
-        from livekit.agents import AgentServer, AutoSubscribe, JobContext, cli
+        from livekit.agents import AgentServer, cli
     except ImportError:
         raise LucyUnavailable("the Lucy worker needs the optional LiveKit packages") from None
-    from .production import require_enabled, worker_handler
+    from .production import require_enabled
 
     require_enabled()  # fails closed without the production configuration
+    job = entrypoint
+    require_spawnable(job)  # the function registered below; fails before any job process
     server = AgentServer()
-    cache: dict = {}
-
-    def handler_here() -> TextHandler:
-        # built inside each job process (LiveKit runs jobs in child processes), so no
-        # database pool or HTTP client crosses a fork
-        if os.getpid() not in cache:
-            cache[os.getpid()] = worker_handler()
-        return cache[os.getpid()]
-
-    @server.rtc_session(agent_name=AGENT_NAME)
-    async def entrypoint(ctx: JobContext) -> None:
-        metadata = ctx.job.metadata or ""
-        handler = handler_here()
-        if isinstance(handler.verify(metadata), TurnResult):
-            log.warning("lucy worker: refused a job without valid signed metadata")
-            return
-        await ctx.connect(auto_subscribe=AutoSubscribe.SUBSCRIBE_NONE)  # text only
-
-        async def send(text: str, topic: str) -> None:
-            await ctx.room.local_participant.send_text(text, topic=topic)
-
-        bridge = TextBridge(handler, metadata, send)
-
-        def on_stream(reader, participant_identity):
-            async def go():
-                await bridge.on_message(participant_identity, await reader.read_all())
-
-            asyncio.create_task(go())
-
-        ctx.room.register_text_stream_handler(CHAT_TOPIC, on_stream)
-
+    server.rtc_session(job, agent_name=AGENT_NAME)
     server.update_options(
         ws_url=os.environ.get("LIVEKIT_URL"),
         api_key=os.environ.get("LIVEKIT_API_KEY"),
@@ -232,8 +273,12 @@ def run() -> None:  # pragma: no cover - needs the optional LiveKit packages and
 
 
 if __name__ == "__main__":  # pragma: no cover
-    run()
+    # run through the importable module, so the entrypoint pickles as
+    # ``diski9.lucy.worker.entrypoint`` and not ``__main__.entrypoint``
+    from diski9.lucy.worker import run as _run
+
+    _run()
 
 
 __all__ = ["AGENT_NAME", "CHAT_TOPIC", "REPLY_TOPIC", "TextBridge", "TextHandler",
-           "parse_message", "run"]  # fmt: skip
+           "entrypoint", "parse_message", "require_spawnable", "run"]  # fmt: skip

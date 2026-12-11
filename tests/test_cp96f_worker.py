@@ -357,3 +357,56 @@ def test_browser_live_text_journey(store, monkeypatch):
         assert "Live reply from the worker." in r["afterReload"], w  # from the week's history
         assert "Earlier this week" in r["afterReload"], w
         assert r["overflow"] <= 0, w
+
+
+# ------------------------------------------------------------------ CP9.6-F failed start, cause B
+def test_entrypoint_is_module_level_and_survives_a_real_spawn():
+    """LiveKit pickles the entrypoint into each job process by its importable name; the
+    explicit spawn context is what macOS uses (and works the same on Linux CI)."""
+    import multiprocessing as mp
+
+    from diski9.lucy import worker as w
+
+    assert w.entrypoint.__module__ == "diski9.lucy.worker"
+    assert w.entrypoint.__qualname__ == "entrypoint"
+    w.require_spawnable()
+    p = mp.get_context("spawn").Process(target=w._spawn_probe, args=(w.entrypoint,))
+    p.start()
+    p.join(60)
+    assert p.exitcode == 0
+
+
+def test_a_nested_entrypoint_is_refused_before_any_process_starts():
+    """The original defect: a function defined inside ``run`` cannot cross a spawn. The
+    self-check refuses it up front, so the pool can never enter its retry loop."""
+    import multiprocessing as mp
+
+    from diski9.lucy import worker as w
+    from diski9.lucy.web import LucyUnavailable
+
+    def run():
+        async def entrypoint(ctx):
+            return None
+
+        return entrypoint
+
+    nested = run()
+    with pytest.raises(LucyUnavailable, match="not importable"):
+        w.require_spawnable(nested)
+    p = mp.get_context("spawn").Process(target=w._spawn_probe, args=(nested,))
+    with pytest.raises((AttributeError, Exception), match="local object"):
+        p.start()
+
+
+def test_worker_main_runs_through_the_importable_module():
+    from pathlib import Path
+
+    from diski9.lucy import worker as w
+
+    src = Path(w.__file__).read_text()
+    main = src[src.index('if __name__ == "__main__":') :]
+    assert "from diski9.lucy.worker import run" in main
+    run_src = src[src.index("def run() -> None:") : src.index('if __name__ == "__main__":')]
+    assert run_src.index("require_spawnable(job)") < run_src.index("AgentServer()")
+    assert "server.rtc_session(job," in run_src  # the checked function is the one registered
+    assert "async def entrypoint" not in run_src  # never nested again

@@ -105,8 +105,30 @@ the OpenAI dashboard's month-to-date spend before step 8.
 cd ~/Desktop/diski9-p9 && uv run python -m diski9.lucy.live_session start
 ```
 
-Open `http://127.0.0.1:8050/lucy` and sign in. The launcher starts the web app and the
-text worker with one shared session secret; Ctrl-C stops both.
+**Wait for `READY` before opening the browser.** The launcher first runs an offline build
+check of the Lucy runtime in the exact session environment (read-only database, no
+provider call), then starts the web app and the text worker with one shared session
+secret and prints `Starting; waiting up to 60 s for readiness…`. It prints
+`READY. Open http://127.0.0.1:8050/lucy and sign in.` only when all four hold: the web
+app is healthy, the Lucy runtime itself initialised in the web process (owner-only,
+production, research enabled), the worker is registered with LiveKit, and a worker job
+process initialised. Do not open the browser before `READY`.
+
+It stops both services (and their child processes) and exits non-zero, recording
+`failed_start` in this session's own record, if: readiness is not reached within 60 s;
+three worker initialisation errors occur (during start or at any time in the session);
+or either service exits unexpectedly. Ctrl-C after `READY` is the normal stop: both
+services end, ports 8050 and 8081 are released, `stopped_at` is recorded and the exit
+code is 0. Stopping never clears or settles reservations; step 10 remains authoritative.
+Worker output is saved beside the record as `session-<time>-worker.log`. If `start`
+fails, do not retry: keep the output and stop for review. `start` refuses to run while
+port 8050 or 8081 is in use.
+
+The session uses the `dev` limits profile, the application default (one fact-check in
+flight; conversation lookups count towards the daily activity limits). `private` would
+allow two in flight and not count conversation lookups; the runaway guard and every
+financial ceiling are identical in both. This choice is for this acceptance session only and does not
+decide the hosted private owner configuration (P9-C3M-LIMITS).
 
 **Text-only check (before step 9):** the browser must not ask for the microphone; in the
 LiveKit dashboard the room shows two participants and **no tracks**; the page loads

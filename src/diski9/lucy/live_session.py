@@ -30,6 +30,7 @@ Safeguards:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import secrets
@@ -51,6 +52,15 @@ STORE = EVAL / "football.sqlite"
 EVAL_DATABASE = "diski9_phase9"
 REQUIRED_MIGRATION = "app_0015"
 SESSION_CAP_USD = Decimal("3.00")
+# The controlled acceptance session runs the default, most conservative activity limits
+# (historical counting, one fact-check in flight). It does not decide the hosted private
+# owner configuration (``private``), which needs its own owner decision (P9-C3M-LIMITS).
+SESSION_LIMITS_PROFILE = "dev"
+READINESS_TIMEOUT_S = 60
+CIRCUIT_BREAKER_ERRORS = 3
+WORKER_PORT = 8081  # the LiveKit agent's health server (``GET /`` is 503 until registered)
+INIT_ERROR = "error initializing process"
+INIT_OK = "process initialized"
 
 LIVE_KEYS = ("OPENAI_API_KEY", "LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET")
 AUTH_KEYS = ("DISKI9_APP_SECRET_KEY", "DISKI9_APP_TOKEN_ENCRYPTION_KEY",
@@ -121,6 +131,8 @@ def child_env(
         "DISKI9_APP_ENVIRONMENT": "development",
         "DISKI9_DATABASE_URL": store_url,
         "LUCY_ENABLED": "1",
+        "LUCY_RESEARCH_ENABLED": "1",  # the production runtime refuses without it
+        "LUCY_LIMITS_PROFILE": SESSION_LIMITS_PROFILE,  # explicit; the default, unchanged
         "LUCY_TRANSPORT": "livekit",
         "LUCY_SESSION_SECRET": secret,
         "LUCY_MONTHLY_BUDGET_USD": str(ceiling),
@@ -235,43 +247,278 @@ def cmd_preflight(_args) -> int:
     return 0 if checks() is not None else 1
 
 
+def _update_record(path: Path, **fields) -> None:
+    """Add fields to this session's own record (atomic replace); never touches others."""
+    data = json.loads(path.read_text())
+    data.update(fields)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(data))
+    os.replace(tmp, path)
+
+
+def _port_free(port: int, host: str = "127.0.0.1") -> bool:
+    import socket
+
+    with socket.socket() as s:
+        s.settimeout(0.5)
+        return s.connect_ex((host, port)) != 0
+
+
+def _http_status(url: str, headers: Mapping[str, str] | None = None) -> int | None:
+    import urllib.error
+    import urllib.request
+
+    try:
+        req = urllib.request.Request(url, headers=dict(headers or {}))
+        with urllib.request.urlopen(req, timeout=2) as r:  # noqa: S310 - local URLs only
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+    except Exception:  # noqa: BLE001 - not answering yet
+        return None
+
+
+class _Monitor:
+    """Consumes a child's output continuously on a thread (no pipe can fill and block
+    the child), echoes it, keeps it as evidence and counts the worker's process-pool
+    events."""
+
+    def __init__(self, stream, log_path: Path | None, echo=print):
+        import threading
+
+        self.init_errors = 0
+        self.initialized = 0
+        self._lock = threading.Lock()
+        self._stream, self._log_path, self._echo = stream, log_path, echo
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self) -> None:
+        log = open(self._log_path, "a", encoding="utf-8") if self._log_path else None  # noqa: SIM115
+        try:
+            for line in self._stream:
+                with self._lock:
+                    if INIT_ERROR in line:
+                        self.init_errors += 1
+                    elif INIT_OK in line:
+                        self.initialized += 1
+                if log:
+                    log.write(line)
+                    log.flush()
+                self._echo(line.rstrip("\n"))
+        finally:
+            if log:
+                log.close()
+
+    def counts(self) -> tuple[int, int]:
+        with self._lock:
+            return self.init_errors, self.initialized
+
+
+def _stop_group(procs: list, grace_s: float = 15.0) -> None:
+    """Stop every child and its own process group (job processes included): SIGINT,
+    then SIGTERM, then SIGKILL; returns once every group is gone."""
+    import time
+
+    def alive(pgid: int) -> bool:
+        try:
+            os.killpg(pgid, 0)
+            return True
+        except (ProcessLookupError, PermissionError):
+            return False
+
+    groups = [p.pid for p in procs]  # each child leads its own session (start_new_session)
+    for sig, wait in ((signal.SIGINT, grace_s), (signal.SIGTERM, 5.0), (signal.SIGKILL, 5.0)):
+        for g in groups:
+            if alive(g):
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(g, sig)
+        end = time.monotonic() + wait
+        while time.monotonic() < end:
+            for p in procs:
+                p.poll()
+            if not any(alive(g) for g in groups):
+                break
+            time.sleep(0.1)
+        if not any(alive(g) for g in groups):
+            break
+    for p in procs:
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            p.wait(2)
+
+
+def _worker_initialised(monitors) -> bool:
+    """At least one LiveKit job process initialised and none failed to."""
+    return bool(monitors) and all(m.counts()[0] == 0 and m.counts()[1] > 0 for m in monitors)
+
+
+def supervise(
+    children: list[tuple[str, list[str], bool]],
+    env: Mapping[str, str],
+    *,
+    ready_checks,
+    record: Path,
+    ports: tuple[int, ...],
+    timeout_s: float = READINESS_TIMEOUT_S,
+    breaker: int = CIRCUIT_BREAKER_ERRORS,
+    poll_s: float = 0.25,
+    on_ready=None,
+    echo=print,
+) -> int:
+    """Start the children, wait (bounded) until every readiness check passes, then keep
+    watching until Ctrl-C. Stops everything on a failed start, an unexpected child exit
+    or the circuit breaker (``breaker`` worker process-initialisation errors, at any
+    time). Returns 0 after a ready session ends with Ctrl-C, 1 otherwise."""
+    import time
+
+    stop = {"requested": False}
+
+    def _request_stop(*_):
+        stop["requested"] = True
+
+    old = {s: signal.signal(s, _request_stop) for s in (signal.SIGINT, signal.SIGTERM)}
+    procs, monitors = [], []
+    ready_at, reason = None, None
+    try:
+        for name, cmd, capture in children:
+            p = subprocess.Popen(
+                cmd, env=dict(env), start_new_session=True,
+                stdout=subprocess.PIPE if capture else None,
+                stderr=subprocess.STDOUT if capture else None,
+                text=True, errors="replace", bufsize=1,
+            )  # fmt: skip
+            procs.append(p)
+            if capture:
+                log = record.with_name(record.stem + f"-{name}.log")
+                monitors.append(_Monitor(p.stdout, log, echo))
+        started = time.monotonic()
+        while reason is None:
+            errors = sum(m.counts()[0] for m in monitors)
+            if errors >= breaker:
+                reason = f"circuit_breaker ({errors} worker process-initialisation errors)"
+                break
+            exited = [
+                n for (n, _, _), p in zip(children, procs, strict=True) if p.poll() is not None
+            ]
+            if exited:
+                reason = f"unexpected exit: {', '.join(exited)}"
+                break
+            if stop["requested"]:
+                reason = "owner_stop" if ready_at else "owner_stop_before_ready"
+                break
+            if ready_at is None:
+                failed = [label for label, check in ready_checks if not check(monitors)]
+                if not failed:
+                    ready_at = datetime.now(UTC)
+                    _update_record(record, ready_at=ready_at.isoformat())
+                    if on_ready:
+                        on_ready()
+                elif time.monotonic() - started > timeout_s:
+                    reason = f"readiness_timeout ({', '.join(failed)})"
+                    break
+            time.sleep(poll_s)
+    finally:
+        _stop_group(procs)
+        for m in monitors:
+            m.thread.join(5)
+        for s, h in old.items():
+            signal.signal(s, h)
+        released = all(_port_free(p) for p in ports)
+        at = datetime.now(UTC).isoformat()
+        if ready_at:  # a session that became ready: how it ended
+            _update_record(record, stopped_at=at, stop_reason=reason, ports_released=released)
+        else:
+            _update_record(record, failed_start={"reason": reason, "at": at},
+                           ports_released=released)  # fmt: skip
+    gone = "and their child processes ended"
+    echo(f"STOPPED ({reason}): both services {gone}; ports "
+         f"{'released' if released else 'STILL IN USE - check before restarting'}.")  # fmt: skip
+    if ready_at and reason == "owner_stop":
+        echo("Run: uv run --no-sync python -m diski9.lucy.live_session reconcile")
+        return 0
+    echo("FAILED TO START or stopped abnormally: nothing further runs. See the session "
+         "record and the worker log beside it.")  # fmt: skip
+    return 1
+
+
+def cmd_buildcheck(_args) -> int:
+    """Inside the exact session environment (run by ``start``): build the web service and
+    the worker handler as the live processes will, and check the worker entrypoint is
+    spawn-safe. The provider clients are constructed, never called; nothing is reserved;
+    ``start`` runs this with a read-only database session."""
+    from .production import web_service, worker_handler
+    from .web import lucy_ready
+    from .worker import require_spawnable
+
+    try:
+        svc = web_service()
+        if not lucy_ready(svc):
+            print("PROBLEM build check: the Lucy web runtime is not ready")
+            return 1
+        worker_handler()
+        require_spawnable()
+    except Exception as exc:  # noqa: BLE001 - reported by type only, never values
+        print(f"PROBLEM build check failed: {type(exc).__name__}")
+        return 1
+    print("OK      build check: Lucy web runtime and worker handler built (no provider call); "
+          "worker entrypoint is spawn-safe")  # fmt: skip
+    return 0
+
+
 def cmd_start(args) -> int:
     c = checks()
     if c is None:
         print("REFUSED: fix the problems above; nothing was started.")
+        return 1
+    busy = [p for p in (args.port, WORKER_PORT) if not _port_free(p)]
+    if busy:
+        print(f"REFUSED: port(s) {busy} already in use; nothing was started.")
         return 1
     EVAL.mkdir(parents=True, exist_ok=True)
     started = datetime.now(UTC)
     marker = EVAL / f"session-{started:%Y%m%dT%H%M%SZ}.json"
     marker.write_text(json.dumps({"started_at": started.isoformat(), "owner": c["owner"],
                                   "ceiling_usd": str(c["ceiling"]),
-                                  "committed_before_usd": str(c["committed"])}))  # fmt: skip
+                                  "committed_before_usd": str(c["committed"]),
+                                  "status": "starting"}))  # fmt: skip
+    secret = secrets.token_urlsafe(48)
     env = child_env(os.environ, creds=c["creds"], auth=c["auth"], appdb_url=c["appdb_url"],
-                    store_url=f"sqlite:///{STORE}", secret=secrets.token_urlsafe(48),
+                    store_url=f"sqlite:///{STORE}", secret=secret,
                     ceiling=c["ceiling"])  # fmt: skip
-    diski9 = shutil.which("diski9") or "diski9"
-    procs = [
-        subprocess.Popen([sys.executable, "-m", "diski9.lucy.worker", "start"], env=env),
-        subprocess.Popen([diski9, "serve", "--port", str(args.port)], env=env),
+    check_env = {**env, "PGOPTIONS": "-c default_transaction_read_only=on"}
+    rc = subprocess.run([sys.executable, "-m", "diski9.lucy.live_session", "buildcheck"],
+                        env=check_env, timeout=180).returncode  # fmt: skip
+    if rc != 0:
+        _update_record(marker, failed_start={"reason": "build_check",
+                                             "at": datetime.now(UTC).isoformat()})  # fmt: skip
+        print("FAILED TO START: the build check failed; nothing was started.")
+        return 1
+    from .web import READY_HEADER, readiness_token
+
+    token = readiness_token(secret.encode())
+    web = f"http://127.0.0.1:{args.port}"
+    checks_ = [
+        ("web /healthz", lambda m: _http_status(f"{web}/healthz") == 200),
+        (
+            "Lucy runtime",
+            lambda m: _http_status(f"{web}/lucy/ready", {READY_HEADER: token}) == 200,
+        ),  # fmt: skip
+        ("worker registered", lambda m: _http_status(f"http://127.0.0.1:{WORKER_PORT}/") == 200),
+        ("worker process initialised", _worker_initialised),
     ]
-    print(f"Started. Open http://127.0.0.1:{args.port}/lucy and sign in. Ctrl-C stops both.")
-    print(f"Session record: {marker}")
-    try:
-        while all(p.poll() is None for p in procs):
-            signal.pause() if hasattr(signal, "pause") else procs[0].wait(1)
-    except KeyboardInterrupt:
-        pass
-    finally:
-        for p in procs:
-            if p.poll() is None:
-                p.send_signal(signal.SIGINT)
-        for p in procs:
-            try:
-                p.wait(15)
-            except subprocess.TimeoutExpired:
-                p.kill()
-    print("Stopped. Run: uv run python -m diski9.lucy.live_session reconcile")
-    return 0
+    diski9 = shutil.which("diski9") or "diski9"
+    print(f"Starting; waiting up to {READINESS_TIMEOUT_S} s for readiness "
+          f"(session record {marker}).")  # fmt: skip
+
+    def ready():
+        print(f"READY. Open {web}/lucy and sign in. Ctrl-C stops both services.")
+
+    return supervise(
+        [("web", [diski9, "serve", "--port", str(args.port)], False),
+         ("worker", [sys.executable, "-m", "diski9.lucy.worker", "start"], True)],
+        env, ready_checks=checks_, record=marker, ports=(args.port, WORKER_PORT),
+        on_ready=ready,
+    )  # fmt: skip
 
 
 def cmd_reconcile(_args) -> int:
@@ -318,6 +565,7 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--port", type=int, default=8050)
     s.set_defaults(func=cmd_start)
     sub.add_parser("reconcile").set_defaults(func=cmd_reconcile)
+    sub.add_parser("buildcheck").set_defaults(func=cmd_buildcheck)  # run by start
     args = p.parse_args(argv)
     return args.func(args)
 

@@ -544,3 +544,70 @@ each separately authorised:
 - **Acknowledged limitations:** the calculated league table (official tie-breakers,
   deductions, group competitions), and unused audio packages in `lucy-live`.
 
+
+## 16. First live start: failure, reconciliation and CP9.6 live-integration corrections (11 Dec 2026)
+
+**What happened.** The first controlled live session (`start` at 08:08:41 UTC) never became
+usable. The record `session-20261211T080841Z.json` and the owner's terminal output are
+preserved unchanged as the failure evidence. Reconciliation found US$0.000000 charged and
+no open reservation (committed month to date US$9.029403); the owner accepted it. No job
+was dispatched and no OpenAI call was made.
+
+**Root causes (reproduced offline).**
+
+| # | Symptom | Cause | Fix |
+|---|---|---|---|
+| A | Web process logged `Lucy is unavailable: ResearchDisabled`; Dash still answered `/healthz` | The launcher strips every inherited `LUCY_*` variable and never set `LUCY_RESEARCH_ENABLED` | The launcher sets `LUCY_RESEARCH_ENABLED=1` (and the limits profile, explicitly) in the child environment |
+| B | 1,880 `error initializing process` lines in 19 s; worker registered but never had a job process | The entrypoint was a closure inside `run()`; macOS `spawn` must pickle it (`Can't get local object 'run.<locals>.entrypoint'`) and livekit-agents 1.9.1 respawns without back-off | Module-level `entrypoint`, per-process handler cache, and `require_spawnable()` refuses a nested or `__main__` entrypoint before any process starts |
+| C | The launcher printed the browser URL immediately | It checked nothing before inviting the owner in | READY only after four checks; 60 s window |
+| D | Nothing stopped the error loop | No monitoring of worker output | 3-error circuit breaker during start and the whole session; continuous output consumption |
+
+**Pinned livekit-agents 1.9.1 reproduction** (offline, dead LiveKit URL, 15 s): before,
+250 initialisation errors and 0 initialised processes; after, 0 errors and 2 `process
+initialized`. The health server answers 503 (`not connected to livekit`) until the worker
+has registered (source: `worker.py`, `_id == "unregistered"`), so a 200 on `:8081/` means
+registration.
+
+**Launcher behaviour now** (`diski9.lucy.live_session`):
+- `buildcheck` (new; also run by `start` as a subprocess in the exact child environment,
+  with `default_transaction_read_only=on`): builds the web runtime, checks it is
+  owner-only, production and research-enabled, builds the worker handler and runs the
+  spawn check. No provider call, reservation or database write.
+- `start`: refuses while port 8050 or 8081 is busy; prints `READY` only when the web app
+  is healthy, `/lucy/ready` (HMAC-protected; 404 without the session token) reports the
+  Lucy runtime ready, the worker is registered and a job process initialised.
+- Stops both services and their process groups (SIGINT, then SIGTERM, then SIGKILL) on:
+  readiness timeout, 3 initialisation errors, unexpected child exit, or Ctrl-C. Ports are
+  checked after stopping. Exit 1 on any failure; 0 only for an owner stop after READY.
+- Records in this session's own record only (`ready_at`, `stopped_at`, `stop_reason`,
+  `failed_start`, `ports_released`); earlier records are never rewritten. Worker output is
+  kept beside the record (`session-<time>-worker.log`).
+- Shutdown never clears, settles or releases reservations; `reconcile` stays
+  authoritative.
+
+**Limits profile.** The launcher keeps `LUCY_LIMITS_PROFILE=dev`, the application default
+(one fact-check in flight; conversation lookups counted). It is now set explicitly so the
+session does not depend on the default. It does not decide the hosted private owner
+configuration (P9-C3M-LIMITS). Limits and all financial ceilings are unchanged.
+
+**Verification (offline; dummy credentials, disposable PostgreSQL, local endpoints).**
+- New `tests/test_cp96f_launcher.py` (13): READY only when every check holds; Dash
+  healthy but Lucy unavailable; worker not registered; no initialised process; breaker
+  during start and during the session; unexpected exit; 200,000 output lines without
+  blocking; Ctrl-C on the launcher process stops every child including grandchildren;
+  busy ports; key stripping; ceiling unchanged; no URL before READY; readiness endpoint.
+- New `tests/backend/test_backend_cp96f_launcher_runtime.py` (3): the build check passes
+  in the real child environment without changing any row; refuses without the research
+  flag; the runtime is owner-only, production, ceiling 12.03, voice and API-Football keys
+  absent.
+- `tests/test_cp96f_worker.py` (+3): a real `spawn` context runs the entrypoint; a nested
+  entrypoint is refused before any process starts; `run()` checks before `AgentServer()`.
+- Targeted regression: 429 passed (25 Lucy, CP9.6, research-service, owner-tools and
+  football-tools modules). Ruff clean.
+- Mutations, all caught: research flag removed; entrypoint re-nested; spawn check
+  disabled; readiness ignores `runtime.enabled`; breaker disabled; only the group leader
+  stopped; READY before every check.
+
+**Not changed:** US$20 application ceiling, US$3 session allowance, entitlements, privacy,
+voice exclusion, API-Football exclusion, settlement and reconciliation, research and
+judgement methodology.

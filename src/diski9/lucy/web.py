@@ -40,6 +40,31 @@ def _secret() -> bytes:
     return key.encode()
 
 
+READY_HEADER = "X-Lucy-Readiness"
+
+
+def readiness_token(secret: bytes | None = None) -> str:
+    """The launcher's proof for ``GET /lucy/ready`` (CP9.6-F startup readiness): an HMAC of
+    a fixed label with the session secret, so only the process that set the secret can
+    ask, and the answer reveals nothing to anyone else."""
+    return hmac.new(secret or _secret(), b"lucy-readiness/1", hashlib.sha256).hexdigest()
+
+
+def lucy_ready(svc) -> bool:
+    """True when the running web process holds the production Lucy service: built (the
+    research runtime enabled with its key, the authoritative owner-only authoriser, the
+    ceiling and configuration checks passed) and on the LiveKit transport. No provider
+    call and nothing written; ``False`` for the offline demonstration."""
+    rt = getattr(svc, "runtime", None)
+    return (
+        svc is not None
+        and not getattr(svc, "demo", False)
+        and transport() == "livekit"
+        and bool(getattr(rt, "enabled", False))
+        and bool(getattr(rt, "production", False))
+    )
+
+
 def signed_metadata(
     user_id: str,
     session_id: str,
@@ -105,6 +130,20 @@ def register(server, get_service) -> None:
             except LucyUnavailable:
                 return jsonify({"status": "unavailable", "message": "Lucy is unavailable."}), 503
         return jsonify(out)
+
+    @server.get("/lucy/ready")
+    def lucy_readiness():
+        """Startup readiness for the controlled launcher only (404 without its proof)."""
+        from flask import abort, request
+
+        try:
+            want = readiness_token()
+        except LucyUnavailable:
+            abort(404)
+        if not hmac.compare_digest(want, request.headers.get(READY_HEADER, "")):
+            abort(404)
+        ok = lucy_ready(get_service())
+        return jsonify({"lucy": "ready" if ok else "unavailable"}), 200 if ok else 503
 
     @server.get("/lucy/static/<name>")
     def lucy_static(name):
