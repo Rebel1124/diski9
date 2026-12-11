@@ -101,6 +101,7 @@ class SessionStore:
         self._sessions: dict[str, Session] = {}
         self._lock = threading.Lock()
         self.history = history
+        self._purged_week = None  # the research week this process last cleaned up
 
     @property
     def persistent(self) -> bool:
@@ -115,6 +116,7 @@ class SessionStore:
         wk = week_start(now)
         if s.week_start == wk:
             return
+        self._purge_once(wk)
         threads = {}
         for fid, rows in self.history.bind(s.user_id, s.assistant).load_week().items():
             t = Thread(fid)
@@ -122,6 +124,21 @@ class SessionStore:
                 t.add(_turn(r))
             threads[fid] = t
         s.threads, s.week_start = threads, wk
+
+    def _purge_once(self, wk) -> None:
+        """Delete expired turns once per research week per process (the first session to
+        enter a new week); the scheduled ``diski9 lucy-purge-conversations`` is the
+        second trigger. Access to a previous week ends at the boundary regardless."""
+        if self._purged_week == wk or not hasattr(self.history, "purge_expired"):
+            return
+        self._purged_week = wk
+        try:
+            self.history.purge_expired()
+        except Exception:  # noqa: BLE001 - cleanup never blocks the conversation
+            import logging
+
+            logging.getLogger(__name__).warning("lucy: conversation cleanup failed",
+                                                exc_info=True)  # fmt: skip
 
     def reload(self, s: Session) -> None:
         """Reload the week's threads from history (another process - the Lucy worker -

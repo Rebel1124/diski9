@@ -215,7 +215,8 @@ class LucyService:
         self.judge.agree(p, owner, run_id)
         return True
 
-    def research_challenge(self, run_id: str, text: str, *, target=None, confirmed: bool) -> str:
+    def research_challenge(self, run_id: str, text: str, *, target=None, confirmed: bool,
+                           kind: str | None = None, source: str | None = None) -> str:  # fmt: skip
         """The owner's challenge and Lucy's paid, independent assessment (confirmed)."""
         p, owner = self._owner()
         try:
@@ -223,7 +224,7 @@ class LucyService:
         except Exception:  # noqa: BLE001 - the ledger reservation still decides
             remaining = None
         return self.judge.challenge(p, owner, run_id, text, target=target, confirmed=confirmed,
-                                    remaining_usd=remaining)  # fmt: skip
+                                    remaining_usd=remaining, kind=kind, source=source)  # fmt: skip
 
     def research_challenge_status(self, run_id: str) -> dict | None:
         _, owner = self._owner()

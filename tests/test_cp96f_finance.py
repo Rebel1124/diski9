@@ -162,3 +162,43 @@ def test_history_is_lucy_only_and_holds_no_audio(store):
     sql = mod.UP.lower()
     for word in ("audio", "bytea", "recording", "blob", "oid"):
         assert word not in sql, word
+
+
+def test_an_overrun_is_recorded_in_full_and_flagged(store):
+    """Accepted policy (CP9.5-B, C3-M): reported usage is charged in full even above the
+    reservation and flagged; the recorded cost is never capped at the reservation."""
+    from diski9.lucy.demo_research import demo_assessment
+    from diski9.research_eval.dry_run import scripted_response
+    from diski9.research_providers.openai_responses import (
+        ASSESSMENT,
+        OpenAIResponsesProvider,
+    )
+    from diski9.research_service.authorisation import register_offline_transport
+
+    @register_offline_transport
+    class Heavy:
+        dry_run = True
+
+        def __init__(self):
+            self.responses = self
+
+        def with_options(self, **kw):
+            return self
+
+        def create(self, **payload):  # far more tokens than the US$0.085 reservation
+            return scripted_response(demo_assessment(payload), usage={
+                "input_tokens": 200_000, "input_tokens_details": {"cached_tokens": 0},
+                "output_tokens": 20_000})  # fmt: skip
+
+    svc = journey(store)
+    svc.judge.provider = OpenAIResponsesProvider(Heavy(), ASSESSMENT, clock=svc.runtime.clock)
+    svc.research_start(D.MAIN, confirmed=True)
+    svc.desk._jobs[(owner().user_id, D.MAIN)].thread.join(15)
+    run_id = svc.research_view(D.MAIN)["run_id"]
+    assert svc.research_challenge(run_id, "Not convinced.", target=TARGET,
+                                  confirmed=True) == "started"  # fmt: skip
+    st = [r for r in ledger(svc) if r["operation"] == "lookup"
+          and r["units"]["kind"] == "settlement"][-1]  # fmt: skip
+    assert st["units"]["exceeded_reservation"] is True
+    assert st["units"]["charge_basis"] == "reported"
+    assert Decimal(str(st["cap_relevant_usd"])) > Decimal(st["units"]["reserved_usd"])

@@ -25,6 +25,11 @@ server = ["gunicorn==26.2.0"]
 # accepted feasibility spike's version. Optional and imported lazily; not installed by
 # default or in CI (tests use scripted fake clients). `uv sync --extra lucy` on a host.
 lucy = ["openai==3.62.2"]
+# Lucy live text transport (CP9.6-F): the LiveKit agent runtime and server API at the
+# versions verified in the CP9.1 feasibility spike. Text only: no STT, TTS, VAD or voice
+# plugins. Optional, imported lazily; not installed by default or in CI.
+# `uv sync --extra lucy --extra lucy-live` on the Lucy host.
+lucy-live = ["livekit-agents==1.9.1", "livekit-api==2.0.1"]
 
 [project.scripts]
 diski9 = "diski9.cli:main"

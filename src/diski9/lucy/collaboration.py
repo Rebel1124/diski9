@@ -71,6 +71,7 @@ MESSAGES = {
     "insufficient_allowance": "The AI allowance left this month can't cover a reassessment "
     "(up to US${needed:.2f}).",
     "busy": "Lucy is already reassessing this match.",
+    "invalid_kind": "Choose how you'd describe your point, or let Lucy decide.",
     "no_research": "Lucy needs to research this match before you can challenge her view.",
     "frozen": "This discussion was based on research that has since been revised. Start a "
     "new discussion on the current view.",
@@ -79,6 +80,16 @@ MESSAGES = {
     "can try putting your point another way.",
 }
 MAX_ARGUMENT_CHARS = 1500
+MAX_SOURCE_CHARS = 200  # judgement/1 external_reference limit
+# How the owner may describe their point (judgement/1 suggested kinds). A suggestion
+# only: Lucy classifies each element herself under the accepted CP9.5 rules, and her
+# classification decides what (if anything) may move the numbers.
+OWNER_KINDS = {
+    "credible_observation": "New information (a report or source)",
+    "owner_observation": "Something I've seen or know first-hand",
+    "inference": "My reasoning from what we know",
+    "subjective_judgement": "Another way to read the evidence",
+}
 
 
 def assessment_reserved_usd() -> Decimal:
@@ -159,6 +170,8 @@ class JudgementDesk:
         target: dict | None = None,
         confirmed: bool,
         remaining_usd=None,
+        kind: str | None = None,
+        source: str | None = None,
     ) -> str:
         """The owner's challenge: record their argument, then Lucy's independent paid
         assessment (after the owner's confirmation). Returns ``started`` or a reason."""
@@ -168,6 +181,11 @@ class JudgementDesk:
         if not text:
             return "empty"
         if len(text) > MAX_ARGUMENT_CHARS:
+            return "too_long"
+        if kind is not None and kind not in OWNER_KINDS:
+            return "invalid_kind"
+        source = (source or "").strip() or None
+        if source is not None and len(source) > MAX_SOURCE_CHARS:
             return "too_long"
         if remaining_usd is not None and Decimal(str(remaining_usd)) < assessment_reserved_usd():
             return "insufficient_allowance"
@@ -180,7 +198,7 @@ class JudgementDesk:
             self._jobs[key] = job
 
         def work():
-            job.result = self._round(principal, owner, run_id, text, target)
+            job.result = self._round(principal, owner, run_id, text, target, kind, source)
 
         job.thread = threading.Thread(target=work, name="lucy-assess", daemon=True)
         job.thread.start()
@@ -194,7 +212,7 @@ class JudgementDesk:
             return None
         return {"running": True} if not job.done else {"running": False, **job.result}
 
-    def _round(self, principal, owner, run_id, text, target) -> dict:
+    def _round(self, principal, owner, run_id, text, target, kind=None, source=None) -> dict:
         try:
             svc, own, asst = self._handles(principal, owner)
             t = self.thread(principal, owner, run_id, create=True)
@@ -210,7 +228,12 @@ class JudgementDesk:
                         "text": text,
                         "evidence_ids": [],
                         "premises": [],
-                        "suggested_kind": "owner_observation",
+                        # the owner's own description of the point (new information, an
+                        # observation, reasoning, another reading); a suggestion only -
+                        # Lucy classifies every element herself (judgement/1)
+                        **({"suggested_kind": kind} if kind else {}),
+                        # an owner-supplied source: recorded, never fetched (CP9.5-F)
+                        **({"external_reference": source} if source else {}),
                     }
                 ],
             }
@@ -257,7 +280,15 @@ class JudgementDesk:
         if not ops or run.outcome is None:
             return None
         evidence = {e["id"] for e in (run.record["proposal"].get("evidence") or [])}
-        lucy = {e["id"]: set(e.get("evidence_ids") or ()) for e in assessment.get("elements") or ()}
+        # Lucy's own verified-fact elements citing sealed research evidence: the only basis
+        # a formal revision (validated like research) can rest on. Owner observations,
+        # credible but unverified reports, inferences and judgements stay in the discussion
+        # (where the accepted collaborative bands apply) until research verifies them.
+        lucy = {
+            e["id"]: set(e.get("evidence_ids") or ())
+            for e in assessment.get("elements") or ()
+            if e.get("kind") == "verified_fact"
+        }
         raw = copy.deepcopy(run.record["proposal"])
         cats = {c["key"]: c for c in raw["categories"]}
         changed = False
@@ -269,12 +300,14 @@ class JudgementDesk:
             cat = cats.get(adj.get("category"))
             if cat is None:
                 continue
+            if not cited:
+                continue  # not resting on sealed research evidence: discussion only
             if adj.get("relation") == "overrides_research_effect" and adj.get("research_ref"):
                 idx = int(adj["research_ref"].rsplit("[", 1)[1].rstrip("]"))
                 eff = cat["effects"][idx]
                 eff["value"] = adj["value"]
                 changed = True
-            elif cited:
+            else:
                 cat["effects"].append(
                     {
                         "side": adj["side"],
@@ -287,8 +320,6 @@ class JudgementDesk:
                     }
                 )
                 changed = True
-            else:
-                continue
             side = adj["side"]
             total = sum(Decimal(str(e["value"])) for e in cat["effects"] if e["side"] == side)
             cat[side] = f"{total:.2f}"
@@ -314,14 +345,18 @@ class JudgementDesk:
         """The owner's agreement with the discussed scenario (an owner-only round)."""
         svc, own, _ = self._handles(principal, owner)
         t = self.thread(principal, owner, run_id, create=True)
-        snap = sc.current_snapshot(own.repo.load(t["thread_id"]).thread)
+        thread = own.repo.load(t["thread_id"]).thread
+        snap = sc.current_snapshot(thread)
+        # conditional positions are only ever agreed conditionally, naming every condition
+        # (accepted F3 rule); otherwise the agreement is unconditional
+        conds = sorted(open_conditions(t, snap))
         return own.agree(
             t["thread_id"],
             {
                 "kind": "agreement",
                 "snapshot_hash": snap["snapshot_hash"],
-                "conditional": False,
-                "condition_ids": [],
+                "conditional": bool(conds),
+                "condition_ids": conds,
             },
             idempotency_key=str(uuid.uuid4()),
             expected_parent=t["last_hash"],
@@ -356,14 +391,34 @@ class JudgementDesk:
                     }
                 )
         an = snap.get("analytics") or {}
-        conditional = [
-            {
-                "conditions": cs.get("condition_ids"),
-                "finals": cs.get("finals"),
-                "probabilities": (cs.get("analytics") or cs).get("probabilities"),
-            }
-            for cs in snap.get("condition_scenarios") or ()
-        ]
+        # The snapshot's ``finals`` is the scenario with every condition holding; with
+        # conditional adjustments the discussed view itself is ``unconditional`` and each
+        # conditional scenario is shown separately, never as the active result.
+        texts = open_conditions(t, snap)
+        unc = snap.get("unconditional")
+        if unc:
+            finals = unc.get("finals")
+            probabilities = (an.get("unconditional") or {}).get("probabilities")
+            all_conds = sorted({c for a in snap.get("active_layer") or ()
+                                for c in a.get("condition_ids") or ()})  # fmt: skip
+            conditional = [
+                {
+                    "conditions": all_conds,
+                    "finals": snap.get("finals"),
+                    "probabilities": (an.get("scenario") or {}).get("probabilities"),
+                }
+            ]
+            for cs, ca in zip(snap.get("condition_scenarios") or (),
+                              an.get("condition_scenarios") or (), strict=False):  # fmt: skip
+                conditional.append({"conditions": list(cs.get("conditions_holding") or ()),
+                                    "finals": cs.get("finals"),
+                                    "probabilities": ca.get("probabilities")})  # fmt: skip
+            for cs in conditional:
+                cs["texts"] = [texts.get(c) or c for c in cs["conditions"]]
+        else:
+            finals = snap.get("finals")
+            probabilities = (an.get("scenario") or {}).get("probabilities")
+            conditional = []
         agreements = [r for r in t["rounds"] if r["kind"] == "agreement"]
         agreed_current = any(
             r["content"]["snapshot_hash"] == snap["snapshot_hash"] for r in agreements
@@ -380,16 +435,37 @@ class JudgementDesk:
                 }
                 for a in snap.get("active_layer") or ()
             ],
-            "finals": snap.get("finals"),
-            "probabilities": ((an.get("scenario") or {}).get("probabilities")),
+            "finals": finals,
+            "probabilities": probabilities,
             "conditional": conditional,
             "agreed_current": agreed_current,
             "agreements": len(agreements),
+            "open_conditions": [
+                {"id": k, "text": v} for k, v in sorted(open_conditions(t, snap).items())
+            ],  # fmt: skip
         }
+
+
+def open_conditions(thread_view: dict, snap: dict) -> dict:
+    """The open conditions of the current scenario ``{id: text}``: those of conditional
+    adjustments in the active layer and of Lucy's latest conditional agreement."""
+    texts, last = {}, None
+    for r in thread_view.get("rounds") or ():
+        if r["kind"] == "assessment":
+            last = r["content"]
+            for c in last.get("conditions") or ():
+                texts[c["id"]] = c.get("text")
+    ids = {c for a in snap.get("active_layer") or () for c in (a.get("adj") or a).get(
+        "condition_ids") or ()}  # fmt: skip
+    if last is not None and last.get("outcome") == "conditional_agreement":
+        ids |= {c["id"] for c in last.get("conditions") or ()}
+    return {i: texts.get(i) for i in ids}
 
 
 __all__ = [
     "MESSAGES",
+    "OWNER_KINDS",
+    "open_conditions",
     "OUTCOME_WORDS",
     "JudgementDesk",
     "assessment_reserved_usd",

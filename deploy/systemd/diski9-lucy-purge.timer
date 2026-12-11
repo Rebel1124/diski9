@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily Lucy expired-conversation cleanup (00:15 SAST)
+
+[Timer]
+# 22:15 UTC = 00:15 SAST (no daylight saving); daily, so Monday's run follows the boundary
+OnCalendar=*-*-* 22:15:00 UTC
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target

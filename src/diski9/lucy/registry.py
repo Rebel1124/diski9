@@ -207,11 +207,17 @@ def _research_view(view: dict | None, numbers: bool) -> dict:
                 None,
             ),  # fmt: skip
             "changes_in_discussion": [
-                {k: a.get(k) for k in ("category", "side", "relation")}
+                {k: a.get(k) for k in ("category", "side", "relation", "conditional")}
                 | ({"value": a.get("value")} if numbers else {})
                 for a in d.get("active") or []
             ],
-            "note": "Discussion changes are not research and are not applied anywhere.",
+            "conditional_scenarios": [
+                {"only_if": cs.get("texts") or cs.get("conditions")}
+                | ({"estimated_goals": cs.get("finals")} if numbers else {})
+                for cs in d.get("conditional") or []
+            ],
+            "note": "Discussion changes are not research and are not applied anywhere; "
+            "conditional scenarios apply only if their conditions hold.",
         }
     if numbers and view.get("finals"):
         out["estimated_goals"] = {

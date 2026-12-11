@@ -166,15 +166,45 @@ def test_purge_deletes_only_expired_conversation_turns(engine, conv):
     conv.bind(uid).append(9001, turns("this week"))
     with engine.connect() as conn:
         others = {t: conn.execute(text(f"SELECT count(*) FROM {t}")).scalar()
-                  for t in ("match_research.runs", "match_research.usage_ledger",
-                            "match_research.judgement_threads",
-                            "match_research.judgement_rounds")}  # fmt: skip
+                  for t in OTHER_TABLES}  # fmt: skip
     assert conv.purge_expired() >= 1
     assert count(engine, uid) == 1
     assert conv.purge_expired() == 0
     with engine.connect() as conn:
         for t, n in others.items():
             assert conn.execute(text(f"SELECT count(*) FROM {t}")).scalar() == n, t
+
+
+OTHER_TABLES = (  # research, revisions, judgement and agreements, ledgers, Challenge data
+    "match_research.runs", "match_research.revisions", "match_research.usage_ledger",
+    "match_research.judgement_threads", "match_research.judgement_rounds",
+    "app.your_view_adjustments", "app.portfolio_drafts", "app.entries", "app.submissions",
+    "app.submission_views",
+)  # fmt: skip
+
+
+def test_purge_function_touches_only_conversation_turns(engine):
+    with engine.connect() as conn:
+        body = conn.execute(text(
+            "SELECT prosrc FROM pg_proc WHERE proname = 'purge_expired_conversations'"
+        )).scalar().lower()  # fmt: skip
+    import re
+
+    assert re.findall(r"delete\s+from\s+([a-z_.]+)", body) == ["match_research.conversation_turns"]
+    for word in ("update ", "insert ", "truncate", "drop "):
+        assert word not in body
+
+
+def test_cli_cleanup_command(engine, conv, monkeypatch, capsys, pg_url):
+    from diski9.cli import main
+
+    uid = user(engine)
+    seed_previous_week(engine, uid, 9001)
+    conv.bind(uid).append(9001, turns("this week"))
+    monkeypatch.setenv("DISKI9_APP_DATABASE_URL", pg_url)
+    assert main(["lucy-purge-conversations"]) == 0
+    assert "expired turn(s) deleted" in capsys.readouterr().out
+    assert count(engine, uid) == 1
 
 
 def test_turn_created_at_is_the_database_clock(engine, conv):

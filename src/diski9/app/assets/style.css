@@ -2687,3 +2687,8 @@ details.tg-level { margin-top: 8px; }
   border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; font: inherit; resize: vertical; }
 .lucy-j-text:focus { outline: none; border-color: var(--lucy); box-shadow: 0 0 0 2px var(--lucy-line); }
 .lucy-j-target { max-width: 420px; }
+
+/* CP9.6-F clarification: how the owner describes a point, and its source */
+.lucy-j-meta { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin: 8px 0 4px; }
+.lucy-j-source { width: 100%; box-sizing: border-box; }
+@media (max-width: 600px) { .lucy-j-meta { grid-template-columns: 1fr; } }

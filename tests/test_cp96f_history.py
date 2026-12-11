@@ -163,3 +163,29 @@ def test_history_card_is_named_earlier_this_week(store):
     assert "Earlier this week" in _text(recent_card(svc))
     svc.sessions = SessionStore(clock)  # no store: the session-only wording remains
     assert "Earlier this session" in _text(recent_card(svc))
+
+
+def test_cleanup_runs_once_when_a_new_week_begins():
+    """The in-process trigger: the first session to enter a new research week deletes the
+    expired turns (the daily ``diski9 lucy-purge-conversations`` timer is the second)."""
+    clock = Clock(research_week(D.NOW)[1] - timedelta(minutes=1))
+    hist = InMemoryConversationStore(clock)
+    hist.bind(DEMO_OWNER_ID).append(D.MAIN, [Turn("owner", "old", clock.t)])
+    calls = []
+    real = hist.purge_expired
+    hist.purge_expired = lambda: calls.append(1) or real()
+    sessions = SessionStore(clock, history=hist)
+    sessions.open(DEMO_OWNER_ID, "lucy")  # first session this week (the old week)
+    assert len(hist._rows) == 1  # nothing expired yet
+    clock.t = research_week(D.NOW)[1] + timedelta(minutes=1)
+    sessions.open(OTHER_USER, "lucy")  # the first session of the new week
+    sessions.open(DEMO_OWNER_ID, "lucy")
+    assert hist._rows == [] and len(calls) == 2  # once per week per process
+
+
+def test_a_late_write_cannot_recreate_an_expired_week():
+    clock = Clock(research_week(D.NOW)[1] + timedelta(seconds=5))
+    hist = InMemoryConversationStore(clock)
+    old = research_week(D.NOW)[0]
+    hist.bind(DEMO_OWNER_ID).append(D.MAIN, [Turn("lucy", "late reply", old)])
+    assert {r["week_start"] for r in hist._rows} == {research_week(D.NOW)[1]}

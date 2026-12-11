@@ -100,7 +100,7 @@ def test_identity_palette_and_navigation_icon_follow_the_conventions():
     import pathlib
 
     css = (pathlib.Path(lucy_ui.__file__).parent / "assets" / "style.css").read_text()
-    lucy = css[css.index("CP9.6-D: Lucy workspace"):]
+    lucy = css[css.index("CP9.6-D: Lucy workspace") :]
     assert "--lucy: var(--tg-l2)" in lucy and "--lucy-gold: var(--tg-l3)" in lucy
     assert "--tg-l2: #60a5fa" in css and "--tg-l3: #f2b84b" in css
     assert "#a78bfa" not in lucy and "167, 139, 250" not in lucy
@@ -460,7 +460,8 @@ def test_browser_workspace_dock_and_switching(env):
         assert lay["sideBySide"] == (int(w) >= 1000), (w, lay)
         assert "Yes" in r["refBtts"] and "No" in r["refBtts"], (w, r["refBtts"])
         assert r["talk"] == {"composer": "none", "pressed": "Talk\nSoon"} or (
-            r["talk"]["composer"] == "none" and r["talk"]["pressed"].startswith("Talk")), r["talk"]
+            r["talk"]["composer"] == "none" and r["talk"]["pressed"].startswith("Talk")
+        ), r["talk"]
         a = r["align"]
         assert a["scrolls"] and a["composerIn"], (w, a)
         if int(w) >= 1000:  # side by side: the bottoms align

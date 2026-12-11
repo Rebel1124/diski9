@@ -194,3 +194,87 @@ Run after all CP9.6-F work, alone on the disposable PostgreSQL cluster: lint cle
 **275 passed** (all `test_cp96*` suites, `test_app`, and the backend conversations,
 Lucy owner-tools, judgement, migrations, upgrade-paths and owner-tools suites). The
 discussion browser journey was added afterwards and passed separately (3 widths).
+
+## 9. Owner clarifications before integrated CI (11 Dec 2026)
+
+### A. Collaborative judgement — full CP9.5 framework
+
+**Answer.** The report's wording described a deliberate rule for **formal revisions** (a
+revision is validated like research, so it must rest on sealed research evidence), not a
+limit on the discussion. Review against the accepted CP9.5 contract nevertheless found
+four **workspace narrowings** (the engine itself was never changed). Each is now
+corrected with the smallest change, in `lucy/collaboration.py`, `lucy/service.py`,
+`lucy/registry.py` and `app/lucy_research_ui.py`:
+
+| # | Narrowing found | Correction |
+|---|---|---|
+| A1 | Every owner point was sent as an `owner_observation`, with no way to give a source | The owner chooses how to describe a point (*New information (a report or source)*, *Something I've seen or know first-hand*, *My reasoning*, *Another way to read the evidence*, or **Let Lucy decide**, the default) and may add a source. Sent as judgement/1 `suggested_kind` (never binding: Lucy classifies every element herself) and `external_reference` (recorded, never fetched, as accepted in CP9.5-F) |
+| A2 | An override could be offered as a formal revision even when Lucy's basis was only the owner's observation | A formal revision is offered only when Lucy's reassessment rests on sealed research evidence she cites in her own **verified-fact** elements; anything else stays in the discussion |
+| A3 | Owner agreement was always unconditional, so it was refused whenever conditions were open | Agreement names every open condition and is recorded as conditional ("I agree, if these conditions hold"), as F3 requires |
+| A4 | With a conditional adjustment, "What the discussion changes" showed the all-conditions-holding numbers as the result | The discussed result is the engine's **unconditional** scenario; each conditional scenario is shown separately ("Only if ..."), with its own estimated goals, and in Lucy's tool output |
+
+What is unchanged and now tested through the workspace path: new information, credible
+observations, reasoning and alternative readings all reach Lucy's independent
+assessment; her classification and the accepted F3 rules decide what may move numbers
+(credible observations up to the moderate band, verified facts higher, speculation and
+uncertainty none, all category limits, bands, event caps, state restrictions, conditional
+rules and double-counting checks as accepted); a reply that tries to move numbers on
+speculation is **rejected by the engine** and changes nothing; full, partial and
+conditional agreement, respectful disagreement and reconsideration are the engine's
+outcomes and are displayed; sealed research stays immutable; revisions need the owner's
+explicit approval. New owner information can change the **discussed** view within the
+collaborative bands; it becomes part of Lucy's **research** only once research can verify
+it (a fresh investigation), and then only as a revision the owner approves.
+
+Tests: `tests/test_cp96f_collab_scope.py` (8): sourced new information sent with its
+kind and source; conditional position shown separately and agreed only conditionally;
+speculation moves nothing; speculation with numbers rejected by the engine (paid check
+still settled once); observation-only override stays in the discussion; research-backed
+reassessment still offered for approval; invalid kind and over-long source refused
+before any charge; the workspace defines no bands or rules of its own.
+
+### B. Financial settlement — policy unchanged
+
+"Settled exactly once and never above the reserved amount" described the **observed**
+test journey only. The accepted policy is unchanged: reported usage is charged in full,
+even above the reservation, and flagged `exceeded_reservation`; it is never capped.
+`git diff 20d4008..HEAD` over `match_research`, `research_service`, `research_providers`,
+the research and judgement repositories and the earlier migrations is **empty**, so
+cumulative reservations, concurrency and lock ordering, month-boundary handling, unknown
+usage (charged the full reservation) and idempotent settlement are exactly as accepted
+and covered by their existing suites (`test_backend_c3m_settlement`,
+`test_backend_research_budget`, `test_backend_cp96_month_boundary`,
+`test_backend_concurrency` and others). New test: an assessment whose reported usage far
+exceeds its US$0.085 reservation is recorded in full and flagged
+(`test_an_overrun_is_recorded_in_full_and_flagged`).
+
+### C. Weekly history
+
+* **Cleanup trigger (was missing; added).** Two operational triggers, both deleting only
+  expired conversation turns: (1) in-process, the first session to enter a new research
+  week runs the cleanup once per process; (2) `diski9 lucy-purge-conversations`, with a
+  daily systemd timer at 00:15 SAST (`deploy/systemd/diski9-lucy-purge.{service,timer}`)
+  that the deployment must enable. Before this, cleanup existed only as a database
+  function with no caller.
+* **Immediate inaccessibility at Monday 00:00 SAST:** enforced by row-level security on
+  the database clock, independent of cleanup (tested on PostgreSQL).
+* **In-flight requests cannot recreate expired history:** the week is decided at write
+  time and the insert trigger refuses any other week, even for the maintenance role
+  (tested in memory and on PostgreSQL).
+* **Cleanup scope:** the function's only statement deletes from
+  `match_research.conversation_turns` (checked from the database's own function body);
+  counts of runs, revisions, ledger, judgement threads and rounds (agreements), Your View,
+  drafts, entries, submissions and submission views are unchanged after a purge (tested).
+* **Owner and match isolation:** server-side (session user set per transaction, RLS by
+  user and week, insert trigger by session user; threads keyed by match).
+
+### Owner-side setup
+
+`docs/evaluation/phase9_cp96f_live_session_runbook.md` with a launcher,
+`python -m diski9.lucy.live_session preflight | start | reconcile`: it passes only the
+four live keys (never voice keys), uses only `diski9_phase9` at `app_0015`, sets the
+session ceiling to month-to-date + US$3.00 through the existing ceiling (never above
+US$20), starts the web app and worker together and reconciles the ledger afterwards. The
+LiveKit runtime is a new optional extra `lucy-live` (`livekit-agents==1.9.1`,
+`livekit-api==2.0.1`, the spike's verified versions; additive lock change; not installed
+in CI).

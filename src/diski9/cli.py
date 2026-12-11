@@ -783,6 +783,24 @@ def cmd_research_purge(args) -> int:
     return 0
 
 
+def cmd_lucy_purge_conversations(args) -> int:
+    """Delete Lucy's expired weekly conversation turns (CP9.6-F, ``app_0015``): turns of
+    research weeks before the current one. Access to them already ended at Monday 00:00
+    SAST; this frees the storage. Touches ``conversation_turns`` only (research,
+    revisions, judgement and agreements, ledgers, Your View, selections and portfolios
+    are never touched). Safe to run at any time and repeatedly."""
+    from diski9.backend.db import make_app_engine
+    from diski9.backend.repositories.conversations import PostgresConversationStore
+
+    engine = make_app_engine()
+    try:
+        n = PostgresConversationStore(engine).purge_expired()
+    finally:
+        engine.dispose()
+    print(f"lucy conversations: {n} expired turn(s) deleted")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="diski9")
     p.add_argument("--database-url", default=None)
@@ -1014,6 +1032,11 @@ def build_parser() -> argparse.ArgumentParser:
         "(maintenance credentials only; never scheduled)",
     )
     s.add_argument("--execute", action="store_true", help="delete the eligible records")
+
+    sub.add_parser(
+        "lucy-purge-conversations",
+        help="delete Lucy's expired weekly conversation turns (previous research weeks only)",
+    )
     return p
 
 
@@ -1024,6 +1047,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_app_db(args)
     if args.command == "research-purge":
         return cmd_research_purge(args)
+    if args.command == "lucy-purge-conversations":
+        return cmd_lucy_purge_conversations(args)
     if args.command == "account":
         return cmd_account(args)
     if args.command == "jobs":

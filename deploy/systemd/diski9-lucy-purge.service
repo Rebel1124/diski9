@@ -1,0 +1,21 @@
+# Lucy weekly conversation cleanup (CP9.6-F, app_0015): deletes conversation turns of
+# previous research weeks only. Access to them already ends at Monday 00:00 SAST; this
+# frees the storage. Never touches research, revisions, agreements, ledgers, Your View,
+# selections or portfolios. Idempotent.
+[Unit]
+Description=Diski 9 Lucy expired-conversation cleanup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=diski9
+Group=diski9
+WorkingDirectory=/opt/diski9
+EnvironmentFile=/etc/diski9/diski9.env
+ExecStart=/opt/diski9/.venv/bin/diski9 lucy-purge-conversations
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+UMask=0077
