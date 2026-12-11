@@ -367,8 +367,10 @@ def supervise(
 ) -> int:
     """Start the children, wait (bounded) until every readiness check passes, then keep
     watching until Ctrl-C. Stops everything on a failed start, an unexpected child exit
-    or the circuit breaker (``breaker`` worker process-initialisation errors, at any
-    time). Returns 0 after a ready session ends with Ctrl-C, 1 otherwise."""
+    or a worker process-initialisation error: before READY the first such error fails the
+    start at once (READY is never declared after one); once ready, the session ends at
+    the circuit breaker (``breaker`` errors in total). Returns 0 after a ready session
+    ends with Ctrl-C, 1 otherwise."""
     import time
 
     stop = {"requested": False}
@@ -394,6 +396,9 @@ def supervise(
         started = time.monotonic()
         while reason is None:
             errors = sum(m.counts()[0] for m in monitors)
+            if ready_at is None and errors:
+                reason = f"startup_init_error ({errors} worker process-initialisation error(s))"
+                break
             if errors >= breaker:
                 reason = f"circuit_breaker ({errors} worker process-initialisation errors)"
                 break

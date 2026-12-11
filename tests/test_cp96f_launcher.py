@@ -63,7 +63,7 @@ FAKE = textwrap.dedent(
     while True:
         t = time.monotonic() - start
         if late and t > late:
-            for _ in range(5):
+            for _ in range(int(E("FAKE_LATE_ERROR_COUNT", "5"))):
                 print('{"message": "error initializing process"}', flush=True)
             late = 0
         if exit_after and t > exit_after:
@@ -175,9 +175,35 @@ def test_no_initialised_job_process_is_not_ready(world):
 def test_circuit_breaker_stops_a_failing_start_promptly(world):
     rc, rec, _, took = world["run"](worker_env={"FAKE_INIT_ERRORS": "2000", "FAKE_INIT_OK": "0"},
                                     timeout_s=60)  # fmt: skip
-    assert rc == 1 and rec["failed_start"]["reason"].startswith("circuit_breaker")
+    assert rc == 1 and rec["failed_start"]["reason"].startswith("startup_init_error")
     assert took < 20  # not the 60 s readiness window
     assert rec["ports_released"]
+
+
+def test_a_single_initialisation_error_fails_the_start_without_ready(world):
+    # every other readiness condition holds (a process also initialised): one error
+    # during startup is still a failed start, promptly, and READY is never declared
+    rc, rec, out, took = world["run"](worker_env={"FAKE_INIT_ERRORS": "1"}, timeout_s=60)
+    assert rc == 1 and "ready_at" not in rec
+    assert rec["failed_start"]["reason"].startswith("startup_init_error (1 ")
+    assert took < 20 and rec["ports_released"]
+    assert not any(x.startswith("READY") for x in out)
+
+
+@pytest.mark.parametrize("late", [1, 2])
+def test_fewer_than_three_errors_during_the_session_do_not_stop_it(world, late):
+    rc, rec, _, _ = world["run"](worker_env={"FAKE_LATE_ERRORS_AFTER": "0.5",
+                                             "FAKE_LATE_ERROR_COUNT": str(late)},
+                                 on_ready=world["stop_soon"](2.0), timeout_s=8)  # fmt: skip
+    assert rc == 0 and rec["ready_at"] and rec["stop_reason"] == "owner_stop"
+
+
+def test_the_third_error_during_the_session_trips_the_breaker(world):
+    rc, rec, _, _ = world["run"](worker_env={"FAKE_LATE_ERRORS_AFTER": "0.5",
+                                             "FAKE_LATE_ERROR_COUNT": "3"},
+                                 on_ready=None, timeout_s=8)  # fmt: skip
+    assert rc == 1 and rec["ready_at"]
+    assert rec["stop_reason"].startswith("circuit_breaker (3 ")
 
 
 def test_circuit_breaker_during_the_session(world):

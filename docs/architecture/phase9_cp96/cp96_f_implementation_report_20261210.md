@@ -611,3 +611,52 @@ configuration (P9-C3M-LIMITS). Limits and all financial ceilings are unchanged.
 **Not changed:** US$20 application ceiling, US$3 session allowance, entitlements, privacy,
 voice exclusion, API-Football exclusion, settlement and reconciliation, research and
 judgement methodology.
+
+## 17. CI 229 (failed), builder investigation and start-up breaker correction (11 Dec 2026)
+
+**CI 229: failed.** Run 48748346358, `workflow_dispatch` at `2b3a0a1`; job
+08:49:46–09:58:11 UTC (pytest 67 min 10 s). 5,462 tests: 5,459 passed, **1 failed**,
+2 skipped (the two justified skips accepted at CI 228). Every new CP9.6 launcher, runtime
+and worker test passed. Failure:
+`tests/test_phase8_cp2a.py::test_browser_builder_with_missing_models`: after nine taps
+in the Weekly Challenge builder (mobile viewport) the total read `8/9`, not `9/9`. The
+commit changed only Lucy files; the test passed in CI 228 and 5/5 locally at `2b3a0a1`.
+
+**Investigation (owner-directed; no test or product change made).** The selection
+callback (`challenge/callbacks.py::reduce`) reads the selections from the `ch-session`
+store and writes the new selections back to it (read-modify-write). A browser probe with
+only that callback delayed on the server (the rest of the app unchanged):
+
+| Selection callback | Gap between taps | Final total |
+|---|---|---|
+| 0.4 s | 900 ms (each tap after the previous response) | 9/9 |
+| 0.4 s | 300 ms | 1/9, only the last pick kept |
+| 0.2 s | the test's own pattern (400 ms) | 9/9 |
+| 0.5 s | the test's own pattern (400 ms) | 1/9, only the last pick kept |
+
+Findings:
+1. **Genuine application defect.** A selection made while the previous selection's
+   response is still pending causes earlier selections to be discarded: the later
+   request carries the selections as they were before the earlier pick was applied.
+   The interface then shows the reduced total, but nothing tells the user a pick was
+   dropped. With a responsive server and normal tapping it does not occur. On a slow
+   runner (and potentially on a slow network) it does, which explains CI 229's `8/9`.
+2. **The test's wait is effectively a fixed 400 ms pause.** Playwright's
+   `waitForLoadState('networkidle')` returns at once once the page has reached that
+   state, so it does not wait for the callback. The test's assertion is correct; it
+   detected the defect.
+
+Per the owner's instruction, the test was not changed (a wait would conceal the defect)
+and no production correction was made; the decision is the owner's. The probe script is
+kept outside the repository.
+
+**Start-up breaker correction (authorised).** Before, the three-error threshold also
+applied during start-up. Now: before `READY`, the first worker initialisation error
+fails the start at once (`startup_init_error`) and `READY` is never declared; after
+`READY`, the session stops at the third error (`circuit_breaker`). Tests: a single error
+with every other readiness condition met fails promptly without `READY`; one or two
+errors after `READY` do not stop the session; the third does. Both thresholds
+mutation-checked. Launcher, worker and live-session tests: 39 passed; Ruff clean.
+
+**Replacement CI: not run.** It was conditional on the builder investigation supporting
+a test-only correction; it found an application defect instead.

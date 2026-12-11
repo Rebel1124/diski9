@@ -116,8 +116,10 @@ process initialised. Do not open the browser before `READY`.
 
 It stops both services (and their child processes) and exits non-zero, recording
 `failed_start` in this session's own record, if: readiness is not reached within 60 s;
-three worker initialisation errors occur (during start or at any time in the session);
-or either service exits unexpectedly. Ctrl-C after `READY` is the normal stop: both
+any worker initialisation error occurs before `READY` (the first one fails the start);
+or either service exits unexpectedly. After `READY` the session is stopped (exit 1,
+`stop_reason` recorded) at the third worker initialisation error, or if either service
+exits unexpectedly. Ctrl-C after `READY` is the normal stop: both
 services end, ports 8050 and 8081 are released, `stopped_at` is recorded and the exit
 code is 0. Stopping never clears or settles reservations; step 10 remains authoritative.
 Worker output is saved beside the record as `session-<time>-worker.log`. If `start`
