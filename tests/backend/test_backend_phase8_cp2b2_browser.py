@@ -148,6 +148,12 @@ const label = async (p) => p.evaluate(() => {
 const shot = async (p, name, w, full) => { if (!SHOTS) return; await label(p);
   await p.waitForTimeout(250);
   await p.screenshot({ path: `${SHOTS}/cp2b2_${name}_${w}.png`, fullPage: !!full }); };
+// CP9.6-B/C: the Match Lab text across all four stages (only one is shown at a time)
+const stagesText = async (p) => { let t = '';
+  for (const k of ['identify', 'investigate', 'evaluate', 'decide']) {
+    await p.locator('.lab-tab.t-' + k).click(); await p.waitForTimeout(150);
+    t += '\n' + await p.locator('#lab-root').innerText(); }
+  return t; };
 const lab = async (p, fid) => { await p.goto(BASE + `lab?fixture=${fid}&ctx=research`);
   await p.waitForFunction(() => ((document.querySelector('#lab-root') || {}).innerText || '')
     .toLowerCase().includes('model calculated'), null, { timeout: 25000 }); await idle(p, 800); };
@@ -180,20 +186,20 @@ const lab = async (p, fid) => { await p.goto(BASE + `lab?fixture=${fid}&ctx=rese
     await shot(p, `list_${tag}`, w);
     if (CHECK_LAB) {
       await lab(p, UCL_B);
-      r.labB = await p.locator('#lab-root').innerText();
+      r.labB = await stagesText(p);
       r.yourView = await p.locator('#lab-reset').count();
       r.overflowB = await overflow(p);
       await shot(p, `lab_state_b_${tag}`, w);
       if (SIGNED_IN && w === 1280) {
-        const acc = p.locator('.ctx-acc').first();
-        if (!(await acc.evaluate(e => e.open))) await acc.locator('summary').click();
+        await p.locator('.lab-tab.t-evaluate').click();
+        await p.locator('#ctx-home').waitFor({ state: 'visible' });
         await p.locator('#ctx-home').fill('0.30'); await p.locator('#ctx-home').press('Tab');
         await idle(p, 2000);
         r.adjusted = await p.locator('#lab-home-input').inputValue();
         await shot(p, `lab_your_view_${tag}`, w);
       }
       await lab(p, UCL_C);
-      r.labC = await p.locator('#lab-root').innerText();
+      r.labC = await stagesText(p);
       r.resetC = await p.locator('#lab-reset').count();
       r.overflowC = await overflow(p);
       await shot(p, `lab_state_c_${tag}`, w);

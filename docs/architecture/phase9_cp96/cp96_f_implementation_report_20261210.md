@@ -341,3 +341,20 @@ The one existing assertion changed is the expected expander order in
   variables, sort switches to one visible table, no page or table overflow.
 
 Screenshots: `docs/screenshots/cp96f/cp96f_league_table_{1280,768,390}.png`.
+
+## 11. Pre-CI local full suite (11 Dec 2026)
+
+The local full suite (one process, disposable PostgreSQL 16) gave 5,365 passed,
+58 skipped and 5 failed. Root causes:
+
+| Test | Root cause | Action |
+|---|---|---|
+| `test_backend_lucy_owner_tools::test_owner_and_match_isolation_through_the_registry` | Interference: it overlapped a concurrent browser run and mid-run edits. | Passes when run alone; no change. |
+| `test_backend_match_research::test_schema_objects_exist` | Stale expectation. `app_0015` (CP9.6-F) intentionally adds `match_research.conversation_turns`. | Expected tables and RLS map extended (stricter, not weaker). |
+| `test_backend_phase8_cp2b2_browser::…[guest]` / `[signed_in]` | Not updated for the accepted four-stage Match Lab (CP9.6-B/C, e2ed6bb). The context accordion `.ctx-acc` no longer exists, and only the active stage's text is visible. | The journey now opens the Evaluate stage to set match context and reads text across all four stages. Assertions unchanged. |
+| `test_backend_phase8_r5_lab_browser::test_match_lab_journey_research_to_submission` | Same as above. | Same correction. Assertions unchanged. |
+
+No integrated CI had run since CP9.6-B/C, so these had not been seen before.
+`test_backend_phase8_cp3a5` still refers to the retired accordion. It runs only against
+a real Supabase Auth server and is skipped locally and in CI, so it is noted here rather
+than changed.

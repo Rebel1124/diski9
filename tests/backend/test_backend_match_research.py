@@ -258,8 +258,10 @@ def test_schema_objects_exist(engine):
                 text("SELECT policyname FROM pg_policies WHERE schemaname='match_research'")
             ).scalars()
         )
-    # app_0014 (CP9.5-F4) adds the collaborative judgement tables
-    assert tables == {"runs", "revisions", "usage_ledger", "judgement_threads", "judgement_rounds"}
+    # app_0014 (CP9.5-F4) adds the collaborative judgement tables;
+    # app_0015 (CP9.6-F) adds the owner's weekly conversation history
+    assert tables == {"runs", "revisions", "usage_ledger", "judgement_threads",
+                      "judgement_rounds", "conversation_turns"}  # fmt: skip
     assert {
         "uq_runs_one_running",
         "ix_runs_user",
@@ -278,7 +280,8 @@ def test_schema_objects_exist(engine):
         "ledger_no_truncate",
     } <= trig
     assert rls == {"runs": True, "revisions": True, "usage_ledger": True,
-                   "judgement_threads": True, "judgement_rounds": True}  # fmt: skip
+                   "judgement_threads": True, "judgement_rounds": True,
+                   "conversation_turns": True}  # fmt: skip
     assert {
         "diski9_app_own_runs",
         "diski9_research_own_runs",

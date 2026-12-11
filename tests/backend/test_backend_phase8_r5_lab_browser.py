@@ -71,9 +71,11 @@ const label = async (p) => p.evaluate(() => {
   document.body.appendChild(b); });
 const shot = async (p, name, w) => { if (!SHOTS) return; await label(p);
   await p.waitForTimeout(250); await p.screenshot({ path: `${SHOTS}/r5_lab_${name}_${w}.png` }); };
+// CP9.6-B/C: the match context box is in the Evaluate stage (no accordion)
+const evaluate = async (p) => { await p.locator('.lab-tab.t-evaluate').click();
+  await p.locator('#ctx-home').waitFor({ state: 'visible' }); };
 const setCtxHome = async (p, v) => {
-  const acc = p.locator('.ctx-acc').first();
-  if (!(await acc.evaluate(e => e.open))) await acc.locator('summary').click();
+  await evaluate(p);
   await p.locator('#ctx-home').fill(v); await p.locator('#ctx-home').press('Tab'); await idle(p, 1500); };
 const research = async (p) => { await p.goto(BASE + `lab?fixture=${FID}&ctx=research`);
   await until(p, 'model calculated'); await idle(p, 800); };
@@ -165,8 +167,7 @@ const picks = (p) => p.evaluate(() => document.querySelectorAll('.ch-tracker .ch
   await wait('submitted');
   // a later revision in the competition context
   await roundLab(p);
-  const acc = p.locator('.ctx-acc').first();
-  if (!(await acc.evaluate(e => e.open))) await acc.locator('summary').click();
+  await evaluate(p);
   const locked = await p.locator('#ctx-home').isDisabled();
   if (!locked) await setCtxHome(p, '0.95');
   out.steps.later = { abs: await abs(p), locked,
@@ -184,7 +185,7 @@ const picks = (p) => p.evaluate(() => document.querySelectorAll('.ch-tracker .ch
     await roundLab(q); m.round = await abs(q); m.overflowRound = await overflow(q);
     m.context = await q.locator('.lab-context').first().innerText();
     await shot(q, 'competition', wd);
-    await q.locator('.ctx-acc').first().scrollIntoViewIfNeeded(); await shot(q, 'your_view', wd);
+    await evaluate(q); await q.locator('#ctx-home').scrollIntoViewIfNeeded(); await shot(q, 'your_view', wd);
     out.steps['mobile_' + wd] = m; await c2.close();
   }
   console.log(JSON.stringify(out)); await b.close();
