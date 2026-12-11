@@ -500,3 +500,47 @@ The full suite was not rerun after this test-only change. The other 5,442 tests 
 - No paid calls, production access or data refresh. CI uses its own disposable
   PostgreSQL and local Auth.
 
+## 15. Integrated CI 228 and owner acceptance of the offline evidence (11 Dec 2026)
+
+**Run.** Run 48728200253, CI 228, `workflow_dispatch` on `feature/phase-9-lucy` at
+`6f538e2`.
+- Tree clean and in sync with origin; CI configuration unchanged.
+- Includes every CP9.6-F correction and the current league table enhancement.
+- Job 06:25:42–07:31:53 UTC (about 66 min); pytest 64 min 55 s against the 90-minute job
+  limit.
+- No paid calls, production access or data refresh.
+
+**Result: passed.** 5,443 tests: 5,441 passed, 0 failed, 0 errors, 2 skipped.
+
+**Justified skips (accepted by the owner):**
+1. `test_cp96f_worker.py::test_token_dispatches_the_worker_with_signed_metadata_and_no_tracks`.
+   - `livekit-api` is only in the optional `lucy-live` extra, which CI does not install.
+   - It passes locally on the pinned 2.0.1 (§13, §14.4).
+   - Real LiveKit connectivity is part of the controlled live acceptance.
+2. One `test_cp2b1_fit_v11.py` kernel case. The runner's CPU lacks AVX-512F, so this is a
+   hardware-dependent skip, already provided for in the CI configuration.
+
+**Isolation correction (§14.1).**
+`test_owner_and_match_isolation_through_the_registry` passed in 0.8 s immediately after
+`test_backend_locked_entry`, with no wait.
+
+**Annotations.** No pytest warnings summary. GitHub's Node.js 20 deprecation notice for
+`checkout`, `setup-node` and `setup-uv` is not a blocker; action-version upgrades are
+deferred to infrastructure maintenance.
+
+**Owner decision (11 Dec 2026).** CI 228 is formally accepted as the CP9.6 integrated
+offline acceptance. No further CI run is required at this stage.
+
+**CP9.6 remains open.** It closes only after the controlled live acceptance, which needs,
+each separately authorised:
+- the evaluation-database backup and the `app_0015` migration;
+- a football data copy holding this week's fixtures (API-Football expires 14 Dec 2026;
+  renewal and refresh are separate decisions);
+- the paid live session (expected US$0.50–0.80; at most US$2.12 reserved; US$3.00 ceiling).
+
+**Still outstanding:**
+- **Deployment (Gate 1):** enabling and verifying the Lucy cleanup timer.
+- **Live acceptance only:** the LiveKit path end to end.
+- **Acknowledged limitations:** the calculated league table (official tie-breakers,
+  deductions, group competitions), and unused audio packages in `lucy-live`.
+
