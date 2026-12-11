@@ -729,3 +729,31 @@ and no competition, scoring or selection rule changed.
   - mobile and desktop status line checked;
   - on mobile it sits above the fixed mini tracker;
   - no horizontal overflow.
+
+## 19. CI 230 (lint-stage failure), lint correction and integrated CI 231 (11 Dec 2026)
+
+- **CI 230** (run 48780887454, commit `ac17b46`) failed at the **Lint** step after about
+  35 s. **No application tests were executed.** The cause was five E501 (line length)
+  findings in the CI 229 evidence script
+  `docs/architecture/phase9_cp96/evidence/builder_rapid_tap_probe.py`. Pre-CI linting had
+  been run only over `src` and `tests`, while CI lints the whole repository.
+- **Correction** (owner-approved, commit `677d449`): two file-level header lines in that
+  evidence script only, `# ruff: noqa: E501` and `# fmt: off`. The second line is needed
+  because CI's `ruff format --check .` also flagged the file; it keeps the script
+  verbatim rather than reformatting the evidence. The script body is byte-identical to
+  `ac17b46`. No product code or tests changed. Repo-wide `ruff check .` passed and
+  `ruff format --check .` reported 897 files already formatted.
+- **Procedural improvement:** pre-CI lint and formatting verification must cover the
+  entire repository, exactly as CI does (`ruff check .` and `ruff format --check .` from
+  the repository root), never only `src` and `tests`.
+- **CI 231** (run 48783422544, commit `677d449c483622a2c1e4d9e840bf91109e560a5f`):
+  **success**. Lint and formatting passed; test suite **5,492 passed, 2 skipped**,
+  0 failed, in 1:08:48.
+  - Expected: CI 229 collected 5,462 (5,459 passed, 1 failed, 2 skipped); 32 tests were
+    added since (4 launcher start-up breaker, 12 builder browser, 12 builder unit,
+    4 signed-in PostgreSQL builder), giving 5,494 = 5,492 + 2 skipped. Actual matches.
+  - Skips are the same two as before: SkylakeX kernel case (runner has no AVX-512F) and
+    the LiveKit token test (`livekit-api` not installed in CI).
+  - `test_browser_builder_with_missing_models` (the CI 229 failure) passed, as did all
+    12 browser, 12 unit and 4 backend builder tests, the 17 launcher, 3 launcher-runtime
+    and worker tests.
