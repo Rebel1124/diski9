@@ -757,3 +757,43 @@ and no competition, scoring or selection rule changed.
   - `test_browser_builder_with_missing_models` (the CI 229 failure) passed, as did all
     12 browser, 12 unit and 4 backend builder tests, the 17 launcher, 3 launcher-runtime
     and worker tests.
+
+## 20. Owner acceptance of the corrective implementation (11 Dec 2026)
+
+**Scope of this acceptance.** The owner formally accepted:
+
+- integrated CI 231 (run 48783422544): 5,492 passed, 0 failed, 2 justified skips;
+  5,494 collected, exactly as expected;
+- the CP9.6 Lucy live-integration corrections (§16);
+- the start-up circuit-breaker refinement (§17);
+- the Weekly Challenge rapid-selection correction (§18);
+- the targeted regression and mutation verification;
+- the documented residual limitations: the queue is held in the open page only
+  (protected by the pending-change leave-page warning), and visual updates are slower
+  when the server is slow;
+- the two file-specific header lines in the evidence script (§19), as a minor
+  deviation from the original one-line authorisation.
+
+No further implementation or CI run is required for these corrections.
+
+**Approved baseline.** Mac preparation and live acceptance are pinned to the exact
+CI-tested commit `677d449c483622a2c1e4d9e840bf91109e560a5f`. The later
+documentation-only commits (from `20403367290907398e88c3440cbcab23fb72fac9`) stay on the
+remote branch and change no code; the Mac is deliberately not synchronised to them.
+
+**What this is not.** This is **not** formal CP9.6 closure. Closure remains pending a
+successful live acceptance session and financial reconciliation. The paid live session
+has not been started. The D3 odds refresh (at most six requests) will be authorised
+separately immediately before live acceptance.
+
+**Authorised next.** Offline Mac preparation only, against the approved commit:
+synchronisation, frozen install and verification, read-only database and financial
+checks, launcher preflight, offline build check and helper-script check. The `app_0015`
+evaluation database, the isolated football store and the failed-session record
+`session-20261211T080841Z.json` are preserved; no migration, backup or full football
+refresh is required.
+
+**History retained.** CI 229 (genuine builder defect, §17), CI 230 (lint-stage failure,
+no tests run, §19) and CI 231 (success, §19) remain recorded, together with the defect
+reproduction evidence (`evidence/builder_rapid_tap_probe.py`, design document) and the
+before-and-after results (§18).
