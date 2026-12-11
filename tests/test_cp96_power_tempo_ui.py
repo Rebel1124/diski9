@@ -134,7 +134,8 @@ def test_technical_detail_is_not_shown_to_users_but_kept_in_the_service(vm_a):
     txt = text_of(card)
     summaries = [text_of(d.children[0]) for d in find(card, lambda n: isinstance(n, html.Details)
                  and "pt-more" in (getattr(n, "className", "") or ""))]  # fmt: skip
-    assert summaries == ["League table by Power and Tempo", "Average goals per match"]
+    assert summaries == ["Current league table", "League table by Power and Tempo",
+                         "Average goals per match"]  # CP9.6-F: league table first  # fmt: skip
     assert "Technical details" not in txt and not find(card, lambda n: getattr(n, "id", None)
                                                        == "pt-move")  # fmt: skip
     std = vm_a["league"]["standardisation"]

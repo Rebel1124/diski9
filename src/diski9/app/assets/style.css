@@ -2692,3 +2692,21 @@ details.tg-level { margin-top: 8px; }
 .lucy-j-meta { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin: 8px 0 4px; }
 .lucy-j-source { width: 100%; box-sizing: border-box; }
 @media (max-width: 600px) { .lucy-j-meta { grid-template-columns: 1fr; } }
+
+/* CP9.6-F: Current league table (Identify stage, Power & Tempo card) */
+.lt-wrap .lt-sort { display: none; }
+.lt-wrap.lt-by-table .lt-sort-table, .lt-wrap.lt-by-gd .lt-sort-gd, .lt-wrap.lt-by-gf .lt-sort-gf,
+.lt-wrap.lt-by-ga .lt-sort-ga, .lt-wrap.lt-by-team .lt-sort-team { display: block; }
+.lt-table th.num, .lt-table td.num { text-align: right; }
+.lt-table .pt-row-home td, .lt-table .pt-row-away td { font-weight: 700; }
+.lt-table .pt-row-home td:first-child, .lt-table .pt-row-away td:first-child { color: inherit; }
+.lt-table .pt-row-home td.lt-team { color: var(--out-home); }
+.lt-table .pt-row-away td.lt-team { color: var(--out-away); }
+.lt-table .pt-row-home { box-shadow: inset 3px 0 0 var(--out-home); }
+.lt-table .pt-row-away { box-shadow: inset 3px 0 0 var(--out-away); }
+.lt-toggle { flex-wrap: wrap; }
+@media (max-width: 600px) {
+  .lt-table { font-size: 12.5px; }
+  .lt-table th, .lt-table td { padding: 5px 3px; }
+  .lt-table td.lt-team { max-width: 92px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}

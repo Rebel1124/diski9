@@ -278,3 +278,66 @@ US$20), starts the web app and worker together and reconciles the ledger afterwa
 LiveKit runtime is a new optional extra `lucy-live` (`livekit-agents==1.9.1`,
 `livekit-api==2.0.1`, the spike's verified versions; additive lock change; not installed
 in CI).
+
+## 10. Match Lab enhancement: Current league table (owner request, 11 Dec 2026)
+
+A new expandable section, **Current league table**, sits in Identify immediately below
+the Power & Tempo charts. The expander order is now: Current league table → League table
+by Power and Tempo → Average goals per match. It is collapsed by default and uses the
+existing `pt-more` expander styling.
+
+**Data source and services reused.** No new data, provider or refresh.
+
+- **Official standings first:** `ingestion.reference.latest_standings(conn, competition, season, at=cutoff)`.
+  This is the API-Football `standings_snapshots` retrieval nearest before the fixture's
+  analysis cutoff, so there is no look-ahead. It provides every column (rank, P, W, D,
+  L, GF, GA, GD, Pts) and the competition's own ranking rules.
+- **When it is used:** only if it was retrieved at or after the last eligible league
+  result before the cutoff. Otherwise it would show an out-of-date table as current.
+- **Calculated fallback:** `screener.engine.computed_table` (points, then goal
+  difference, then goals scored), plus a W/D/L tally from the same eligible results
+  (`league_matches`) before the cutoff. A note says it is not the official table.
+- **Shared data:** both use the same connection and `cutoff` as the Power & Tempo card.
+  The view model's cutoff equals the payload cutoff (tested).
+
+**Presentation.**
+- Columns: Pos, Team, P, W, D, L, GF, GA, GD (signed), Pts.
+- The home and away rows are bold, with the team name in the existing `--out-home` blue
+  or `--out-away` gold and a matching left bar, as in the Power & Tempo table.
+- Sorting uses the same pill toggle pattern as the Power & Tempo table: Table order
+  (default), Goal difference, Goals for, Goals against, Team.
+- Header cells carry `scope` and full-name titles.
+- The lead line states the data cutoff, and for official data the retrieval date.
+- At phone width the table is tightened so all ten columns fit without horizontal
+  scrolling (browser-tested).
+
+**Limitations, shown in the UI rather than an incorrect table.**
+- Competitions split into groups: "split into groups" message; groups are not flattened.
+- No results before the cutoff: "No league results are available before this match yet."
+- The calculated table does not apply competition-specific tie-breaks (for example
+  head-to-head), awarded results or points deductions. The note says so.
+- Context only: the table does not change the estimated goals or probabilities.
+
+**Preserved.** The following are unchanged:
+- Investigate league positions;
+- the Power & Tempo charts, table and methodology;
+- the Goal Model and probabilities;
+- Lucy and the other Match Lab sections.
+
+The one existing assertion changed is the expected expander order in
+`test_cp96_power_tempo_ui`.
+
+**Tests** (`tests/test_cp96f_league_table.py`, 8):
+- official at the cutoff;
+- no look-ahead (an earlier cutoff gives the calculated table or "unavailable");
+- a stale official snapshot gives the calculated table, matching `computed_table`, with
+  P = W + D + L, Pts = 3W + D and table order, and a cutoff before the last match drops
+  those results;
+- groups;
+- no results;
+- highlighting, sorting and collapsed state;
+- card order and cutoff;
+- browser test at 390/768/1280: collapsed, opens, the highlight colours equal the CSS
+  variables, sort switches to one visible table, no page or table overflow.
+
+Screenshots: `docs/screenshots/cp96f/cp96f_league_table_{1280,768,390}.png`.

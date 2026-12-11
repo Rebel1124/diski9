@@ -43,6 +43,7 @@ HISTORY_TOGGLE_JS = (
     " return 'pt-hist-grid show-' + (v || 'power'); }"
 )
 TABLE_TOGGLE_JS = "function(v) { return 'pt-table-wrap sort-' + (v || 'power'); }"
+STANDINGS_TOGGLE_JS = "function(v) { return 'pt-table-wrap lt-wrap lt-by-' + (v || 'table'); }"
 
 
 def register(app) -> None:
@@ -53,6 +54,9 @@ def register(app) -> None:
     )
     app.clientside_callback(
         TABLE_TOGGLE_JS, Output("pt-table", "className"), Input("pt-table-sort", "value")
+    )
+    app.clientside_callback(
+        STANDINGS_TOGGLE_JS, Output("lt-table", "className"), Input("lt-table-sort", "value")
     )
 
 
@@ -113,6 +117,7 @@ def _compute(engine, fixture_id, payload, cutoff) -> dict:
             return {"status": "unavailable", "message": rt.REASONS["european_competition"]}
         snap = rt.read_snapshot(conn, row.competition_id, row.season)
         envs = _environment_snapshots(conn, cutoff)
+        standings = league_standings(conn, snap, cutoff)
     lg = rt.league_ratings(snap, cutoff)
     home, away = rt.team(lg, row.home_team_id), rt.team(lg, row.away_team_id)
     vm: dict[str, Any] = {
@@ -123,6 +128,7 @@ def _compute(engine, fixture_id, payload, cutoff) -> dict:
         "home_name": snap.store.team_names.get(row.home_team_id, "Home"),
         "away_name": snap.store.team_names.get(row.away_team_id, "Away"),
         "environments": rt.league_scoring_environments(envs, cutoff),
+        "standings": standings,
     }
     lr = lg["league_rates"]
     if not lr["available"]:
@@ -629,6 +635,148 @@ def _scatter_block(vm: dict) -> html.Div:
     )
 
 
+# ---------------------------------------------------------------- league standings
+STANDINGS_SORTS = (
+    ("table", "Table order"),
+    ("gd", "Goal difference"),
+    ("gf", "Goals for"),
+    ("ga", "Goals against"),
+    ("team", "Team"),
+)
+
+
+def league_standings(conn, snap, cutoff: datetime) -> dict:
+    """The conventional league table at the analysis cutoff, from the existing sources:
+
+    1. the official API-Football standings snapshot (``ingestion.reference.
+       latest_standings``) retrieved at or before the cutoff, when it is not older than
+       the last eligible league match before the cutoff - it carries the competition's own
+       ranking rules (head-to-head, deductions);
+    2. otherwise the table calculated from the same eligible results as the screener
+       (``screener.engine.computed_table``: points, goal difference, goals for), clearly
+       labelled as not official;
+    3. otherwise, or for a competition split into groups, unavailable with the reason.
+
+    Never reads anything after the cutoff (no look-ahead)."""
+    from diski9.ingestion.reference import latest_standings
+    from diski9.screener.engine import computed_table
+
+    comp, season = snap.competition_id, snap.season
+    names = snap.store.team_names
+    played = snap.store.league_matches(comp, season, cutoff)
+    last = max((m.kickoff for m in played), default=None)
+    base = {"cutoff": cutoff, "rows": [], "source": None, "note": None}
+    official = latest_standings(conn, comp, season, at=cutoff)
+    if official:
+        groups = {r.get("group_name") for r in official.values()}
+        retrieved = max(r["retrieved_at"] for r in official.values())
+        if len(groups) > 1:
+            return {**base, "available": False, "reason": "This competition's table is split "
+                    "into groups, so a single league table would be misleading."}  # fmt: skip
+        if last is None or retrieved >= last:
+            rows = [
+                {"team_id": t, "team": names.get(t) or f"Team {t}", "pos": r["rank"],
+                 "p": r["played"], "w": r["won"], "d": r["drawn"], "l": r["lost"],
+                 "gf": r["goals_for"], "ga": r["goals_against"],
+                 "gd": r["goal_difference"], "pts": r["points"]}
+                for t, r in official.items()
+            ]  # fmt: skip
+            rows.sort(key=lambda x: (x["pos"], x["team"]))
+            return {**base, "available": True, "rows": rows, "source": "official",
+                    "retrieved_at": retrieved}  # fmt: skip
+    if not played:
+        return {**base, "available": False,
+                "reason": "No league results are available before this match yet."}  # fmt: skip
+    table = computed_table(snap.store, comp, season, cutoff)
+    wdl: dict[int, list[int]] = {}
+    for m in played:
+        for team, gf, ga in ((m.home_id, m.home_goals, m.away_goals),
+                             (m.away_id, m.away_goals, m.home_goals)):  # fmt: skip
+            c = wdl.setdefault(team, [0, 0, 0])
+            c[0 if gf > ga else 1 if gf == ga else 2] += 1
+    rows = [
+        {"team_id": t, "team": names.get(t) or f"Team {t}", "pos": r["position"], "p": r["p"],
+         "w": wdl[t][0], "d": wdl[t][1], "l": wdl[t][2], "gf": r["gf"], "ga": r["ga"],
+         "gd": r["gf"] - r["ga"], "pts": r["pts"]}
+        for t, r in table.items()
+    ]  # fmt: skip
+    rows.sort(key=lambda x: x["pos"])
+    return {**base, "available": True, "rows": rows, "source": "calculated",
+            "note": "Calculated from Diski 9's eligible results, not the official table: "
+            "ties are ordered by goal difference then goals scored, and awarded results "
+            "and points deductions are not included, so it may differ from the official "
+            "standings."}  # fmt: skip
+
+
+def _standings_table(st: dict, ids: dict, sort: str) -> html.Table:
+    keys = {
+        "table": lambda r: (r["pos"],),
+        "gd": lambda r: (-r["gd"], r["pos"]),
+        "gf": lambda r: (-r["gf"], r["pos"]),
+        "ga": lambda r: (r["ga"], r["pos"]),
+        "team": lambda r: (r["team"].lower(),),
+    }
+    cols = ("Pos", "Team", "P", "W", "D", "L", "GF", "GA", "GD", "Pts")
+    titles = ("Position", "Team", "Played", "Won", "Drawn", "Lost", "Goals for",
+              "Goals against", "Goal difference", "Points")  # fmt: skip
+    body = [
+        html.Tr(
+            [html.Td(str(r["pos"]), className="num"), html.Td(r["team"], className="lt-team")]
+            + [
+                html.Td(str(r[k]) if k != "gd" else f"{r[k]:+d}", className="num")
+                for k in ("p", "w", "d", "l", "gf", "ga", "gd", "pts")
+            ],  # fmt: skip
+            className=ids.get(r["team_id"], ""),
+        )
+        for r in sorted(st["rows"], key=keys[sort])
+    ]
+    head = html.Tr([html.Th(c, title=t, scope="col", className="" if c == "Team" else "num")
+                    for c, t in zip(cols, titles, strict=True)])  # fmt: skip
+    return html.Table([html.Thead(head), html.Tbody(body)], className="pt-table lt-table")
+
+
+def _standings_section(vm: dict) -> html.Details:
+    """Current league table: the conventional standings at the analysis cutoff, with
+    this match's teams highlighted in the Power & Tempo colours. Collapsed by default."""
+    st = vm.get("standings") or {"available": False, "reason": None}
+    kids: list = [html.Summary("Current league table")]
+    if not st.get("available"):
+        kids.append(html.P(st.get("reason") or "The league table is not available for this "
+                           "match.", className="muted small lt-unavailable"))  # fmt: skip
+        return html.Details(kids, className="pt-more lt-more")
+    ids = {(vm.get("home") or {}).get("team_id"): "pt-row-home lt-row-home",
+           (vm.get("away") or {}).get("team_id"): "pt-row-away lt-row-away"}  # fmt: skip
+    cutoff = st["cutoff"]
+    if st["source"] == "official":
+        lead = (f"Official standings as retrieved {st['retrieved_at']:%d %b %Y}, using "
+                f"results before {cutoff:%d %b %Y %H:%M} UTC.")  # fmt: skip
+    else:
+        lead = f"Results before {cutoff:%d %b %Y %H:%M} UTC."
+    kids += [
+        html.P(lead, className="pt-goals-lead"),
+        dcc.RadioItems(
+            id="lt-table-sort",
+            options=[{"label": label, "value": key} for key, label in STANDINGS_SORTS],
+            value="table",
+            inline=True,
+            className="pt-toggle pt-toggle-always lt-toggle",
+        ),
+        html.Div(
+            [
+                html.Div(_standings_table(st, ids, key), className=f"lt-sort lt-sort-{key}")
+                for key, _ in STANDINGS_SORTS
+            ],  # fmt: skip
+            id="lt-table",
+            className="pt-table-wrap lt-wrap lt-by-table",
+        ),
+    ]
+    if st.get("note"):
+        kids.append(html.P(st["note"], className="muted small"))
+    kids.append(html.P("Context only: the league table does not change the estimated goals "
+                       "or probabilities.", className="muted small"))  # fmt: skip
+    return html.Details(kids, className="pt-more lt-more")
+
+
 # ---------------------------------------------------------------- level 3 sections
 def _table(vm: dict, sort: str = "power") -> html.Table:
     teams = sorted(vm["league"]["teams"], key=lambda t: (t[f"{sort}_rank"], t["team_name"]))
@@ -811,7 +959,7 @@ def card(vm: dict) -> html.Section:
     if vm["status"] == "scores_unavailable":
         kids += [
             html.P(vm["message"], className="pt-unavailable muted"),
-            _goals_section(vm),
+            html.Div([_standings_section(vm), _goals_section(vm)], className="pt-more-list"),
         ]
         return html.Section(kids, className="card pt-card", id=CARD_ID)
     kids += [
@@ -821,7 +969,7 @@ def card(vm: dict) -> html.Section:
         _story(vm),
         html.Div([_scatter_block(vm), _history_block(vm)], className="pt-charts"),
         html.Div(
-            [_table_section(vm), _goals_section(vm)],
+            [_standings_section(vm), _table_section(vm), _goals_section(vm)],
             className="pt-more-list",
         ),
     ]
