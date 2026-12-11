@@ -660,3 +660,72 @@ mutation-checked. Launcher, worker and live-session tests: 39 passed; Ruff clean
 
 **Replacement CI: not run.** It was conditional on the builder investigation supporting
 a test-only correction; it found an application defect instead.
+
+## 18. Weekly Challenge builder correction: sequential action queue (11 Dec 2026)
+
+**Approved:** owner, with refinements (recovery categories, review and submission
+safeguards, capture ordering, reload warning). Design and implementation record:
+`builder_rapid_selection_design.md` §10. No migration, dependency or service was added,
+and no competition, scoring or selection rule changed.
+
+**Before and after (selection callback slowed on the server):**
+
+| Scenario | Before | After |
+|---|---|---|
+| 9 taps, 300 ms apart, 400 ms responses | 1/9 | 9/9 |
+| Existing 400 ms pattern, 500 ms responses | 1/9 | 9/9 |
+| 9 taps, 100 ms apart, 800 ms responses | 1/9 | 9/9 |
+| Add/remove/double taps | Wrong selection | Follows the tap sequence |
+| New taps while earlier ones are acknowledged | 2 of 6 kept | 6 of 6 |
+
+**Verification:**
+- `tests/test_builder_rapid_selection.py` (12 browser tests, slowed server, with failure
+  injection) covers:
+  - rapid selections in the three timings above;
+  - add/remove/double taps;
+  - removals from the tracker;
+  - full-bucket refusal with its message;
+  - Review waiting when the portfolio changed in the same request;
+  - failure before processing (explained after the delay; "Try again" recovers);
+  - recovery by the next tap;
+  - a lost response after processing, which never reverses a selection;
+  - new taps during acknowledgement;
+  - normal speed with no status line.
+- `tests/test_builder_action_queue.py` (12, two of them run the capture script in Node)
+  covers:
+  - ordering and the `applied` mark;
+  - idempotent replay;
+  - mode and round context;
+  - refusals reported;
+  - one failing operation isolated and not retried;
+  - Match Lab refusal in "latest data";
+  - the review and submission guard;
+  - a merged or double tap recorded as two operations, in order;
+  - no sequence reuse after a reload.
+- `tests/backend/test_backend_builder_action_queue.py` (4, PostgreSQL, signed-in
+  draft):
+  - a rapid sequence is saved exactly;
+  - a lost response is reconciled with no false conflict and nothing doubled;
+  - a partial batch is reconciled;
+  - another device's change is still a conflict.
+- **The existing test** (`test_browser_builder_with_missing_models`) now waits for the
+  status line to clear after the final tap. Its tap timing and 9/9 assertion are
+  unchanged.
+- `test_stale_selection_controls_are_refused_in_latest_mode` now drives the queue (same
+  safeguard).
+- **Regression:**
+  - app-level modules: 1,569 passed, plus the one updated test;
+  - backend modules touching the app, drafts and persistence: 748 passed, 2
+    environment skips;
+  - Ruff clean.
+- **Mutations, all caught:**
+  - gate removed (browser test, 11 s);
+  - only the last operation applied;
+  - click counting dropped;
+  - replay not idempotent;
+  - review guard disabled;
+  - context check disabled.
+- **Screens:**
+  - mobile and desktop status line checked;
+  - on mobile it sits above the fixed mini tracker;
+  - no horizontal overflow.

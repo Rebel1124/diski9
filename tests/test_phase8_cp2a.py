@@ -349,6 +349,12 @@ def test_browser_builder_with_missing_models(data, monkeypatch):  # noqa: F811
       await p.locator('.pb-rules .ch-howto > summary').click(); await p.locator('#pb-demo').click();  /* R4: inside How to play */ await p.waitForSelector('#ch-root .ch-page', {{ state: 'visible' }});  // R4: the demonstration round from Home
       await p.waitForSelector('text=Demonstration round.'); await idle();
       for (const k of KEYS) {{ await p.locator(sel({{k, t: 'pick'}})).tap(); await idle(); }}
+      // CP9.6 (CI 229): read the total once every tap has been applied and drawn (the
+      // selection queue's status line has cleared). This waits for the outcome of the
+      // nine taps above, not between them: a lost pick would still settle below 9/9.
+      await p.waitForFunction(() => document.body.dataset.d9pending === '0'
+        && !(document.querySelector('#ch-qstatus') || {{className: ''}}).className.includes('on'),
+        null, {{ timeout: 30000 }});
       out.total = await p.locator('.ch-total').innerText();
       await p.locator('.ch-source').getByText('Diski 9', {{ exact: true }}).tap(); await idle();
       await p.waitForSelector('.ch-src-note:has-text("unavailable for")', {{ timeout: 30000 }});

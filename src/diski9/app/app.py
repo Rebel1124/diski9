@@ -299,6 +299,16 @@ def build_shell(data: ScreenerData, service: ChallengeService | None = None) -> 
             dcc.Store(id="pb-sig", storage_type="memory"),
             dcc.Store(id="pb-refresh", storage_type="memory"),
             dcc.Store(id="ch-session", storage_type="session"),
+            # CP9.6 (CI 229): the selection-action queue (this page only, in memory), the
+            # ML-01 gate that serialises the reducer, the position the builder has
+            # drawn, and the status line with its timer (runs only while changes wait)
+            dcc.Store(id="ch-intents", storage_type="memory"),
+            dcc.Store(id="ch-gate", storage_type="memory"),
+            dcc.Store(id="ch-applied-drawn", storage_type="memory"),
+            html.Div(
+                id="ch-qstatus", className="ch-qstatus", role="status", **{"aria-live": "polite"}
+            ),  # fmt: skip
+            dcc.Interval(id="ch-qtick", interval=500, disabled=True),
             dcc.Store(id="ch-prefs", storage_type="session", data={"source": "market"}),
             dcc.Store(id="ch-flash", storage_type="memory"),
             dcc.Store(id="ch-rendered", storage_type="memory"),

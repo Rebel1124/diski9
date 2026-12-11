@@ -1,6 +1,6 @@
 # Weekly Challenge builder: rapid selections lost (correction design)
 
-**Status: design for owner approval. Nothing implemented.** Found by CI 229
+**Status: approved with refinements (11 Dec 2026) and implemented; see §10.** Found by CI 229
 (`test_phase8_cp2a.py::test_browser_builder_with_missing_models`, total `8/9`); report
 §17, register `P9-CP96-F-CI229`. Evidence script:
 `docs/architecture/phase9_cp96/evidence/builder_rapid_tap_probe.py`.
@@ -201,3 +201,68 @@ Then one integrated CI covering the Lucy and builder corrections (about 70 min).
   later, but none is lost. Optimistic display was rejected (§3).
 - **Scope:** the Match Lab selection buttons share `reduce`, so they gain the same
   protection. No other part of Phase 8 is touched.
+
+## 10. Implementation (approved with refinements, 11 Dec 2026)
+
+**Code:**
+- `src/diski9/app/challenge/action_queue.py` (new): capture, gate and status scripts;
+  `apply_intents`, `pending_items`, `combine`, `review_blocked`.
+- `challenge/callbacks.py`: wiring; `reduce` and `refresh_stage`.
+- `app.py`: two in-memory stores, the drawn marker, the status line and its timer.
+- `assets/style.css`, `assets/diski9.js`: status pill, hiding "Saved", Review and
+  Submit waiting, leave-page warning.
+
+**Owner refinements and how they were met:**
+
+1. **Recovery must not blindly replay unknown outcomes.** Every tap is recorded as an
+   **idempotent operation** decided in the browser from what the participant sees:
+   "add" or "remove", never "toggle". Replaying a processed operation is a no-op, so
+   recovery cannot duplicate or reverse a selection. The four cases:
+
+   | Case | Outcome |
+   |---|---|
+   | Not dispatched, or failed before processing | Stays queued: the status line explains after 10 s and offers "Try again"; the next tap also applies it |
+   | Explicitly rejected by the rules | Reported with the rule's message and marked done; never retried |
+   | Outcome unknown (processed, response lost) | Re-applied idempotently from the last acknowledged state, which converges on the intended selection |
+   | Partial batch, response lost | Same as unknown |
+
+   - **Signed-in:** the draft is authoritative. A replayed save from the same tab
+     overwrites only this tab's own earlier save (`save_decision`). A save from another
+     tab or device is still reported as a conflict, with "Load latest saved portfolio".
+   - **Guests and the demonstration round:** the server keeps no state, so the tab's
+     last acknowledged state is authoritative and a lost response changed nothing.
+   - **Feedback:** the status line never stays without explanation; after 10 s it says
+     the changes are not yet confirmed and offers "Try again". No database idempotency
+     table was added.
+2. **Review, submission and replacement.**
+   - Selection controls stay live while changes are pending.
+   - Review and Submit are dimmed on screen while changes are pending.
+   - The server refuses Review and Submit when the portfolio changed in the same request
+     (`review_blocked`). A queued tap is never auto-submitted, because Submit is not a
+     queued operation.
+   - Ordinary same-match replacement (`labreplace`, `confirmreplace`) is a queued
+     selection operation. Confirming or replacing a submitted entry stays on the
+     existing direct, reviewed and digest-checked path.
+3. **Capture and ordering.**
+   - **Dash does not merge distinct sequential taps before the capture:** the browser
+     tests record zero merged capture calls in every slowed scenario.
+   - If a merge or a double tap does reach one call, the click-count comparison records
+     each tap, in button order (Node-run unit test).
+   - The server never writes the queue. The browser prunes only what the acknowledged
+     `applied` mark covers, so a stale acknowledgement cannot drop a newer tap.
+   - Each operation carries its mode and round and is refused, with a message, in any
+     other.
+4. **Reload and navigation.**
+   - A leave-page warning (`beforeunload`) appears while changes are pending.
+   - "Saved to your account" is hidden while changes are pending.
+   - Sequence numbers continue after a reload, from the session's `applied` mark.
+   - Draft restoration is unchanged.
+
+**One behaviour found and corrected during testing:** drawing the "Try again" button
+triggered the reducer, which retried automatically, and redrawing it on every tick
+flooded requests. Now:
+- queued operations are applied only on a new tap, after a response (gate), or on a
+  real "Try again" click;
+- the status line redraws only when its state changes.
+
+**Verification:** see report §18.

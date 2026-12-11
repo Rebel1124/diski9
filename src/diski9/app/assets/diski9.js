@@ -185,3 +185,12 @@ document.addEventListener('keydown', function (e) {
     });
   }).observe(document.documentElement, { childList: true, subtree: true });
 })();
+
+// CP9.6 (CI 229): warn before leaving the page while selection changes are still being
+// applied (the queue lives in this page only). The status callback sets the flag.
+window.addEventListener("beforeunload", function (e) {
+  if (window.__d9Pending) {
+    e.preventDefault();
+    e.returnValue = "";
+  }
+});

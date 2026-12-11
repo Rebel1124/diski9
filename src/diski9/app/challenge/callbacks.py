@@ -20,6 +20,7 @@ from diski9.challenge.config import ConfigError
 from diski9.challenge.structured import SelectionBlock, selection_blocks, validate_portfolio
 
 from ..links import CHALLENGE, CONTEXTS, RESEARCH, lab_href
+from . import action_queue as aq
 from . import adopt_ui, charts, home, integration, lab_persist, pages, persist
 from . import components as c
 from . import state as st
@@ -735,15 +736,41 @@ def register(app, data, service: ChallengeService) -> None:
             return no_update
         return integration.data_context(service, data, "all")
 
+    # Selection actions (CP9.6, CI 229): captured in the browser into an ordered queue of
+    # idempotent operations and applied by ``reduce`` one request at a time (see
+    # ``action_queue``). The capture reads every queued button's click count.
+    app.clientside_callback(
+        aq.CAPTURE_JS,
+        Output("ch-intents", "data"),
+        *[Input({"t": t, "k": ALL}, "n_clicks") for t in aq.QUEUED if t != "clear"],
+        Input(c.T("clear", ALL), "n_clicks"),
+        State("ch-intents", "data"),
+        State("ch-session", "data"),
+        prevent_initial_call=True,
+    )
+    app.clientside_callback(  # ML-01 gate: serialises reducer requests
+        aq.GATE_JS,
+        Output("ch-gate", "data"),
+        Input("ch-session", "data"),
+        prevent_initial_call=True,
+    )
+    app.clientside_callback(
+        aq.STATUS_JS,
+        Output("ch-qstatus", "children"),
+        Output("ch-qstatus", "className"),
+        Output("ch-qtick", "disabled"),
+        Input("ch-intents", "data"),
+        Input("ch-session", "data"),
+        Input("ch-applied-drawn", "data"),
+        Input("ch-qtick", "n_intervals"),
+    )
+
     @app.callback(
         Output("ch-session", "data"),
         Output("ch-flash", "data"),
-        Input({"t": "pick", "k": ALL}, "n_clicks"),
-        Input({"t": "remove", "k": ALL}, "n_clicks"),
-        Input({"t": "labpick", "k": ALL}, "n_clicks"),
-        Input({"t": "labremove", "k": ALL}, "n_clicks"),
-        Input({"t": "labreplace", "k": ALL}, "n_clicks"),
-        Input({"t": "confirmreplace", "k": ALL}, "n_clicks"),
+        Input("ch-intents", "data"),
+        Input("ch-gate", "data"),
+        Input({"t": "qretry", "i": ALL}, "n_clicks"),
         Input({"t": "cancelflash", "i": ALL}, "n_clicks"),
         Input({"t": "modalclose", "i": ALL}, "n_clicks"),
         Input({"t": "dismissnotes", "i": ALL}, "n_clicks"),
@@ -752,7 +779,6 @@ def register(app, data, service: ChallengeService) -> None:
         Input({"t": "cancelwithdraw", "i": ALL}, "n_clicks"),
         Input({"t": "nav", "to": ALL, "i": ALL}, "n_clicks"),
         Input({"t": "mode", "m": ALL}, "n_clicks"),
-        Input(c.T("clear", ALL), "n_clicks"),
         Input(c.T("submit", ALL), "n_clicks"),
         Input({"t": "reload", "i": ALL}, "n_clicks"),
         Input({"t": "retry", "i": ALL}, "n_clicks"),
@@ -762,24 +788,53 @@ def register(app, data, service: ChallengeService) -> None:
         State({"t": "reviewed", "i": ALL}, "data"),
         prevent_initial_call=True,
     )
-    def reduce(*args):
+    def reduce(queue, _gate, *args):
         state, lab_store, active, reviewed = args[-4], args[-3], args[-2], args[-1]
-        trig = clicked_id(ctx.triggered)
+        pending = aq.pending_items(queue, state)
+        direct = [t for t in ctx.triggered or []
+                  if not t.get("prop_id", "").startswith(("ch-intents.", "ch-gate."))
+                  and '"qretry"' not in t.get("prop_id", "")]  # fmt: skip
+        trig = clicked_id(direct)
+        # Queued operations are applied on a new tap (ch-intents), after the previous
+        # response (ch-gate), on an explicit "Try again" or with a clicked action; never
+        # because the "Try again" button was merely drawn (its count is 0 then).
+        asked = any(t.get("prop_id", "").startswith(("ch-intents.", "ch-gate."))
+                    or ('"qretry"' in t.get("prop_id", "") and t.get("value"))
+                    for t in ctx.triggered or [])  # fmt: skip
+        if trig is None and not (pending and asked):
+            return no_update, no_update  # nothing queued, nothing clicked
+        flashes, changed = [], False
+        if pending:
+            before = pages.normal_state(state)["selections"]
+            state, flashes = aq.apply_intents(service, state, pending, act=account_action,
+                                              lab_allowed=competitive(active))  # fmt: skip
+            changed = pages.normal_state(state)["selections"] != before
         if trig is None:
-            return no_update, no_update  # components were (re)rendered, not clicked
+            return state, aq.combine(flashes) or no_update
+        new, flash = _direct(trig, state, lab_store, active, reviewed, changed)
+        new = dict(new or {})
+        new["applied"] = max(int(new.get("applied") or 0), int((state or {}).get("applied") or 0))
+        flash = aq.combine([*flashes, flash]) if flash is not None else aq.combine(flashes)
+        return new, flash if flash is not None else no_update
+
+    def _direct(trig, state, lab_store, active, reviewed, changed):
+        """One directly clicked (non-selection) action, after any queued operations."""
         if trig["t"] in LAB_ACTIONS and not competitive(active):
             # a stale Match Lab selection control (CP3A-4): the match is shown with the
             # latest data, or not from the challenge - never a competitive change
-            return no_update, {"text": LATEST_REFUSED, "kind": "warn"}
+            return state, {"text": LATEST_REFUSED, "kind": "warn"}
         t = ACTION_OF.get(trig["t"], trig["t"])
         if t == "cancel":
-            return no_update, {"text": ""}
+            return state, {"text": ""}
         arg = trig.get("k") or trig.get("to") or trig.get("m")
+        if aq.review_blocked(t, arg, changed):
+            # the portfolio just changed in this same request: the participant has not
+            # seen it, so review and confirmation wait for them (never auto-submitted)
+            return state, {"text": aq.CHECK_FIRST, "kind": "warn"}
         if t == "submit":  # R4-C: the digests of the review the participant saw (rolling)
             arg = (reviewed or [None])[0]
         personal = your_view(state, lab_store) if t == "submit" else None
-        new, flash = account_action(service, state, t, arg, personal)
-        return new, flash if flash is not None else no_update
+        return account_action(service, state, t, arg, personal)
 
     @app.callback(
         Output({"t": "flash", "i": ALL}, "children"),
@@ -815,6 +870,7 @@ def register(app, data, service: ChallengeService) -> None:
         Output({"t": "stage", "i": ALL}, "children"),
         Output({"t": "stepper", "i": ALL}, "children"),
         Output("ch-rendered", "data", allow_duplicate=True),
+        Output("ch-applied-drawn", "data"),
         Input("ch-session", "data"),
         State({"t": "stage", "i": ALL}, "id"),
         State("ch-rendered", "data"),
@@ -823,14 +879,17 @@ def register(app, data, service: ChallengeService) -> None:
         prevent_initial_call=True,
     )
     def refresh_stage(state, ids, rendered, explore, lab_store):
+        # which acknowledged queue position the page now shows (the status line clears
+        # only once the builder has drawn it; CP9.6 action queue)
+        drawn = int((state or {}).get("applied") or 0)
         if not ids:
-            return [], [], no_update
+            return [], [], no_update, drawn
         sig = pages.stage_signature(service, state)
         step = [pages.stepper(service, state)] * len(ids)
         if sig == rendered:
-            return [no_update] * len(ids), step, no_update
+            return [no_update] * len(ids), step, no_update, drawn
         body = pages.stage_body(service, state, explore, local, your_view(state, lab_store))
-        return [body] * len(ids), step, sig
+        return [body] * len(ids), step, sig, drawn
 
     @app.callback(
         Output({"t": "fixtures", "i": ALL}, "children"),

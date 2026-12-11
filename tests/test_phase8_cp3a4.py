@@ -276,18 +276,24 @@ def test_stale_selection_controls_are_refused_in_latest_mode(data):  # noqa: F81
     _, snap = _live(data)
     key = "|".join(map(str, snap.outcomes[0].key))
     state = {"mode": "live", "selections": []}
-    inputs = [None] * 18
+    # CP9.6 (CI 229): selection actions reach the reducer through the action queue
+    # (ch-intents), followed by the gate, "Try again" and the 11 direct action inputs
+    direct = [None] * 12
+    queued = {"t": "ch-intents.data", "prop_id": "ch-intents.data", "value": 1}
+    op = {"labpick": "add", "labremove": "remove", "labreplace": "ask_replace",
+          "confirmreplace": "replace"}  # fmt: skip
     for t in sorted(cb.LAB_ACTIONS):
-        trig = {"prop_id": json.dumps({"k": key, "t": t}) + ".n_clicks", "value": 1}
-        context_value.set(AttributeDict(triggered_inputs=[trig]))
+        q = {"items": [{"seq": 1, "t": t, "op": op[t], "k": key, "ctx": {}}]}
+        context_value.set(AttributeDict(triggered_inputs=[queued]))
         for active in ({**challenge(snap), "latest": True}, {"fixture": EPL_FIX,
                                                              "ctx": "research"}, None):  # fmt: skip
-            new, flash = reduce(*inputs, state, {}, active, [])  # R4-C: reviewed digests
-            assert new is no_update and flash["text"] == cb.LATEST_REFUSED, (t, active)
+            new, flash = reduce(q, None, *direct, state, {}, active, [])  # R4-C: digests
+            assert flash["text"] == cb.LATEST_REFUSED, (t, active)
+            assert new["selections"] == [] and new["applied"] == 1, (t, active)
     # with the frozen analysis the action reaches the reducer as before
-    trig = {"prop_id": json.dumps({"k": key, "t": "labpick"}) + ".n_clicks", "value": 1}
-    context_value.set(AttributeDict(triggered_inputs=[trig]))
-    _, flash = reduce(*inputs, state, {}, challenge(snap), [])
+    q = {"items": [{"seq": 1, "t": "labpick", "op": "add", "k": key, "ctx": {}}]}
+    context_value.set(AttributeDict(triggered_inputs=[queued]))
+    _, flash = reduce(q, None, *direct, state, {}, challenge(snap), [])
     assert flash is no_update or flash.get("text") != cb.LATEST_REFUSED
     # builder actions are not Match Lab actions and are unaffected by the Match Lab mode
     assert "pick" not in cb.LAB_ACTIONS and "remove" not in cb.LAB_ACTIONS

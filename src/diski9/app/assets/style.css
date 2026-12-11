@@ -2710,3 +2710,23 @@ details.tg-level { margin-top: 8px; }
   .lt-table th, .lt-table td { padding: 5px 3px; }
   .lt-table td.lt-team { max-width: 92px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
+
+/* CP9.6 (CI 229): selection-action queue status. Fixed and small so no layout moves;
+   while changes wait, "Saved" is hidden and Review / Submit wait for the result. */
+.ch-qstatus { display: none; }
+.ch-qstatus.on {
+  display: flex; align-items: center; gap: 8px; position: fixed; left: 50%; bottom: 16px;
+  transform: translateX(-50%); z-index: 60; width: max-content; max-width: calc(100vw - 32px);
+  padding: 6px 12px; border-radius: 999px; font-size: 0.85rem;
+  background: var(--surface-2); color: var(--muted); border: 1px solid var(--border);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+}
+/* below 960 px the mini tracker is fixed at the bottom: stay above it, never over it */
+@media (max-width: 960px) { .ch-qstatus.on { bottom: 64px; } }
+.ch-qstatus .ch-btn { white-space: nowrap; flex: none; }
+.ch-qstatus.on.stuck { border-radius: 12px; color: var(--warn); border-color: var(--warn); }
+body:not([data-d9pending="0"])[data-d9pending] .ch-save-state.ok { visibility: hidden; }
+body:not([data-d9pending="0"])[data-d9pending] [id*='"t":"submit"'],
+body:not([data-d9pending="0"])[data-d9pending] [id*='"to":"review"'] {
+  pointer-events: none; opacity: 0.55;
+}
