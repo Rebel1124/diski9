@@ -936,3 +936,131 @@ spend limit unchanged. Any API-Football refresh needs separate authorisation.
   atomic, single-use conversational confirmations for both paid and non-paid
   consequential actions (for example formal agreement and revision approval), without
   assuming paid reservation records suffice. Any migration needs owner approval first.
+
+## 23. Third live verification (12 Dec 2026) and formal Stage 1 acceptance
+
+### 23.1 Owner decision
+
+The owner formally accepted **CP9.6 Stage 1** for its core connectivity, integration,
+responsiveness, conversation continuity and financial safeguard objectives, subject to the
+findings carried forward into Stage 2 (§24), and authorised Stage 2 directly (no
+intermediate corrective checkpoint). Stage 3 remains separately authorised.
+
+### 23.2 Evidence
+
+- **Repository and offline:** `feature/phase-9-lucy`; CI-tested commit
+  `efa8d26cdf19172ac74408106ec3de2d6ceb049e`; CI 234 5,507 passed, 2 skipped, 0 failures
+  or errors. Both LiveKit boundary tests skipped in CI were run on the owner's Mac: targeted
+  verification **30 passed, 0 skipped**. Frozen dependencies and browser prerequisites
+  verified; database at `app_0015`; all 13 final preflight checks passed; guarded runtime
+  build check passed (web runtime and worker handler constructed; worker entrypoint
+  spawn-safe).
+- **Football data (separately authorised):** targeted odds refresh immediately before the
+  session: 4 of at most 6 API-Football requests, 0 warnings, consistent pagination; both
+  original football databases checksum-identical; only the isolated Lucy store refreshed,
+  and read-only verification left it unchanged. Readiness: 81 upcoming fixtures in 7 days;
+  18 State A (10 EPL, 8 PSL); 63 unavailable; Power & Tempo 18 of 18; 0 stale screener
+  payloads; 10 priced EPL fixtures, 30 eligible markets, 70 of 70 eligible outcomes with
+  both probabilities; odds observation age about 46 s; 8 PSL fixtures unpriced. No other
+  football collection or model recalculation.
+- **Live start:** about 03:12:37 UTC, READY about 6 s later; web app, worker registration,
+  worker processes, health and readiness (HTTP 200) and owner sign-in all succeeded; no
+  recurrence of the spawn or UUID serialisation failures. Session record
+  `~/Diski9-Phase9-eval/lucy-live/session-20261212T031237Z.json`.
+- **Visual checks (Manchester City v Chelsea, fixture 1557515):** correct match context;
+  fast match load; gold selector and gold "Model estimate available" badge; neutral team
+  cards; teal Open in Match Lab; saved research identified (completed Thu 10 Dec 02:35
+  SAST) and viewing it started no research; correct odds observation times, allowance and
+  existing research and Power & Tempo information. Estimated goals shown: Diski 9 model
+  1.83 / 1.14 (2.97), market-implied 2.17 / 1.20 (3.37), Lucy's saved research 1.78 / 1.14
+  (2.92); the original -0.05 City adjustment unchanged after the odds refresh.
+- **Conversation (three exchanges):** (1) workspace greeting, a warm and independently
+  minded reply; (2) workspace Power & Tempo question: City stronger on Power, Chelsea
+  higher on Tempo, combined Tempo influence about +6.0% correctly stated, **but Chelsea's
+  Tempo rank given as 1st (Match Reference: 2nd of 20)** and Power described imprecisely
+  as a "stronger scoring record" (Stage 2 G/H); (3) Match Lab, Investigate, Ask Lucy: the
+  existing conversation shown in the floating assistant; recent-form answer consistent
+  with the visible results, **without the Diski Form Score** (Stage 2 I). Returning to the
+  workspace showed all three exchanges in order: bidirectional continuity confirmed.
+- **Shutdown and reconciliation:** Ctrl+C; the process check returned nothing.
+  `RECONCILED`: 3 lookups reserved and 3 settled, no unsettled lookups, 0 research
+  settlements, 0 overruns, **US$0.042397 charged** against the US$3.00 session cap, no
+  research runs, 6 conversation turns. OpenAI project spend US$6.78 -> US$6.81; application
+  month-to-date commitment US$9.03 -> US$9.07; provider spend limit US$25.00 unchanged.
+  The provider figure is consistent with the application's conservative accounting,
+  allowing for dashboard rounding and reporting delay.
+
+**Conversation turn units (owner question).** `conversation_turns: 6` counts stored
+messages in `match_research.conversation_turns`: one row per message, so **3 owner
+messages and 3 Lucy replies**, not six billed exchanges. Billing and the daily limits count
+**lookups** (one reservation and one settlement per Lucy reply: 3 here, all settled). The
+thread display keeps up to 80 messages (`MAX_TURNS_PER_THREAD`) and the model's history
+window up to 12 messages (`HISTORY_TURNS`, six exchanges); both are message counts by
+design. The units are as intended.
+
+### 23.3 Limitations of the live verification (not passed live)
+
+- The suggestion chips disappeared after the first exchange (accepted); the second question
+  was typed, so **the chip click path was not exercised live** (offline regression in
+  Stage 2; a live chip interaction is retained for the later integrated acceptance).
+- Persistence across a full application restart was **not tested**.
+- No fresh research, paid fact-check, collaborative reassessment, revision or agreement was
+  initiated.
+- Individual recent scorelines and home/away details were **not independently verified**.
+- The fourth authorised exchange was deliberately left unused.
+
+### 23.4 LiveKit regional routing (clarification; no change authorised)
+
+The worker registration log reported `"region": "Brazil"`. The LiveKit project is
+configured with **Frankfurt/EU project data residency** and **inference region restriction**
+enabled. Checked against LiveKit's documentation (no provider call):
+
+- **Project data region** determines where LiveKit Cloud stores and processes project data
+  (session analytics and agent observability: transcripts, recordings, traces, logs). It
+  does **not** restrict realtime routing: "LiveKit Cloud routes media over the shortest
+  available path and doesn't retain it, so media can transit servers outside the EU
+  without being stored there" (deploy/admin/regions/data-residency).
+- **Realtime routing** goes to the closest available server by default; the default
+  `<subdomain>.livekit.cloud` address resolves to the cluster closest to the connecting
+  client (deploy/admin/regions/endpoints).
+- **Region pinning** (protocol-based, for realtime SDKs) restricts network traffic to a
+  region, is separate from the data region, is available on the **Scale plan or higher**
+  and must be enabled by LiveKit; it covers signalling and media transport, not inference
+  or agent compute (deploy/admin/regions/region-pinning).
+- **Inference region restriction** applies only to models routed through **LiveKit
+  Inference**; provider plugins send requests directly to the provider
+  (agents/models/inference). Lucy does not use LiveKit Inference: the locally hosted worker
+  calls OpenAI directly, so that setting does not govern Lucy's model traffic.
+- The meaning of the **"region" in a self-hosted worker's registration** is not described
+  in the documentation reviewed; it is not asserted here to be nearest-edge detection.
+
+**Recorded accurately:** the observed worker registration region was Brazil; the exact
+realtime room and message transport path was not independently verified; the Frankfurt
+data setting does not establish EU-only transport; Lucy's local worker and its direct
+OpenAI calls are separate from LiveKit-managed inference. **No claim is made that all Lucy
+traffic or processing is restricted to the EU.** The no-recording, no-egress,
+observability and provider privacy safeguards still apply. The owner accepted the observed
+routing for this private development test; regional requirements are to be revisited
+before hosted deployment and external beta. No subscription upgrade, configuration change
+or regional infrastructure work is authorised in Stage 2.
+
+### 23.5 Odds freshness readiness discrepancy (Stage 2 finding K, established offline)
+
+Before the refresh, the readiness assessment reported 0 fixtures observed within 6 h but
+5 priced fixtures (35 outcomes) with observations about 11 h 36 min old in the production
+freshness diagnostic. The code holds **two intentional freshness rules**:
+
+- **Match Lab, Lucy and research display consensus** (`odds/consensus.py`
+  `ConsensusRules.max_quote_age`): quotes seen within **24 hours** (provider updates within
+  24 hours);
+- **Weekly Challenge competitive price editions** (`backend/services/editions.py`
+  `OBSERVATION_MAX_AGE`, decision P8-R2): genuine observation within **6 hours** and provider
+  update within 24 hours.
+
+An 11 h 36 min observation is fresh under the first rule and not under the second, so the
+two readiness lines measured different populations with different definitions. **No
+production enforcement defect was found**; production eligibility for each use follows its
+own rule. Correction: reporting clarity only. Readiness output should label each figure
+with the rule it applies ("display, 24 h" and "competitive editions, 6 h"). A regression
+test pins both rules (`test_odds_freshness_rules_are_distinct_by_design`). No rule was
+relaxed and no API-Football request was made.
