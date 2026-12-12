@@ -1251,3 +1251,75 @@ integrated CI run, subject to these clarifications.
 
 Expected integrated collection: **5,521**, which is CI 234's 5,509 plus 10 Stage 2 tests
 plus 2 backend repository variants (collected locally at both commits: 5,509 and 5,521).
+
+### 24.6 Integrated CI 235 and owner acceptance of the offline verification (12 Dec 2026)
+
+- **Commit tested:** `7f1b1544b63b4074983905dd971dd40979e620ed` (the Stage 2 implementation
+  `ab590fe` plus the §24.5 corrections). CI 235, run 48931017217, started by the push alone.
+- **Results:** 5,521 collected (exactly as expected); **5,519 passed, 0 failed, 0 errors,
+  2 skipped**. Both skips are the expected LiveKit boundary tests that need the optional
+  `livekit-api` package, which CI does not install (`tests/test_cp96f_worker.py:162`,
+  `tests/test_cp96s1_session_boundary.py:260`). The AVX-512F reconciliation case ran and
+  passed on that runner. Lint, formatting and the empty-database migration check
+  (upgrade, downgrade to base, upgrade) passed. Test suite 1 h 00 min.
+- **Owner decision:** the CP9.6 Stage 2 **integrated offline verification is formally
+  accepted** on `7f1b154`. This is **not** final Stage 2 acceptance: that waits for the
+  separately authorised live verification (§24.7) and the owner's Mac checks, including the
+  two LiveKit tests CI skips.
+
+**Local diagnostic scripts (owner's Mac, outside the repository).** The readiness and
+freshness scripts used before the Stage 1 session were relabelled so each odds figure names
+the rule it applies. Reviewing them found that the earlier freshness script's heading said
+"production rules: 6 h observation, 24 h provider update", while the priced-fixture count
+beneath it came from `build_live_snapshot`, which applies the **24 h** strict consensus (the
+Match Lab / Lucy rule). The 6 h competitive-edition rule is applied later, by
+`backend/services/editions.py`. This mislabelling is what made the 11 h 36 min observation
+in §23.5 look inconsistent. The corrected scripts report:
+
+- the Match Lab / Lucy rule (observed within 24 h, provider update within 24 h): priced
+  fixtures and eligible outcomes;
+- the Weekly Challenge rule (observed within 6 h, provider update within 24 h): outcomes
+  that `editions.offer_problem` would accept, with the reasons for any refusal.
+
+Both read production's own constants (`ConsensusRules().max_quote_age`,
+`OBSERVATION_MAX_AGE`, `PROVIDER_MAX_AGE`), so the labels cannot drift from the rules. Tested
+offline against a stored football database at a time when the two rules disagree:
+- Match Lab / Lucy: 10 fixtures and 70 outcomes;
+- Weekly Challenge: 0 outcomes, all `stale_observation`;
+- the store was unchanged.
+
+**No production freshness rule was changed.**
+
+### 24.7 Stage 2 live verification plan (prepared; not authorised)
+
+The runbook (sent to the owner, not in the repository) reuses the Stage 1 infrastructure:
+- the evaluation database `diski9_phase9` at `app_0015`;
+- the isolated football store `~/Diski9-Phase9-eval/lucy-live/football.sqlite`;
+- the launcher, preflight and build check.
+
+It adds no new collection or migration.
+
+- **Timing.** Manchester City v Chelsea (1557515) kicks off **12 Dec 17:30 UTC (19:30
+  SAST)**. After kick-off it no longer resolves as a match in context, so the analytical
+  checks on it must finish before then. Its conversation and research stay in This Week's
+  Matches until **Monday 14 Dec 00:00 SAST**. The Stage 1 odds refresh (about 03:12 UTC on
+  12 Dec) stays within the 24 h Match Lab / Lucy rule until about 03:00 UTC on 13 Dec, so
+  no API-Football request is needed for a session on 12 Dec.
+- **Journey: at most three paid exchanges; a fourth is held in reserve.**
+  1. A suggestion chip on a supported match with no conversation this week.
+  2. A Diski Form Score question in the Match Lab assistant on City v Chelsea.
+  3. A Power & Tempo ranking question in the workspace on City v Chelsea.
+
+  Saved research is used to check the revised research presentation; no new research is
+  started.
+- **One allowance across the restart.** The launcher sets the ceiling to month-to-date
+  committed spend plus US$3, so a plain second `start` would grant a second US$3. The
+  restart uses a wrapper that pins the restarted app's ceiling to the amount already
+  committed, and never above the first session's recorded ceiling. With no headroom, the
+  existing reservation check refuses any paid turn before a provider call, so persistence
+  is verified with no paid conversation. A final read-only reconciliation across both runs
+  requires:
+  - US$0 charged after the restart;
+  - month-to-date committed spend no higher than the first session's ceiling.
+
+  The launcher and every production rule are unchanged.
