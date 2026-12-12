@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from uuid import uuid4
@@ -132,6 +133,16 @@ FAILURE_REASONS = {
 def owner_message(reason: str | None, *, charged: bool = False) -> str:
     text = MESSAGES.get(reason or "", MESSAGES["model_failed"])
     return text + CHARGED_NOTE if charged else text
+
+
+_CODE = re.compile(r"[a-z][a-z0-9_]{0,31}")
+
+
+def _code(value) -> str:
+    """A tool's status or reason as a log-safe code; anything that is not a plain code
+    (free text, values) is logged as ``other``."""
+    v = str(value)
+    return v if _CODE.fullmatch(v) else "other"
 
 
 def _budget_units(units: dict) -> dict:
@@ -337,12 +348,10 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
                         state["checked"].append(CHECKED[call.name])
                 fitted = _fit(result)
                 # name, outcome and size only (registry names and status codes; no content)
-                outcome = (
-                    (result.get("reason") or result.get("status") or "ok")
-                    if isinstance(result, dict)
-                    else "ok"
-                )
-                state["names"].append(f"{str(call.name)[:40]}:{str(outcome)[:24]}:{len(fitted)}")
+                outcome = _code(result.get("reason") or result.get("status") or "ok"
+                                if isinstance(result, dict) else "ok")  # fmt: skip
+                name = call.name if call.name in registry.names else "unknown_tool"
+                state["names"].append(f"{name}:{outcome}:{len(fitted)}")
                 work.append(
                     {
                         "type": "function_call",

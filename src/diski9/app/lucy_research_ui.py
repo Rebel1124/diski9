@@ -292,22 +292,25 @@ def _recovery_detail(f: dict, c, rec: dict | None, marked: list[str]) -> list:
         return []
     why = {e["id"]: e["reason"] for e in (rec or {}).get("excluded") or []}
     names = ", ".join(f"evidence {i}" for i in ids) or "some evidence"
-    lead = (
-        "An automatic check withdrew part of Lucy's original reasoning for this area "
-        f"because it relied on {names}, which failed validation."
-    )
     removed = area.get("effects_removed") or []
+    withdrawn = bool(area.get("withdrawn")) or bool(marked)
+    # each sentence states only what the sealed record shows: excluded evidence, withdrawn
+    # written reasoning, a kept or a removed adjustment (no replacement reasoning)
+    lead = f"An automatic check excluded {names} because it failed validation."
+    if withdrawn:
+        lead += (" Part of Lucy's written reasoning for this area relied on it and was "
+                 "withdrawn; it is listed below and is not used.")  # fmt: skip
     if area.get("kept"):
-        lead += (" This adjustment stays: the remaining supporting evidence was rechecked and "
-                 "supports it on its own, at the same value.")  # fmt: skip
+        lead += (" This adjustment stays: its remaining evidence was rechecked and supports it "
+                 "on its own, at the same value.")  # fmt: skip
     elif removed:
         one = len(removed) == 1
-        lead += (f" {'An adjustment' if one else 'Adjustments'} in this area that depended on "
-                 f"it {'was' if one else 'were'} removed. The adjustment shown here rests on "
-                 "other evidence and is unchanged; the area's total was recalculated from "
-                 "what remains.")  # fmt: skip
-    elif ids:
-        lead += " The adjustment shown here rests on other evidence and is unchanged."
+        lead += (f" {'An adjustment' if one else str(len(removed)) + ' adjustments'} in this "
+                 f"area that depended on it {'was' if one else 'were'} removed. The adjustment "
+                 "shown here did not depend on it and is unchanged; the area's total was "
+                 "recalculated from the adjustments that remain.")  # fmt: skip
+    else:
+        lead += " The adjustment shown here did not depend on it and is unchanged."
     items = [html.Li(f"Excluded evidence {i}: {why.get(i, 'it did not pass the evidence checks')}"
                      ".") for i in ids]  # fmt: skip
     items += [html.Li(["Withdrawn reasoning (not used): ", html.Q(t)])

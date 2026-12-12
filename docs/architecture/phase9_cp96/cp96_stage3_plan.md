@@ -1,7 +1,8 @@
 # CP9.6 Stage 3: conversational collaborative judgement, implementation plan
 
-Status: **design for owner review; nothing implemented.** Prepared 12 Dec 2026 alongside
-the Stage 2 corrective work (report §25).
+Status: **design agreed in principle by the owner (12 Dec 2026); implementation NOT
+authorised.** It will be authorised separately after Stage 2 is accepted. Prepared alongside
+the Stage 2 corrective work (report §25). Nothing here is implemented.
 
 ## 1. Starting point (what already exists)
 
@@ -53,9 +54,14 @@ approvals. Stage 3 keeps that.
 Removed:
 - the standalone Discuss with Lucy form (category selector, argument box, classification
   selector, source field);
-- the "Discuss further" chip, replaced by the one-line instruction under Lucy's
-  recommendation: "Discuss these findings with Lucy in the chat above. You can challenge
-  her reasoning, share new information or ask her to reconsider an adjustment."
+- the "Discuss further" chip, replaced by the owner's wording under Lucy's findings:
+  "Want to challenge Lucy's findings or discuss an adjustment? Continue the conversation
+  with her in the chat."
+
+The three consequential actions stay distinct and explicit in the conversation:
+- a **paid reassessment**: Lucy checks your argument independently;
+- a **proposed revision**: a change to her research that you approve or decline;
+- a **recorded agreement**: with the discussed view, naming every condition.
 
 Kept: the backend paths, the rules and the stored threads, with no behaviour change.
 
@@ -91,6 +97,27 @@ Kept: the backend paths, the rules and the stored threads, with no behaviour cha
 - Displaying a scenario approves nothing, changes no sealed research and applies nothing
   to Your View (CP9.7).
 
+### 2.2a Owner requirements for the dynamic Match Reference (12 Dec 2026)
+
+- **Updates without a reload:** when a valid collaborative adjustment is recorded, the
+  displayed values update automatically:
+  - adjustments;
+  - each team's estimated goals and the total;
+  - 1X2, BTTS and Over/Under 2.5.
+- **Original research stays available and unchanged.** The original research, the
+  discussed view, conditional scenarios and approved revisions are always labelled
+  distinctly.
+- **Numbers come only from the deterministic Goal Model and collaboration pipeline,**
+  never from the conversation model.
+- **Pending or unconfirmed proposals never become active adjustments.**
+- **No AI charge** for switching between stored views or recalculating probabilities
+  (local calculation).
+- **Consistent:** the findings and the numbers agree, in the workspace and the floating
+  assistant alike, through the shared conversation and authoritative state.
+- **Existing safeguards intact:** double-counting, unsupported-adjustment and
+  category-limit protections are unchanged.
+- **No automatic writes** to Your View, selections, bets or portfolios (CP9.7).
+
 ### 2.3 Lucy's guidance additions (no methodology change)
 
 Stage 3 adds conversation rules, not methodology:
@@ -99,7 +126,22 @@ Stage 3 adds conversation rules, not methodology:
 - say that confirming starts a separate paid check;
 - keep disagreeing where her evidence supports it.
 
-## 3. Owner decisions required
+## 3. Owner decisions (agreed in principle, 12 Dec 2026)
+
+- **D1:** explicit confirmation for each paid reassessment.
+- **D2:** Lucy identifies the category herself through natural conversation; the owner
+  corrects or challenges her interpretation conversationally.
+- **D3:** information the owner provides is kept distinct from independently verified
+  facts; optional paid verification needs its own explicit confirmation.
+- **D4:** an original research / discussed view toggle within the Match Reference.
+- **D5:** signed confirmation tokens without a migration, provided the existing database
+  mechanisms demonstrably enforce atomic single-use execution (section 4.1).
+- **D6:** correct the agreement gap, so that agreement always attaches to the exact state
+  presented.
+
+Unconfirmed cards may expire on restart, and nothing persists unconfirmed proposals.
+
+The table below is the original proposal, for reference.
 
 | # | Decision | Recommendation |
 |---|---|---|
@@ -153,6 +195,54 @@ protection must come from binding the click to the displayed state.
 If the owner wants confirmations to survive restarts or be auditable as records, a small
 `confirmations` table would be needed. That is a migration and is **not** proposed unless
 asked.
+
+### 4.1 Demonstration that the existing database enforces single use (D5, D6)
+
+The guarantees below are enforced by PostgreSQL in `app_0014` and `app_0013`, so they hold
+across tabs, worker processes and restarts, not only in one process.
+
+| Mechanism (existing) | Enforced by |
+|---|---|
+| At most one round can follow a given round | `UNIQUE (thread_id, previous_hash)` (`uq_judgement_rounds_parent`) and the guard trigger's `stale_parent` check |
+| An idempotency key is used once per thread | `UNIQUE (thread_id, idempotency_key)`; the service returns the stored round for a true retry and raises `IdempotencyConflict` for different content |
+| An agreement names the current snapshot | guard trigger: "an agreement names the current snapshot" |
+| Owner and actor binding | RLS with `match_research.user_id` and `match_research.actor`, plus the guard triggers (owner-only kinds) |
+| A frozen or superseded thread refuses rounds | guard trigger `anchor_superseded` |
+| A revision decision happens once | `UPDATE … SET decision … WHERE decision IS NULL` (set once), `UNIQUE (run_id, seq)` |
+| A paid call reserves once per turn or assessment | the ledger reservation under the per-owner advisory lock (C2a-RSC) |
+
+How the token uses them (D5 and D6):
+- **Bound** to owner, fixture, context generation, run, thread, action and the
+  authoritative state shown (`expected_parent` = displayed last-round hash; the snapshot
+  hash for an agreement; the revision seq for a decision). The token is signed, so any
+  altered field fails verification.
+- **Duplicate submission, concurrent clicks, multiple tabs, multiple workers.** Every
+  copy carries the same displayed parent hash and the same nonce, used as the idempotency
+  key. The database accepts exactly one round after that parent: the others fail the
+  unique parent constraint and are refused (`stale_parent`), or are the same retry and
+  return the existing round. Nothing is executed twice.
+- **Paid actions cannot reserve twice.** The owner's argument round (bound to the
+  displayed parent) is appended **before** the paid assessment is reserved, so only the
+  submission that wins the parent can reach the ledger. Today `_round` reads the parent at
+  click time: the same gap as D6, fixed by the same binding.
+- **Free actions** (agreement, revision approval or decline) get the same protection: the
+  agreement through the parent and snapshot constraints, and the revision decision through
+  the set-once update. Neither relies on the paid reservation.
+- **Stale, expired, altered or consumed tokens are rejected:**
+  - expiry and signature are checked server-side;
+  - a token whose match or generation differs from the session's current context is
+    refused (Stage 1 mechanism);
+  - a consumed token's parent hash is no longer the thread's last round, so it fails as
+    `stale_parent`.
+
+  A stale confirmation can therefore never apply to a newer recommendation; the owner is
+  shown the latest view instead.
+
+**Gap that remains without a migration:** none for execution safety. The only property not
+provided is a durable record of *unconfirmed* proposals, which the owner has accepted.
+Stage 3 tests will demonstrate each case against PostgreSQL with two engines (two
+processes): duplicate, concurrent, multi-tab, stale, expired, altered, consumed,
+different-match and paid-double-reserve.
 
 ## 5. Implementation steps and tests (after approval)
 

@@ -1547,7 +1547,50 @@ commit. Run it before City v Chelsea kicks off (12 Dec 17:30 UTC) where possible
 If City v Chelsea has kicked off, use any supported match with an existing conversation
 (a follow-up there produces the cache hit).
 
-### 25.7 Status
+### 25.7 Owner confirmations before the push (12 Dec 2026)
 
-Implemented locally, not pushed; no CI run. No provider call, API-Football request,
-migration, ceiling change or Stage 3 work.
+The owner authorised the push and one integrated CI after these were confirmed; each is
+covered by a test in `tests/test_cp96s2r.py`.
+
+- **Cached input is counted once.** The adapter records the provider's `input_tokens`
+  minus the cached part as `openai_input`, and the cached part as `openai_cached_input`.
+  The room check adds them back to exactly the provider's input total. For example
+  1,500 + 3,584 gives 5,084 input.
+- **Settlement is unchanged.** The check uses a copy; the settled usage keeps the cached
+  key, and `pricing.estimate` charges it at its own, lower rate. The test recomputes a
+  settled turn's estimate from the three unit prices.
+- **No safeguard is weakened.** The reservation (24,000 / 2,400), the cumulative check,
+  `MAX_MODEL_CALLS` 4 and `MAX_TOOL_CALLS` 6 are pinned by a test.
+  - Without cached input the check behaves exactly as before.
+  - With it, the check is the intended rule (total input against the reserved input).
+    It is conservative, because cached tokens are cheaper than reserved.
+- **Incomplete or failed responses are never shown as answers.** Both are failures with
+  their own reason; a cut-off text is discarded. Complete tool calls in a cut-off
+  response may run, but the turn still needs a complete final reply.
+- **Logs are content-free.**
+  - The log line has a fixed set of keys: lookup, fixture, history, calls, tools, usage,
+    basis, ms.
+  - Tool names are logged only when they are registered tools (otherwise
+    `unknown_tool`).
+  - Tool outcomes are logged only as plain codes (otherwise `other`).
+  - Provider status codes are reduced to short identifiers.
+  - No message text, prompt, evidence, credential or provider payload is written.
+- **The recovery wording is factual, sentence by sentence:**
+  - the exclusion and its reason;
+  - "written reasoning … was withdrawn" **only** when the sealed record shows withdrawn
+    reasoning;
+  - "This adjustment stays" **only** for a kept citation;
+  - "An adjustment … was removed" **only** for a removed effect.
+
+  The surviving sealed text is shown as is. No replacement reasoning is generated. Tests
+  cover each combination, including a removed adjustment without withdrawn reasoning.
+
+Re-verified: `tests/test_cp96s2r.py` 11 passed; the wider regression 339 passed and
+1 skipped (the real LiveKit token test); ruff check and format clean repository-wide.
+Expected integrated collection: **5,532** (CI 235's 5,521 plus the 11 new tests).
+
+### 25.8 Status
+
+Pushed for one integrated CI (owner-authorised). No provider call, API-Football request,
+migration, ceiling change or Stage 3 work. Stage 3 design agreed in principle, with
+implementation not authorised (`cp96_stage3_plan.md`).

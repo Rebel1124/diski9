@@ -117,6 +117,41 @@ def test_ratings_follow_up_after_a_cache_hit_completes_with_the_match_lab_ranks(
     assert res.usage["openai_cached_input"] == 3584 + 4096
 
 
+def test_cached_input_counted_once_and_settled_at_its_own_price(store):
+    """Owner confirmations: (1) the room check counts each input token once - the adapter
+    reports ``input_tokens`` minus cached as ``openai_input`` and the cached part
+    separately, and the check adds them back to exactly the provider's input total;
+    (2) settlement still prices cached input at its own rate; (3) the reservation and the
+    call and tool limits are unchanged."""
+    from decimal import Decimal
+
+    from diski9.match_research import budget
+    from diski9.research_providers import pricing
+
+    units = {"openai_input": 1500, "openai_cached_input": 3584, "openai_output": 30}
+    assert eng._budget_units(units) == {"openai_input": 5084, "openai_output": 30}
+    assert units["openai_cached_input"] == 3584  # the settlement usage is not altered
+    assert eng.TURN_RESERVATION == {"openai_input": 24_000, "openai_output": 2_400}
+    assert (eng.MAX_MODEL_CALLS, eng.MAX_TOOL_CALLS) == (4, 6)
+    repo = InMemoryRepository()
+    svc = service(store, FakeClient(tool_call("team_ratings", inp=1500, cached=3584),
+                                    ranks_from_tool), repo=repo)  # fmt: skip
+    s = svc.open()
+    svc.set_context(s.session_id, D.MAIN)
+    _, res = svc.send(s.session_id, QUESTION)
+    assert res.status == "completed"
+    (row,) = [x for x in repo.ledger if x["units"].get("kind") == "settlement"]
+    used = row["units"]["reported"]
+    assert used == {"openai_input": 1500 + 900, "openai_cached_input": 3584 + 4096,
+                    "openai_output": 30 + 90}  # fmt: skip
+    est = pricing.estimate(used)
+    assert Decimal(str(row["estimated_usd"])) == budget.q6(est)
+    cached_rate = pricing.PRICES["openai_cached_input"]
+    assert cached_rate < pricing.PRICES["openai_input"]  # cached charged at its own rate
+    assert est == (pricing.PRICES["openai_input"] * 2400 + cached_rate * 7680
+                   + pricing.PRICES["openai_output"] * 120)  # fmt: skip
+
+
 def test_the_live_failure_is_reproduced_without_the_correction(store, monkeypatch):
     """Mutation check: counting cached input outside the reservation (the shipped
     behaviour) reproduces the live outcome exactly - turn_limit before the second call."""
@@ -179,6 +214,10 @@ def test_diagnostics_are_structured_and_content_free(store, caplog):
     assert diag["calls"] == 1 and diag["tools"][0].startswith("team_ratings:")
     assert diag["usage"]["openai_cached_input"] == 10_000 and diag["fixture"] == D.MAIN
     assert QUESTION not in line and "Brookvale" not in line  # no message or tool content
+    assert set(diag) == {"lookup", "fixture", "history", "calls", "tools", "usage", "basis",
+                         "ms"}  # fmt: skip
+    # tool outcomes are codes only: free text in a tool result is never logged
+    assert eng._code("tool_error") == "tool_error" and eng._code("The data could not") == "other"
 
 
 def test_incomplete_and_failed_responses_are_recognised(store):
@@ -264,10 +303,11 @@ def test_recovery_marker_is_explained_not_shown_raw():
     out = _render(f, rec)
     assert "[Removed in recovery" not in out and "relied on excluded evidence e3." not in out
     assert "The first-choice striker is out." in out and "\u22120.15 xG" in out
-    assert "withdrew part of Lucy's original reasoning" in out and "evidence e3" in out
+    assert "An automatic check excluded evidence e3 because it failed validation." in out
     assert "published after the research cut-off" in out
+    assert "written reasoning for this area relied on it and was withdrawn" in out
     assert "An adjustment in this area that depended on it was removed" in out
-    assert "rests on other evidence and is unchanged" in out
+    assert "did not depend on it and is unchanged" in out
     assert "Withdrawn reasoning (not used)" in out and "late fitness test" in out
     assert "Removed adjustment for Brookvale (+0.10 xG): no evidence remains." in out
     assert '"e1 "' in out  # supporting evidence is labelled with its id
@@ -293,6 +333,16 @@ def test_a_kept_citation_says_the_adjustment_stays():
     assert "Brookvale Fitness & Scheduling: " in out and "\u22120.05 xG" in out
     assert "Three games in a week." in out and "[Removed in recovery" not in out
     assert "This adjustment stays" in out and "matched to the pages Lucy actually read" in out
+    assert "was removed" not in out  # no adjustment was removed here
+    # withdrawn adjustment without withdrawn reasoning: no claim that reasoning was withdrawn
+    rec2 = recovery_view.view({"status": "recovered", "repairs": [
+        {"action": "effect_removed", "where": "categories.fitness.effects[1]",
+         "because": "no evidence remains", "removed": {"side": "home", "value": "-0.03"}},
+        {"action": "citation_removed", "where": "categories.fitness.effects[1]",
+         "removed": ["E5"], "reasons": ["post_kickoff"]}]})  # fmt: skip
+    out2 = _render({**f, "rationale": "Three games in a week."}, rec2)
+    assert "written reasoning" not in out2 and "An adjustment in this area" in out2
+    assert "Removed adjustment for Brookvale (\u22120.03 xG): no evidence remains." in out2
     assert recovery_view.view({"status": "refused"}) is None  # only recovered runs
 
 
