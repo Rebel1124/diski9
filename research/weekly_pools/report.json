@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-11T07:15:53.741877+00:00",
+  "generated_at": "2026-12-12T07:15:45.259825+00:00",
   "qualifying_pools": 2,
   "target": "6 to 8 qualifying pools",
   "capture_target_reached": false,
@@ -79,9 +79,7 @@
         1550233,
         1550234,
         1550235,
-        1550236,
         1552846,
-        1552847,
         1552848,
         1552849,
         1552850,
@@ -100,7 +98,6 @@
         1557515,
         1557516,
         1563323,
-        1563324,
         1563325,
         1563326,
         1563327,
@@ -114,7 +111,6 @@
         1570483,
         1570484,
         1570485,
-        1570486,
         1570487,
         1570488,
         1570489,
@@ -126,19 +122,15 @@
         1575250,
         1575251,
         1575252,
-        1575253,
         1575254,
         1575255,
-        1575256,
-        1627793,
-        1627794,
-        1627795
+        1575256
       ],
       "capture_errors": {},
       "incomplete_reason": null
     }
   ],
   "missing_weeks": [],
-  "api_requests_recorded": 190,
+  "api_requests_recorded": 194,
   "observed_vs_simulated": "All void counts above are observed provider results. Simulated cancellation scenarios are produced separately by the D-29 validation report and are never mixed into these figures."
 }
