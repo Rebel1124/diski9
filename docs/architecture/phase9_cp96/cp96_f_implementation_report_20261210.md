@@ -1719,3 +1719,82 @@ beyond the two authorised exchanges; no API-Football request, fresh research, mi
 budget or ceiling change, or Stage 3 implementation. Stage 3 refinement F is recorded;
 the Stage 3 estimate is now about 8.5 to 9.5 working days in total, with about 8 to 9
 remaining. Stage 3 implementation awaits explicit authorisation.
+
+### 25.12 Closing checks before acceptance (owner request, 12 Dec 2026)
+
+**Shutdown.** `lsof -nP -iTCP:8050 -iTCP:8081 -sTCP:LISTEN` printed nothing at C6, and
+the launcher reported `ports released`. The session was not restarted.
+
+**E1 inspection.** A read-only query on the owner's Mac (`SET TRANSACTION READ ONLY`;
+nothing written, started or called) read the latest City v Chelsea run:
+`59f2364e…`, `succeeded`, completed 2026-12-10 00:35 UTC (02:35 SAST); 7 runs for
+fixture 1557515 in total.
+
+- **E1's content:** Diski 9's own supplied summary. City second with 27 points, Chelsea
+  seventh with 22, after 14 matches. Last-eight goal totals 11–12 for City and 12–11
+  for Chelsea. City unbeaten in the six supplied league meetings. The stored schedule is
+  league-only. Its credibility note reads "Supplied Diski 9 input; not a separately
+  retrieved webpage".
+- **Why it was excluded:** `invalid_evidence:missing_field`, because `sources` was
+  empty. The reason is a missing field, not wrong content.
+- **Repairs:**
+  - E1 removed;
+  - six coverage citations of E1 removed;
+  - one sentence withdrawn in each of three areas:
+    - Match Context: "E1–E2: The latest league results are inside the cutoff."
+    - Fitness & Scheduling: "E1, E2, E7–E10: City played Arsenal, Leeds and Brentford
+      before the Barcelona trip."
+    - Match Conditions & Motivation: "E1, E10–E11, E13: The Etihad is City's regular
+      home venue, and ordinary home advantage is already included."
+  - No adjustment removed.
+- **Executive summary:** clean. It does not cite E1, repeat any withdrawn sentence or
+  restate E1's content. Its Barcelona reference rests on active evidence E7.
+- **Surviving adjustment** (City Fitness & Scheduling, −0.05 xG): clean. The explanation
+  ("Chelsea played Palace and Liverpool and then had a free preparation week") and its
+  displayed reasoning rest on E2 and E7, not on E1. The withdrawn sentence was a premise
+  about City's earlier fixtures, and its removal leaves the adjustment supported.
+- **Findings:**
+  1. **Disclosure gap.** The withdrawals in Match Context and Match Conditions &
+     Motivation, and the six coverage citation removals, were not shown on screen:
+     disclosures appear only with adjustment cards, and those areas have none. Nothing
+     was concealed in the sealed record. Refinement F's single validation section
+     covers this.
+  2. **Uncited reliance.** In two no-adjustment areas, the remaining reasoning restates
+     E1's content without citing it:
+     - Match Context: "City's unbeaten run in the supplied…", E1's head-to-head; the
+       printout was cut at 300 characters;
+     - Conditions & Motivation: "Second versus seventh…", E1's league positions.
+
+     Recovery is citation-based by design, so these sentences survive. No number is
+     affected, because neither area has an adjustment. In the default view these
+     rationales are not displayed; whether Lucy's conversation tools pass them on was
+     not checked. The content is accurate Diski 9 data. Options are recorded for owner
+     decision in `cp96_stage3_plan.md` §4A F; none is adopted, and the methodology is
+     unchanged.
+  3. The keyword scan's other hits were legitimate: an active evidence item on
+     Semenyo's appearances against Leeds and Brentford, and consulted URLs.
+
+### 25.13 Consolidated Stage 2 position
+
+| Area | Result |
+|---|---|
+| Live finding | Ranking question failed twice at `7f1b154` (§25.1) |
+| Root cause | Cached input compared against a reservation key of 0 in the room check. Proved for both failures by the ledger replay (one call each, cached input present, shipped check refuses and corrected check allows) and reproduced offline (§25.2, §25.10) |
+| Correction | Cached input counted as input for the room check only; pricing unchanged. Plus incomplete and failed response handling, content-free diagnostics and revised wording (§25.3) |
+| WP2 visuals | Teal summary, signed coloured headings, factual recovery wording (§25.4, §25.7) |
+| CI 236 | `c46c439`: 5,529 passed, 0 failed, 3 explained skips (§25.9) |
+| Mac A/B | 61 passed, 0 skipped; preflight OK; `BUILD-CHECK-OK` (§25.10) |
+| Live C2–C4 | Visuals as designed. The failing question now answers correctly: Chelsea Tempo 2nd. Follow-up completed. Both turns 2 calls with `team_ratings:ok` (§25.10) |
+| Money | Retest US$0.036563. Stage 2 total US$0.081932 (US$0.045369 + US$0.036563). Month to date US$9.153732, inside the US$20 cap. OpenAI US$6.90 of US$25. 0 unsettled reservations, RECONCILED |
+| Shutdown | No listeners on 8050 or 8081 |
+
+**Limitations accepted by the owner:**
+- per-call cached-token attribution is not recorded (§25.10);
+- why Stage 1's follow-ups succeeded is supported, not proved.
+
+**Limitations recorded for Stage 3:** the §25.12 disclosure gap and the uncited-reliance
+finding (plan §4A F). **Clarifications retained:** plan §4A G.
+
+**Status:** all checks complete. **Final Stage 2 acceptance and Stage 3 authorisation
+are for the owner.** No implementation, provider call, API-Football request, migration
+or CI run was made for this record.

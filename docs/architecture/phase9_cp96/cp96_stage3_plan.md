@@ -415,8 +415,73 @@ change the research methodology, validation, recovery, sealing or any safeguard.
     rest between matches;
   - explain or avoid unexplained jargon such as "post-cutoff" in owner-facing text.
     This is a guidance and wording point, not a methodology change.
+- **Every withdrawal is disclosed, including areas without an adjustment.** The
+  retest's E1 inspection (report §25.12) found two gaps in today's per-adjustment
+  disclosure:
+  - withdrawn sentences in Match Context and Match Conditions & Motivation were not
+    shown anywhere on screen, because those areas have no adjustment card;
+  - six coverage citations of E1 were removed, and these are not shown either.
+
+  The single section lists every repair by area, including coverage-only changes.
+- **Uncited reliance on excluded evidence (finding, for owner decision).** Recovery
+  withdraws sentences that *cite* an excluded item. Text that restates the item's
+  content without citing it survives. In the retest record, two no-adjustment areas'
+  remaining reasoning restates E1's content: the head-to-head unbeaten run, and "second
+  versus seventh". These areas have no adjustment, so no number is affected. E1 was
+  Diski 9's own supplied standings and results summary, excluded because it had no
+  source (`invalid_evidence:missing_field`), not because its content was wrong.
+
+  Detecting uncited reuse in general is not deterministic, so no automatic fix is
+  claimed. Options for the owner, none adopted:
+  - (a) in an area where a sentence was withdrawn, label the remaining reasoning
+    "partly withdrawn" inside the validation section;
+  - (b) in the default view, show the reasoning only of areas with an adjustment (today's
+    behaviour), and keep the rest in the validation section;
+  - (c) let Diski 9's own supplied input be cited without a web source. This is a
+    validator and methodology change, which needs separate approval.
 - **Effort:** about 0.5 day, including tests and screenshots, inside Stage 3 (no
-  separate Stage 2 cycle).
+  separate Stage 2 cycle). Option (c) is excluded from this estimate.
+
+### G. Outstanding implementation clarifications (owner, 12 Dec 2026; retained)
+These three points tighten the confirmation design in C. They need no migration and are
+tested with the C1 to C7 PostgreSQL tests (two engines).
+
+1. **Atomic validation of the latest reply when a confirmation is accepted.** The checks
+   that the card's originating Lucy reply is still the latest reply in that match's
+   thread, and that the nonce is unspent, run **in the same transaction as the argument
+   append**, under the same per-owner lock. A reply saved between a separate check and
+   the append cannot therefore slip through. If the reply is no longer the latest, the
+   request is rejected and the latest view is shown. Test: a new Lucy reply committed
+   concurrently with a confirmation; exactly one outcome, and never an append on the
+   stale card.
+2. **Safe, explicitly authorised reassessment of an unanswered argument.**
+   - Only the owner's explicit confirmation of a new card triggers it; there is never an
+     automatic or silent retry.
+   - The card binds the **existing unanswered argument** as its target. **No new
+     argument round is appended**: the argument is never duplicated.
+   - At most one paid attempt per argument is in flight. The open reservation for that
+     argument is checked and taken under the per-owner lock, so a concurrent second
+     request is refused with "already in progress" and reserves nothing.
+   - If the argument has been answered meanwhile, the existing assessment is shown and
+     nothing is reserved.
+
+   Tests: double confirmation of a retry card; a retry racing the original attempt;
+   ledger reservations counted (at most 1 open per argument).
+3. **Consistent operation ordering; only the winner reserves.** Every consequential
+   action follows one fixed order:
+   1. verify the token's signature, expiry and bindings (no database write);
+   2. one transaction under the per-owner lock: latest-reply check, nonce spend, and the
+      append or idempotent return (or the set-once decision);
+   3. **only the request that created the round, or won the retry guard, reserves**;
+   4. dispatch;
+   5. settle.
+
+   Losing, returned or stale requests stop before step 3. The lock order is the same in
+   every path (per-owner advisory lock, then rows), so concurrent actions cannot
+   deadlock. Test: N concurrent confirmations produce exactly one reservation and one
+   dispatch.
+
+Effort: up to about 0.25 day, within the estimate below (no change to the total range).
 
 ### E. Effort impact
 These refinements add the following:
