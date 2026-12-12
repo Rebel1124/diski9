@@ -1798,3 +1798,43 @@ finding (plan §4A F). **Clarifications retained:** plan §4A G.
 **Status:** all checks complete. **Final Stage 2 acceptance and Stage 3 authorisation
 are for the owner.** No implementation, provider call, API-Football request, migration
 or CI run was made for this record.
+
+### 25.14 Formal owner acceptance of Stage 2 (12 Dec 2026)
+
+**CP9.6 Stage 2 is formally accepted by the owner as of 12 December 2026.**
+- Accepted implementation: `c46c439`. Closure documentation: `996a7a7`.
+- The consolidated report, CI 236, Mac verification, historical investigation, live
+  retest, visual checks, financial reconciliation and clean shutdown are satisfactory.
+- **Limitations accepted:** per-call cached-token attribution is not recorded, and the
+  explanation for the earlier successful exchanges is supported but not proved.
+- No further Stage 2 testing, diagnostics or CI is required.
+
+**E1 decisions:**
+- The executive summary and the −0.05 xG adjustment are supported by active evidence
+  E2 and E7.
+- **Option A, approved:** partially withdrawn reasoning is identified inside the
+  collapsed Research validation details section.
+- **Option B, approved:** the default view focuses on areas with actual adjustments,
+  their valid football reasoning and supporting evidence.
+- **Option C, deferred** to a separate design: citing Diski 9's own verified football
+  data as internal evidence. It must carry provenance: the internal source, the data
+  snapshot or cutoff, and the evidence type, with validation and double-counting
+  safeguards. Recorded as a future enhancement. **No methodology or validator change in
+  Stage 3.**
+- **Refinement F includes a targeted offline check:** whether Lucy's conversation tools
+  expose excluded evidence, withdrawn reasoning or surviving uncited reliance as
+  validated research.
+
+**Stage 3 authorised** (offline implementation and targeted local testing), per
+`cp96_stage3_plan.md` with D1 to D6 and refinements A to G. Requirements are frozen,
+subject to material issues found during implementation. The owner's added emphasis:
+- latest-reply validation must share an effective concurrency mechanism with
+  conversation writes;
+- a duplicate confirmation of an authorised retry must never dispatch again, even after
+  the first attempt has settled or failed;
+- single-use confirmation protection is a separate guarantee from "at most one paid
+  attempt in flight per argument".
+
+Local commits only. The work stops for owner review before any push or integrated CI.
+No live provider call, API-Football collection, migration, deployment, budget change or
+CP9.7 work. Accepted estimate: about 8 to 9 remaining working days.
