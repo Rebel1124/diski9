@@ -244,6 +244,158 @@ Stage 3 tests will demonstrate each case against PostgreSQL with two engines (tw
 processes): duplicate, concurrent, multi-tab, stale, expired, altered, consumed,
 different-match and paid-double-reserve.
 
+## 4A. Owner refinements (12 Dec 2026, before authorisation)
+
+### A. A natural conversational experience
+- Lucy discusses, disagrees, explores "what if" ideas and challenges the owner's
+  assumptions in ordinary replies. **No card is offered by default.**
+- `draft_challenge` is offered only when both of these hold:
+  - the owner has made a **concrete, reassessable argument**: a named effect or area, a
+    direction and, where stated, a size or a new fact;
+  - the intent is to have it reconsidered ("can you reassess…", "I think that should be
+    −0.10", "factor this in").
+
+  Exploratory questions, opinions without a concrete change, and requests for an
+  explanation get a conversational answer. The guidance states this, and offline probes
+  cover both kinds.
+- **Cards are compact and in plain football language.** Example: "Ask Lucy to reconsider
+  Manchester City's fitness adjustment? Now −0.05 xG; you suggest −0.15 xG (replacing
+  hers). Paid check, about US$0.09." Classification and source are shown in one short
+  line.
+- **Replacement or incremental, never ambiguous.** Every draft carries exactly one of
+  these semantics, mapped onto the existing scenario operations:
+  - **replace** (`replace` / `override`): "instead of Lucy's −0.05, −0.15". The card
+    shows both values and the net change (−0.10). The old value does not also remain.
+  - **add** (`add`): a separate, new reason not already in the research. The card says
+    "in addition to Lucy's adjustments". The existing F3 rules (incremental rationale,
+    overlap and double-counting checks, category limits) still decide whether it is
+    valid.
+
+  A draft whose semantics Lucy cannot determine is never offered. She asks the owner
+  which they mean.
+- **Independence is unchanged.** Lucy's assessment is the existing C2b call and rules.
+  The card only frames the question; it never states her answer in advance.
+
+### B. Dynamic Match Reference (toggle approved)
+- When a completed reassessment produces a **valid new unconditional discussed view**,
+  the workspace and the floating assistant **select it automatically** and redraw the
+  Match Reference, the adjustment headings and the recommendation summary from it, with
+  no manual toggle and no reload. The toggle stays, so the **original research** is one
+  click away at all times.
+- **Never activated automatically:**
+  - conditional scenarios (always "If …", chosen explicitly);
+  - unconfirmed drafts;
+  - an assessment that was rejected or did not complete.
+- **Consistency:** everything on screen follows the selected view. When the original
+  research is shown while a discussed view exists, a label says "Showing Lucy's original
+  research (a discussed view exists)".
+- **Numbers:** from `CollaborationDesk.view` (scenario snapshot and sealed analytics) and
+  `calculation.preview` only. Switching views and recalculating are local, with **no AI
+  charge**.
+
+### C. Confirmation and execution safeguards
+- **Single source of identity for a confirmation.** The server builds the token when the
+  card is rendered. It is HMAC-signed and binds:
+  - owner, fixture, context generation, run, thread and action;
+  - the **displayed authoritative state** (`expected_parent` hash; snapshot hash for an
+    agreement; revision seq for a decision);
+  - the **originating Lucy reply seq**;
+  - the **SHA-256 of the canonical draft**: category, side, effect target, semantics
+    (replace or add), direction, magnitude, classification, source and conditions;
+  - expiry and a nonce.
+
+  The argument round is built **from the token's draft**, never from client fields.
+  Changing any bound field fails the signature.
+- **C1. An idempotent retry never pays twice.** The owner handle's append will report
+  whether the round was **created** or **returned** (a small service change, no
+  migration). The desk reserves and dispatches the paid assessment only when the argument
+  was created by this request **and** it is still the thread's last round (unanswered).
+  On a returned argument:
+  - if it has been answered, the existing assessment is shown;
+  - if it is unanswered, the outcome in C5 applies.
+
+  Either way, nothing new is reserved.
+- **C2. Concurrent duplicates across tabs and processes.** The same nonce means the same
+  idempotency key: the database accepts one argument round, and every other request gets
+  it back as `returned` and does not reserve (C1). Different tokens for the same displayed
+  state compete for `UNIQUE (thread_id, previous_hash)`: one wins and the others fail with
+  `stale_parent` **before** any reservation. So there is at most one reservation, one
+  dispatch and one charge.
+- **C3. A corrected draft invalidates the old one server-side.** A token is valid only
+  while its originating Lucy reply is still the **latest Lucy reply in that match's
+  thread**. That is checked against `match_research.conversation_turns` (unique per
+  owner, match, week and seq), so it holds across processes, as does the spent-nonce
+  check. A corrected draft necessarily arrives in a newer reply, which invalidates the old
+  card whether or not it is still on screen.
+
+  This also means any further message makes an older card stale; Lucy re-offers if
+  still relevant. The owner accepted that unconfirmed cards may expire, so no new storage
+  is needed.
+- **C4. Exact draft binding:** see the token contents above. Tests alter each bound
+  field and expect a signature failure.
+- **C5. Argument recorded, but the reservation or assessment fails.**
+  - The argument round stays: it is append-only and is the owner's statement.
+  - The ledger records the outcome through the existing paths: reservation refused (no
+    charge), or settled `not_sent`, `reported`, `unreported_reservation` or `abandoned`
+    by the existing sweep.
+  - The chat shows a plain notice: "Your point is recorded, but Lucy's reassessment
+    didn't complete (reason). Nothing further happens unless you ask again." Where the
+    settlement charged something, it says so.
+  - There is no silent retry. Asking again produces a **new** card whose token binds the
+    unanswered argument as its parent, so the retried assessment attaches to the same
+    argument and never duplicates it.
+- **C6. Concurrent approve and decline:** the set-once update
+  (`WHERE decision IS NULL`) admits exactly one decision. The other click receives
+  "already decided: approved/declined" and the screen shows the authoritative decision.
+- **C7. A late assessment after a match change.** The job is keyed by owner and run, and
+  its result is anchored to that run and thread. The browser applies a result only if its
+  fixture and generation equal the current context (the Stage 1 guard). Otherwise the
+  result is stored and appears on returning to that match, and This Week's Matches marks
+  the match. It never updates the wrong screen.
+- **Consumed versus retried.** These two cases are distinct and both safe:
+  - an **idempotent retry** (the same token, for example a double click or network
+    retry) returns the **existing result** (C1), and nothing is done twice;
+  - a **consumed or stale** token whose request is not the same retry is **rejected**,
+    because its parent is no longer the last round or its reply is no longer the latest,
+    and the latest view is shown.
+- **Tests (PostgreSQL, two engines standing in for two processes):** C1 to C7; duplicate
+  and concurrent confirmations with a count of ledger reservations (expect at most 1);
+  altered, expired and consumed tokens; a draft replaced and then the old card
+  confirmed; approve racing decline; a late result after a match switch; the crash case
+  between argument and reservation.
+- **Migration:** none is needed for these guarantees. If any test shows a gap the
+  existing constraints cannot close, it will be reported for approval before any
+  migration.
+
+### D. Separate actions
+
+| Action | Paid | What it records | What it never does |
+|---|---|---|---|
+| Paid reassessment | Yes (confirmed) | Owner argument + Lucy's assessment rounds | Approve, agree or apply anything |
+| Recorded discussed view | No | The thread's current unconditional snapshot (from rounds) | Change sealed research; become a revision |
+| Conditional scenario | No | Shown as "If …" alongside the discussed view | Become active automatically |
+| Owner agreement | No (confirmed) | An agreement round naming the exact snapshot (and conditions) | Approve a revision, or apply to Your View, selections or portfolios |
+| Revision approve / decline | No (confirmed) | The set-once decision on a formal revision | Record agreement; apply to Your View |
+| Apply to Your View | n/a | **CP9.7, not in Stage 3** | n/a |
+
+The owner can explore and view the numerical implications of a valid discussed scenario
+without approving any revision.
+
+### E. Effort impact
+These refinements add the following:
+
+| Addition | Estimate |
+|---|---|
+| The created-or-returned append flag | about 0.25 day |
+| Reply-seq invalidation | about 0.5 day |
+| Replace-or-add card semantics and wording, plus probes | about 0.5 day |
+| Automatic selection of the discussed view, with labels | about 0.25 day |
+| The C1 to C7 PostgreSQL tests | about 0.5 day |
+| **Total** | **about 2 days** |
+
+The revised estimate to complete CP9.6 is **about 8 to 9 working days**, plus owner
+review points. No migration is expected.
+
 ## 5. Implementation steps and tests (after approval)
 
 1. `draft_challenge` read-only tool, server validation, and guidance additions.
@@ -273,4 +425,4 @@ different-match and paid-double-reserve.
 | Stage 3 steps 1 to 4 (offline) | 4 to 5 days |
 | Stage 3 regression, screenshots, docs, CI | 1 day |
 | Stage 3 live verification and close-out | 0.5 day |
-| **Total to complete CP9.6** | **about 6 to 7 working days**, plus owner review points |
+| **Total to complete CP9.6** | **about 8 to 9 working days** with the section 4A refinements (was 6 to 7), plus owner review points |

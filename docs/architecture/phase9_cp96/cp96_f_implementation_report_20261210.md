@@ -1594,3 +1594,21 @@ Expected integrated collection: **5,532** (CI 235's 5,521 plus the 11 new tests)
 Pushed for one integrated CI (owner-authorised). No provider call, API-Football request,
 migration, ceiling change or Stage 3 work. Stage 3 design agreed in principle, with
 implementation not authorised (`cp96_stage3_plan.md`).
+
+### 25.9 Integrated CI 236 (12 Dec 2026)
+
+- **Tested commit:** `c46c439b9400e77e798394935601926da76efa64` (the correction
+  `1d929d9` plus the owner confirmations). CI 236, run 48947608000, started by the push.
+- **Results:** 5,532 collected (exactly as expected: CI 235's 5,521 plus 11 new tests);
+  **5,529 passed, 0 failed, 0 errors, 3 skipped**. Test suite 1 h 08 min.
+- **Skips:**
+  - the two expected LiveKit tests (the optional `livekit-api` package is not installed
+    in CI);
+  - the AVX-512F reconciliation case, which this runner's CPU cannot run (it ran and
+    passed on CI 235's runner). This is hardware-dependent and unrelated to the change.
+- **Steps:** lint, formatting and the empty-database migration check passed. All 11
+  `test_cp96s2r` tests passed.
+- **Stage 3 plan:** updated with owner refinements A to E (`cp96_stage3_plan.md` §4A).
+  Implementation is not authorised.
+
+Stage 2 remains unaccepted until the targeted Mac retest (§25.6) is reviewed.
