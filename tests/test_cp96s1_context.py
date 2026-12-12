@@ -114,11 +114,31 @@ const { chromium } = require('playwright');
   await p.waitForFunction(() => document.body.dataset.lucyLoading === '0', null, { timeout: 20000 });
   await p.waitForTimeout(2500);
   out.fastSlow = { ctx: await ctxText() };
-  // while a match is loading, the composer and chips wait (nothing is sent)
+  // while a match is loading, the composer and chips wait (nothing is sent), then return.
+  // Uses the slow match (A) and waits on the loading state itself, not on elapsed time.
+  const loading = () => p.evaluate(() => document.body.dataset.lucyLoading);
+  const blocked = () => p.evaluate(() => ({
+    composer: getComputedStyle(document.querySelector('.lucy-page .lucy-composer')).pointerEvents,
+    chips: getComputedStyle(document.querySelector('.lucy-page .lucy-chips')).pointerEvents }));
+  const owned = () => p.locator('.lucy-page .lucy-msg.owner').count();
   await pick(B);
-  out.loadingFlag = await p.evaluate(() => document.body.dataset.lucyLoading);
-  out.composerBlocked = await p.evaluate(() => getComputedStyle(document.querySelector('.lucy-page .lucy-composer')).pointerEvents);
   await p.waitForFunction(() => document.body.dataset.lucyLoading === '0', null, { timeout: 20000 });
+  await p.waitForFunction(() => document.querySelector('.lucy-page .lucy-ctx').innerText.includes('Glenmoor v Carrow'), null, { timeout: 20000 });
+  const ownedBefore = await owned();
+  await pick(A);
+  await p.waitForFunction(() => document.body.dataset.lucyLoading === '1', null, { timeout: 5000 });
+  out.guard = { during: await blocked() };
+  // a chip pressed programmatically while loading (bypassing the pointer block) sends nothing
+  await p.evaluate(() => document.querySelector('.lucy-page .lucy-chip').click());
+  out.guard.stillLoading = await loading();
+  await p.waitForFunction(() => document.body.dataset.lucyLoading === '0', null, { timeout: 20000 });
+  await p.waitForFunction(() => document.querySelector('.lucy-page .lucy-ctx').innerText.includes('Brookvale v Ashford'), null, { timeout: 20000 });
+  out.guard.after = await blocked();
+  out.guard.ownedDelta = (await owned()) - ownedBefore;
+  // back to B for the stale-chip check below
+  await pick(B);
+  await p.waitForFunction(() => document.body.dataset.lucyLoading === '0', null, { timeout: 20000 });
+  await p.waitForFunction(() => document.querySelector('.lucy-page .lucy-ctx').innerText.includes('Glenmoor v Carrow'), null, { timeout: 20000 });
   // a chip drawn for B, after another tab moved the conversation to A: refused, no reply
   const other = await ctx.newPage();
   await other.goto(BASE + 'lucy'); await other.waitForSelector('.lucy-page .lucy-pick');
@@ -167,7 +187,9 @@ def test_browser_switching_is_ordered_and_stale_actions_do_nothing(env):
     assert r["errors"] == []
     assert "Brookvale v Ashford" in r["aba"]["ctx"] and "Brookvale" in r["aba"]["pick"]
     assert "Brookvale v Ashford" in r["fastSlow"]["ctx"]
-    assert r["loadingFlag"] == "1" and r["composerBlocked"] == "none"
+    g = r["guard"]
+    assert g["during"] == {"composer": "none", "chips": "none"} and g["stillLoading"] == "1"
+    assert g["after"] == {"composer": "auto", "chips": "auto"} and g["ownedDelta"] == 0
     assert "match changed" in r["staleChip"]
     assert "Start a new investigation of Brookvale v Ashford?" in r["confirm"]
     assert "match changed" in r["staleStart"]
