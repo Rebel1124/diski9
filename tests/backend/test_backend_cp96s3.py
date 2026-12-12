@@ -20,7 +20,7 @@ import sys
 import threading
 import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -39,6 +39,7 @@ from diski9.lucy.history import StaleReply
 from diski9.lucy.locks import PgLocks
 from diski9.lucy.sessions import Turn
 from diski9.match_research.lifecycle import ResearchService
+from diski9.research_eval import builders as B
 from diski9.research_eval import judgement_examples as J
 from diski9.research_service.settings import TrustedOwner
 
@@ -317,8 +318,14 @@ def test_approve_racing_decline_decides_once(engine, engine2):
     uid, p, owner, run = setup(engine)
     svc = ResearchService(PostgresResearchRepository(engine, user_id=uid))
     raw = run.record["proposal"]
+    # Fixed times after the sealed research and before the synthetic kickoff, never the
+    # wall clock: the post-kickoff revision safeguard would (correctly) refuse a revision
+    # proposed after the fixture's kickoff (CI 238 attempt 2).
+    proposed_at = run.completed_at + timedelta(minutes=1)
+    decided_at = (proposed_at + timedelta(minutes=1), proposed_at + timedelta(minutes=2))
+    assert run.completed_at < proposed_at < min(decided_at) and max(decided_at) < B.KICKOFF
     rev = svc.propose_revision(run.id, raw, reason="test", proposed_by_kind="assistant",
-                               proposed_by="lucy", at=datetime.now(UTC))  # fmt: skip
+                               proposed_by="lucy", at=proposed_at)  # fmt: skip
     services = [ResearchService(PostgresResearchRepository(e, user_id=uid, db_role=WEB))
                 for e in (engine, engine2)]  # fmt: skip
 
@@ -326,7 +333,7 @@ def test_approve_racing_decline_decides_once(engine, engine2):
         try:
             services[i].decide_revision(run.id, rev.seq, user_id=uid,
                                         decision=("approved", "declined")[i],
-                                        at=datetime.now(UTC))  # fmt: skip
+                                        at=decided_at[i])  # fmt: skip
             return "decided"
         except Exception as exc:  # noqa: BLE001
             msg = str(exc)
