@@ -2178,3 +2178,78 @@ sent to the owner and are not in the repository.
 
 Live execution needs separate owner approval. No provider call, API-Football request,
 research run, migration or deployment was made.
+
+### 26.9 Mac verification and minimal live acceptance (owner's Mac, 12 Dec 2026)
+
+**Mac verification (formally accepted by the owner).**
+- A1: fast-forward `c46c439` → `cd10948`; `DOCS-ONLY-AFTER-TESTED`, so the code is the CI 237
+  commit `8ca55bd`.
+- A2: 110 packages; nothing installed.
+- A3: **86 passed, 0 skipped**, including the two LiveKit tests CI skips.
+- B1 to B6, all passed:
+  - `TOOLS-OK 8`;
+  - preflight all OK at `app_0015`, US$9.15 month to date; Stage 2 retest `RECONCILED`;
+  - football store `STORE-UNCHANGED`, odds observed 03:09 UTC;
+  - City v Chelsea the only usable case;
+  - ceiling US$9.65 with the reduced allowance;
+  - `BUILD-CHECK-OK`.
+- C1, the actual E1 record (run `59f2364e…`): `INPUT-INTEGRITY-OK`.
+  - E1 excluded and never listed or cited;
+  - none of the 3 withdrawn sentences active;
+  - Match Context, Fitness & Scheduling, and Match Conditions & Motivation flagged as
+    partly withdrawn;
+  - the −0.05 adjustment kept on E2 and E7;
+  - stored hash `92d1971b…bafbf8` unchanged.
+  - The two uncited restatements of E1 (the head-to-head run; second versus seventh)
+    remain in flagged areas: the accepted limitation.
+
+**Live session** `session-20261212T120641Z.json`. Reduced allowance US$0.50 (ceiling
+US$9.65); READY in about 7 s; LiveKit worker region Brazil.
+
+| # | Behaviour | Result |
+|---|---|---|
+| L2 | Saved research; no Discuss form; validation details collapsed | Demonstrated. Research 1.78 / 1.14 / 2.92; 1X2 52.4 / 23.3 / 24.3 |
+| L3 | Exploratory question: natural answer, no card | Demonstrated. Lucy also volunteered that "some of the original reasoning was withdrawn in validation" |
+| L4 | Concrete challenge: one correct card | Demonstrated. Replace semantics: "Now −0.05 xG; you suggest −0.10 xG instead (replacing hers, net change −0.05 xG)", US$0.09; no clarification turn needed |
+| L5 | One confirmed paid reassessment; single use | Demonstrated. The card switched to "Lucy is reassessing…", then "Done…", with no buttons |
+| L5 | Lucy's independent judgement | Demonstrated: **"Partly agrees"**. She accepted the recovery gap but kept −0.05, which already prices the Barcelona trip, Haaland and Ndiaye's workload and Chelsea's free week; the argument did not show why City should lose a further 0.05 xG |
+| L6 | Discussed view selected automatically; figures updated | **Unexercised** (Lucy's judgement: no changed number). Nothing was selected and the figures were unchanged, as they should be |
+| L7 | Original research accessible and unchanged | Demonstrated |
+| L8 | Agreement and revision separate; card state authoritative | **Unexercised** (no changed view to agree with, no revision proposed). No card appeared that should not have |
+| L9 | Workspace and floating assistant consistent | Demonstrated. Same thread and same used-card state in the Match Lab dock |
+| L10 | Restart persistence with US$0 headroom | Demonstrated. Conversation fully restored; the used card is gone (D5); composer shows the allowance used up. The pending-revision part is **unexercised** (no revision) |
+| L11 | Shutdown, reconciliation, integrity | Demonstrated, see below |
+
+**Reconciliation.**
+- `d9_s3final`: **ONE-ALLOWANCE-OK**.
+  - 3 lookups reserved and 3 settled, 0 unsettled, 0 overruns;
+  - 5 messages: 2 owner, 3 Lucy;
+  - no research run; no open reservations;
+  - the restart had 0 ledger entries, US$0 and no messages.
+- **US$0.057568 in total**; month to date 9.153732 → **9.211300**.
+- Restart record `session-20261212T121935Z.json`: `RECONCILED`, 0 lookups.
+- No listeners on 8050 or 8081.
+
+| Lookup | What | Input | Cached | Output | Charged |
+|---|---|---|---|---|---|
+| 1 | Exploratory turn (`research_findings`) | 6,385 | 1,999 | 134 | US$0.017887 |
+| 2 | Challenge turn (`draft_challenge`) | 4,226 | 3,331 | 192 | US$0.013381 |
+| 3 | Paid reassessment (reserved US$0.085) | 5,375 | 0 | 1,029 | US$0.026300 |
+
+Turns 1 and 2 both show "shipped check NO; corrected check yes". Both are tool-assisted
+turns that carried cached input and completed, so the live session also confirmed the
+accepted Stage 2 cached-token correction.
+
+**Integrity after the session:** `INPUT-INTEGRITY-OK`; the stored hash is still
+`92d1971bf334509d8f123e3e4d7ed4ede461bcd6af723c7ddb71ff10f2bafbf8`.
+
+**Notes (not defects):**
+- On the first Ctrl-C the worker logged "exiting forcefully" about 15 s after draining,
+  because the browser room was still connected. The launcher confirmed every process had
+  ended and the ports were released.
+- The research badge reads "no dated evidence" (existing behaviour for this record).
+- The sealed summary contains "post-cutoff" (original sealed wording).
+
+Within the authorisation: one reassessment, no spare turn, no retry, no fresh research,
+no API-Football request, migration or deployment. **Formal Stage 3 acceptance is for the
+owner.**
