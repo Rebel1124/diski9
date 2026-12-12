@@ -2330,3 +2330,77 @@ limit value changed.
 - Narrow clock-dependency check (read-only; Stage 3 and R1–R6 tests only): no other equivalent defect. The backend desk clock is the wall clock but no backend test reaches its revision path. Reservations, conversation turns and token expiry use real time consistently and relative to itself. The R1–R6 unit and browser tests inject the fixed demo clock (`ticking(D.NOW)` / `Clock(D.NOW)`).
 - Integrated CI 239 (run `49011544116`, commit `7a248cc`, the one owner-authorised run after the test-only correction): **success**. 5,597 passed, 0 failed, 3 skipped. Lint passed and 917 files were already formatted. The pytest run took 4,199.8 s (1 h 10 min). The skips are the two explained `livekit-api` optional-package skips and the hardware-dependent SkylakeX/AVX512F skip, which depends on the runner CPU (as in CI 237). The total of 5,600 tests matches CI 238. `test_approve_racing_decline_decides_once` and `test_cp3a_integrated_journeys` both passed. This is the clean integrated CI for R1–R6; `src/` is identical to `2a16147`.
 - Known test reliability concern (outside Lucy scope, retained for future maintenance): `test_cp3a_integrated_journeys` intermittently times out waiting for the Challenge withdraw dialog (`.ch-modal`, 30 s), seen in CI 227 and CI 238 attempt 1.
+
+### 26.11 R1–R6 offline acceptance and pre-live clarifications (12 Dec 2026)
+
+**Acceptance.**
+- The owner formally accepted the R1–R6 offline implementation at `7a248cc` (CI 239), together with the test-only correction (register P9-CP96-S3-R1R6-ACCEPT).
+- Final Stage 3 acceptance remains pending targeted live verification.
+- The CI 238 history and the Challenge timing concern stay as recorded in §26.10. No further investigation of the timing concern is planned within the current Lucy scope.
+
+**Clarification 1: the application ceiling cannot exceed US$20 (read-only inspection; no change).**
+- **Every live Lucy runtime goes through `research_service.settings.runtime_from_env`:**
+  - the web process, through `lucy.production.web_service`, which the app factory reaches only with `LUCY_ENABLED=1`;
+  - the worker, through `worker_handler`;
+  - the live-session launcher, which starts both.
+- **Before building the budget configuration**, `runtime_from_env` calls `require_authorised_ceiling(LUCY_MONTHLY_BUDGET_USD)`. It refuses a value that is:
+  - missing or empty;
+  - unparsable;
+  - non-finite (`NaN`, `Infinity`);
+  - zero or negative;
+  - above `APPLICATION_CEILING_USD` (US$20).
+- **`BudgetConfig.from_env` then reads the same variable.** The US$50 `BudgetConfig` default therefore never reaches a live runtime.
+- **What a refusal does:**
+  - the worker fails closed;
+  - the web app starts, but Lucy is unavailable there;
+  - nothing is called.
+- **The ceiling check before every reservation:**
+  - it compares month-to-date spend plus open reservations plus the new reservation against the configured ceiling;
+  - the launcher sets that ceiling to month to date plus the session allowance, never above US$20 (`session_ceiling`).
+- **Where the US$50 default still appears**, none of which configures a live Lucy runtime:
+  - offline and demonstration code (the demonstration pins US$20);
+  - the calibration runners, which pass their own ceiling;
+  - read-only usage summaries.
+- **Tests:** `test_cp96_finance` and `test_cp96f_finance` (ceiling parsing and refusal) and `test_cp96f_live_session`.
+- **No gap found.** The US$25 provider limit is set on the provider's dashboard and is checked there before each live session.
+
+**Clarification 2: a fact-check and then a reassessment, sequentially (existing behaviour; no change).**
+- **Yes, both can follow from one owner message:**
+  - Lucy calls `fact_check` during the turn. It reserves under the turn's open reservation (`nested_in_turn`) and settles before the tool returns.
+  - She calls `draft_challenge`. That records nothing and charges nothing.
+  - After her reply is saved and the turn has settled, the reassessment starts through the confirmation path, with its own reservation.
+  - The two paid actions are therefore strictly sequential and never in flight together.
+- **The two rules restrict different things:**
+  - one extra in-flight lookup (`max_inflight_fact_checks + 1` for a nested reservation) limits what runs at the same time;
+  - it places no limit on actions that follow one another.
+- **Limits:**
+  - one fact-check per reply;
+  - at most 4 model calls and 6 tool executions per turn;
+  - the 60 s turn deadline includes the fact-check (provider deadline 45 s), so a slow check can end the turn before Lucy replies, and then no reassessment starts;
+  - every reservation still needs headroom under the ceiling, the daily limit and the runaway guard;
+  - the reassessment has no tools.
+- **How the fact-check reaches the reassessment.** Only through the argument Lucy drafts:
+  - the owner's point, up to 400 characters;
+  - the source, up to 200;
+  - the condition, up to 200.
+  
+  It is weighed as the owner's argument, never as sealed research evidence. A change resting on it is a discussed view. A formal revision is offered only when the change rests on research evidence.
+
+**Live acceptance preparation (not authorised).**
+- **Runbook:** a Mac readiness and targeted live runbook covering L1–L7 was prepared and sent to the owner; it is not in the repository.
+- **Fixture:** Manchester City v Chelsea kicked off on 12 Dec at 17:30 UTC and has left Lucy's match context. No other fixture with saved research is known.
+- **Read-only fixture check** (`d9_r1r6cases.py`). It lists:
+  - saved research still usable: State A, at least 3 h before kick-off, with an adjustment;
+  - upcoming State A fixtures in the isolated store without research.
+
+  It ends with one of three outcomes:
+  - `USABLE-SAVED`: proceed;
+  - `NEEDS-FRESH-RESEARCH`: one fresh research run, reserved at US$0.775 and needing separate authorisation;
+  - `NO-CANDIDATE`: the isolated store must be refreshed first, which needs authorisation for API-Football requests.
+- **Proposed allowance:** US$1.25. The maximum reservations come to US$1.04:
+  - 7 turns at US$0.09;
+  - 3 reassessments at US$0.085;
+  - 1 fact-check at US$0.156.
+
+  Expected actual spend is about US$0.20–0.45. The restart grants US$0.
+- **Ledger:** month to date is US$9.211300, recorded after the Stage 3 session. The headroom to US$20 is US$10.79.
