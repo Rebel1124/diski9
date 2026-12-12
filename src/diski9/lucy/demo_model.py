@@ -85,7 +85,7 @@ def _plan(text: str, tools: set, ctx: dict) -> list[tuple[str, dict]]:
                     )
                 )
     if _has(t, "research", "finding", "discuss", "team news", "injur", "what did you find",
-            "news", *DISAGREE):  # fmt: skip
+            "news", *DISAGREE, *WHAT_IF):  # fmt: skip
         calls.append(("research_findings", {}))
     if _has(t, "table", "standing", "position", "league place"):
         calls.append(("standings", {"team_id": None}))
@@ -346,6 +346,25 @@ def _draft_args(text: str, research: dict) -> dict | None:
     }
 
 
+WHAT_IF = ("what if", "what would", "suppose", "imagine", "hypothetically")
+
+
+def _scenario_args(text: str, research: dict) -> dict | None:
+    """R4: a hypothetical number ("what if City's ... were -0.10?"): the owner's scenario,
+    never a reassessment."""
+    t = text.lower()
+    m = _XG.search(text)
+    if m is None or not _has(t, *WHAT_IF):
+        return None
+    factors = (research or {}).get("factors") or []
+    if not factors:
+        return None
+    f = next((x for x in factors if x.get("area", "").split(" ")[0].lower() in t), factors[0])
+    sem = "add" if _has(t, *ADD_WORDS) and not _has(t, *REPLACE_WORDS) else "replace"
+    return {"area": f.get("category") or "squad", "side": f.get("side") or "home",
+            "semantics": sem, "value": m.group(1).replace("\u2212", "-")}  # fmt: skip
+
+
 def demo_policy(instructions: str, items: list[dict], tools: list[dict]) -> ModelStep:
     text, at = _last_user(items)
     ctx = _context(items)
@@ -367,7 +386,26 @@ def demo_policy(instructions: str, items: list[dict], tools: list[dict]) -> Mode
             return ModelStep(calls=calls, usage=_usage(items, ""))
     names_done = {n for n, _ in outputs}
     research = next((r for n, r in outputs if n == "research_findings"), None)
-    if ("draft_challenge" in {t["name"] for t in tools} and "draft_challenge" not in names_done
+    available = {t["name"] for t in tools}
+    if ("explore_scenario" in available and "explore_scenario" not in names_done
+            and research and research.get("status") == "ok"):  # fmt: skip
+        sargs = _scenario_args(text, research)
+        if sargs is not None:
+            return ModelStep(calls=(FunctionCall("call_scn", "explore_scenario", sargs),),
+                             usage=_usage(items, ""))  # fmt: skip
+    scenario = next((r for n, r in outputs if n == "explore_scenario"), None)
+    if scenario is not None:
+        if scenario.get("status") == "ok":
+            eg, p = scenario["estimated_goals"], scenario["probabilities_percent"]
+            reply = (f"Here's your scenario ({scenario['change']}): estimated goals "
+                     f"{eg['home']} to {eg['away']}, so home {p['home']}%, draw "
+                     f"{p['draw']}%, away {p['away']}%. That's your number, not mine: "
+                     "I'd still keep my own estimate unless you'd like me to reconsider "
+                     "it.")  # fmt: skip
+        else:
+            reply = f"I can't calculate that one: {scenario.get('message')}"
+        return ModelStep(text=reply, usage=_usage(items, reply))
+    if ("draft_challenge" in available and "draft_challenge" not in names_done
             and research and research.get("status") == "ok"):  # fmt: skip
         args = _draft_args(text, research)
         if args is not None:
@@ -376,13 +414,13 @@ def demo_policy(instructions: str, items: list[dict], tools: list[dict]) -> Mode
     reply = _compose(text, outputs, ctx)
     drafted = next((r for n, r in outputs if n == "draft_challenge"), None)
     if drafted is not None:
-        reply = (
-            "I see the case you're making. I won't pre-judge it: if you want a formal "
-            "reassessment, confirm it on the card below. It's a separate paid check, "
-            "and I'll weigh it independently against my research."
-            if drafted.get("status") == "ok"
-            else f"Before I can offer a formal reassessment: {drafted.get('message')}"
-        )
+        if drafted.get("status") == "ok":
+            reply = ("That's a fair challenge. Let me take a proper look at it against my "
+                     "research; I'll come back to you in a moment.")  # fmt: skip
+        elif drafted.get("reason") == "unanswered":
+            reply = "That earlier point is still waiting, so I'll try it again now."
+        else:
+            reply = f"Before I can reassess that: {drafted.get('message')}"
     return ModelStep(text=reply, usage=_usage(items, reply))
 
 

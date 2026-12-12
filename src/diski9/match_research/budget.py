@@ -274,6 +274,10 @@ class Reservation:
     # CP9.5-C2a U3: refuse, under the budget lock and before any reconciliation, when
     # the owner has any running research row (the C2a final execution gate)
     refuse_if_running: bool = False
+    # CP9.6 Stage 3 R6: a fact-check made inside a conversation turn, while that turn's
+    # own lookup reservation is still open. It may run beside that one reservation only
+    # (one extra in flight); every ceiling, daily limit and the runaway guard still apply.
+    nested_in_turn: bool = False
 
 
 @dataclass
@@ -301,7 +305,8 @@ def check(state: BudgetState, r: Reservation) -> None:
     elif r.kind == "lookup":
         if r.activity not in ACTIVITIES or r.charge_model not in (PRECHARGE, USAGE_V2):
             raise ValueError("unknown lookup activity or charge model")
-        if state.inflight_fact_checks >= cfg.max_inflight_fact_checks:
+        allowed = cfg.max_inflight_fact_checks + (1 if r.nested_in_turn else 0)
+        if state.inflight_fact_checks >= allowed:
             raise BudgetRefused("fact_check_running",
                                 f"{cfg.max_inflight_fact_checks} lookup(s) at a time")  # fmt: skip
         if cfg.runaway_max_calls is not None and state.recent_lookups >= cfg.runaway_max_calls:

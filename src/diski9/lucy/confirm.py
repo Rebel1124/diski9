@@ -63,6 +63,12 @@ def draft_hash(draft: dict) -> str:
     return hashlib.sha256(canonical(draft).encode()).hexdigest()
 
 
+def action_nonce(*parts) -> str:
+    """The deterministic nonce of an automatic action (R5): the owner, match, the saved
+    reply it follows and what it acts on (the draft hash or the waiting argument)."""
+    return hashlib.sha256("\x00".join(str(p) for p in parts).encode()).hexdigest()[:32]
+
+
 def lookup_id(nonce: str) -> str:
     """The ledger identifier of the paid call a confirmation may make (one, ever)."""
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"diski9:lucy:confirm:{nonce}"))
@@ -93,7 +99,11 @@ def mint(
     now: float | None = None,
     ttl_s: int = TTL_S,
     secret: bytes | None = None,
+    nonce: str | None = None,
 ) -> str:
+    """A signed confirmation. ``nonce`` (R5): a deterministic nonce for an action the
+    server starts itself after Lucy's reply is saved, so a repeated delivery of the same
+    reply resolves to the same argument and the same single-use ledger identifier."""
     if act not in ACTIONS:
         raise ValueError("unknown action")
     body = {
@@ -112,7 +122,7 @@ def mint(
         "rev": revision,
         "dec": decision,
         "exp": int((now if now is not None else time.time()) + ttl_s),
-        "n": secrets.token_hex(16),
+        "n": nonce or secrets.token_hex(16),
     }
     raw = canonical(body).encode()
     sig = hmac.new(_key(secret), b"lucy-confirm/1\x00" + raw, hashlib.sha256).digest()

@@ -205,6 +205,7 @@ def fact_check(
     owner: TrustedOwner,
     question: str,
     cancel: CancelToken | None = None,
+    nested_in_turn: bool = False,
 ) -> FactCheckResult:
     require_runtime(rt, owner)
     cancel = cancel or CancelToken()
@@ -231,7 +232,8 @@ def fact_check(
                                      pricing.PRICING_VERSION, "openai", rt.fact_provider.model,
                                      dict(pricing.FACT_CHECK_RESERVATION),
                                      pricing.SAFETY_FACTOR, activity="fact_check",
-                                     charge_model=budget.USAGE_V2)  # fmt: skip
+                                     charge_model=budget.USAGE_V2,
+                                     nested_in_turn=nested_in_turn)  # fmt: skip
     lookup_id = str(uuid4())
     try:
         repo.reserve_lookup(lookup_id, reservation, user_id=owner.user_id,

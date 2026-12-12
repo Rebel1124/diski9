@@ -271,13 +271,20 @@ def _cards_under(entries: list, w: str, reassessing: bool) -> list:
     return [_card(lst, w, reassessing=reassessing) for lst in groups.values()]
 
 
+def _assess_cap() -> str:
+    from diski9.lucy.challenges import _up
+    from diski9.lucy.collaboration import assessment_reserved_usd
+
+    return _up(assessment_reserved_usd())
+
+
 def transcript(svc, w: str, blocked: bool = False) -> list:
     s = svc.open()
     c = svc.context(s)
     turns = s.thread().turns
     try:
         cards = svc.cards_for(s, s.active) if s.active is not None else {}
-        reassessing = bool(cards) and svc.assessing(s.active)
+        reassessing = s.active is not None and svc.assessing(s.active)
     except Exception:  # noqa: BLE001 - no cards; the conversation still shows
         cards, reassessing = {}, False
     out = [welcome(c)]
@@ -304,6 +311,18 @@ def transcript(svc, w: str, blocked: bool = False) -> list:
                 className="lucy-chips",
             )
         )
+    if reassessing:  # R5: a plain status line, no buttons; refreshed when Lucy finishes
+        out.append(
+            html.Div(
+                [
+                    html.Span(className="lucy-dots"),
+                    f" Lucy is reassessing your point (a paid check, up to US${_assess_cap()}).",
+                ],
+                className="lucy-assessing",
+                role="status",
+            )
+        )
+        out.append(dcc.Interval(id={"type": "lucy-assess-poll", "w": w}, interval=1500))
     return out
 
 
@@ -1155,6 +1174,7 @@ def register(app) -> None:
         Output({"type": "lucy-orb", "w": ALL}, "className", allow_duplicate=True),
         Output({"type": "lucy-usage", "w": ALL}, "children"),
         Output({"type": "lucy-input", "w": ALL}, "value", allow_duplicate=True),
+        Output({"type": "lucy-ref", "w": ALL}, "children", allow_duplicate=True),
         Input("lucy-outbox", "data"),
         State({"type": "lucy-transcript", "w": ALL}, "id"),
         State({"type": "lucy-send", "w": ALL}, "id"),
@@ -1162,9 +1182,10 @@ def register(app) -> None:
         State({"type": "lucy-status", "w": ALL}, "id"),
         State({"type": "lucy-orb", "w": ALL}, "id"),
         State({"type": "lucy-usage", "w": ALL}, "id"),
+        State({"type": "lucy-ref", "w": ALL}, "id"),
         prevent_initial_call=True,
     )
-    def lucy_turn(outbox, t_ids, s_ids, i_ids, st_ids, o_ids, u_ids):
+    def lucy_turn(outbox, t_ids, s_ids, i_ids, st_ids, o_ids, u_ids, ref_ids):
         svc = service()
         if not outbox or svc is None or live_mode() == "livekit":
             raise PreventUpdate  # live mode: the worker answers (see lucy_live_reply)
@@ -1188,7 +1209,7 @@ def register(app) -> None:
             out = ([list(t) + [note] for t in out[0]], *out[1:])
             back = [outbox.get("text", "") if i["w"] == outbox.get("w") else no_update
                     for i in i_ids]  # fmt: skip
-        return (*out, back)
+        return (*out, back, _scenario_ref(res is not None and res.scenario, ref_ids))
 
     @app.callback(
         Output({"type": "lucy-transcript", "w": ALL}, "children", allow_duplicate=True),
@@ -1198,6 +1219,7 @@ def register(app) -> None:
         Output({"type": "lucy-orb", "w": ALL}, "className", allow_duplicate=True),
         Output({"type": "lucy-usage", "w": ALL}, "children", allow_duplicate=True),
         Output({"type": "lucy-input", "w": ALL}, "value", allow_duplicate=True),
+        Output({"type": "lucy-ref", "w": ALL}, "children", allow_duplicate=True),
         Input("lucy-live-in", "data"),
         State({"type": "lucy-transcript", "w": ALL}, "id"),
         State({"type": "lucy-send", "w": ALL}, "id"),
@@ -1205,9 +1227,10 @@ def register(app) -> None:
         State({"type": "lucy-status", "w": ALL}, "id"),
         State({"type": "lucy-orb", "w": ALL}, "id"),
         State({"type": "lucy-usage", "w": ALL}, "id"),
+        State({"type": "lucy-ref", "w": ALL}, "id"),
         prevent_initial_call=True,
     )
-    def lucy_live_reply(reply, t_ids, s_ids, i_ids, st_ids, o_ids, u_ids):
+    def lucy_live_reply(reply, t_ids, s_ids, i_ids, st_ids, o_ids, u_ids, ref_ids):
         """Lucy's reply arrived from the worker: show the week's history (the worker has
         persisted both turns), or say plainly that the live connection failed."""
         svc = service()
@@ -1218,8 +1241,13 @@ def register(app) -> None:
         except LucyRefused:
             raise PreventUpdate from None
         svc.sessions.reload(s)
-        if reply.get("card"):  # Stage 3: a card offered under Lucy's reply (signed by the
-            svc.accept_card(reply["card"], reply.get("fixture_id"))  # worker; verified here)
+        fid = reply.get("fixture_id")
+        here = svc.binding(s) if fid is not None and fid == s.active else None
+        if reply.get("scenario") and here is not None:  # R4: recomputed here, never trusted
+            svc.keep_scenario(reply["scenario"], fid, generation=here["g"])
+        if reply.get("card"):  # R5: the reassessment the owner asked for (signed by the
+            # worker, verified here) starts now; another screen means it does not start
+            svc.accept_card(reply["card"], fid, bound=here)
         out = _after_turn(svc, t_ids, s_ids, i_ids, st_ids, o_ids, u_ids)
         notes = []
         if reply.get("status") == "failed" and not reply.get("reason"):
@@ -1236,7 +1264,20 @@ def register(app) -> None:
             out = ([list(t) + extra for t in out[0]], *out[1:])
         unsent = reply.get("unsent")
         back = [unsent if unsent and i["w"] == reply.get("w") else no_update for i in i_ids]
-        return (*out, back)
+        return (*out, back, _scenario_ref(bool(reply.get("scenario")) and here is not None,
+                                          ref_ids))  # fmt: skip
+
+    def _scenario_ref(changed, ref_ids):
+        """R4: a turn that explored the owner's scenario redraws the Match Reference so
+        "Your scenario" can be chosen there (never selected for them); otherwise nothing
+        in the reference changes."""
+        if not changed:
+            return [no_update] * len(ref_ids)
+        try:
+            c = _current()
+        except LucyRefused:
+            return [no_update] * len(ref_ids)
+        return [reference_view(c) for _ in ref_ids]
 
     def _label(svc, fixture_id) -> str:
         try:
@@ -1484,6 +1525,38 @@ def register(app) -> None:
             [reference_view(c) for _ in r_ids],
             [usage_card(svc) for _ in u_ids],
             True,
+        )
+
+    @app.callback(
+        Output({"type": "lucy-transcript", "w": ALL}, "children", allow_duplicate=True),
+        Output({"type": "lucy-findings", "w": ALL}, "children", allow_duplicate=True),
+        Output({"type": "lucy-ref", "w": ALL}, "children", allow_duplicate=True),
+        Output({"type": "lucy-usage", "w": ALL}, "children", allow_duplicate=True),
+        Input({"type": "lucy-assess-poll", "w": ALL}, "n_intervals"),
+        State({"type": "lucy-transcript", "w": ALL}, "id"),
+        State({"type": "lucy-findings", "w": ALL}, "id"),
+        State({"type": "lucy-ref", "w": ALL}, "id"),
+        State({"type": "lucy-usage", "w": ALL}, "id"),
+        prevent_initial_call=True,
+    )
+    def lucy_assess_poll(_n, t_ids, f_ids, r_ids, u_ids):
+        """R5: while Lucy reassesses nothing changes; when she has finished, her reply,
+        any follow-up cards, the selected view and the numbers are redrawn once."""
+        svc = service()
+        if svc is None or not any(_n or ()):
+            raise PreventUpdate
+        try:
+            c = _current()
+            if c is not None and svc.assessing(c.fixture_id):
+                raise PreventUpdate
+        except LucyRefused:
+            raise PreventUpdate from None
+        a = allowance(svc)
+        return (
+            [transcript(svc, i["w"], a.get("state", "ok") != "ok") for i in t_ids],
+            [lucy_research_ui.findings(svc, c) for _ in f_ids],
+            [reference_view(c) for _ in r_ids],
+            [usage_card(svc) for _ in u_ids],
         )
 
     @app.callback(

@@ -122,7 +122,7 @@ def test_non_recovered_research_brief_is_unchanged():
     b = c2b.research_brief(run)
     assert "input" not in b and "validation" not in b  # the accepted C2b brief, as before
     assert all("partly_withdrawn" not in c for c in b["categories"])
-    assert c2b.HARNESS_VERSION == "c2b.harness/5"  # instructions and schema untouched
+    assert c2b.HARNESS_VERSION == "c2b.harness/6"  # R2: instruction text only
 
 
 def test_recovered_request_is_deterministic_and_carries_the_validated_brief():
@@ -176,7 +176,7 @@ def _cards(svc):
 
 def _assessed(store):
     svc = researched(store)
-    svc.confirm_card(challenge(svc), bound=svc.binding())
+    challenge(svc)  # R5: started automatically by the concrete request
     return svc
 
 
@@ -216,11 +216,10 @@ def test_a_newer_reply_shows_older_cards_as_out_of_date(env):
     svc = _assessed(env[1])
     svc.send(None, "Thanks, Lucy. What about the weather?", bound=svc.binding())
     shown = {c["act"]: s for _, c, _, s in _cards(svc)}
-    # the used challenge card stays "done"; every follow-up card is now out of date
-    assert shown.pop("challenge") == "created" and set(shown.values()) == {"stale"}
-    for t, c, _, _ in _cards(svc):
-        if c["act"] != "challenge":  # confirmation refuses exactly what is shown stale
-            assert svc.confirm_card(t, bound=svc.binding())["outcome"] == "stale"
+    # no challenge card exists (R5); every follow-up card is now out of date
+    assert "challenge" not in shown and set(shown.values()) == {"stale"}
+    for t, _, _, _ in _cards(svc):  # confirmation refuses exactly what is shown stale
+        assert svc.confirm_card(t, bound=svc.binding())["outcome"] == "stale"
 
 
 def test_current_state_mirrors_the_authority_without_writing():

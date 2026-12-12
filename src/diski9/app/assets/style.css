@@ -2824,7 +2824,12 @@ h4.lucy-f-head { display: block; margin: 0 0 4px; font-size: 15.5px; font-weight
 .lucy-cc-cond { margin: 2px 0 4px 18px; font-size: 13px; }
 .lucy-cc-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 .lucy-cc-done { margin-top: 6px; font-size: 13px; color: var(--accent); }
+.lucy-assessing { margin: 6px 0 4px 44px; font-size: 13px; color: var(--text-muted, #9aa4b2); }
+@media (max-width: 640px) { .lucy-assessing { margin-left: 0; } }
 .lucy-continue { margin: 10px 0 4px; font-weight: 600; }
+.lucy-invite { margin: 12px 0 6px; padding: 8px 12px; border-radius: 8px; color: var(--lv-pro);
+  border: 1px solid color-mix(in srgb, var(--lv-pro) 45%, transparent);
+  background: color-mix(in srgb, var(--lv-pro) 9%, transparent); font-size: 14px; }
 .lucy-view-bar { margin: 4px 0 8px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .lucy-view-badge {
   font-size: 12px; padding: 2px 8px; border-radius: 999px;

@@ -2253,3 +2253,75 @@ accepted Stage 2 cached-token correction.
 Within the authorisation: one reassessment, no spare turn, no retry, no fresh research,
 no API-Football request, migration or deployment. **Formal Stage 3 acceptance is for the
 owner.**
+
+### 26.10 Owner refinements R1–R6, offline implementation (12 Dec 2026)
+
+Authorised by the owner after review of `cp96_stage3_refinements_review.md`
+(register P9-CP96-S3-R1R6). Offline only: no provider call, LiveKit connection,
+API-Football request, migration or deployment. The anti-sycophancy live check is
+approved in principle and **not run**.
+
+| # | What changed | Where |
+|---|---|---|
+| R1 | The invitation to continue the conversation and the validation details now sit inside the recommendation card (gold invitation styling). The standalone approval sentence is removed. | `lucy_research_ui.py`, `style.css` |
+| R2 | The C2b instructions (harness `c2b.harness/6`) ask Lucy to name what she disputes (facts, relevance or magnitude). Her research values are her own estimates; a sound reweighting needs no new evidence. Confidence, insistence or repetition alone never moves her. She never splits the difference mechanically, and keeping her value is a valid outcome. A reweighting is an override of the research effect, never a second effect. **Validators, bands, classification rules, numerical limits, the Goal Model and the double-counting safeguards are unchanged** (tested). | `research_eval/c2b.py` |
+| R3 | Lucy's reassessment reply is her rationale in conversational words, then one plain line on the number: "So I'm keeping … at X" or "So I'd now put … at Y (it was X; you suggested Z)". There is no outcome label and no extra card. The structured outcome and element standings are kept internally. | `collaboration.py`, `cards.py` |
+| R4 | `explore_scenario`: a free, deterministic Goal Model preview of the owner's own number, within the existing hard limits (step, category limit, team total, State A/B only). It is labelled "Your scenario (not endorsed by Lucy)" in the Match Reference (badge, column and a "You" row tag). It is never selected automatically, held in memory only (no persistence, migration or Your View write), and bound to fixture, owner, research anchor and context generation. It never triggers a paid reassessment. | `owner_scenario.py`, `service.py`, `lucy_views.py`, `lucy_reference.py`, `lucy_ui.py` |
+| R5 | The confirmation card is removed. A clear request to reconsider becomes a signed action that the server starts itself, immediately after Lucy's reply is saved. Its nonce is derived from owner, match, saved reply and target, so a duplicate delivery gives the same argument and the same single-use ledger identifier. The existing path is unchanged: token verification, context binding, conversation writer lock with newest-reply check, in-flight lock, allowance check and single-use ledger. A deliberate "try again" retries the waiting argument without duplicating it. There are no automatic retries. While Lucy reassesses, a non-interactive status line shows "Lucy is reassessing your point (a paid check, up to US$0.09)". Explicit approval is still required for fresh research, formal revisions and anything touching Your View. | `cards.py`, `confirm.py`, `challenges.py`, `service.py`, `worker.py`, `lucy_ui.py` |
+| R6 | A conversational `fact_check` tool reuses the existing fact-check service: at most one per turn, cached for 30 minutes, with no retry. The answer is labelled as an outside report with sources and dates ("not your sealed research evidence"). Refusals (allowance, unavailable) are stated plainly. It is never promoted into research evidence. State A/B/C restrictions are unchanged, and there are no API-Football requests. | `fact_tool.py`, `registry.py`, `fact_check.py`, `budget.py` |
+
+**One budget change, precisely scoped.** A fact-check made inside a conversation turn
+runs while that turn's own lookup reservation is still open. Under the existing
+one-in-flight fact-check limit it would always be refused. `Reservation.nested_in_turn`
+allows exactly one additional in-flight lookup for that case only. Every other rule
+still applies:
+- the monthly, provider and daily ceilings;
+- the runaway guard;
+- reserve-before-dispatch.
+
+A second, independent lookup is still refused (tested). No ceiling, reservation size or
+limit value changed.
+
+**Verification (local, offline):**
+- New `tests/test_cp96s3_collab.py`, 17 tests:
+  - sound reweighting moves the number without new facts;
+  - agreeing with the reasoning while keeping the number;
+  - a weak argument gets a reasoned no;
+  - a number on a basis Lucy did not accept is rejected by the unchanged validators;
+  - repetition is assessed once with the history in view;
+  - scenario maths against `calculation.preview` and the hard limits;
+  - scenario is free, labelled, never selected, and does not leak across matches or context generations;
+  - fact-check attribution, one per turn, safe refusal before any charge, cache and no retry;
+  - the nested allowance rule;
+  - fact-check and reassessment share one ceiling;
+  - the sealed record and its digest are unchanged by scenario and fact-check.
+- `tests/test_cp96s3.py` was rewritten for R5. It covers:
+  - one reassessment with no card;
+  - interruption before start records and charges nothing;
+  - duplicate delivery never records or pays twice;
+  - deterministic derivation;
+  - a newer reply makes a late action stale;
+  - a match switch means no reassessment;
+  - a retry through conversation;
+  - the worker-to-web handoff;
+  - insufficient allowance.
+- PostgreSQL (disposable cluster, port 54329, removed afterwards): `test_backend_cp96s3.py` 11 passed, three consecutive runs. Two new tests:
+  - duplicate delivery of one reply across two processes records once and reserves once;
+  - actions from two replies on one state, where one wins and the other is stale.
+- Browser journey at 390 and 1280 px passes:
+  - invitation inside the card;
+  - no challenge card;
+  - status line with no buttons;
+  - natural reply with the number line;
+  - "Your scenario" offered but not selected, then labelled once chosen;
+  - dock consistent;
+  - no horizontal overflow.
+- Stage 3 regression set (cp96*, c2a*, c2b*, c3l*, c3m*, cp95*, match_research*, research_service, test_app and the PG backends): **1,311 passed, 1 skipped** (livekit-api not installed). The touched suites were re-run after the final edits: 99 passed.
+- `ruff check .` and `ruff format --check .` are clean.
+
+**Limitations:**
+- The owner's scenario and the reassessing status are in memory and do not survive a process restart. This is by design (no persistence was authorised).
+- The live model's behaviour under the new R2/R3 instructions (independence under pressure, natural wording) is **unproven offline**. The scripted demo model only exercises the plumbing. The anti-sycophancy live check remains to be authorised.
+- The model chooses when to call `fact_check`, and that choice is likewise unproven live. Offline tests cover the bounds, not the judgement.
+- Observation: `BudgetConfig()`'s code default monthly ceiling is US$50. The effective US$20 application ceiling comes from the configured runtime profile, which is unchanged. Recorded so it is not mistaken for a change.
+- The integrated CI result is recorded separately once it completes.

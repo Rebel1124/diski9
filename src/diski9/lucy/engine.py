@@ -83,7 +83,8 @@ class TurnResult:
     model_calls: int = 0
     detail: str | None = None  # non-sensitive diagnostic code (logs only, never shown)
     message: str | None = None  # the owner-facing notice for a failed turn
-    card: str | None = None  # Stage 3: a signed confirmation card offered under the reply
+    card: str | None = None  # Stage 3 / R5: a signed action started after the reply is saved
+    scenario: dict | None = None  # R4: the owner's scenario arguments (recomputed by the web)
 
 
 _log = logging.getLogger(__name__)
@@ -227,6 +228,8 @@ def run_turn(
     research=None,
     owner_tools=None,
     drafts=None,
+    scenarios=None,
+    fact_check=None,
 ) -> TurnResult:
     """Run one turn and record it in the session's current thread. ``research`` and
     ``owner_tools`` (CP9.6-E) are supplied by the trusted service for this owner;
@@ -258,11 +261,14 @@ def run_turn(
             research,
             owner_tools,
             drafts,
+            scenarios,
+            fact_check,
         )
 
 
 def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
-                 research=None, owner_tools=None, drafts=None) -> TurnResult:  # fmt: skip
+                 research=None, owner_tools=None, drafts=None, scenarios=None,
+                 fact_check=None) -> TurnResult:  # fmt: skip
     context = None
     if session.active is not None:
         try:
@@ -270,7 +276,8 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
         except ContextError:
             context = None  # e.g. the match kicked off: facts-only conversation
     registry = build_registry(store, context, research=research, owner_tools=owner_tools,
-                              drafts=drafts)  # fmt: skip
+                              drafts=drafts, scenarios=scenarios,
+                              fact_check=fact_check)  # fmt: skip
     tools = registry.describe()
     thread = session.thread()
     items = _items(assistant, context, session, text, registry)

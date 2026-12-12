@@ -22,8 +22,8 @@ from diski9.app.lucy_research_ui import CONTINUE, findings
 from diski9.app.lucy_views import options, select
 from diski9.db import make_engine
 from diski9.football_tools import FootballStore
+from diski9.lucy import cards, confirm
 from diski9.lucy import challenges as drafts
-from diski9.lucy import confirm
 from diski9.lucy.demo import build_demo_service, demo_owner, ticking
 from diski9.lucy.history import StaleReply
 from diski9.lucy.registry import _research_view
@@ -76,10 +76,29 @@ def card_tokens(svc, fid=D.MAIN, act=None):
     return out
 
 
-def challenge(svc):
-    svc.send(None, CONCRETE, bound=svc.binding())
-    (tok,) = card_tokens(svc, act="challenge")
+def challenge(svc, run=True):
+    """R5: a concrete request starts the reassessment automatically once Lucy's reply is
+    saved. Returns the action the server ran; ``run=False`` holds it back, as if the
+    process stopped between saving the reply and starting the reassessment."""
+    seen = []
+    real = svc.run_action
+
+    def hold(tok, *, bound):
+        seen.append((tok, bound))
+        return real(tok, bound=bound) if run else {"outcome": "held"}
+
+    svc.run_action = hold
+    try:
+        svc.send(None, CONCRETE, bound=svc.binding())
+    finally:
+        del svc.run_action
+    (tok, _bound) = seen[-1]
     return tok
+
+
+def rounds(svc):
+    d = svc.research_view(D.MAIN)["discussion"]
+    return [r["who"] for r in (d or {}).get("rounds") or ()]
 
 
 # ------------------------------------------------------------------ drafts
@@ -147,39 +166,63 @@ def test_exploration_gets_conversation_and_no_card(env):
 
 
 # ---------------------------------------------------------- confirmation path
-def test_concrete_point_offers_one_card_and_nothing_is_recorded(env):
+def test_concrete_request_starts_one_reassessment_without_a_card(env):
     _, store = env
     svc = researched(store)
     tok = challenge(svc)
     c = confirm.verify(tok, user_id=demo_owner().user_id)
     assert c["act"] == "challenge" and c["dh"] == confirm.draft_hash(c["draft"])
-    assert c["seq"] == svc.open().thread().turns[-1].seq  # Lucy's saved reply
-    assert svc.research_view(D.MAIN)["discussion"] is None  # nothing recorded yet
-    assert assessments(svc) == []
+    turns = svc.open().thread().turns
+    reply = next(t for t in turns if t.seq == c["seq"])
+    assert reply.role == "lucy" and "proper look" in reply.text  # her saved reply
+    assert rounds(svc) == ["owner", "lucy"]  # recorded once, assessed once
+    assert assessments(svc) == ["reservation", "settlement"]
+    assert card_tokens(svc, act="challenge") == [] and card_tokens(svc, act="retry") == []
 
 
-def test_confirm_runs_once_and_duplicates_never_pay_twice(env):
+def test_interruption_before_start_records_and_charges_nothing(env):
+    """The reply is saved but the process stops before the action starts: nothing is
+    recorded or reserved; asking again starts exactly one reassessment."""
     _, store = env
     svc = researched(store)
-    tok = challenge(svc)
-    first = svc.confirm_card(tok, bound=svc.binding())
-    assert first["outcome"] == "challenge_started"
-    for _ in range(3):  # double clicks, a second tab: the same token
-        again = svc.confirm_card(tok, bound=svc.binding())
+    challenge(svc, run=False)
+    assert svc.research_view(D.MAIN)["discussion"] is None and assessments(svc) == []
+    challenge(svc)
+    assert rounds(svc) == ["owner", "lucy"] and assessments(svc) == ["reservation", "settlement"]
+
+
+def test_duplicate_delivery_never_records_or_pays_twice(env):
+    _, store = env
+    svc = researched(store)
+    tok = challenge(svc, run=False)
+    assert svc.run_action(tok, bound=svc.binding())["outcome"] == "challenge_started"
+    for _ in range(3):  # the same reply delivered again (worker retry, second tab)
+        again = svc.run_action(tok, bound=svc.binding())
         assert again["outcome"] in ("challenge_returned", "stale")
     assert assessments(svc) == ["reservation", "settlement"]  # exactly one paid check
-    d = svc.research_view(D.MAIN)["discussion"]
-    assert [r["who"] for r in d["rounds"]] == ["owner", "lucy"]  # one argument, one answer
-    # cross-process duplicate: a fresh session state, the same token
+    assert rounds(svc) == ["owner", "lucy"]  # one argument, one answer
+    # cross-process duplicate: a fresh session state, the same action
     svc.open().card_state.clear()
-    assert svc.confirm_card(tok, bound=svc.binding())["outcome"] == "stale"
+    assert svc.run_action(tok, bound=svc.binding())["outcome"] == "stale"
     assert assessments(svc) == ["reservation", "settlement"]
+
+
+def test_the_same_reply_always_derives_the_same_action(env):
+    """The nonce comes from the owner, match, saved reply and draft: a duplicate delivery
+    is the same argument and the same single-use ledger identifier."""
+    _, store = env
+    svc = researched(store)
+    tok = challenge(svc, run=False)
+    c = confirm.verify(tok, user_id=demo_owner().user_id)
+    again = cards.action_token(svc.research_view(D.MAIN), user_id=c["u"], fixture_id=c["f"],
+                               reply_seq=c["seq"], draft=c["draft"])  # fmt: skip
+    assert confirm.verify(again, user_id=c["u"])["n"] == c["n"]
 
 
 def test_record_argument_returns_the_same_round_for_the_same_nonce(env):
     _, store = env
     svc = researched(store)
-    tok = challenge(svc)
+    tok = challenge(svc, run=False)
     p, owner = svc._owner()
     c = confirm.verify(tok, user_id=p.user_id)
     a = svc.judge.record_argument(p, owner, c, home="Brookvale", away="Ashford")
@@ -188,13 +231,27 @@ def test_record_argument_returns_the_same_round_for_the_same_nonce(env):
     assert a["argument_id"] == b["argument_id"] == "A1"
 
 
-def test_a_newer_reply_makes_the_card_stale(env):
+def test_a_newer_reply_makes_a_late_action_stale_and_lucy_says_so(env):
     _, store = env
     svc = researched(store)
-    tok = challenge(svc)
+    tok = challenge(svc, run=False)
     svc.send(None, "Actually, what's the kick-off time?", bound=svc.binding())
-    assert svc.confirm_card(tok, bound=svc.binding())["outcome"] == "stale"
+    assert svc.run_action(tok, bound=svc.binding())["outcome"] == "stale"
     assert svc.research_view(D.MAIN)["discussion"] is None and assessments(svc) == []
+    last = svc.open().thread().turns[-1]
+    assert last.role == "notice" and "haven't reassessed" in last.text
+
+
+def test_a_match_switch_before_start_means_no_reassessment(env):
+    _, store = env
+    svc = researched(store)
+    tok = challenge(svc, run=False)
+    bound = svc.binding()
+    svc.set_context(None, D.MAIN + 1)  # the owner moves on before the action starts
+    assert svc.run_action(tok, bound=bound)["outcome"] == "context_changed"
+    assert assessments(svc) == []
+    svc.set_context(None, D.MAIN)
+    assert svc.open().thread().turns[-1].role == "notice"
 
 
 def test_guard_is_the_conversation_writer_lock(env):
@@ -204,7 +261,7 @@ def test_guard_is_the_conversation_writer_lock(env):
 
     _, store = env
     svc = researched(store)
-    challenge(svc)
+    challenge(svc, run=False)
     conv = svc.sessions.history.bind(demo_owner().user_id, "lucy")
     seq = conv.latest_reply_seq(D.MAIN)
     order = []
@@ -229,7 +286,7 @@ def test_guard_is_the_conversation_writer_lock(env):
 def test_altered_expired_foreign_and_other_match_tokens_are_refused(env):
     _, store = env
     svc = researched(store)
-    tok = challenge(svc)
+    tok = challenge(svc, run=False)
     body, sig = tok.split(".")
     claims = json.loads(confirm._unb64(body))
     forged = confirm._b64(
@@ -253,7 +310,7 @@ def test_altered_expired_foreign_and_other_match_tokens_are_refused(env):
 def test_completed_reassessment_selects_the_discussed_view(env):
     _, store = env
     svc = researched(store)
-    svc.confirm_card(challenge(svc), bound=svc.binding())
+    challenge(svc)
     v = svc.research_view(D.MAIN)
     assert svc.view_choice(D.MAIN) == "discussed"
     sel = select(v, svc.view_choice(D.MAIN))
@@ -269,7 +326,7 @@ def test_completed_reassessment_selects_the_discussed_view(env):
 def test_follow_up_cards_agree_and_decide_are_bound_and_single_use(env):
     _, store = env
     svc = researched(store)
-    svc.confirm_card(challenge(svc), bound=svc.binding())
+    challenge(svc)
     agree = card_tokens(svc, act="agree")
     decide = card_tokens(svc, act="decide")
     assert len(agree) == 1 and len(decide) == 2  # Approve and Decline of revision 1
@@ -286,7 +343,7 @@ def test_agreement_binds_the_displayed_state(env):
     """D6: an agreement token minted for one state cannot attach to a later one."""
     _, store = env
     svc = researched(store)
-    svc.confirm_card(challenge(svc), bound=svc.binding())
+    challenge(svc)
     tok = svc.panel_tokens(D.MAIN)["agree"]
     p, owner = svc._owner()
     c = confirm.verify(tok, user_id=p.user_id)
@@ -302,22 +359,22 @@ def test_failed_assessment_records_the_point_and_offers_an_explicit_retry(env, m
     svc = researched(store)
     real = dr.demo_assessment
     monkeypatch.setattr(dr, "demo_assessment", lambda payload: {"kind": "nonsense"})
-    svc.confirm_card(challenge(svc), bound=svc.binding())
+    challenge(svc)
     last = svc.open().thread().turns[-1]
     assert last.role == "notice" and "Your point is recorded" in last.text
-    assert "Nothing further happens unless you ask again" in last.text
+    assert "Ask me again if you'd like me to try" in last.text
     d = svc.research_view(D.MAIN)["discussion"]
     assert d["awaiting_assessment"]["argument_id"] == "A1"  # recorded, unanswered
     first = assessments(svc)
-    assert first == ["reservation", "settlement"]  # one attempt, no silent retry
-    (retry,) = card_tokens(svc, act="retry")
+    assert first == ["reservation", "settlement"]  # one attempt, no automatic retry
+    assert card_tokens(svc, act="retry") == []  # no retry card: asking again is the retry
     monkeypatch.setattr(dr, "demo_assessment", real)
-    assert svc.confirm_card(retry, bound=svc.binding())["outcome"] == "retry_started"
-    d = svc.research_view(D.MAIN)["discussion"]
-    assert [r["who"] for r in d["rounds"]] == ["owner", "lucy"]  # never duplicated
+    retry = challenge(svc)  # the owner asks again in conversation
+    assert confirm.verify(retry, user_id=demo_owner().user_id)["act"] == "retry"
+    assert rounds(svc) == ["owner", "lucy"]  # never duplicated
     assert assessments(svc) == first + ["reservation", "settlement"]
-    for _ in range(2):  # the same retry again: no second dispatch
-        assert svc.confirm_card(retry, bound=svc.binding())["outcome"] in (
+    for _ in range(2):  # the same retry delivered again: no second dispatch
+        assert svc.run_action(retry, bound=svc.binding())["outcome"] in (
             "retry_answered", "stale")  # fmt: skip
     assert len(assessments(svc)) == 4
 
@@ -330,8 +387,8 @@ def test_a_retry_card_used_after_its_attempt_failed_cannot_reserve_again(env, mo
     _, store = env
     svc = researched(store)
     monkeypatch.setattr(dr, "demo_assessment", lambda payload: {"kind": "nonsense"})
-    svc.confirm_card(challenge(svc), bound=svc.binding())
-    (retry,) = card_tokens(svc, act="retry")
+    challenge(svc)
+    retry = challenge(svc, run=False)  # the owner asks again; held before it starts
     p, owner = svc._owner()
     c = confirm.verify(retry, user_id=p.user_id)
     lid = confirm.lookup_id(c["n"])
@@ -371,7 +428,7 @@ def test_findings_have_no_discuss_form_and_point_to_the_chat(env):
 def test_findings_follow_the_selected_view(env):
     data, store = env
     svc = researched(store)
-    svc.confirm_card(challenge(svc), bound=svc.binding())
+    challenge(svc)
     app = create_app(data, lucy=svc)
     with app.server.test_request_context("/lucy"):
         _, c = svc.set_context(None, D.MAIN)
@@ -459,17 +516,21 @@ def test_nothing_is_applied_to_your_view_selections_or_portfolios():
         assert not any(f in m for m in mods for f in forbidden), (path.name, mods)
 
 
-def test_worker_reply_carries_a_signed_card_for_the_web(env):
-    """LiveKit path: the worker offers the same card; the web keeps it only after the
-    signature and owner verify."""
+def test_worker_action_starts_in_the_web_process_after_verification(env):
+    """LiveKit path (R5): the worker returns the signed action with Lucy's reply; the web
+    process verifies it and starts it through the confirmation path. A tampered action,
+    another match or another screen starts nothing."""
     _, store = env
     svc = researched(store)
-    tok = challenge(svc)
-    s = svc.open()
-    s.cards.clear()
-    assert svc.accept_card(tok, D.MAIN) and card_tokens(svc) == [tok]
-    assert not svc.accept_card(tok + "x", D.MAIN)
-    assert not svc.accept_card(tok, D.MAIN + 1)
+    tok = challenge(svc, run=False)
+    assert not svc.accept_card(tok + "x", D.MAIN, bound=svc.binding())
+    assert not svc.accept_card(tok, D.MAIN + 1, bound=svc.binding())
+    assert svc.accept_card(tok, D.MAIN, bound=None)  # no screen: refused, nothing started
+    assert assessments(svc) == []
+    tok = challenge(svc, run=False)  # Lucy acknowledges again; a fresh reply and action
+    assert svc.accept_card(tok, D.MAIN, bound=svc.binding())
+    assert rounds(svc) == ["owner", "lucy"] and assessments(svc) == ["reservation", "settlement"]
+    assert card_tokens(svc, act="challenge") == []  # started, never shown as a card
 
 
 def test_conditional_scenarios_are_never_selected_automatically():
@@ -505,7 +566,7 @@ def test_token_fields_are_all_bound(env):
 def test_replace_semantics_change_the_value_rather_than_adding(env):
     _, store = env
     svc = researched(store)
-    svc.confirm_card(challenge(svc), bound=svc.binding())
+    challenge(svc)
     d = svc.research_view(D.MAIN)["discussion"]
     (a,) = d["active"]
     assert a["relation"] == "overrides_research_effect" and a["value"] == "-0.20"
@@ -515,14 +576,14 @@ def test_replace_semantics_change_the_value_rather_than_adding(env):
 def test_insufficient_allowance_records_the_point_but_never_dispatches(env, monkeypatch):
     _, store = env
     svc = researched(store)
-    tok = challenge(svc)
+    tok = challenge(svc, run=False)
     real = svc.usage
 
     def poor():
         return {**real(), "remaining_usd": 0}
 
     monkeypatch.setattr(svc, "usage", poor)
-    assert svc.confirm_card(tok, bound=svc.binding())["outcome"] == "insufficient_allowance"
+    assert svc.run_action(tok, bound=svc.binding())["outcome"] == "insufficient_allowance"
     assert assessments(svc) == []
     assert svc.open().thread().turns[-1].role == "notice"
     assert dataclasses.is_dataclass(svc.open().thread().turns[-1])
@@ -565,15 +626,21 @@ const { chromium } = require('playwright');
     // exploration: a conversational answer, no card
     await say('What did your research find?');
     r.cardsAfterQuestion = await p.locator('.lucy-page .lucy-cc').count();
-    // a concrete, reassessable point: a compact card under Lucy's reply
+    r.inviteInCard = await p.locator('.lucy-findings .lucy-f-card .lucy-invite').count();
+    // a concrete, reassessable point: no card; the reassessment starts once the reply is saved
     await say('I disagree, the squad effect should be -0.25 instead. Please reassess.');
-    await p.waitForSelector('.lucy-page .lucy-cc-challenge', { timeout: 10000 });
-    r.card = await p.locator('.lucy-page .lucy-cc-challenge').innerText();
-    await shot('card', '.lucy-page .lucy-cc-challenge');
-    await p.locator('.lucy-page .lucy-cc-challenge button', { hasText: 'Ask Lucy to reassess' }).click();
+    r.reply = await p.locator('.lucy-page .lucy-msg.lucy:not(.welcome):not(.typing)').last().innerText();
     try {
-      await p.waitForFunction(() => document.querySelector('.lucy-page .lucy-transcript').innerText.includes('Partly agrees'), null, { timeout: 25000 });
+      await p.waitForSelector('.lucy-page .lucy-assessing', { timeout: 4000 });
+      r.status = await p.locator('.lucy-page .lucy-assessing').innerText();
+      r.statusButtons = await p.locator('.lucy-page .lucy-assessing button').count();
+      await shot('assessing', '.lucy-page .lucy-assessing');
+    } catch (e) { r.status = ''; }
+    r.challengeCards = await p.locator('.lucy-page .lucy-cc-challenge').count();
+    try {
+      await p.waitForFunction(() => document.querySelector('.lucy-page .lucy-transcript').innerText.includes('understates it'), null, { timeout: 25000 });
     } catch (e) { out.errors.push(w + ' assessment: ' + (await p.locator('.lucy-page .lucy-transcript').innerText()).slice(-500)); }
+    await p.waitForFunction(() => !document.querySelector('.lucy-page .lucy-assessing'), null, { timeout: 10000 });
     await p.waitForSelector('.lucy-ref .lucy-view-bar', { timeout: 10000 });
     await p.waitForTimeout(400);
     r.after = await p.locator('.lucy-page .lucy-transcript').innerText();
@@ -595,6 +662,17 @@ const { chromium } = require('playwright');
     // the revision card stays a separate, still-valid action after agreement
     r.revision = await p.locator('.lucy-page .lucy-cc-decide').innerText();
     await shot('revision', '.lucy-page .lucy-cc-decide');
+    // R4: the owner's own scenario, free, never Lucy's view and never selected for them
+    await say("What if Brookvale's squad adjustment were -0.30?");
+    r.scenarioReply = await p.locator('.lucy-page .lucy-msg.lucy:not(.welcome):not(.typing)').last().innerText();
+    try {
+      await p.waitForSelector('.lucy-ref .lucy-view-toggle label:has-text("Your scenario")', { timeout: 10000 });
+    } catch (e) { throw new Error('no scenario option; reply=' + r.scenarioReply + ' ref=' + (await p.locator('.lucy-ref').innerText()).slice(0, 300)); }
+    r.selectedBefore = await p.locator('.lucy-ref .lucy-view-toggle input:checked').evaluate(e => e.parentElement.innerText);
+    await p.locator('.lucy-ref .lucy-view-toggle label', { hasText: 'Your scenario' }).click();
+    await p.waitForFunction(() => document.querySelector('.lucy-ref').innerText.includes('not endorsed by Lucy'), null, { timeout: 10000 });
+    r.scenarioRef = await p.locator('.lucy-ref').innerText();
+    await shot('scenario', '.lucy-ref .lucy-view-bar');
     r.overflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     // the floating assistant shows the same conversation and state
     await p.goto(BASE + 'lab?fixture=' + MAIN);
@@ -635,14 +713,28 @@ def test_browser_conversation_journey(env):
         assert "Continue the conversation with her in the chat." in r["findings"], w
         assert "Discuss with Lucy" not in r["findings"], w
         assert r["cardsAfterQuestion"] == 0, w  # exploration gets conversation only
-        assert "Ask Lucy to reconsider Brookvale's Squad & Availability adjustment?" in r["card"]
-        assert "instead (replacing hers" in r["card"] and "US$0.09" in r["card"], w
-        assert "Partly agrees" in r["after"], (w, r["after"][-400:])
+        assert r["inviteInCard"] == 1, w  # R1: the invitation sits inside the card
+        assert "Let me take a proper look" in r["reply"], w
+        assert r["challengeCards"] == 0, w  # R5: no confirmation card
+        assert r["status"].strip().startswith("Lucy is reassessing your point (a paid check"), (
+            w,
+            r,
+        )
+        assert r["statusButtons"] == 0, w  # a status, not a control
+        assert "understates it" in r["after"], (w, r["after"][-400:])
+        assert "So I'd now put Brookvale's Squad & Availability adjustment at" in r["after"], w
+        assert "Partly agrees" not in r["after"], w  # no outcome label (R3)
         assert "Proposed (not approved)" in r["reference"] and "Discussed view" in r["reference"]
         assert "Original research" in r["original"], w
         assert "Agreement recorded" in r["agreed"], w
         assert "Update Lucy's research?" in r["revision"], w
         assert "Brookvale — Squad & Availability" in r["revision"], w
         assert "−0.15 → −0.20 xG" in r["revision"] and "Approve revision" in r["revision"], w
-        assert "Partly agrees" in r["dock"], w  # the same thread in the floating assistant
+        assert "understates it" in r["dock"], w  # the same thread in the floating assistant
+        assert "your scenario" in r["scenarioReply"].lower(), w
+        assert "Your scenario" not in r["selectedBefore"], w  # never selected for the owner
+        assert "Your scenario (not endorsed by Lucy)" in r["scenarioRef"], w
+        assert "Your scenario\nYou" in r["scenarioRef"] or "Your scenario You" in r[
+            "scenarioRef"
+        ].replace("\t", " "), w  # the row is tagged as the owner's
         assert r["overflow"] <= 0, (w, r["overflow"])

@@ -86,6 +86,9 @@ class Session:
     # card is never persisted and may expire on restart (owner decision D5).
     cards: dict = field(default_factory=dict)
     card_state: dict = field(default_factory=dict)  # nonce -> what became of the card
+    # fixture_id -> the owner's own scenario (R4): in memory only, bound to the research
+    # run and anchor and to the context generation it was made in
+    owner_scenarios: dict = field(default_factory=dict)
     # (fixture_id, revision seq) -> what a revision Lucy proposed here changes (card words)
     revision_info: dict = field(default_factory=dict)
     view_choice: dict = field(default_factory=dict)  # fixture_id -> research | discussed | cN

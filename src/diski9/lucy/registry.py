@@ -54,6 +54,8 @@ CHECKED = {
     "my_portfolio_review": "your portfolio",
     "my_your_view": "your Your View",
     "draft_challenge": "your point",
+    "explore_scenario": "your scenario",
+    "fact_check": "an outside source",
 }
 
 
@@ -258,6 +260,8 @@ def build_registry(
     research: Callable[[int], dict | None] | None = None,
     owner_tools=None,
     drafts: Callable[[int, bool, dict], dict] | None = None,
+    scenarios: Callable[[int, dict], dict] | None = None,
+    fact_check: Callable[[dict], dict] | None = None,
 ) -> Registry:
     """The tools the model may use for this turn, decided by the server.
 
@@ -380,6 +384,25 @@ def build_registry(
                     lambda a: drafts(c.fixture_id, c.numbers_permitted, a),
                 )
             )
+        if scenarios is not None and research is not None and c.numbers_permitted:
+            # owner refinement R4: the owner's own number, calculated by the Goal Model;
+            # free, never Lucy's view, never stored or applied
+            from . import owner_scenario as osc
+
+            specs.append(
+                ToolSpec(
+                    "explore_scenario",
+                    osc.DESCRIPTION,
+                    osc.PARAMETERS,
+                    lambda a: scenarios(c.fixture_id, a),
+                )  # fmt: skip
+            )
+    if fact_check is not None and context is not None:
+        # owner refinement R6: one bounded, paid outside fact-check per reply, when it
+        # genuinely matters; never sealed research evidence
+        from . import fact_tool as ft
+
+        specs.append(ToolSpec("fact_check", ft.DESCRIPTION, ft.PARAMETERS, fact_check))
     if owner_tools is not None:
         code = {"type": ["string", "null"], "maxLength": 64}
         specs += [

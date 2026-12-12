@@ -113,6 +113,8 @@ def _short(research: dict | None) -> str:
     v = (research or {}).get("view_value")
     if v == "discussed":
         return "Discussed view"
+    if v == "own":
+        return "Your scenario"  # R4: never presented as Lucy's research
     if isinstance(v, str) and v.startswith("c"):
         return "If scenario"
     return "Lucy's research"
@@ -185,7 +187,11 @@ def goals_card(data, r: dict, research: dict | None = None) -> html.Div:
                         [
                             row(
                                 _short(research),
-                                role_tag("Lucy", "lucy"),
+                                (
+                                    role_tag("You", "user")
+                                    if research.get("view_value") == "own"
+                                    else role_tag("Lucy", "lucy")
+                                ),  # R4: yours, not hers
                                 _research_goals(research),
                                 "Words only for this match (no model estimate)."
                                 if research.get("state") == "C"

@@ -62,17 +62,20 @@ PARAMETERS = {
     },
 }
 DESCRIPTION = (
-    "Offer the owner a confirmation card to have a concrete challenge formally reassessed "
-    "(a separate paid check, about US${cost:.2f}). Use it ONLY when the owner has made a "
-    "concrete, reassessable argument about one area and side (a direction and, where "
-    "stated, a size or a new fact) AND wants it reconsidered. Never for a question, an "
-    "explanation or an opinion without a concrete change: answer those in conversation. "
-    "semantics: 'replace' = the owner's value instead of your adjustment on that area and "
-    "side; 'add' = a separate new reason in addition to your adjustments. If you cannot "
-    "tell which they mean, ask them instead of calling this. value: the owner's stated xG "
+    "Start your formal reassessment of an adjustment (a bounded paid check, up to about "
+    "US${cost:.2f}, run automatically after your reply). Use it ONLY when the owner clearly "
+    "asks you to reconsider or change one of your adjustments, with a concrete direction "
+    "and, where stated, a size or a reason, for one area and side. Never for a question, an "
+    "explanation, an opinion without a request to change, or a hypothetical ('what if it "
+    "were -0.10?': use explore_scenario for that). semantics: 'replace' = the owner's value "
+    "instead of your adjustment on that area and side; 'add' = a separate new reason in "
+    "addition to your adjustments. If you cannot tell which they mean, or whether they want "
+    "a reassessment at all, ask them instead of calling this. value: the owner's stated xG "
     "value (e.g. '-0.15'), or null if they gave none. point: the owner's argument in their "
-    "own words. kind: how the owner describes it, if they did, else null. The tool records "
-    "nothing and decides nothing: never present the draft as decided."
+    "own words. kind: how the owner describes it, if they did, else null. If an earlier "
+    "point is still waiting and the owner asks you to try again, call this again: that "
+    "point is retried, never recorded twice. Your reply should say briefly and naturally "
+    "that you'll take a proper look; never state the outcome before the reassessment."
 )
 
 MESSAGES = {
@@ -87,8 +90,8 @@ MESSAGES = {
     "ask the owner which one they mean.",
     "same_value": "That is already the value in Lucy's research.",
     "empty_point": "Include the owner's argument.",
-    "unanswered": "An earlier point is still waiting for Lucy's reassessment; the owner can "
-    "ask her to try it again from the notice in the chat.",
+    "unanswered": "An earlier point is still waiting for your reassessment. Tell the owner "
+    "you'll try that one again now (it is retried, not recorded twice).",
     "frozen": "This discussion was based on research that has since been revised.",
 }
 
@@ -120,15 +123,16 @@ def _parse(value) -> Decimal | None:
 class DraftOutcome:
     draft: dict | None
     problem: str | None = None
+    retry: dict | None = None  # R5: the waiting argument the owner asked to try again
 
     def model_view(self) -> dict:
         if self.draft is None:
             msg = MESSAGES.get(self.problem, "The draft could not be offered.")
             return {"status": "refused", "reason": self.problem, "message": msg}
-        return {"status": "ok", "card": "offered",
-                "message": "A confirmation card is shown under your reply. Nothing has been "
-                "recorded or reassessed: the owner decides whether to start the paid check. "
-                "Do not describe the outcome."}  # fmt: skip
+        return {"status": "ok", "reassessment": "starts after your reply",
+                "message": "Your reassessment starts automatically once your reply is saved "
+                "(a separate bounded check). Say briefly that you'll take a proper look; do "
+                "not describe the outcome yet."}  # fmt: skip
 
 
 def validate(args: dict, view: dict | None, *, fixture_id: int, numbers: bool) -> DraftOutcome:
@@ -140,7 +144,8 @@ def validate(args: dict, view: dict | None, *, fixture_id: int, numbers: bool) -
     if d.get("status") not in (None, "active"):
         return DraftOutcome(None, "frozen")
     if d.get("awaiting_assessment"):
-        return DraftOutcome(None, "unanswered")
+        # R5: asking again retries the waiting point (never recorded twice)
+        return DraftOutcome(None, "unanswered", retry=dict(d["awaiting_assessment"]))
     point = (args.get("point") or "").strip()
     if not point:
         return DraftOutcome(None, "empty_point")
@@ -200,13 +205,22 @@ class DraftCollector:
 
     view_for: object  # fixture id -> research view with discussion
     draft: dict | None = None
+    retry: dict | None = None  # R5: a waiting argument to try again (with its run)
     calls: list = field(default_factory=list)
 
     def __call__(self, fixture_id: int, numbers: bool, args: dict) -> dict:
-        out = validate(args, self.view_for(fixture_id), fixture_id=fixture_id, numbers=numbers)
+        view = self.view_for(fixture_id)
+        out = validate(args, view, fixture_id=fixture_id, numbers=numbers)
         self.calls.append(out.problem or "offered")
         if out.draft is not None:
-            self.draft = out.draft
+            self.draft, self.retry = out.draft, None
+        elif out.retry is not None:
+            self.draft = None
+            self.retry = {
+                **out.retry,
+                "run_id": (view or {}).get("run_id"),
+                "thread_id": ((view or {}).get("discussion") or {}).get("thread_id"),
+            }
         return out.model_view()
 
 

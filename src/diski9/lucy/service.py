@@ -36,6 +36,7 @@ from .challenges import DraftCollector
 from .context import ContextError, MatchContext, resolve_context
 from .engine import TURN_RESERVATION, TurnResult, owner_message, run_turn
 from .model import is_offline
+from .owner_scenario import ScenarioCollector
 from .research import ResearchDesk
 from .sessions import Session, SessionStore, Turn
 
@@ -203,6 +204,9 @@ class LucyService:
         s = self.session(session_id)
         if bound is not None and not self.is_current(bound):
             return s, TurnResult("refused", reason="context_changed")
+        # R5: the screen this turn was asked from; an automatic reassessment only starts
+        # if it is still the screen once the reply is saved
+        started_on = dict(bound) if bound is not None else self.binding(s)
         fid = s.active
         before = len(s.thread().turns)
         tools = None
@@ -213,6 +217,8 @@ class LucyService:
                 tools = None
         drafts = DraftCollector(lambda fid: self._with_discussion(p, owner, fid)) \
             if self.judge is not None and self.sessions.history is not None else None  # fmt: skip
+        scenarios = ScenarioCollector(lambda fid: self._with_discussion(p, owner, fid),
+                                      self._names)  # fmt: skip
         result = run_turn(
             self.runtime,
             owner,
@@ -224,6 +230,8 @@ class LucyService:
             research=lambda fid: self._with_discussion(p, owner, fid),
             owner_tools=tools,
             drafts=drafts,
+            scenarios=scenarios,
+            fact_check=self._fact_check_tool(owner),
         )
         if result.status == "refused" and result.reason not in ("empty_message",):
             text = owner_message(result.reason)
@@ -241,13 +249,48 @@ class LucyService:
             seqs = self.sessions.persist(s, fid, new_turns)
         except Exception:  # noqa: BLE001
             _log.warning("lucy: weekly history not saved for this turn", exc_info=True)
-        if drafts is not None and drafts.draft and result.status == "completed" and seqs:
-            # the card goes under Lucy's saved reply (the last turn of this exchange)
-            self._offer(p, owner, s, fid, seqs[-1],
-                        lambda view: cards.challenge_token(view, user_id=p.user_id,
-                                                           fixture_id=fid, reply_seq=seqs[-1],
-                                                           draft=drafts.draft))  # fmt: skip
+        gen = bound.get("g") if bound else None
+        if scenarios.args and result.status == "completed" \
+                and self.keep_scenario(scenarios.args, fid, generation=gen):  # fmt: skip
+            result.scenario = dict(scenarios.args)  # the screen redraws the reference
+        if drafts is not None and (drafts.draft or drafts.retry) \
+                and result.status == "completed" and seqs:  # fmt: skip
+            # R5: the owner asked; start the reassessment now Lucy's reply is saved
+            try:
+                tok = cards.action_token(self._with_discussion(p, owner, fid),
+                                         user_id=p.user_id, fixture_id=fid,
+                                         reply_seq=seqs[-1], draft=drafts.draft,
+                                         retry=drafts.retry)  # fmt: skip
+            except Exception:  # noqa: BLE001 - nothing started; the reply stands
+                _log.warning("lucy: automatic reassessment not prepared", exc_info=True)
+                tok = None
+            if tok:
+                self.run_action(tok, bound=started_on)
         return s, result
+
+    # ---------------------------------------------- R5 automatic reassessment
+    def run_action(self, token: str, *, bound: dict | None) -> dict:
+        """Run an automatic action through exactly the confirmation path (verification,
+        context binding, conversation guard with the newest-reply check, atomic argument
+        recording, single-use ledger identifier, in-flight lock, reservation before
+        dispatch). When it could not start, Lucy says so in the conversation."""
+        res = self.confirm_card(token, bound=bound)
+        words = cards.NOT_STARTED.get(res.get("outcome"))
+        if words:
+            try:
+                p, owner = self._owner()
+                c = confirm.verify(token, user_id=p.user_id, now=0)
+                self._post_notice(c["f"], words)
+            except Exception:  # noqa: BLE001 - the outcome is still returned
+                _log.warning("lucy: reassessment notice not posted", exc_info=True)
+        return res
+
+    def _post_notice(self, fid, text: str) -> None:
+        s = self.open()
+        turn = Turn("notice", text, self.runtime.clock(), status="refused")
+        with s.lock:
+            s.thread(fid).add(turn)
+        self.sessions.persist(s, fid, [turn])
 
     # ---------------------------------------------------------- Stage 3 cards
     def _offer(self, p, owner, s, fid, seq, make) -> None:
@@ -259,9 +302,10 @@ class LucyService:
         with s.lock:
             s.cards.setdefault((fid, seq), []).append(tok)
 
-    def accept_card(self, token: str, fixture_id) -> bool:
-        """A card minted elsewhere (the Lucy worker, LiveKit path) for this owner: kept
-        for display only after its signature and owner verify."""
+    def accept_card(self, token: str, fixture_id, *, bound: dict | None = None) -> bool:
+        """An action minted by the Lucy worker (LiveKit path) for this owner, verified
+        here. R5: a challenge or retry is started at once through the confirmation path
+        (``bound``: the screen the reply arrived on); anything else is kept for display."""
         p, _ = self._owner()
         try:
             c = confirm.verify(token, user_id=p.user_id)
@@ -269,6 +313,9 @@ class LucyService:
             return False
         if fixture_id is not None and c["f"] != fixture_id:
             return False
+        if c["act"] in ("challenge", "retry"):
+            self.run_action(token, bound=bound)
+            return True
         s = self.open()
         with s.lock:
             lst = s.cards.setdefault((c["f"], c["seq"]), [])
@@ -408,7 +455,8 @@ class LucyService:
     def _post_result(self, p, owner, s, fid, result: dict) -> None:
         """Lucy's assessment (or why it didn't complete) as a conversation turn, with the
         follow-up cards under it. Never a silent retry."""
-        role, text, status = cards.result_turn(result)
+        home, away = self._names(fid)
+        role, text, status = cards.result_turn(result, home=home, away=away)
         if not role:
             return
         turn = Turn(role, text, self.runtime.clock(), status=status)
@@ -525,9 +573,56 @@ class LucyService:
 
     def research_view(self, fixture_id) -> dict | None:
         """The current findings for the match (latest sealed run of this owner), with the
-        structured discussion on its current anchor when there is one."""
+        structured discussion on its current anchor when there is one, and the owner's own
+        scenario where one was explored for exactly this research and context (R4; for the
+        screen only: never part of what Lucy reads as her research)."""
         p, owner = self._owner()
-        return self._with_discussion(p, owner, fixture_id)
+        v = self._with_discussion(p, owner, fixture_id)
+        own = self.owner_scenario(fixture_id, v)
+        return {**v, "owner_scenario": own} if (v and own) else v
+
+    def _fact_check_tool(self, owner):
+        """R6: the bounded fact-check for this turn (``None`` where unavailable)."""
+        from . import fact_tool
+
+        return fact_tool.make(self.runtime, owner)
+
+    # ------------------------------------------------------ R4 owner scenario
+    def keep_scenario(self, args: dict | None, fixture_id, *, generation=None) -> dict | None:
+        """Recompute (never trust a worker's numbers) and keep the owner's scenario for
+        ``fixture_id``, bound to the current research and context generation. Nothing is
+        persisted or applied. Returns the record, or ``None`` when it can't be made."""
+        if not args or fixture_id is None:
+            return None
+        from . import owner_scenario as osc
+
+        p, owner = self._owner()
+        s = self.open()
+        gen = s.ctx_gen if generation is None else generation
+        if gen != s.ctx_gen or s.active != fixture_id:
+            return None  # made for a match or selection that is no longer on screen
+        home, away = self._names(fixture_id)
+        out = osc.compute(args, self._with_discussion(p, owner, fixture_id), home=home,
+                          away=away)  # fmt: skip
+        if out.record is None:
+            return None
+        rec = {**out.record, "fixture_id": fixture_id, "generation": gen}
+        with s.lock:
+            s.owner_scenarios[fixture_id] = rec
+        return rec
+
+    def owner_scenario(self, fixture_id, view: dict | None) -> dict | None:
+        """The kept scenario, only while it still matches the research shown and the
+        context generation it was made in."""
+        s = self.open()
+        rec = s.owner_scenarios.get(fixture_id)
+        if not rec or not view or not view.get("available"):
+            return None
+        if (rec.get("run_id") != view.get("run_id")
+                or rec.get("anchor_seq") != (view.get("anchor") or {}).get("seq")
+                or rec.get("generation") != s.ctx_gen):  # fmt: skip
+            return None
+        return rec
 
     def _with_discussion(self, p, owner, fixture_id) -> dict | None:
         v = self._research_view(owner, fixture_id)

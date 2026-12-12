@@ -24,8 +24,8 @@ from .collaboration import assessment_reserved_usd
 from .research import AREAS
 
 FAILED_NOTICE = (
-    "Your point is recorded, but Lucy's reassessment didn't complete{why}. Nothing further "
-    "happens unless you ask again."
+    "Your point is recorded, but my reassessment didn't complete{why}. Ask me again if "
+    "you'd like me to try."
 )
 WHY = {
     "budget": " (the AI allowance couldn't cover it)",
@@ -58,13 +58,49 @@ OUTCOMES = {
 }
 
 
-def challenge_token(view: dict, *, user_id: str, fixture_id: int, reply_seq: int,
-                    draft: dict) -> str:  # fmt: skip
-    d = (view or {}).get("discussion") or {}
-    return confirm.mint(act="challenge", user_id=user_id, fixture_id=fixture_id,
-                        reply_seq=reply_seq, run_id=draft["run_id"],
-                        thread_id=d.get("thread_id"), parent=d.get("last_hash"),
-                        draft=draft)  # fmt: skip
+def action_token(
+    view: dict,
+    *,
+    user_id: str,
+    fixture_id: int,
+    reply_seq: int,
+    draft: dict | None = None,
+    retry: dict | None = None,
+) -> str | None:
+    """R5: the signed action the server starts itself once Lucy's reply is saved: a new
+    challenge (from a draft) or a retry of the waiting argument. Its nonce is derived from
+    the owner, match, saved reply and target, so delivering the same reply twice yields
+    the same argument and the same single-use ledger identifier."""
+    if draft is not None:
+        n = confirm.action_nonce(user_id, fixture_id, reply_seq, "challenge",
+                                 confirm.draft_hash(draft))  # fmt: skip
+        d = (view or {}).get("discussion") or {}
+        return confirm.mint(act="challenge", user_id=user_id, fixture_id=fixture_id,
+                            reply_seq=reply_seq, run_id=draft["run_id"],
+                            thread_id=d.get("thread_id"), parent=d.get("last_hash"),
+                            draft=draft, nonce=n)  # fmt: skip
+    if retry is not None and retry.get("argument_id") and retry.get("run_id"):
+        n = confirm.action_nonce(user_id, fixture_id, reply_seq, "retry", retry["argument_id"])
+        return confirm.mint(act="retry", user_id=user_id, fixture_id=fixture_id,
+                            reply_seq=reply_seq, run_id=retry["run_id"],
+                            thread_id=retry.get("thread_id"), parent=retry.get("round_hash"),
+                            argument_id=retry["argument_id"], nonce=n)  # fmt: skip
+    return None
+
+
+# what the owner is told when an automatic reassessment could not start (first person,
+# no codes; nothing was recorded twice or charged in any of these cases)
+NOT_STARTED = {
+    "context_changed": "You moved to another match before I could start, so I haven't "
+    "reassessed that point. Ask me again here if you'd like me to.",
+    "stale": "The conversation moved on before I could start, so I haven't reassessed "
+    "that point. Ask me again if you'd like me to.",
+    "frozen": "My research for this match has been revised since we discussed it, so I "
+    "haven't reassessed that point against the old version.",
+    "invalid": "I couldn't start the reassessment just now. Nothing was charged.",
+    "unavailable": "I couldn't start the reassessment just now. Nothing was charged.",
+    "retry_answered": "I've already answered that point above.",
+}
 
 
 def follow_up_tokens(view: dict, result: dict, *, user_id: str, fixture_id: int,
@@ -75,14 +111,10 @@ def follow_up_tokens(view: dict, result: dict, *, user_id: str, fixture_id: int,
     out: list[str] = []
     run_id = (view or {}).get("run_id")
     d = (view or {}).get("discussion") or {}
-    waiting = d.get("awaiting_assessment")
     common = {"user_id": user_id, "fixture_id": fixture_id, "reply_seq": reply_seq,
               "run_id": run_id}  # fmt: skip
     if result.get("outcome") != "assessed":
-        if waiting:
-            out.append(confirm.mint(act="retry", thread_id=d.get("thread_id"),
-                                    parent=waiting["round_hash"],
-                                    argument_id=waiting["argument_id"], **common))  # fmt: skip
+        # R5: no retry card; asking again in conversation retries the waiting point
         return out
     rev = result.get("revision")
     if rev is not None:
@@ -95,13 +127,38 @@ def follow_up_tokens(view: dict, result: dict, *, user_id: str, fixture_id: int,
     return out
 
 
-def result_turn(result: dict) -> tuple[str, str, str]:
-    """``(role, text, status)`` for the conversation turn that reports an assessment."""
+def number_line(number: dict | None, *, home: str, away: str) -> str:
+    """One plain sentence saying whether Lucy's number for the challenged adjustment
+    stayed or changed (owner refinement R3): stated in conversation, not as a label."""
+    if not number:
+        return ""
+    try:
+        before, after = Decimal(number["before"]), Decimal(number["after"])
+    except (KeyError, TypeError, ArithmeticError):
+        return ""
+    team = home if number.get("side") == "home" else away
+    area = AREAS.get(number.get("category"), number.get("category") or "")
+    if after == before:
+        return f"So I'm keeping {team}'s {area} adjustment at {_xg(after)}."
+    yours = number.get("suggested")
+    tail = f"; you suggested {_xg(Decimal(yours))}" if yours not in (None, "") else ""
+    return (f"So I'd now put {team}'s {area} adjustment at {_xg(after)} "
+            f"(it was {_xg(before)}{tail}).")  # fmt: skip
+
+
+def result_turn(result: dict, *, home: str = "the home side",
+                away: str = "the away side") -> tuple[str, str, str]:  # fmt: skip
+    """``(role, text, status)`` for the conversation turn that reports an assessment:
+    Lucy's own words, then one plain sentence on whether the number changed. No outcome
+    label (owner refinement R3: conversation, not a report)."""
     oc = result.get("outcome")
     charged = Decimal(str(result.get("charged_usd") or 0)) > 0
     if oc == "assessed":
         a = result.get("assessment") or {}
-        text = f"**{a.get('outcome') or 'Reassessed'}.** {a.get('rationale') or ''}".strip()
+        text = (a.get("rationale") or a.get("outcome") or "I've reassessed your point.").strip()
+        line = number_line(result.get("number"), home=home, away=away)
+        if line:
+            text += f"\n\n{line}"
         if result.get("revision") is not None:
             text += ("\n\nThis rests on evidence in my research, so I've proposed it as a "
                      "formal revision. It only takes effect if you approve it.")  # fmt: skip
@@ -190,5 +247,15 @@ def describe(claims: dict, *, home: str, away: str, view: dict | None,
             "Your View."}  # fmt: skip
 
 
-__all__ = ["OUTCOMES", "STALE", "challenge_token", "describe", "follow_up_tokens",
-           "current_state", "result_turn", "revision_lines"]  # fmt: skip
+__all__ = [
+    "OUTCOMES",
+    "STALE",
+    "describe",
+    "follow_up_tokens",
+    "NOT_STARTED",
+    "action_token",
+    "current_state",
+    "number_line",
+    "result_turn",
+    "revision_lines",
+]

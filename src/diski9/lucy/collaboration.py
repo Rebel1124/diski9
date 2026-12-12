@@ -535,16 +535,28 @@ class JudgementDesk:
                             "reason": call.reason, "charged_usd": call.cap_relevant_usd,
                             **base}  # fmt: skip
                 content, _notes = c2b.normalise(call.output, f"S{n}", arg["id"])
+                before = _target_value(sc.current_snapshot(st), arg)
                 try:
                     t = asst.assess(thread_id, content, idempotency_key=f"assess:{lookup_id}",
                                     expected_parent=t["last_hash"])  # fmt: skip
                 except (sc.JudgementRejected, CollaborationError):
                     return {"outcome": "rejected", "charged_usd": call.cap_relevant_usd, **base}
                 changes: list = []
-                revision = self._offer_revision(svc, run, own.repo.load(thread_id).thread,
-                                                content, changes)  # fmt: skip
+                thread_now = own.repo.load(thread_id).thread
+                revision = self._offer_revision(svc, run, thread_now, content,
+                                                changes)  # fmt: skip
+                number = None
+                after = _target_value(sc.current_snapshot(thread_now), arg)
+                if before is not None and after is not None:
+                    number = {
+                        **(arg.get("target") or {}),
+                        "before": str(before),
+                        "after": str(after),
+                        "suggested": arg.get("suggested_value"),
+                    }
                 return {"outcome": "assessed", "revision": revision,
                         "revision_changes": changes if revision is not None else [],
+                        "number": number,
                         "charged_usd": call.cap_relevant_usd,
                         "assessment": {"outcome": OUTCOME_WORDS.get(content.get("outcome"),
                                                                     content.get("outcome")),
@@ -649,6 +661,17 @@ class JudgementDesk:
                 {"id": k, "text": v} for k, v in sorted(open_conditions(t, snap).items())
             ],  # fmt: skip
         }
+
+
+def _target_value(snap: dict, arg: dict) -> Decimal | None:
+    """The unconditional value of the argument's target (category and side) in a
+    scenario snapshot: what Lucy's assessment kept or changed (owner refinement R3)."""
+    t = arg.get("target") or {}
+    try:
+        v = ((snap or {}).get("values") or {})[t["category"]][t["side"]]
+        return Decimal(str(v)).quantize(Decimal("0.01"))
+    except (KeyError, TypeError, ArithmeticError):
+        return None
 
 
 def open_conditions(thread_view: dict, snap: dict) -> dict:

@@ -5,7 +5,9 @@ findings panel together:
 
 * **Lucy's research**: the original sealed research or the latest approved revision;
 * **Discussed view**: the discussion's unconditional view (proposed, not approved);
-* **If …**: each conditional scenario, chosen explicitly and never selected automatically.
+* **If …**: each conditional scenario, chosen explicitly and never selected automatically;
+* **Your scenario**: the owner's own number (R4), calculated by the Goal Model, labelled as
+  not endorsed by Lucy, chosen explicitly and never selected automatically.
 
 All numbers come from the research view and the discussion's sealed analytics
 (``JudgementDesk.view``: the deterministic Goal Model through the collaboration pipeline).
@@ -37,6 +39,8 @@ def options(v: dict | None) -> list[tuple[str, str]]:
         if cs.get("finals"):
             words = "; ".join(t for t in (cs.get("texts") or ()) if t) or "its conditions hold"
             out.append((f"c{i}", f"If {words}"))
+    if v.get("owner_scenario"):
+        out.append(("own", "Your scenario"))
     return out
 
 
@@ -61,6 +65,13 @@ def select(v: dict | None, choice: str | None) -> dict | None:
     if choice == "discussed":
         finals, probs = d.get("finals"), d.get("probabilities")
         badge, label = "Proposed (not approved)", "Discussed view (proposed, not approved)"
+    elif choice == "own":
+        from diski9.lucy.owner_scenario import BADGE
+
+        own = v["owner_scenario"]
+        finals = {s: own["finals"][s]["final"] for s in ("home", "away")}
+        probs = own.get("probabilities")
+        badge, label = BADGE, f"{BADGE}: {own.get('change_words')}"
     else:
         cs = (d.get("conditional") or [])[int(choice[1:])]
         finals, probs = cs.get("finals"), cs.get("probabilities")

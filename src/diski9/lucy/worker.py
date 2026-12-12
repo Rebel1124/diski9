@@ -38,6 +38,7 @@ from . import cards
 from .assistant import LUCY, Assistant
 from .challenges import DraftCollector
 from .engine import TurnResult, owner_message, run_turn
+from .owner_scenario import ScenarioCollector
 from .sessions import SessionStore, Turn
 from .web import LucyUnavailable, verify_metadata
 
@@ -71,6 +72,21 @@ class TextHandler:
         if meta.get("a") != self.assistant.key:
             return TurnResult("refused", reason="not_authorised")
         return meta
+
+    def _names(self, fid) -> tuple[str, str]:
+        from .context import ContextError, resolve_context
+
+        try:
+            ctx = resolve_context(self.store, fid)
+            return ctx.home, ctx.away
+        except ContextError:
+            return "the home side", "the away side"
+
+    def _fact_check_tool(self, owner):
+        """R6: the bounded fact-check for this turn (``None`` where unavailable)."""
+        from . import fact_tool
+
+        return fact_tool.make(self.runtime, owner)
 
     def _research(self, owner, principal):
         if self.desk is None:
@@ -118,6 +134,7 @@ class TextHandler:
         drafts = DraftCollector(research) \
             if research is not None and self.judge is not None \
             and self.sessions.history is not None else None  # fmt: skip
+        scenarios = ScenarioCollector(research, self._names) if research is not None else None
         result = run_turn(
             self.runtime,
             owner,
@@ -129,6 +146,8 @@ class TextHandler:
             research=research,
             owner_tools=tools,
             drafts=drafts,
+            scenarios=scenarios,
+            fact_check=self._fact_check_tool(owner),
         )
         if result.status == "refused" and result.reason not in ("empty_message",):
             session.thread(fid).add(
@@ -141,13 +160,22 @@ class TextHandler:
             seqs = self.sessions.persist(session, fid, session.thread(fid).turns[before:])
         except Exception:  # noqa: BLE001
             log.warning("lucy worker: weekly history not saved for this turn", exc_info=True)
-        if drafts is not None and drafts.draft and result.status == "completed" and seqs:
-            try:  # Stage 3: the signed card goes back with the reply; the web shows it
-                result.card = cards.challenge_token(research(fid), user_id=owner.user_id,
-                                                    fixture_id=fid, reply_seq=seqs[-1],
-                                                    draft=drafts.draft)  # fmt: skip
-            except Exception:  # noqa: BLE001 - no card; the reply still goes back
-                log.warning("lucy worker: confirmation card not offered", exc_info=True)
+        if drafts is not None and (drafts.draft or drafts.retry) \
+                and result.status == "completed" and seqs:  # fmt: skip
+            try:  # R5: the signed action goes back with the reply; the web process (which
+                # owns the judgement desk) starts it through the confirmation path
+                result.card = cards.action_token(
+                    research(fid),
+                    user_id=owner.user_id,
+                    fixture_id=fid,
+                    reply_seq=seqs[-1],
+                    draft=drafts.draft,
+                    retry=drafts.retry,
+                )
+            except Exception:  # noqa: BLE001 - nothing started; the reply still goes back
+                log.warning("lucy worker: reassessment action not prepared", exc_info=True)
+        if scenarios is not None and scenarios.args and result.status == "completed":
+            result.scenario = dict(scenarios.args)  # R4: recomputed by the web process
         return result
 
 
@@ -217,6 +245,7 @@ class TextBridge:
             "fixture_id": fid,
             "rid": rid,
             **({"card": res.card} if res.card else {}),
+            **({"scenario": res.scenario} if getattr(res, "scenario", None) else {}),
         }
         await self.send(json.dumps(out, default=str), REPLY_TOPIC)
         return out

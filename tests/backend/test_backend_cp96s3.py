@@ -182,6 +182,64 @@ def test_concurrent_first_confirmations_open_one_thread(engine, engine2):
     assert len({o["thread_id"] for o in out}) == 1
 
 
+# ------------------------------------- R5 automatic actions (no confirmation card)
+def _auto(uid, run, *, reply_seq=2, draft=None):
+    """The action the server derives itself from a saved reply (R5): two deliveries of the
+    same reply build two separately signed tokens with the same deterministic nonce."""
+    from diski9.lucy import cards
+
+    view = {"discussion": None}
+    tok = cards.action_token(view, user_id=uid, fixture_id=FIXTURE, reply_seq=reply_seq,
+                             draft=draft or draft_for(run))  # fmt: skip
+    return confirm.verify(tok, user_id=uid)
+
+
+def test_duplicate_delivery_of_one_reply_records_once_and_can_reserve_once(engine, engine2):
+    """The same saved reply delivered to two processes at once: one argument round, the
+    same ledger identifier on both sides, and that identifier reserves exactly once."""
+    from diski9.match_research.lifecycle import LifecycleError
+    from tests.backend.test_backend_research_budget import CFG
+
+    uid, p, owner, run = setup(engine)
+    cs = [_auto(uid, run), _auto(uid, run)]
+    assert cs[0]["n"] == cs[1]["n"]  # derived, not random
+    desks = [desk(engine), desk(engine2)]
+    out = in_threads(2, lambda i: desks[i].record_argument(p, owner, cs[i], home="H", away="A"))
+    assert sorted(o["outcome"] for o in out) == ["created", "returned"]
+    assert rounds(engine, uid) == ["argument"]
+    lid = confirm.lookup_id(cs[0]["n"])
+    repos = [PostgresResearchRepository(e, user_id=uid, db_role="diski9_research")
+             for e in (engine, engine2)]  # fmt: skip
+
+    def go(i):
+        try:
+            repos[i].reserve_lookup(lid, res(CFG, activity="conversation"),
+                                    user_id=uid, assistant="lucy", reconcile=None)  # fmt: skip
+            return "reserved"
+        except LifecycleError as exc:
+            return "already used" if "already used" in str(exc) else str(exc)
+
+    assert sorted(in_threads(2, go)) == ["already used", "reserved"]
+
+
+def test_actions_from_two_different_replies_on_one_state_one_wins(engine, engine2):
+    """Concurrent requests (two replies answered against the same displayed state, e.g.
+    two tabs): their actions differ, so the database decides; one records, one is stale."""
+    uid, p, owner, run = setup(engine)
+    t = desk(engine).thread(p, owner, run.id, create=True)
+    view = {"discussion": {"thread_id": t["thread_id"], "last_hash": t["last_hash"]}}
+    from diski9.lucy import cards
+
+    cs = [confirm.verify(cards.action_token(view, user_id=uid, fixture_id=FIXTURE,
+                                            reply_seq=seq, draft=draft_for(run)),
+                         user_id=uid) for seq in (2, 4)]  # fmt: skip
+    assert cs[0]["n"] != cs[1]["n"]
+    desks = [desk(engine), desk(engine2)]
+    out = in_threads(2, lambda i: desks[i].record_argument(p, owner, cs[i], home="H", away="A"))
+    assert sorted(o["outcome"] for o in out) == ["created", "stale"]
+    assert rounds(engine, uid) == ["argument"]
+
+
 # ------------------------------------------------- single use / in flight
 def test_a_confirmation_ledger_identifier_reserves_once_across_processes(engine, engine2):
     """Single use: the same confirmation can never reserve twice, concurrently or after

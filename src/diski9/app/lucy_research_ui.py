@@ -535,6 +535,10 @@ def findings(svc, c, *, confirm: dict | None = None) -> list:
                 html.P("Nothing material found in: " + ", ".join(v.get("nothing_material") or []),
                        className="muted small")
                 if v.get("nothing_material") and showing == "research" else None,
+                # owner refinement R1: the invitation and the validation details belong to
+                # the recommendation itself
+                html.Div(CONTINUE, className="lucy-continue lucy-invite"),
+                _validation(v, c),
             ],
             className="ml-card lucy-f-card",
         ),
@@ -566,10 +570,6 @@ def findings(svc, c, *, confirm: dict | None = None) -> list:
     body += [
         html.Div(_revisions(v, toks), className="lucy-revs"),
         html.Div(collab, className="lucy-r-actions lucy-collab") if collab else None,
-        html.P(CONTINUE, className="lucy-continue"),
-        html.P("Only you can approve a revision or record agreement. Applying a view to Your "
-               "View comes later and always needs your action.", className="muted small"),
-        _validation(v, c),
     ]  # fmt: skip
     return [head, html.Div(body, className="lucy-f-body")]
 
