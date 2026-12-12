@@ -526,3 +526,117 @@ def test_insufficient_allowance_records_the_point_but_never_dispatches(env, monk
     assert assessments(svc) == []
     assert svc.open().thread().turns[-1].role == "notice"
     assert dataclasses.is_dataclass(svc.open().thread().turns[-1])
+
+
+# ----------------------------------------------------------------- browser
+CONVERSATION_BROWSER = r"""
+const { chromium } = require('playwright');
+(async () => {
+  const b = await chromium.launch();
+  const out = { errors: [], widths: {} };
+  for (const w of WIDTHS) {
+    const p = await (await b.newContext({ viewport: { width: w, height: 900 },
+                                          deviceScaleFactor: SHOTS ? 2 : 1 })).newPage();
+    p.on('pageerror', e => out.errors.push(w + ': ' + e.message));
+    p.on('console', m => { if (m.type() === 'error') out.errors.push(w + ': ' + m.text()); });
+    const r = {};
+    const shot = async (name, sel) => {
+      if (!SHOTS) return;
+      if (sel) await p.locator(sel).first().scrollIntoViewIfNeeded();
+      await p.screenshot({ path: `${SHOTS}/s3_${name}_${w}.png` });
+    };
+    const lucyMsgs = () => p.evaluate(() => document.querySelectorAll('.lucy-page .lucy-msg.lucy:not(.welcome):not(.typing)').length);
+    const say = async (text) => {
+      const n = await lucyMsgs();
+      await p.locator('.lucy-page input.lucy-input, .lucy-page .lucy-input input').first().fill(text);
+      await p.keyboard.press('Enter');
+      await p.waitForFunction((k) => document.querySelectorAll('.lucy-page .lucy-msg.lucy:not(.welcome):not(.typing)').length > k, n, { timeout: 20000 });
+      await p.waitForTimeout(300);
+    };
+    await p.goto(BASE + 'lucy'); await p.waitForSelector('.lucy-page .lucy-transcript');
+    await p.locator('.lucy-pick').click();
+    r.options = await p.locator('.lucy-pick .VirtualizedSelectOption, .lucy-pick [role=option]').allInnerTexts();
+    await p.getByText('Brookvale v Ashford · Premier League').last().click();
+    await p.waitForSelector('.lucy-research .lucy-analyse:not([disabled])');
+    await p.locator('.lucy-research .lucy-analyse').click();
+    await p.locator('.lucy-r-confirm button', { hasText: 'Start research' }).click();
+    await p.waitForSelector('.lucy-findings .lucy-f-summary', { timeout: 30000 });
+    r.findings = await p.locator('.lucy-findings').innerText();
+    // exploration: a conversational answer, no card
+    await say('What did your research find?');
+    r.cardsAfterQuestion = await p.locator('.lucy-page .lucy-cc').count();
+    // a concrete, reassessable point: a compact card under Lucy's reply
+    await say('I disagree, the squad effect should be -0.25 instead. Please reassess.');
+    await p.waitForSelector('.lucy-page .lucy-cc-challenge', { timeout: 10000 });
+    r.card = await p.locator('.lucy-page .lucy-cc-challenge').innerText();
+    await shot('card', '.lucy-page .lucy-cc-challenge');
+    await p.locator('.lucy-page .lucy-cc-challenge button', { hasText: 'Ask Lucy to reassess' }).click();
+    try {
+      await p.waitForFunction(() => document.querySelector('.lucy-page .lucy-transcript').innerText.includes('Partly agrees'), null, { timeout: 25000 });
+    } catch (e) { out.errors.push(w + ' assessment: ' + (await p.locator('.lucy-page .lucy-transcript').innerText()).slice(-500)); }
+    await p.waitForSelector('.lucy-ref .lucy-view-bar', { timeout: 10000 });
+    await p.waitForTimeout(400);
+    r.after = await p.locator('.lucy-page .lucy-transcript').innerText();
+    r.reference = await p.locator('.lucy-ref').innerText();
+    r.findingsAfter = await p.locator('.lucy-findings').innerText();
+    await shot('assessed', '.lucy-page .lucy-cc-agree');
+    await shot('reference_discussed', '.lucy-ref .lucy-view-bar');
+    // the original research is one click away
+    await p.locator('.lucy-ref .lucy-view-toggle label', { hasText: "Lucy's research" }).click();
+    await p.waitForFunction(() => document.querySelector('.lucy-findings').innerText.includes('Showing Lucy\'s original research'), null, { timeout: 10000 });
+    r.original = await p.locator('.lucy-ref').innerText();
+    await shot('reference_original', '.lucy-ref .lucy-view-bar');
+    // agreement on the card is recorded once
+    await p.locator('.lucy-ref .lucy-view-toggle label', { hasText: 'Discussed view' }).click();
+    await p.waitForTimeout(500);
+    await p.locator('.lucy-page .lucy-cc-agree button', { hasText: 'I agree' }).click();
+    await p.waitForSelector('.lucy-page .lucy-cc-agree .lucy-cc-done', { timeout: 10000 });
+    r.agreed = await p.locator('.lucy-page .lucy-cc-agree').innerText();
+    r.overflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    // the floating assistant shows the same conversation and state
+    await p.goto(BASE + 'lab?fixture=' + MAIN);
+    await p.waitForSelector('.lucy-fab');
+    await p.locator('.lucy-fab').click();
+    await p.waitForFunction(() => document.querySelector('.lucy-dock.open'), null, { timeout: 8000 });
+    await p.waitForTimeout(600);
+    r.dock = await p.locator('.lucy-dock .lucy-transcript').innerText();
+    await shot('dock', '.lucy-dock');
+    out.widths[w] = r;
+  }
+  console.log(JSON.stringify(out)); await b.close();
+})().catch(e => { console.error(e); process.exit(1); });
+"""
+
+
+def test_browser_conversation_journey(env):
+    import os
+
+    from .test_cp96d_lucy_ui import _node, _serve
+
+    data, store = env
+    shots = os.environ.get("DISKI9_SHOTS", "")
+    widths = {}
+    for w in (390, 1280):
+        svc = build_demo_service(store, ticking(lambda: D.NOW), delay_s=0.2,
+                                 research_delay_s=0.8)  # fmt: skip
+        srv, base = _serve(create_app(data, lucy=svc))
+        try:
+            out = _node(CONVERSATION_BROWSER,
+                        f"const BASE = '{base}'; const WIDTHS = [{w}]; const MAIN = {D.MAIN}; "
+                        f"const SHOTS = {json.dumps(shots)};\n")  # fmt: skip
+        finally:
+            srv.shutdown()
+        assert out["errors"] == [], out["errors"]
+        widths.update(out["widths"])
+    for w, r in widths.items():
+        assert "Continue the conversation with her in the chat." in r["findings"], w
+        assert "Discuss with Lucy" not in r["findings"], w
+        assert r["cardsAfterQuestion"] == 0, w  # exploration gets conversation only
+        assert "Ask Lucy to reconsider Brookvale's Squad & Availability adjustment?" in r["card"]
+        assert "instead (replacing hers" in r["card"] and "US$0.09" in r["card"], w
+        assert "Partly agrees" in r["after"], (w, r["after"][-400:])
+        assert "Proposed (not approved)" in r["reference"] and "Discussed view" in r["reference"]
+        assert "Original research" in r["original"], w
+        assert "Agreement recorded" in r["agreed"], w
+        assert "Partly agrees" in r["dock"], w  # the same thread in the floating assistant
+        assert r["overflow"] <= 0, (w, r["overflow"])

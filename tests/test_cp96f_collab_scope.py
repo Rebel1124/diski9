@@ -180,8 +180,16 @@ def test_conditional_positions_are_agreed_only_conditionally(store):
     from .test_app import _text
 
     t = _text(findings(svc, resolve_context(store, D.MAIN)))
-    assert "Conditional scenario (not active)" in t and "Only if" in t and "1.26" in t
-    assert "You agreed with this view (on its conditions)" in t
+    assert "You agreed with the discussed view (on its conditions)" in t
+    # CP9.6 Stage 3: a conditional scenario is an explicit, labelled "If ..." choice in the
+    # Match Reference, never selected automatically
+    from diski9.app.lucy_views import options, select
+
+    v = svc.research_view(D.MAIN)
+    conds = [k for k, label in options(v) if label.startswith("If ")]
+    assert conds and svc.view_choice(D.MAIN) == "research"
+    c = select(v, conds[-1])
+    assert c["view_badge"].startswith("Conditional: if") and c["finals"]["home"]["final"] == "1.26"
 
 
 def test_speculation_moves_no_numbers(store):

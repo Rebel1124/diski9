@@ -352,10 +352,12 @@ class LucyService:
         except StaleReply:
             return done("stale")
         oc = r["outcome"]
+        if c["act"] == "agree" and oc == "created":
+            oc = "agreed"  # what the card says once used (a reassessment says "created")
         with s.lock:
             s.card_state[c["n"]] = oc
         if c["act"] == "agree":
-            return done({"created": "agreed", "returned": "agree_returned"}.get(oc, oc))
+            return done({"returned": "agree_returned"}.get(oc, oc))
         if c["act"] == "decide":
             return done(oc)
         if oc not in ("created", "pending"):

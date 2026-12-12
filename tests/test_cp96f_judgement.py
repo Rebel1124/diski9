@@ -273,7 +273,7 @@ def test_disagreement_in_chat_points_to_the_formal_reassessment(env):
     s, _ = svc.set_context(None, D.MAIN)
     s, result = svc.send(s.session_id, "I disagree, you've underplayed the injury.")
     reply = s.thread(D.MAIN).turns[-1].text
-    assert "Discuss with Lucy" in reply and "approve or" in reply
+    assert "formal reassessment" in reply and "approve or" in reply  # Stage 3: via a card
     assert "original research" in reply.lower()
     v = svc.research_view(D.MAIN)
     assert v["revisions"] == [] and v["discussion"] is None  # chat changed nothing

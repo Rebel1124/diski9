@@ -1838,3 +1838,195 @@ subject to material issues found during implementation. The owner's added emphas
 Local commits only. The work stops for owner review before any push or integrated CI.
 No live provider call, API-Football collection, migration, deployment, budget change or
 CP9.7 work. Accepted estimate: about 8 to 9 remaining working days.
+
+## 26. Stage 3: conversational collaborative judgement (offline implementation, 12 Dec 2026)
+
+Authorised by the owner on 12 Dec 2026 (§25.14) per `cp96_stage3_plan.md`: D1–D6 and refinements
+A–G. Local commits only; not pushed; no integrated CI. No provider call, API-Football
+request, migration, deployment, budget change or CP9.7 work.
+
+### 26.1 What changed
+
+**Conversation-first challenges (A, D1, D2, D3)**
+- The standalone Discuss form and the "Discuss further" chip are removed. Under Lucy's
+  findings: "Want to challenge Lucy's findings or discuss an adjustment? Continue the
+  conversation with her in the chat."
+- A read-only `draft_challenge` tool (`lucy/challenges.py`) is offered only with research
+  for the match in context. The server validates the draft against the research the owner
+  sees:
+  - area and side;
+  - exactly one meaning: **replace** Lucy's adjustment, or **add** a separate one;
+  - direction, and an optional value (two decimals, never in words-only states);
+  - the owner's point, how they describe it, a source and a condition.
+
+  The tool records nothing and decides nothing. A draft is refused when there is nothing
+  to replace, the effect is ambiguous, the value is the same, the direction does not
+  match, or an earlier point is still waiting.
+- A compact card under Lucy's reply, for example: "Ask Lucy to reconsider Brookvale's
+  Squad & Availability adjustment? Now −0.15 xG; you suggest −0.25 xG instead (replacing
+  hers, net change −0.10 xG). Paid check, about US$0.09." It offers **Ask Lucy to
+  reassess** and **Not now**.
+- Lucy's guidance gains conversation rules only (`WORKSPACE_RULES`):
+  - offer a draft only for a concrete point the owner wants reconsidered;
+  - ask whether they mean replace or add;
+  - never present a draft as decided;
+  - owner information stays an observation until verified.
+
+  No methodology change.
+
+**Confirmation and execution safeguards (C, G, D5, D6)**
+- **Tokens** (`lucy/confirm.py`) are HMAC-signed with the session secret. They bind:
+  - owner, match, action, run and thread;
+  - the displayed state (parent hash, snapshot hash, or revision seq and decision);
+  - the originating reply's seq;
+  - the canonical draft and its SHA-256;
+  - expiry (10 minutes) and a nonce.
+
+  Every field is under the signature.
+- **Order** (G3), in `LucyService.confirm_card`:
+  1. Verify the token.
+  2. Refuse a stale screen (Stage 1 binding).
+  3. **Under the conversation writer lock**, the same advisory lock every conversation
+     append takes (G1): check the card's reply is still the newest Lucy-side turn, then
+     append or return the bound round, or set the decision once.
+  4. Only a request that **created** the argument, or passed an authorised retry, starts
+     the paid assessment. Returned, stale and losing requests stop before any reservation.
+- **Single use (C1, C2):**
+  - the nonce is the argument round's idempotency key;
+  - the paid call's ledger identifier is derived from it (`uuid5`);
+  - the ledger accepts one reservation per identifier for ever, under the per-owner
+    lock. A duplicate confirmation can never dispatch again, even after its first
+    attempt settled or failed.
+- **In flight (G2), a separate guarantee:** one paid attempt per argument at a time,
+  through a PostgreSQL session advisory lock (`lucy/locks.py`, `PgLocks` in production).
+- **Retry (C5, G2):**
+  - a failed or rejected assessment leaves the owner's point recorded, with a plain notice;
+  - there is no silent retry;
+  - a **Try again** card binds the existing unanswered argument, so nothing is duplicated.
+- **Created or returned:** a small flag on the service's round append (no migration).
+- **Thread opening:**
+  - deterministic key per run and anchor;
+  - a concurrent first action re-reads the thread the database admitted (finding from
+    the PostgreSQL tests, fixed in the desk; the accepted service behaviour is unchanged).
+- **Agreement (D6)** binds the exact parent and snapshot shown. Revision Approve and
+  Decline use the set-once decision. Both run through the same confirmation path, from
+  the chat cards and from the findings panel (tokens minted at render). Agreeing approves
+  nothing and applies nothing.
+- **Late results** stay anchored to their run and thread. They appear in that match's
+  conversation and never update another match's screen.
+
+**Dynamic Match Reference (B, D4)**
+- The Research | Discussed view | If … toggle sits in the research column of the
+  estimated-goals card. Labels: **Proposed (not approved)**, **Conditional: if …**, and
+  Original research or Approved revision.
+- A completed reassessment with a valid unconditional discussed view selects it
+  automatically. Conditional scenarios are never selected automatically.
+- Updated without a reload:
+  - the estimated goals and total;
+  - 1X2, BTTS and Over/Under 2.5;
+  - the findings' adjustment headings (replacements shown against Lucy's value, additions
+    as their own lines).
+- When the original is shown while a discussed view exists, a line says so.
+- Numbers come only from the research view and the discussion's sealed analytics
+  (deterministic Goal Model). Switching is local and free.
+- The selection is held per match in the server session, so the workspace and the
+  floating assistant agree.
+
+**Research presentation (refinement F, options A and B)**
+- The default view shows the summary, coloured headings, football reasoning and
+  supporting evidence. Per-adjustment check commentary and the note under the summary are
+  removed.
+- One collapsed **Research validation details** section, shown only when relevant, lists:
+  - excluded evidence and why;
+  - withdrawn reasoning per area, including areas without an adjustment, quoted and "not
+    used";
+  - partly withdrawn areas (option A);
+  - removed or kept adjustments;
+  - coverage changes.
+- A visible integrity notice appears on any adjustment left with no supporting evidence.
+- Sealed records and hashes are unchanged.
+
+**Tool exposure check (refinement F)**
+- Lucy's `research_findings` tool never exposed excluded evidence (the sealed proposal no
+  longer lists it). It only exposes the reasoning of areas with adjustments, so the
+  uncited E1 reliance in no-adjustment areas is not exposed.
+- It did pass recovery markers verbatim. Now:
+  - markers are removed;
+  - partly withdrawn areas are flagged;
+  - a validation note tells Lucy not to cite withdrawn reasoning or excluded evidence.
+- **Reported for owner decision, not changed:** the C2b assessment request
+  (`research_eval.c2b.research_brief`) gives the paid reassessment every area's sealed
+  rationale, including the uncited E1 reliance and the markers. Changing it alters the
+  accepted C2b harness, so it is reported rather than changed.
+
+**Other**
+- The Talking About dropdown is sorted by home team, away team, then kick-off
+  (presentation only).
+- The LiveKit worker returns the signed card with its reply; the web keeps it only after
+  verifying it.
+- The worker reloads the week's history before each turn, so it sees assessment results
+  the web process posted.
+
+### 26.2 Status
+
+Offline implementation complete pending owner review. Not pushed. Report §26.3 holds the
+test results.
+
+### 26.3 Verification (local, offline)
+
+| Check | Result |
+|---|---|
+| Stage 3 offline suite (`tests/test_cp96s3.py`) | **26 passed**, including the browser conversation journey at 390 and 1280 px |
+| PostgreSQL concurrency (`tests/backend/test_backend_cp96s3.py`, two engines) | **9 passed**, repeated 6 times without a failure |
+| Wider regression: all `cp96*`, `c2a*`, `c2b*`, `c3l`, `c3m` suites, `test_app`, and the PostgreSQL judgement, conversation, research-budget, C3-M, CP9.5-D, month-boundary and launcher-runtime suites | **954 passed, 1 skipped** (the real LiveKit token test; `livekit-api` is not installed here) |
+| Lint and formatting (repository-wide) | `ruff check .` and `ruff format --check .` clean (912 files) |
+| Collection | 5,566 tests (CI 236: 5,532) |
+
+PostgreSQL concurrency results:
+- The latest-reply check and conversation writes serialise on one advisory lock, across
+  processes.
+- A reply committed first makes the confirmation stale, and no round is appended.
+- The same confirmation from two processes records one argument.
+- Two confirmations of the same state: one is created, the other is stale.
+- Concurrent first actions open one thread.
+- A confirmation's ledger identifier reserves once, concurrently and later.
+- One paid attempt per argument is in flight across processes.
+- Identical agreements are recorded once, and a moved-on card is stale.
+- An approval racing a decline is decided once.
+
+Earlier tests updated deliberately, because Stage 3 changes the behaviour:
+- the Discuss form assertions are now Stage 3 assertions;
+- the form browser journey is replaced by the conversation journey;
+- the WP2 per-adjustment recovery wording is now checked in the validation section;
+- the conditional scenario is now an "If …" option.
+
+Two found-and-fixed issues:
+- concurrent thread opening;
+- the agreement card's used-state wording.
+
+### 26.4 Limitations and decisions for the owner
+
+1. **C2b assessment brief (refinement F, for decision).** The paid reassessment request
+   includes every area's sealed rationale, including the uncited reliance on excluded
+   evidence and the recovery markers.
+   - Option 1: leave it unchanged.
+   - Option 2: pass only areas with adjustments and flag partly withdrawn areas, a change
+     to the accepted C2b harness, about 0.5 day, needing approval.
+2. **Unconfirmed cards are held in memory.** A restart or a different web process loses
+   them, as decided in D5. Panel actions (revision decisions, agreement) are re-minted at
+   render, so they are never lost; a lost challenge card is re-offered by asking again.
+3. **The draft tool proposes one effect per area and side.** Where Lucy's research has two
+   effects on the same area and side, she asks which one is meant.
+4. **Live model behaviour is unproven.** The scripted demo model exercises the tool and
+   card path offline. Whether the live model calls `draft_challenge` only for concrete
+   points needs the live journey.
+
+### 26.5 Proposed next steps (not started)
+
+- **Integrated CI:** one run after the owner's review and push.
+- **Minimal live journey:** one live session, about US$0.15 to US$0.25:
+  - one exploratory question, where no card is expected;
+  - one concrete challenge card, confirmed, so one paid reassessment;
+  - check the discussed view auto-selected and the original one click away;
+  - record agreement or decline the revision (free);
+  - stop and reconcile.

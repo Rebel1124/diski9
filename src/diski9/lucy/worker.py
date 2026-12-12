@@ -104,6 +104,12 @@ class TextHandler:
             except Exception:  # noqa: BLE001 - refused or unavailable: tools left out
                 tools = None
         session = self.sessions.open(owner.user_id, self.assistant.key)
+        # Stage 3: the web process posts Lucy's reassessment results to the week's history;
+        # reload it so this turn's conversation includes them (no provider call)
+        try:
+            self.sessions.reload(session)
+        except Exception:  # noqa: BLE001 - the turn still runs on what is held
+            log.warning("lucy worker: weekly history not reloaded", exc_info=True)
         if fixture_id is not None:
             session.active = int(fixture_id)
         fid = session.active

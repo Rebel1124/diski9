@@ -1,8 +1,7 @@
 # CP9.6 Stage 3: conversational collaborative judgement, implementation plan
 
-Status: **design agreed in principle by the owner (12 Dec 2026); implementation NOT
-authorised.** It will be authorised separately after Stage 2 is accepted. Prepared alongside
-the Stage 2 corrective work (report §25). Nothing here is implemented.
+Status: **authorised by the owner (12 Dec 2026) and implemented offline** (implementation
+report §26; local commits, not pushed). Live verification needs separate authorisation.
 
 ## 1. Starting point (what already exists)
 
