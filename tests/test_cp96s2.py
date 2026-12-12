@@ -123,7 +123,9 @@ def test_recent_form_quotes_the_match_lab_form_scores(env):
     if bench.get("available"):
         assert res.data["league_form_score_average"]["value"] == f"{bench['display']} out of 5"
     notes = " ".join(res.notes)
-    assert "not an additional reason to adjust" in notes and "Form is not Power" in notes
+    assert "not an automatic additional adjustment" in notes and "counted twice" in notes
+    assert "can still support a Match Context adjustment" in notes  # not a blanket ban
+    assert "Form is not Power" in notes
     # offered to Lucy, pinned to the match in context, read-only
     reg = build_registry(store, resolve_context(store, D.MAIN))
     assert "recent_form" in reg.names
@@ -141,7 +143,8 @@ def test_this_weeks_matches_lists_discussed_and_researched_once(env):
     svc.research_start(D.OTHER, confirmed=True)  # researched, never discussed
     svc.desk._jobs[(demo_owner().user_id, D.OTHER)].thread.join(10)
     s, _ = svc.set_context(None, D.MAIN, seq=1)
-    assert {m["fixture_id"] for m in svc.week_matches()} == {D.OTHER, D.MAIN}
+    # the current match is listed only once it qualifies (no activity yet)
+    assert [m["fixture_id"] for m in svc.week_matches()] == [D.OTHER]
     _, res = svc.send(None, "Who is the favourite?", bound=svc.binding())
     assert res.status != "refused"
     week = svc.week_matches()
@@ -162,6 +165,21 @@ def test_this_weeks_matches_lists_discussed_and_researched_once(env):
     svc.week_matches()
     lucy_ui.recent_card(svc)
     assert list(svc.runtime.repo_for(svc._owner()[1]).ledger) == led
+    # researched AND discussed: still one row, carrying both tags
+    svc.set_context(None, D.OTHER, seq=2)
+    svc.send(None, "And this one?", bound=svc.binding())
+    both = [m for m in svc.week_matches() if m["fixture_id"] == D.OTHER]
+    assert len(both) == 1 and both[0]["talked"] and both[0]["researched_at"] is not None
+
+
+def test_a_conversation_from_an_earlier_week_does_not_qualify(env):
+    _, store = env
+    svc = build_demo_service(store, lambda: D.NOW)
+    s = svc.open()
+    s.thread(D.OTHER).add(Turn("owner", "Last week's question", D.NOW - timedelta(days=8)))
+    assert svc.week_matches() == []  # an earlier week's turn is not this week's activity
+    s.thread(D.OTHER).add(Turn("owner", "A new question", D.NOW))
+    assert [m["fixture_id"] for m in svc.week_matches()] == [D.OTHER]  # qualifies anew
 
 
 def test_research_from_a_previous_week_is_not_this_weeks(env):
@@ -317,7 +335,9 @@ def test_browser_chips_week_list_markdown_and_late_responses(env):
     finally:
         srv.shutdown()
     assert r["errors"] == []
-    assert "this week's matches" in r["weekStart"].lower() and "Current" in r["weekStart"]
+    assert "this week's matches" in r["weekStart"].lower() and "Glenmoor" in r["weekStart"]
+    assert "Current" not in r["weekStart"]  # the current match has no activity yet
+    assert "Current" in r["weekAfterTurn"]  # ...and qualifies after its first exchange
     assert r["typing"].strip() == "Thinking…"
     assert r["chipSent"] and r["chipsAfter"] == 0  # the chip sent its text; chips then go
     assert "Conversation" in r["weekAfterTurn"] and "Brookvale v Ashford" in r["weekAfterTurn"]

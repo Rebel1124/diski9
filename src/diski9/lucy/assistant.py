@@ -41,8 +41,10 @@ WORKSPACE_RULES = (
     "its recent league results and the league average, the figures the Match Lab shows. "
     "Mention the Form Score naturally alongside the results. Keep four things apart: "
     "recent results and momentum, the Diski Form Score, Power (the model's underlying "
-    "strength over the season) and what the model's estimate already includes. Recent form "
-    "is never an automatic reason to change estimated goals.\n"
+    "strength over the season) and what the model's estimate already includes. The Form "
+    "Score is descriptive, never an automatic extra adjustment, and results the model "
+    "already reflects must not be counted twice; genuinely new, material evidence can still "
+    "support a Match Context adjustment under the research and judgement rules.\n"
     "- Written replies in short paragraphs. Light emphasis is fine: **bold**, *italics* and "
     "short bulleted or numbered lists. No tables, headings, links or code."
 )

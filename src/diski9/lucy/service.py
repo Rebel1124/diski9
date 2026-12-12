@@ -108,25 +108,28 @@ class LucyService:
     def week_matches(self, session: Session | None = None) -> list[dict]:
         """This Week's Matches (CP9.6 Stage 2, finding C): every match with conversation
         this research week (Monday 00:00 SAST) or research completed this week, once each,
-        latest activity first; the match in context is marked current. Reading it costs
-        nothing (no provider call, no reservation)."""
+        latest activity first; the match in context is marked current when it qualifies.
+        Reading it costs nothing (no provider call, no reservation)."""
         from .history import week_start
 
         _, owner = self._owner()
         s = session if session is not None else self.open()
         since = s.week_start or week_start(self.sessions._clock())
-        talked = {
-            k: t.turns[-1].at
-            for k, t in s.threads.items()
-            if k is not None and any(x.role in ("owner", "lucy") for x in t.turns)
-        }
+        # qualifying activity only: a conversation in this research week (its latest
+        # message at or after Monday 00:00 SAST) or research completed this week (by the
+        # run's completion time, never by when it was viewed)
+        talked = {}
+        for k, t in s.threads.items():
+            said = [x.at for x in t.turns if x.role in ("owner", "lucy")]
+            if k is not None and said and max(said) >= since:
+                talked[k] = max(said)
         try:
             researched = self.desk.researched_since(owner, since)
         except Exception:  # noqa: BLE001 - the list still shows conversations
             _log.warning("lucy: researched matches unavailable", exc_info=True)
             researched = {}
         out = []
-        for f in set(talked) | set(researched) | ({s.active} - {None}):
+        for f in set(talked) | set(researched):  # the current match only when it qualifies
             when = [t for t in (talked.get(f), researched.get(f)) if t is not None]
             out.append({"fixture_id": int(f), "current": f == s.active,
                         "talked": f in talked, "researched_at": researched.get(f),

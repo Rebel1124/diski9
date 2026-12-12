@@ -28,9 +28,12 @@ FORM_SCORE_NOTE = (
 )
 ALREADY_IN_MODEL_NOTE = (
     "These results are part of this season's league record, which the Goal Model already "
-    "uses for its estimated goals. Recent form is context for the discussion, not an "
-    "additional reason to adjust the estimated goals. Form is not Power: Power is the "
-    "model's underlying scoring strength over the season."
+    "uses for its estimated goals. The Form Score describes recent performance; it is not "
+    "an automatic additional adjustment, and recent results the model already reflects "
+    "must not be counted twice. Genuinely new, material evidence (for example the football "
+    "reason behind a run of results) can still support a Match Context adjustment under the "
+    "existing research and judgement rules. Form is not Power: Power is the model's "
+    "underlying scoring strength over the season."
 )
 SIMILAR_NOTE = (
     "Similar Form Scores mean similar recent performance; they do not mean a draw is likely."

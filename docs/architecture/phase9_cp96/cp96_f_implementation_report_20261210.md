@@ -1202,3 +1202,52 @@ assistant and Ask Lucy.
 - The owner's readiness script lives outside the repository; its labels need the two rules
   named (§23.5).
 - No integrated CI has been run for Stage 2; it waits for the owner's review.
+
+### 24.5 Owner clarifications before integrated CI (12 Dec 2026)
+
+The owner provisionally accepted the Stage 2 offline implementation and authorised one
+integrated CI run, subject to these clarifications.
+
+- **Diski Form Score and qualitative judgement.** The form tool note and Lucy's
+  conversation rules now say three things:
+  - the Form Score is descriptive and never an automatic extra adjustment;
+  - results the model already reflects must not be counted twice;
+  - genuinely new, material evidence (for example the football reason behind a run of
+    results) can still support a Match Context adjustment under the existing research and
+    judgement rules.
+
+  The previous note ("not an additional reason to adjust the estimated goals") could have
+  read as a blanket ban. The form guidance applies to conversation turns only. The research
+  and judgement methodology, the Match Context category with its `form_trend` mechanism,
+  and the adjustment rules are unchanged.
+- **Residual stale presentation (accepted as a minor limitation).**
+  - An older draw that arrives late can be visible, dimmed, for up to about 0.7 s.
+  - The latest accepted match is then redrawn automatically. The browser test holds back
+    an older response for 2.5 s and confirms the final visible match is the latest.
+  - While a draw answers an older request, the composer, chips, research and findings
+    actions are blocked, and the send path does nothing.
+  - Every chat turn and research action carries its (match, generation). The server refuses
+    a non-current one before any reservation (Stage 1 tests: stale turn, stale chip, stale
+    research start), so no paid operation can start against the wrong match.
+  - No older draw remains as the final context.
+- **This Week's Matches.**
+  - Research qualifies by the run's **completion time** (`completed_at` on or after Monday
+    00:00 SAST); viewing saved research changes nothing.
+  - A conversation qualifies when its latest message is in the current week. A new
+    conversation about a match researched in an earlier week qualifies it independently.
+  - Two corrections were made here:
+    - the current match is now listed **only when it qualifies**; it was previously always
+      listed;
+    - conversation activity is now checked against the week start, which matters for
+      sessions without the weekly store.
+  - Research-only, conversation-only and both appear once each.
+  - The Monday boundary and conversation-only retention are unchanged, and reading the
+    list costs nothing.
+  - Covered by `test_this_weeks_matches_lists_discussed_and_researched_once`,
+    `test_a_conversation_from_an_earlier_week_does_not_qualify`,
+    `test_research_from_a_previous_week_is_not_this_weeks` and the browser journey.
+- **Odds freshness.** The 24 h display rule and the 6 h competitive-edition rule are both
+  preserved. The local readiness scripts are to be relabelled when next used.
+
+Expected integrated collection: **5,521**, which is CI 234's 5,509 plus 10 Stage 2 tests
+plus 2 backend repository variants (collected locally at both commits: 5,509 and 5,521).
