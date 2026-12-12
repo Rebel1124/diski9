@@ -2110,3 +2110,15 @@ also holds.
   change no write path or lock. They run in the integrated CI.
 - **Push and CI:** Stage 3 commits pushed to `feature/phase-9-lucy`. One integrated CI
   runs on the final implementation commit. Its result is reported to the owner.
+
+**Integrated CI 237** (run `48964121424`) on `8ca55bd`, the final implementation commit,
+passed:
+- 5,575 passed and 3 skipped, matching the expectation exactly;
+- the skips are the three explained ones: AVX-512 (`test_cp2b1_fit_v11`) and two LiveKit
+  (`test_cp96f_worker`, `test_cp96s1_session_boundary`);
+- no failures;
+- it ran 10:37 to 11:47 UTC; the test step took 1 h 08 min.
+
+Stage 3 now awaits owner review, then Mac verification and the separately authorised
+minimal live acceptance session. No live provider call, API-Football request, migration
+or deployment was made.
