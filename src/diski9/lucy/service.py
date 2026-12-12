@@ -290,13 +290,29 @@ class LucyService:
         except ContextError:
             home, away = "Home", "Away"
         view = self._with_discussion(p, owner, fixture_id)
+        latest = None
+        h = self.sessions.history
+        if h is not None:
+            try:
+                latest = h.bind(p.user_id, self.assistant.key).latest_reply_seq(fixture_id) or 0
+            except Exception:  # noqa: BLE001 - confirmation still re-checks
+                latest = None
         for seq, tok in items:
             try:
                 c = confirm.verify(tok, user_id=p.user_id, now=0)  # expiry shown, not hidden
             except confirm.TokenInvalid:
                 continue
-            words = cards.describe(c, home=home, away=away, view=view)
-            out.setdefault(seq, []).append((tok, c, words, session.card_state.get(c["n"])))
+            words = cards.describe(
+                c,
+                home=home,
+                away=away,
+                view=view,
+                changes=session.revision_info.get((fixture_id, c.get("rev"))),
+            )
+            state = session.card_state.get(c["n"])
+            if state is None:  # never show a button that can no longer act
+                state = cards.current_state(c, view, latest)
+            out.setdefault(seq, []).append((tok, c, words, state))
         return out
 
     def confirm_card(self, token: str, *, bound: dict | None) -> dict:
@@ -408,6 +424,11 @@ class LucyService:
             # original research stays one click away; conditional scenarios never are
             with s.lock:
                 s.view_choice[fid] = "discussed"
+        if result.get("revision") is not None:
+            with s.lock:
+                s.revision_info[(fid, int(result["revision"]))] = list(
+                    result.get("revision_changes") or ()
+                )
         for tok in cards.follow_up_tokens(view, result, user_id=p.user_id, fixture_id=fid,
                                           reply_seq=seqs[-1]):  # fmt: skip
             with s.lock:

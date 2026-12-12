@@ -2816,6 +2816,9 @@ h4.lucy-f-head { display: block; margin: 0 0 4px; font-size: 15.5px; font-weight
 }
 .lucy-cc-title { font-weight: 700; margin-bottom: 4px; }
 .lucy-cc-change { margin-bottom: 4px; }
+.lucy-cc-rev { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; font-size: 13.5px; margin-bottom: 2px; }
+.lucy-cc-where { font-weight: 600; }
+.lucy-cc-delta { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .lucy-cc-point { color: var(--text-muted, #9aa4b2); font-style: italic; margin-bottom: 4px; }
 .lucy-cc-extra, .lucy-cc-cost { font-size: 12.5px; color: var(--text-muted, #9aa4b2); }
 .lucy-cc-cond { margin: 2px 0 4px 18px; font-size: 13px; }

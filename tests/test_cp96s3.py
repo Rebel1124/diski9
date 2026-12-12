@@ -592,6 +592,9 @@ const { chromium } = require('playwright');
     await p.locator('.lucy-page .lucy-cc-agree button', { hasText: 'I agree' }).click();
     await p.waitForSelector('.lucy-page .lucy-cc-agree .lucy-cc-done', { timeout: 10000 });
     r.agreed = await p.locator('.lucy-page .lucy-cc-agree').innerText();
+    // the revision card stays a separate, still-valid action after agreement
+    r.revision = await p.locator('.lucy-page .lucy-cc-decide').innerText();
+    await shot('revision', '.lucy-page .lucy-cc-decide');
     r.overflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     // the floating assistant shows the same conversation and state
     await p.goto(BASE + 'lab?fixture=' + MAIN);
@@ -638,5 +641,8 @@ def test_browser_conversation_journey(env):
         assert "Proposed (not approved)" in r["reference"] and "Discussed view" in r["reference"]
         assert "Original research" in r["original"], w
         assert "Agreement recorded" in r["agreed"], w
+        assert "Update Lucy's research?" in r["revision"], w
+        assert "Brookvale — Squad & Availability" in r["revision"], w
+        assert "−0.15 → −0.20 xG" in r["revision"] and "Approve revision" in r["revision"], w
         assert "Partly agrees" in r["dock"], w  # the same thread in the floating assistant
         assert r["overflow"] <= 0, (w, r["overflow"])

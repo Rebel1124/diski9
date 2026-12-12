@@ -416,21 +416,22 @@ def _revisions(v: dict, toks: dict | None = None) -> list:
     out = []
     for r in v.get("revisions", []):
         if r.get("decision"):
-            out.append(html.P(f"Revision {r['seq']}: {r['decision']}.", className="muted small"))
+            out.append(html.P(f"Revision {r['seq']} {r['decision']}.", className="muted small"))
             continue
         pair = ((toks or {}).get("decide") or {}).get(r["seq"])
         out.append(
             html.Div(
                 [
-                    html.B(f"Lucy proposes revision {r['seq']}"),
+                    html.B("Update Lucy's research?"),
                     html.P(r.get("reason") or "", className="small"),
-                    html.Div([_go("Approve", pair["approved"], "ch-btn small lucy-r-go"),
+                    html.Div([_go("Approve revision", pair["approved"], "ch-btn small lucy-r-go"),
                               _go("Decline", pair["declined"])],
                              className="lucy-r-actions") if pair else
                     html.P("Ask Lucy about it in the chat to approve or decline it.",
                            className="muted small"),
-                    html.P("Approving updates Lucy's research view only. Nothing is applied "
-                           "to Your View.", className="muted small"),
+                    html.P("Free. Saves this as an approved revision. Your original research "
+                           "remains available. Nothing is applied to Your View.",
+                           className="muted small"),
                 ],
                 className="lucy-rev",
             )

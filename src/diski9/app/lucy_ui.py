@@ -211,7 +211,7 @@ CARD_STATE = {
     "declined": "Declined.",
     "decided_already": "Already decided.",
     "dismissed": "Not now.",
-    "stale": "Out of date.",
+    "stale": "Out of date. Nothing was done here.",
 }
 
 
@@ -224,6 +224,10 @@ def _card(cards: list, w: str, *, reassessing: bool) -> html.Div:
     lines = [html.Div(title, className="lucy-cc-title")]
     if words.get("change"):
         lines.append(html.Div(words["change"], className="lucy-cc-change"))
+    for where, delta in words.get("changes") or ():
+        lines.append(html.Div([html.Span(where, className="lucy-cc-where"),
+                               html.Span(delta, className="lucy-cc-delta")],
+                              className="lucy-cc-rev"))  # fmt: skip
     if words.get("point"):
         lines.append(html.Div(html.Q(words["point"]), className="lucy-cc-point"))
     if words.get("conditions"):
@@ -231,7 +235,7 @@ def _card(cards: list, w: str, *, reassessing: bool) -> html.Div:
     if words.get("extra"):
         lines.append(html.Div(words["extra"], className="lucy-cc-extra"))
     lines.append(html.Div(words.get("cost") or "", className="lucy-cc-cost"))
-    if state is not None and state not in ("stale",):
+    if state is not None:
         text = CARD_STATE.get(state, "Done.")
         if state in ("created", "pending") and not reassessing:
             text = "Done. See Lucy's reply below."

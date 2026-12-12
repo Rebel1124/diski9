@@ -19,8 +19,9 @@ from __future__ import annotations
 from decimal import Decimal
 
 from . import confirm
-from .challenges import _up, card_lines
+from .challenges import _up, _xg, card_lines
 from .collaboration import assessment_reserved_usd
+from .research import AREAS
 
 FAILED_NOTICE = (
     "Your point is recorded, but Lucy's reassessment didn't complete{why}. Nothing further "
@@ -112,7 +113,57 @@ def result_turn(result: dict) -> tuple[str, str, str]:
     return "notice", text, "failed"
 
 
-def describe(claims: dict, *, home: str, away: str, view: dict | None) -> dict:
+def revision_lines(changes, *, home: str, away: str) -> list[tuple[str, str]]:
+    """``[(team - area, before -> after), ...]`` for a revision card; empty when the
+    change is not known here (for example after a restart): the card then shows its
+    heading only, and the findings panel still lists the pending revision."""
+    out = []
+    for c in changes or ():
+        try:
+            before, after = Decimal(str(c["before"])), Decimal(str(c["after"]))
+        except Exception:  # noqa: BLE001 - not shown rather than shown wrongly
+            continue
+        team = home if c.get("side") == "home" else away
+        area = AREAS.get(c.get("category"), c.get("category"))
+        out.append((f"{team} — {area}", f"{_xg(before).removesuffix(' xG')} → {_xg(after)}"))
+    return out
+
+
+def current_state(claims: dict, view: dict | None, latest_seq: int | None) -> str | None:
+    """What an unused card would meet if confirmed now, read from the authoritative
+    state, so the conversation never shows a button that can no longer act: ``None``
+    (still actionable) or the state to show instead. Confirmation remains the authority:
+    it re-checks everything under the conversation guard."""
+    if latest_seq is not None and claims.get("seq") != latest_seq:
+        return "stale"  # a newer Lucy reply: confirmation refuses this card
+    act = claims["act"]
+    if act == "decide":
+        for r in (view or {}).get("revisions") or ():
+            if r.get("seq") == claims.get("rev") and r.get("decision"):
+                return r["decision"]  # approved or declined, in either place
+        return None
+    d = (view or {}).get("discussion") or {}
+    if act == "agree":
+        if d.get("agreed_current") and d.get("last_hash") == claims.get("parent"):
+            return "agreed"
+        if (d.get("status") != "active" or d.get("last_hash") != claims.get("parent")
+                or d.get("snapshot_hash") != claims.get("snap")):  # fmt: skip
+            return "stale"
+        return None
+    if act == "retry":
+        w = d.get("awaiting_assessment") or {}
+        return None if w.get("argument_id") == claims.get("arg") else "answered"
+    if (
+        claims.get("thr")
+        and d.get("thread_id") == claims["thr"]
+        and (d.get("last_hash") != claims.get("parent"))
+    ):
+        return "stale"  # the discussion has moved on since this card was offered
+    return None
+
+
+def describe(claims: dict, *, home: str, away: str, view: dict | None,
+             changes=None) -> dict:  # fmt: skip
     """The card's words for rendering (from the verified token's claims)."""
     act = claims["act"]
     if act == "challenge":
@@ -124,11 +175,12 @@ def describe(claims: dict, *, home: str, away: str, view: dict | None) -> dict:
                 "cost": f"Paid check, about US${_up(assessment_reserved_usd())}. Lucy decides "
                 "independently.", "go": "Try again", "no": "Not now"}  # fmt: skip
     if act == "decide":
-        word = "Approve" if claims["dec"] == "approved" else "Decline"
-        return {"act": act, "title": f"Revision {claims['rev']}", "go": word,
+        word = "Approve revision" if claims["dec"] == "approved" else "Decline"
+        return {"act": act, "title": "Update Lucy's research?", "go": word,
                 "decision": claims["dec"],
-                "cost": "Free. Approving changes Lucy's research; it never changes Your View, "
-                "selections or portfolios."}  # fmt: skip
+                "changes": revision_lines(changes, home=home, away=away),
+                "cost": "Free. Saves this as an approved revision. Your original research "
+                "remains available."}  # fmt: skip
     d = (view or {}).get("discussion") or {}
     conds = [c.get("text") or c.get("id") for c in d.get("open_conditions") or ()]
     title = ("Agree with this discussed view, if these conditions hold?" if conds
@@ -139,4 +191,4 @@ def describe(claims: dict, *, home: str, away: str, view: dict | None) -> dict:
 
 
 __all__ = ["OUTCOMES", "STALE", "challenge_token", "describe", "follow_up_tokens",
-           "result_turn"]  # fmt: skip
+           "current_state", "result_turn", "revision_lines"]  # fmt: skip

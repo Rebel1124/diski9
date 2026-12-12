@@ -220,7 +220,9 @@ INSTRUCTIONS = (
 def research_brief(run) -> dict:
     """The sealed research as the model sees it in C2b: baseline, category values and
     effects (with their references), evidence and the research's own summary and
-    uncertainty. No market data exists in the sealed research."""
+    uncertainty. No market data exists in the sealed research. A recovered record is
+    passed as validated research only (:func:`_validated_only`); any other record exactly
+    as before."""
     rec = run.record
     prop = rec["proposal"]
     usable = {f["id"] for f in rec.get("findings") or ()}
@@ -237,7 +239,7 @@ def research_brief(run) -> dict:
                     "incremental_justification": f.get("incremental_justification"),
                 }
             )
-    return {
+    brief = {
         "state": rec["baseline"]["state"],
         "baseline_estimated_goals": rec["baseline"].get("estimated_goals"),
         "categories": [
@@ -266,6 +268,63 @@ def research_brief(run) -> dict:
         "summary": prop.get("summary"),
         "uncertainty": prop.get("uncertainty"),
     }
+    recovery = rec.get("recovery")
+    if isinstance(recovery, dict) and recovery.get("status") == "recovered":
+        return _validated_only(brief, recovery, rec.get("excluded"))
+    return brief
+
+
+VALIDATED_INPUT = "validated/1"  # P9-CP96-S3-INPUT: recovered research, input integrity
+VALIDATION_NOTE = (
+    "An automatic check excluded some evidence from this research and withdrew the "
+    "sentences that cited it. Only the items in evidence are validated research evidence; "
+    "any number you propose rests on those ids. Excluded evidence is not listed and is never "
+    "evidence, even where its content was Diski 9's own football data. Reasoning in an area "
+    "marked partly_withdrawn had a sentence withdrawn: what remains is kept as football "
+    "context, was not re-verified, and may still restate excluded material, so treat it "
+    "with care and never as the basis for a number. The baseline and state come from Diski "
+    "9's own Goal Model: internal football context, not research evidence. Say so plainly "
+    "where any of this matters to the owner's point."
+)
+
+
+def _validated_only(brief: dict, recovery: dict, excluded) -> dict:
+    """The brief of a recovered research record, as validated research only (owner
+    decision P9-CP96-S3-INPUT). The same cleaned representation Lucy's conversation tool
+    uses (``lucy.recovery_view``): recovery markers removed from the football reasoning,
+    excluded evidence never listed or cited, areas with a withdrawn sentence flagged as
+    partly withdrawn. Every area's remaining valid reasoning is kept, including areas
+    without an adjustment, so the owner can challenge a decision not to adjust. Reads the
+    sealed record only: nothing sealed, hashed or audited changes. Uncited paraphrase of
+    excluded evidence cannot be detected in general and is not claimed to be."""
+    from diski9.lucy import recovery_view
+
+    rv = recovery_view.view(recovery, excluded) or {}
+    gone = {e["id"] for e in rv.get("excluded") or ()}
+    partly = set(rv.get("partly_withdrawn") or ())
+
+    def clean(t):
+        return recovery_view.clean(t)[0] if isinstance(t, str) else t
+
+    out = dict(brief)
+    out["categories"] = [
+        {**c, "rationale": clean(c.get("rationale"))}
+        | ({"partly_withdrawn": True} if c["key"] in partly else {})
+        for c in brief["categories"]
+    ]
+    out["effects"] = [
+        {**e, "mechanism": clean(e.get("mechanism")),
+         "incremental_justification": clean(e.get("incremental_justification")),
+         "evidence_ids": [i for i in e.get("evidence_ids") or () if i not in gone]}
+        for e in brief["effects"]
+    ]  # fmt: skip
+    out["evidence"] = [{**e, "claim": clean(e.get("claim"))}
+                       for e in brief["evidence"] if e["id"] not in gone]  # fmt: skip
+    out["summary"] = clean(brief.get("summary"))
+    out["uncertainty"] = clean(brief.get("uncertainty"))
+    out["input"] = VALIDATED_INPUT
+    out["validation"] = VALIDATION_NOTE
+    return out
 
 
 def _thread_brief(thread) -> dict:

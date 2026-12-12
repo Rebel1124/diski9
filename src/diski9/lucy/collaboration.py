@@ -291,9 +291,12 @@ class JudgementDesk:
             }
 
     # -------------------------------------------------- formal revision offer
-    def _offer_revision(self, svc, run, thread, assessment: dict) -> int | None:
+    def _offer_revision(self, svc, run, thread, assessment: dict,
+                        changes: list | None = None) -> int | None:  # fmt: skip
         """Propose a formal revision when Lucy's reassessment rests on research evidence
-        (validated like research); otherwise the change stays in the discussion."""
+        (validated like research); otherwise the change stays in the discussion.
+        ``changes``, when given, receives what the revision changes (category, side, the
+        research value before and after) for the card's words; nothing else uses it."""
         ops = (assessment.get("proposal") or {}).get("ops") or []
         if not ops or run.outcome is None:
             return None
@@ -356,6 +359,14 @@ class JudgementDesk:
             )
         except (RevisionRejected, Exception):  # noqa: BLE001 - stays in the discussion
             return None
+        if changes is not None:
+            before = {c["key"]: c for c in run.record["proposal"]["categories"]}
+            for c in raw["categories"]:
+                for side in ("home", "away"):
+                    was = str((before.get(c["key"]) or {}).get(side))
+                    if was != str(c.get(side)):
+                        changes.append({"category": c["key"], "side": side, "before": was,
+                                        "after": str(c.get(side))})  # fmt: skip
         return rev.seq
 
     # ------------------------------------------------------------ agreement
@@ -529,9 +540,11 @@ class JudgementDesk:
                                     expected_parent=t["last_hash"])  # fmt: skip
                 except (sc.JudgementRejected, CollaborationError):
                     return {"outcome": "rejected", "charged_usd": call.cap_relevant_usd, **base}
+                changes: list = []
                 revision = self._offer_revision(svc, run, own.repo.load(thread_id).thread,
-                                                content)  # fmt: skip
+                                                content, changes)  # fmt: skip
                 return {"outcome": "assessed", "revision": revision,
+                        "revision_changes": changes if revision is not None else [],
                         "charged_usd": call.cap_relevant_usd,
                         "assessment": {"outcome": OUTCOME_WORDS.get(content.get("outcome"),
                                                                     content.get("outcome")),

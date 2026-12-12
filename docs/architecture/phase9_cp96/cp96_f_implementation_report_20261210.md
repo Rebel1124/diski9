@@ -2030,3 +2030,83 @@ Two found-and-fixed issues:
   - check the discussed view auto-selected and the original one click away;
   - record agreement or decline the revision (free);
   - stop and reconcile.
+
+### 26.6 Owner review and final refinements (12 Dec 2026)
+
+**Owner review.** The offline implementation is accepted in principle, subject to the
+refinements below, one integrated CI and the live acceptance session. Push and one
+integrated CI are authorised once the refinements pass. Live execution needs separate
+authorisation. No live provider call, API-Football request, migration or deployment was
+made.
+
+**1. Paid reassessment input (P9-CP96-S3-INPUT).** `research_eval/c2b.research_brief`
+passes a **recovered** research record to Lucy's paid reassessment as validated research
+only (`_validated_only`, input marker `validated/1`). It reuses the cleaned
+representation of the conversation tool (`lucy.recovery_view`):
+- excluded evidence is never listed and never cited by an effect;
+- withdrawal markers are removed from the football reasoning, summary, uncertainty,
+  mechanisms and evidence claims;
+- every area keeps its remaining valid reasoning, including areas without an
+  adjustment, so the owner can challenge a decision not to adjust;
+- areas where a sentence was withdrawn carry `partly_withdrawn`. A validation note says
+  that reasoning was not re-verified, may still restate excluded material and is never
+  the basis for a number;
+- the note separates validated research evidence (the listed ids) from Diski 9's own
+  internal football context (baseline and Goal Model state), and says excluded items are
+  not evidence even when their content was Diski 9's own data.
+
+Unchanged: the sealed record, its hash and audit trail; the C2b instructions, schema and
+harness version (`c2b.harness/5`); classification rules, adjustment limits and
+double-counting safeguards. A non-recovered record's brief is exactly as before. Uncited
+paraphrase of excluded evidence is not detected in general, and this is not claimed:
+such text is flagged by area, not removed. Option C (internal evidence) stays deferred.
+
+**2. Revision card.** The heading is now "Update Lucy's research?". It names the team,
+the area and the change, for example "Brookvale — Squad & Availability, −0.15 → −0.20 xG",
+taken from the revision Lucy proposed (held in memory with the cards, D5). The footer is
+"Free. Saves this as an approved revision. Your original research remains available.",
+with buttons Approve revision and Decline. The findings panel uses the same wording. The
+agreement card is unchanged and separate.
+
+**3. Card state consistency.** A card never shows a button that can no longer act.
+Before rendering an unused card, the service reads the authoritative state
+(`cards.current_state`):
+- a newer Lucy reply makes the card out of date;
+- a decided revision shows Approved or Declined, wherever it was decided;
+- an agreement card whose discussion has moved on shows out of date, or "Agreement
+  recorded";
+- a retry for an argument already answered shows "already answered".
+
+Confirmation remains the authority and re-checks everything under the conversation
+guard; the confirmation infrastructure is unchanged. Agreement and a revision decision
+stay independently valid: after agreeing, Approve and Decline still act, and the reverse
+also holds.
+
+**Verification (offline).**
+- `tests/test_cp96s3_refine.py`: 12 tests.
+  - The E1 shape reproduced through the real validator and recovery: Diski 9's supplied
+    summary without a source (`missing_field`), cited by coverage and by sentences in two
+    areas without an adjustment and one with. An uncited restatement survives and is
+    flagged. The synthetic post-cut-off case is also covered.
+  - Sealed record and digest unchanged; non-recovered brief unchanged; recovered request
+    deterministic.
+  - Revision card words, the demo's real change, and card consistency after agreement,
+    approval or decline. Every card shown as actionable acts when confirmed, and none
+    shown as done or out of date does.
+- The browser journey now also checks the revision card at 390 and 1280 px after
+  agreement (screenshots `s3_revision_{390,1280}.png`).
+- Regression and lint: see §26.7.
+
+### 26.7 Final local verification and push (12 Dec 2026)
+
+- **Wider offline regression:** 1,146 passed, 1 skipped (the LiveKit token test;
+  `livekit-api` is not installed here). It covered every `cp96*`, `c2a*`, `c2b*`, `c3l*`
+  and `c3m*` suite, `test_app` and the `match_research*` suites.
+- **Lint and formatting:** `ruff check .` and `ruff format --check .` are clean.
+- **Tests collected:** 5,578, which is 5,566 plus the 12 refinement tests.
+- **Expected integrated CI:** 5,575 passed and 3 skipped, the same explained skips as
+  CI 236 (two LiveKit, one AVX-512).
+- **PostgreSQL:** the concurrency suites were not rerun locally, because the refinements
+  change no write path or lock. They run in the integrated CI.
+- **Push and CI:** Stage 3 commits pushed to `feature/phase-9-lucy`. One integrated CI
+  runs on the final implementation commit. Its result is reported to the owner.
