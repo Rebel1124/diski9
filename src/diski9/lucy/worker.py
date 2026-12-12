@@ -189,7 +189,9 @@ class TextBridge:
         out = {
             "status": res.status,
             "reason": res.reason,
-            "text": res.reply if res.status == "completed" else owner_message(res.reason),
+            "text": res.reply
+            if res.status == "completed"
+            else (res.message or owner_message(res.reason)),
             "checked": list(res.checked or ()),
             "fixture_id": fid,
             "rid": rid,

@@ -2785,3 +2785,20 @@ body[data-lucy-loading="1"] .lucy-loading-note::before { content: ""; width: 10p
 .lucy-f-head .lucy-f-effect { margin: 0 0 0 auto; font-weight: 650; font-variant-numeric: tabular-nums; }
 .lucy-f-why { margin: 4px 0 2px; font-size: 14px; line-height: 1.45; }
 .lucy-f-why-full { line-height: 1.45; }
+/* CP9.6 Stage 2 owner refinements (WP2): teal executive summary; one prominent heading per
+   adjustment, coloured as a whole by direction (sign always shown); recovery notes */
+.lucy-f-summary { background: var(--accent-dim); border: 1px solid rgba(45, 212, 191, 0.38);
+  border-left: 3px solid var(--accent); color: var(--text); }
+h4.lucy-f-head { display: block; margin: 0 0 4px; font-size: 15.5px; font-weight: 700; line-height: 1.35;
+  overflow-wrap: anywhere; }
+.lucy-f-head .lucy-f-amt { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lucy-f-head.lucy-f-neg { color: #f0857a; }
+.lucy-f-head.lucy-f-pos { color: var(--accent); }
+.lucy-f-head.lucy-f-zero { color: var(--text); }
+.lucy-f-why, .lucy-f-why-full { color: var(--text); }
+.lucy-f-evid { color: var(--muted); font-weight: 600; margin-right: 2px; }
+.lucy-f-rec { margin: 4px 0 2px; color: var(--muted); line-height: 1.45; }
+.lucy-f-rec-list { margin: 4px 0 0; padding-left: 18px; color: var(--muted); }
+.lucy-f-rec-list li { margin: 3px 0; }
+.lucy-f-rec-list q { color: var(--text); font-style: italic; }
+@media (max-width: 560px) { h4.lucy-f-head { font-size: 15px; } .lucy-f-list { grid-template-columns: 1fr; } }

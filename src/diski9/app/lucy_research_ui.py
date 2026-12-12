@@ -20,6 +20,7 @@ import json
 from dash import ALL, Input, Output, State, ctx, dcc, html, no_update
 from dash.exceptions import PreventUpdate
 
+from diski9.lucy import recovery_view
 from diski9.lucy.research import AREAS, MESSAGES, reserved_usd
 from diski9.lucy.service import LucyRefused
 
@@ -229,16 +230,25 @@ def _team(c, side: str) -> str:
 
 
 def _effect_words(f: dict, c, numbers: bool) -> str:
-    """Direction and amount, in words (numbers only where the research state permits)."""
+    """Direction and amount, compact (numbers only where the research state permits). The
+    sign is always explicit, so colour is never the only indication of direction."""
     team = _team(c, f["side"])
     if numbers and f.get("value") not in (None, ""):
         v = float(f["value"])
-        sign = "\u2212" if v < 0 else "+"
-        return f"{sign}{abs(v):.2f} estimated goals for {team}"
+        sign = "\u2212" if v < 0 else ("+" if v > 0 else "\u00b1")
+        return f"{sign}{abs(v):.2f} xG"
     d = f.get("direction")
-    return {"down": f"Works against {team}", "up": f"Works in {team}'s favour"}.get(
-        d, f"Affects {team}"
+    return {"down": f"works against {team}", "up": f"works in {team}'s favour"}.get(
+        d, f"affects {team}"
     )
+
+
+def _direction(f: dict, numbers: bool) -> str:
+    """neg | pos | zero: the heading colour (muted coral, teal, neutral)."""
+    if numbers and f.get("value") not in (None, ""):
+        v = float(f["value"])
+        return "neg" if v < 0 else ("pos" if v > 0 else "zero")
+    return {"down": "neg", "up": "pos"}.get(f.get("direction"), "zero")
 
 
 def _first_sentence(text: str | None) -> str:
@@ -252,14 +262,78 @@ def _first_sentence(text: str | None) -> str:
     return t if len(t) <= 220 else t[:217].rstrip() + "\u2026"
 
 
-def _factor(f: dict, c, numbers: bool) -> html.Div:
-    """One material adjustment: affected team, category, direction and amount, a concise
-    football reason, and the supporting evidence behind an expander (CP9.6 Stage 2, A)."""
+def _summary(v: dict) -> list:
+    """The executive summary (teal card). A recovery note inside the sealed summary is shown
+    as a plain sentence, with any withdrawn sentences one click away."""
+    text, _, recovered = recovery_view.clean(v.get("summary"))
+    out = [html.P(text, className="lucy-f-summary")]
+    rec = v.get("recovery") or {}
+    if recovered or rec:
+        gone = rec.get("summary_withdrawn") or []
+        note = ("An automatic check excluded some evidence from this research and withdrew "
+                "the reasoning that relied on it; the details are shown with each adjustment "
+                "below.")  # fmt: skip
+        kids = [html.Span(note)]
+        if gone:
+            kids.append(html.Details([html.Summary("Withdrawn from this summary"),
+                                      html.Ul([html.Li(html.Q(t)) for t in gone])],
+                                     className="lucy-details"))  # fmt: skip
+        out.append(html.Div(kids, className="small muted lucy-f-rec"))
+    return out
+
+
+def _recovery_detail(f: dict, c, rec: dict | None, marked: list[str]) -> list:
+    """What recovery changed in this area, in words (WP2.3): the adjustment that remains,
+    the evidence excluded and why, the reasoning withdrawn, and any effect removed. Read
+    from the sealed recovery record; nothing is rewritten or hidden."""
+    area = ((rec or {}).get("areas") or {}).get(f.get("category")) or {}
+    ids = sorted(set(marked) | set(area.get("citations_dropped") or []))
+    if not ids and not area:
+        return []
+    why = {e["id"]: e["reason"] for e in (rec or {}).get("excluded") or []}
+    names = ", ".join(f"evidence {i}" for i in ids) or "some evidence"
+    lead = (
+        "An automatic check withdrew part of Lucy's original reasoning for this area "
+        f"because it relied on {names}, which failed validation."
+    )
+    removed = area.get("effects_removed") or []
+    if area.get("kept"):
+        lead += (" This adjustment stays: the remaining supporting evidence was rechecked and "
+                 "supports it on its own, at the same value.")  # fmt: skip
+    elif removed:
+        one = len(removed) == 1
+        lead += (f" {'An adjustment' if one else 'Adjustments'} in this area that depended on "
+                 f"it {'was' if one else 'were'} removed. The adjustment shown here rests on "
+                 "other evidence and is unchanged; the area's total was recalculated from "
+                 "what remains.")  # fmt: skip
+    elif ids:
+        lead += " The adjustment shown here rests on other evidence and is unchanged."
+    items = [html.Li(f"Excluded evidence {i}: {why.get(i, 'it did not pass the evidence checks')}"
+                     ".") for i in ids]  # fmt: skip
+    items += [html.Li(["Withdrawn reasoning (not used): ", html.Q(t)])
+              for t in area.get("withdrawn") or []]  # fmt: skip
+    for e in area.get("effects_removed") or []:
+        team = _team(c, e.get("side")) if e.get("side") in ("home", "away") else "a team"
+        val = e.get("value")
+        amount = f" ({float(val):+.2f} xG)".replace("-", "\u2212") if val not in (None, "") else ""
+        items.append(html.Li(f"Removed adjustment for {team}{amount}: {e.get('because')}."))
+    return [
+        html.P(lead, className="small lucy-f-rec"),
+        html.Details([html.Summary("What the check changed"),
+                      html.Ul(items, className="small lucy-f-rec-list")],
+                     className="lucy-details lucy-f-rec-details"),
+    ]  # fmt: skip
+
+
+def _factor(f: dict, c, numbers: bool, rec: dict | None = None) -> html.Div:
+    """One material adjustment: one prominent heading line (team, area and signed amount,
+    coloured by direction), a concise football reason, then the supporting evidence and any
+    recovery detail behind expanders (CP9.6 Stage 2 A; owner refinements WP2.2/2.3)."""
     ev = f.get("evidence") or []
-    why = f.get("rationale") or ""
+    why, marked, _ = recovery_view.clean(f.get("rationale"))
     short = _first_sentence(why) or f"Because of {f['mechanism']}."
     detail = []
-    if why and short != " ".join(why.split()):
+    if why and short != why:
         detail.append(html.P(why, className="small lucy-f-why-full"))
     detail.append(html.P(f"Mechanism: {f['mechanism']}", className="muted small"))
     if ev:
@@ -268,6 +342,7 @@ def _factor(f: dict, c, numbers: bool) -> html.Div:
                 [
                     html.Li(
                         [
+                            html.B(f"{e['id']} ", className="lucy-f-evid") if e.get("id") else None,
                             html.Span(e.get("claim") or ""),
                             html.Br(),
                             html.Span(
@@ -295,17 +370,22 @@ def _factor(f: dict, c, numbers: bool) -> html.Div:
                 className="lucy-f-evidence",
             )
         )
+    tone = _direction(f, numbers)
     return html.Div(
         [
-            html.Div(
+            html.H4(
                 [
-                    html.Span(_team(c, f["side"]), className="lucy-f-team"),
-                    html.Span(f["area"], className="lucy-f-area"),
-                    html.Span(_effect_words(f, c, numbers), className="lucy-f-effect"),
+                    f"{_team(c, f['side'])} {f['area']}: ",
+                    html.Span(
+                        _effect_words(f, c, numbers),
+                        className="lucy-f-amt",
+                        title="estimated goals" if numbers else None,
+                    ),
                 ],
-                className="lucy-f-head",
-            ),
+                className=f"lucy-f-head lucy-f-{tone}",
+            ),  # fmt: skip
             html.P(short, className="lucy-f-why"),
+            *_recovery_detail(f, c, rec, marked),
             html.Details(
                 [
                     html.Summary(f"Supporting evidence ({len(ev)})" if ev else "More detail"),
@@ -524,8 +604,11 @@ def findings(svc, c, *, confirm: dict | None = None) -> list:
         html.Div(
             [
                 html.H3("Lucy's recommendation", className="ml-card-title"),
-                html.P(v.get("summary") or "", className="lucy-f-summary"),
-                html.Div([_factor(f, c, numbers) for f in factors], className="lucy-f-list")
+                *_summary(v),
+                html.Div(
+                    [_factor(f, c, numbers, v.get("recovery")) for f in factors],
+                    className="lucy-f-list",
+                )
                 if factors
                 else html.P("Nothing material changed the picture.", className="muted"),
                 html.P(

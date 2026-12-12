@@ -179,7 +179,11 @@ def test_state_c_findings_stay_in_words(env):
     with app.server.test_request_context("/lucy"):
         svc.research_view = lambda fid: view
         t = _text(findings(svc, c))
-    assert "Works against Brookvale" in t and "words rather than numbers" in t
+    assert (
+        "Brookvale Squad & Availability:" in t
+        and "works against Brookvale" in t
+        and "words rather than numbers" in t
+    )
     # no numbers in words-only research; the saved-research date (CP9.6 Stage 1) is a
     # completion time, not an estimate, so it is left out of the check
     from diski9.app.lucy_research_ui import saved_line
@@ -451,7 +455,9 @@ def test_browser_analyse_match_journey(env):
         assert "Run fresh research" in r["card"], (w, r["card"])
         f = r["findings"]
         assert "first-choice striker" in f and "Original research" in f, (w, f)
-        assert "Not applied to Your View" in f and "estimated goals for Brookvale" in f, w
+        assert (
+            "Not applied to Your View" in f and "Brookvale Squad & Availability: \u22120.15 xG" in f
+        ), w
         assert "Lucy's research (original research)" in r["reference"], w
         assert "You agreed with this view" in r["agreed"], w
         assert "Let's discuss your research findings." in r["discuss"], w

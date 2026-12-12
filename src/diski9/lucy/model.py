@@ -43,12 +43,14 @@ class ModelStep:
 
 
 class ModelFailure(Exception):
-    """A model call failed. ``reason`` is a short code; ``usage`` what was reported."""
+    """A model call failed. ``reason`` is a short code; ``usage`` what was reported;
+    ``detail`` a non-sensitive diagnostic code (never message or prompt content)."""
 
-    def __init__(self, reason: str, usage: dict | None = None):
+    def __init__(self, reason: str, usage: dict | None = None, detail: str | None = None):
         super().__init__(reason)
         self.reason = reason
         self.usage = usage or {}
+        self.detail = detail
 
 
 @dataclass
@@ -143,6 +145,11 @@ class OpenAIConversationModel:
             resp = self.client.with_options(timeout=self.timeout_s).responses.create(**payload)
         except Exception as exc:  # noqa: BLE001 - provider errors become a failure code
             raise ModelFailure(f"provider_error:{type(exc).__name__}") from None
+        usage = usage_units(_get(resp, "usage"))
+        status = _get(resp, "status")
+        if status == "failed":  # the provider reports the response itself failed
+            code = _get(_get(resp, "error"), "code")
+            raise ModelFailure("provider_failed", usage, detail=_code(code))
         output = _get(resp, "output") or []
         calls, texts = [], []
         for item in output:
@@ -151,23 +158,37 @@ class OpenAIConversationModel:
                 try:
                     args = json.loads(_get(item, "arguments") or "{}")
                 except json.JSONDecodeError:
-                    raise ModelFailure(
-                        "bad_tool_arguments", usage_units(_get(resp, "usage"))
-                    ) from None
+                    raise ModelFailure("bad_tool_arguments", usage) from None
                 calls.append(FunctionCall(_get(item, "call_id"), _get(item, "name"), args))
             elif kind == "message":
                 for part in _get(item, "content") or []:
                     if _get(part, "type") == "output_text":
                         texts.append(_get(part, "text") or "")
+        if status == "incomplete":
+            # cut short (e.g. the output token limit, reasoning included): a partial
+            # answer is never shown as if complete; complete tool calls may still proceed
+            why = _code(_get(_get(resp, "incomplete_details"), "reason"))
+            if texts or not calls:
+                raise ModelFailure("incomplete", usage, detail=why)
         return ModelStep(
             text="".join(texts).strip() or None,
             calls=tuple(calls),
-            usage=usage_units(_get(resp, "usage")),
+            usage=usage,
         )
 
 
 def _get(obj, key):
+    if obj is None:
+        return None
     return obj.get(key) if isinstance(obj, dict) else getattr(obj, key, None)
+
+
+def _code(value) -> str | None:
+    """A provider status code, reduced to a short identifier safe to log."""
+    if value is None:
+        return None
+    text = "".join(ch for ch in str(value) if ch.isalnum() or ch in "_-.")
+    return text[:40] or None
 
 
 def is_offline(model) -> bool:

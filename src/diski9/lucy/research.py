@@ -42,6 +42,8 @@ from diski9.research_service import reuse
 from diski9.research_service.investigate import ASSISTANT, investigate
 from diski9.research_service.settings import TrustedOwner
 
+from . import recovery_view
+
 ALL_KEYS = (CONTEXT_KEY, *CATEGORY_KEYS)
 AREAS = {
     "squad": "Squad & Availability",
@@ -312,6 +314,10 @@ class ResearchDesk:
             "summary": orig.get("summary"),
             "uncertainty": orig.get("uncertainty"),
             "factors": factors,
+            # the sealed recovery record, explained (presentation only; nothing rewritten)
+            "recovery": recovery_view.view(run.record.get("recovery"), run.record.get("excluded"))
+            if isinstance(run.record, dict)
+            else None,
             "nothing_material": quiet,
             "sealed_at": run.completed_at,
             # the research everything else rests on: one anchor for the findings, the

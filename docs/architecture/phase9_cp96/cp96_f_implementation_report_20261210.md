@@ -1323,3 +1323,231 @@ It adds no new collection or migration.
   - month-to-date committed spend no higher than the first session's ceiling.
 
   The launcher and every production rule are unchanged.
+
+## 25. Stage 2 live verification, ranking-response failure and owner refinements (12 Dec 2026)
+
+### 25.1 Live evidence (owner's Mac, implementation `7f1b154`, CI 235)
+
+- **Readiness:** frozen sync, 110 packages checked; LiveKit and OpenAI imports passed;
+  Playwright 1.63.0; **50 targeted tests passed in 31.84 s, 0 skipped**; the five helper
+  scripts installed. Football readiness and freshness passed; the store checksum was
+  unchanged; both freshness rules were reported distinctly (Match Lab / Lucy 24 h; Weekly
+  Challenge 6 h). Every preflight check and the guarded build check (spawn-safe worker
+  entrypoint) passed.
+- **Demonstrated live:**
+  - match selection and responsive loading;
+  - saved research without the duplicate Impact card;
+  - existing history retained;
+  - a real suggestion-chip exchange on Fulham v Brentford, with the Thinking indicator
+    and orb;
+  - Power and Tempo for Fulham v Brentford:
+    - current Power ranks (Fulham 11th, Brentford 2nd);
+    - Tempo explained as the scoring environment;
+    - combined Tempo interpreted appropriately;
+  - Diski Form Scores from the Match Lab assistant: City 2.10/5, Chelsea 2.59/5, league
+    2.38/5;
+  - form interpretation that avoids automatic double-counting while recognising that
+    genuinely new evidence may justify investigation;
+  - Markdown (bold, italics, paragraphs) in both interfaces;
+  - continuity in both directions between Match Lab and the workspace, and separate
+    threads per match;
+  - This Week's Matches (current match, Researched and Conversation tags);
+  - saved research and Match Reference figures preserved;
+  - full restart persistence (all six checklist items) and the zero-headroom restart
+    safeguards.
+- **Not demonstrated:** both City v Chelsea ranking questions failed with "Lucy couldn't
+  finish that answer". The Stage 1 Tempo-rank correction (Chelsea 2nd of 20) is therefore
+  not yet verified live. Expected values from the Match Lab:
+  - City: Power 60.1 (4th), Tempo 57.9 (6th);
+  - Chelsea: Power 50.5 (10th), Tempo 68.1 (2nd).
+- **Financial and shutdown:**
+  - records: Stage 2 session `session-20261212T062221Z.json`; restart
+    `session-20261212T065013Z.json`;
+  - Stage 2 session:
+    - 4 lookups reserved and 4 settled; 8 stored messages;
+    - 2 successful and 2 failed exchanges;
+    - no unsettled lookups, no overruns, no research settlements;
+    - charged US$0.045369;
+  - month to date US$9.071800 -> US$9.117169;
+  - Stage 2 ceiling US$12.07, within the one US$3.00 allowance;
+  - restart pinned at US$9.117169 (US$0 headroom): 0 ledger entries, 0 messages;
+  - 0 open investigation and 0 open lookup reservations;
+  - both runs reached READY and were stopped by the owner; no processes or listeners on
+    8050/8081 remained;
+  - `ONE-ALLOWANCE-OK` and `RECONCILED`;
+  - OpenAI month US$6.82 -> US$6.86 (period US$3.89 -> US$3.93), consistent with the
+    internal accounting; the project limit stays US$25.00 and the internal ceiling
+    US$20.00.
+- **Status:** Stage 2 remains formally **unaccepted** until the ranking response is
+  corrected and verified live.
+
+### 25.2 Root cause of the failed ranking responses
+
+**Confirmed (code and offline reproduction):**
+- The owner's message comes from `engine.MESSAGES["turn_limit"]`. It is raised in two
+  places only:
+  - the pre-dispatch room check: before each model call, the cumulative usage plus one
+    call's share must fit inside the turn's reserved units;
+  - the model-call limit: four calls, with tools still requested.
+- The Responses adapter reports prompt-cache hits as `openai_cached_input`, a unit that
+  the turn reservation (`openai_input`, `openai_output`) does not list. The room check
+  (`_within`) compares each reported unit with the reservation's value for that unit,
+  which is 0 for a missing unit. So **any cached input made every further call appear
+  over the limit**.
+- A turn that needed a tool after a cached first call was therefore refused before its
+  second call and ended at `turn_limit`, however small its usage. The existing adapter
+  test already showed cached tokens on a tool-call step; no test exercised the next
+  call.
+- Reproduced offline through the real adapter and engine. The setup is a
+  City v Chelsea-shaped thread (four earlier exchanges), then the ranking question, whose
+  first call is a cache hit and requests `team_ratings`:
+  - **old behaviour:** `turn_limit` after one call;
+  - **corrected behaviour:** two calls, a completed reply, and the Match Lab card's ranks.
+
+**Consistent with the live sequence, but not proven from live logs:**
+- OpenAI caches a prompt prefix of 1,024 tokens or more for a few minutes. Lucy's
+  instructions plus tool definitions are about 10,000 characters, roughly 2,400 tokens.
+- The Fulham v Brentford chip was the session's first request (no cache to hit).
+- The City v Chelsea form question was the first request with that match's tool set,
+  which includes the research tool; one tool round followed.
+- The two ranking questions followed minutes later with an identical prefix, so a cache
+  hit on their first call is expected, and each needed `team_ratings`.
+- Why Stage 1's similar City v Chelsea follow-ups succeeded cannot be established; time
+  gaps longer than the cache window are possible.
+
+**Ruled out or not material:**
+- the bullet-point request (formatting is permitted and unrelated to the check);
+- `team_ratings` itself (it worked for Fulham v Brentford, and its result is unchanged);
+- output tokens (`turn_limit` is never raised for them);
+- timeouts (a different reason and message).
+
+Conversation length matters only through token arithmetic, which stays within the
+unchanged reservation for a two- or three-call turn.
+
+**Historical confirmation available to the owner (read-only).** Each lookup's settlement
+row records the provider-reported units. A helper (`d9_turns.py`, outside the repository)
+lists the session's four lookups with input, cached input, output and charge, and the
+stored message roles and times (no text). The cause is confirmed for the live failures if
+lookups 3 and 4 show `cached_input` above 0. If they show none, the cause was not the
+cached-input check. The other path to `turn_limit` would then need input totals near the
+reserved room, and that is what to look for. The individual charges of the two failed
+exchanges are read from these same rows, not inferred.
+
+### 25.3 Corrective changes and diagnostics
+
+- **Correction (`engine._budget_units`):** cached input counts as input for the room
+  check. Unchanged:
+  - the reservation (24,000 input, 2,400 output units), `MAX_MODEL_CALLS` 4 and
+    `MAX_TOOL_CALLS` 6;
+  - the model and its `max_output_tokens` (700);
+  - the 60 s deadline;
+  - pricing and settlement (cached input is still charged at its own rate);
+  - every financial ceiling.
+- **Recognised provider outcomes (`model.py`):**
+  - `status: incomplete` (for example the output limit, with reasoning included) becomes
+    `incomplete:<reason>`; a cut-off answer is never shown as complete;
+  - complete tool calls in such a response still run;
+  - `status: failed` becomes `provider_failed:<code>`;
+  - previously both surfaced only as an empty reply.
+- **Structured diagnostics (logger `diski9.lucy.engine`):** one line per turn, a warning
+  for failures and info for completions. It contains:
+  - the reason and detail code (for example `turn_limit:reserved_room_call_2`,
+    `incomplete:max_output_tokens`, `model_failed` with `error:<class>`);
+  - the lookup id (correlation with the ledger), fixture id and history length;
+  - the model-call count, and each tool's name, outcome code and result size;
+  - reported token units, charge basis and elapsed time.
+
+  It never logs message text, prompts, tool content, credentials or raw provider payloads.
+- **Failure wording:**
+  - the message no longer suggests simplifying the question; it names our side;
+  - each known reason has its own message (internal limit, cut-off answer, empty answer,
+    data lookup, AI service);
+  - "This attempt still used a small amount of the month's AI allowance" is added only
+    when the settlement charged something;
+  - nothing promises "no charge";
+  - there are no automatic retries.
+
+### 25.4 Owner-approved visual refinements (WP2)
+
+- **Executive summary:** a teal card (accent tint, teal border and left rule); the rest of
+  the research section is unchanged.
+- **Adjustment headings:** one prominent line, for example
+  "Manchester City Fitness & Scheduling: −0.05 xG".
+  - The whole heading is muted coral for negative values, teal for positive and neutral
+    for zero.
+  - Team names are not separately coloured.
+  - The explicit sign is always shown, so colour is never the only cue.
+  - The explanation stays in neutral text.
+  - It wraps cleanly with several adjustments per team and at phone width (390 px: no
+    overflow, no console errors).
+- **Recovery wording (presentation and provenance only):**
+  - **Cause:** a factor's explanation is its category's sealed rationale. Recovery
+    replaces any sentence naming excluded evidence with
+    `[Removed in recovery: relied on excluded evidence E1.]`, and that marker was shown
+    raw beside the active adjustment.
+  - **Now:** the marker is removed from the displayed text only; the sealed text and its
+    hash are untouched. A plain note instead states that an automatic check withdrew part
+    of the reasoning because it relied on evidence E1, which failed validation, and then
+    either:
+    - the adjustment stays (its remaining evidence was revalidated at the same value); or
+    - another adjustment that depended on it was removed and the area total was
+      recalculated.
+  - **"What the check changed"** expander, read from the sealed recovery record and
+    validator exclusions:
+    - each excluded item and why, in words (for example "its source was published after
+      the research cut-off");
+    - the withdrawn sentences verbatim, labelled "not used";
+    - any removed adjustment with its value and reason.
+  - Supporting evidence is labelled with its id (E2, …), so the relationship is visible.
+    The summary's "[Recovered …]" tail becomes one plain sentence.
+  - Nothing is invented and no disclosure is hidden.
+
+### 25.5 Verification (offline)
+
+- `tests/test_cp96s2r.py`, 10 tests:
+  - the reproduction (completed, with the Match Lab ranks);
+  - the mutation reproducing the live failure;
+  - the first-call-without-cache control;
+  - the room still limiting a turn;
+  - wording and charge note, and content-free diagnostics;
+  - incomplete and failed responses;
+  - a real recovered record (validator-excluded e3; removed effect; surviving
+    adjustment);
+  - a kept-citation record;
+  - heading colour and sign.
+- Updated assertions in `test_cp96e_research` (heading form).
+- Regression across the Lucy and CP9.6 suites, C3-L/C3-M, C2a reliability and the app
+  tests: **338 passed, 1 skipped** (the real LiveKit token test). The first run had one
+  failure, a test-text assertion about the new heading's word spacing; it was corrected
+  and that file re-run (17 passed).
+- Mutation checks:
+  - counting cached input outside the reservation reproduces the live failure;
+  - disabling the marker cleaning fails both recovery tests.
+- Ruff check and format, repository-wide: clean.
+- Screenshots: desktop and phone, recommendation and open recovery detail. The demo uses
+  synthetic adjustments for the fictitious demo teams, never real research.
+
+### 25.6 Targeted live retest plan (not authorised)
+
+To be run after owner review, a push, one integrated CI and a Mac sync to the tested
+commit. Run it before City v Chelsea kicks off (12 Dec 17:30 UTC) where possible.
+1. Before the session, read-only: run `d9_turns.py` on the Stage 2 record (historical
+   confirmation, §25.2).
+2. Session with the normal US$3 allowance, at most two paid exchanges:
+   1. City v Chelsea workspace: the same ranking question. It must complete with Chelsea
+      Tempo 2nd, City Power 4th and Tempo 6th, and Chelsea Power 10th. The worker log
+      shows `lucy turn completed` with `cached_input` above 0 (proving the corrected
+      path).
+   2. Optional, within a minute: one follow-up needing a tool, to show a second cached
+      turn completes.
+3. Free checks: the teal summary, single-line coloured headings, and the recovery note on
+   the City v Chelsea research.
+4. Shutdown, reconcile and `d9_turns.py`. No restart test (already passed).
+
+If City v Chelsea has kicked off, use any supported match with an existing conversation
+(a follow-up there produces the cache hit).
+
+### 25.7 Status
+
+Implemented locally, not pushed; no CI run. No provider call, API-Football request,
+migration, ceiling change or Stage 3 work.

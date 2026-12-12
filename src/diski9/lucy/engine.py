@@ -25,6 +25,8 @@ drafts, selections, entries, portfolios or research runs; the only writes are le
 from __future__ import annotations
 
 import json
+import logging
+import time
 from dataclasses import dataclass, field
 from uuid import uuid4
 
@@ -78,9 +80,16 @@ class TurnResult:
     estimated_usd: str | None = None
     usage: dict = field(default_factory=dict)
     model_calls: int = 0
+    detail: str | None = None  # non-sensitive diagnostic code (logs only, never shown)
+    message: str | None = None  # the owner-facing notice for a failed turn
 
 
-# owner-facing wording for refusals and failures (no codes, no diagnostics)
+_log = logging.getLogger(__name__)
+
+
+# owner-facing wording for refusals and failures (no codes, no diagnostics). Failure
+# wording names what went wrong on our side and never blames the question (Stage 2
+# live finding); whether the attempt used allowance is added from the settlement.
 MESSAGES = {
     "empty_message": "Type a question for Lucy first.",
     "context_changed": (
@@ -98,14 +107,44 @@ MESSAGES = {
     "fact_check_running": "Lucy is still finishing another request. Try again shortly.",
     "timeout": "Lucy took too long to answer. Please try again.",
     "cancelled": "Stopped.",
-    "model_failed": "Lucy couldn't answer just now. Please try again.",
+    "model_failed": "Lucy couldn't get an answer from the AI service just now. Please try "
+    "again in a moment.",
     "model_not_offline": "Lucy is unavailable in this environment.",
-    "turn_limit": "Lucy couldn't finish that answer. Try asking in a simpler way.",
+    "turn_limit": "Lucy reached an internal limit before she could finish that answer. That's "
+    "a limit on our side, not a problem with your question. Please send it again.",
+    "incomplete": "Lucy's answer was cut short by an internal length limit, so it isn't shown. "
+    "Please send your question again.",
+    "empty_reply": "Lucy didn't produce an answer that time. Please send your question again.",
+    "tool_failed": "Lucy couldn't read the football data she needed for that answer. Please "
+    "try again.",
+}
+CHARGED_NOTE = " This attempt still used a small amount of the month's AI allowance."
+# internal failure codes -> the owner-facing reason (the code itself goes to the log)
+FAILURE_REASONS = {
+    "turn_limit": "turn_limit",
+    "incomplete": "incomplete",
+    "empty_reply": "empty_reply",
+    "bad_tool_arguments": "tool_failed",
+    "provider_failed": "model_failed",
 }
 
 
-def owner_message(reason: str | None) -> str:
-    return MESSAGES.get(reason or "", MESSAGES["model_failed"])
+def owner_message(reason: str | None, *, charged: bool = False) -> str:
+    text = MESSAGES.get(reason or "", MESSAGES["model_failed"])
+    return text + CHARGED_NOTE if charged else text
+
+
+def _budget_units(units: dict) -> dict:
+    """Usage as it counts against the turn's reserved units: cached input is input (it is
+    cheaper, but the reservation does not distinguish it). Before Stage 2's live finding,
+    a cached-input key absent from the reservation made every further call look over the
+    limit, so a turn that needed a tool after a prompt-cache hit always ended at the turn
+    limit."""
+    out = dict(units or {})
+    cached = out.pop("openai_cached_input", 0)
+    if cached:
+        out["openai_input"] = out.get("openai_input", 0) + cached
+    return out
 
 
 def _items(
@@ -264,7 +303,8 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
         raise
 
     # --- no provider call above this line: the turn's reservation is committed ---
-    state = {"usage": {}, "checked": [], "calls": 0, "tools": 0}
+    state = {"usage": {}, "checked": [], "calls": 0, "tools": 0, "names": []}
+    started = time.monotonic()
 
     def loop(h):
         work = list(items)
@@ -272,8 +312,8 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
             authorise_before_dispatch(rt, owner)  # refusal: settled not_sent if first
             # one more call must fit inside the reserved units (a full call's worth)
             per_call = {k: v // MAX_MODEL_CALLS for k, v in TURN_RESERVATION.items()}
-            if not _within(_add(state["usage"], per_call), TURN_RESERVATION):
-                raise ModelFailure("turn_limit")
+            if not _within(_add(_budget_units(state["usage"]), per_call), TURN_RESERVATION):
+                raise ModelFailure("turn_limit", detail=f"reserved_room_call_{state['calls'] + 1}")
             if not h.commit_dispatch():
                 raise ModelFailure("cancelled")
             state["calls"] += 1
@@ -295,6 +335,14 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
                     result = registry.call(call.name, call.arguments)
                     if call.name in CHECKED and CHECKED[call.name] not in state["checked"]:
                         state["checked"].append(CHECKED[call.name])
+                fitted = _fit(result)
+                # name, outcome and size only (registry names and status codes; no content)
+                outcome = (
+                    (result.get("reason") or result.get("status") or "ok")
+                    if isinstance(result, dict)
+                    else "ok"
+                )
+                state["names"].append(f"{str(call.name)[:40]}:{str(outcome)[:24]}:{len(fitted)}")
                 work.append(
                     {
                         "type": "function_call",
@@ -307,10 +355,10 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
                     {
                         "type": "function_call_output",
                         "call_id": call.call_id,
-                        "output": _fit(result),
+                        "output": fitted,
                     }
                 )
-        raise ModelFailure("turn_limit")
+        raise ModelFailure("turn_limit", detail=f"model_calls_{MAX_MODEL_CALLS}")
 
     out = slot.run(loop, deadline_s=TURN_DEADLINE_S, cancel=cancel)
     h = out.handle
@@ -339,27 +387,46 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
         "checked": tuple(state["checked"]),
     }
     now = rt.clock()
+    diag = {
+        "lookup": lookup_id,
+        "fixture": context.fixture_id if context else None,
+        "history": len(items) - 2,
+        "calls": state["calls"],
+        "tools": list(state["names"]),
+        "usage": dict(state["usage"]),
+        "basis": st.charge_basis,
+        "ms": int((time.monotonic() - started) * 1000),
+    }
     if out.status != "completed":
         err = out.error
+        detail = None
         if out.status in ("timeout", "cancelled"):
-            reason = out.status
+            reason = detail = out.status
         elif isinstance(err, ModelFailure):
-            reason = err.reason
+            detail = err.reason + (f":{err.detail}" if err.detail else "")
+            reason = FAILURE_REASONS.get(err.reason, err.reason)
         elif isinstance(err, ProviderFailure) and getattr(err, "reason", "") == "not_authorised":
-            reason = "not_authorised"  # authorisation lost before dispatch: not sent
+            reason = detail = "not_authorised"  # authorisation lost before dispatch: not sent
         else:
-            reason = "model_failed"
+            reason, detail = "model_failed", f"error:{type(err).__name__}"
         if reason not in MESSAGES:
             reason = "model_failed"
+        charged = st.charge_basis != "not_sent" and st.cap_relevant_usd > 0
+        message = owner_message(reason, charged=charged)
+        _log.warning("lucy turn failed reason=%s detail=%s %s", reason, detail,
+                     json.dumps(diag, default=str, sort_keys=True))  # fmt: skip
         thread.add(Turn("owner", text, now))
-        thread.add(Turn("notice", owner_message(reason), now, status="failed"))
-        return TurnResult("failed", reason=reason, **common)
+        thread.add(Turn("notice", message, now, status="failed"))
+        return TurnResult("failed", reason=reason, detail=detail, message=message, **common)
+    _log.info("lucy turn completed %s", json.dumps(diag, default=str, sort_keys=True))
     thread.add(Turn("owner", text, now))
     thread.add(Turn("lucy", out.value, now, checked=tuple(state["checked"])))
     return TurnResult("completed", reply=out.value, **common)
 
 
 __all__ = [
+    "CHARGED_NOTE",
+    "FAILURE_REASONS",
     "MAX_MODEL_CALLS",
     "MAX_TOOL_CALLS",
     "MESSAGES",
