@@ -1612,3 +1612,110 @@ implementation not authorised (`cp96_stage3_plan.md`).
   Implementation is not authorised.
 
 Stage 2 remains unaccepted until the targeted Mac retest (§25.6) is reviewed.
+
+### 25.10 Targeted Mac retest (owner, 12 Dec 2026)
+
+Run on the owner's Mac at `c46c439` (the CI 236 commit), following the retest runbook.
+Parts A and B are formally accepted (owner). Part C was authorised separately, with
+two paid exchanges at most.
+
+**Part A: sync, tests and historical evidence (offline).**
+- A1: fast-forward `7f1b154` → `c46c439`, `SYNC-OK`.
+- A2: 110 packages already present, nothing installed; imports OK; Playwright 1.63.0.
+- A3: targeted tests, **61 passed, 0 skipped**, in 31.5 s. This includes the two real
+  LiveKit tests that CI cannot run.
+- A4 and A5: the read-only helper `d9_turns.py` ran on the original Stage 2 session
+  (`session-20261212T062221Z.json`):
+  - 4 lookups, 8 messages, US$0.045369 in total;
+  - a `notice failed` message at each of the two failures.
+
+  | Lookup | Input | Cached | Output | Shipped check | Corrected check |
+  |---|---|---|---|---|---|
+  | 1 Fulham chip | 7,769 | 0 | 132 | yes | yes |
+  | 2 Form question | 5,139 | 1,208 | 215 | NO | yes |
+  | 3 Ranking (failed) | 1,682 | 1,208 | 15 | NO | yes |
+  | 4 Ranking (failed) | 1,480 | 1,434 | 15 | NO | yes |
+
+  **Proved for each failure:**
+  - cached input was present at the refusal;
+  - a deterministic replay shows the shipped check refused another call and the
+    corrected check allows one;
+  - input plus cached input (2,890 and 2,914) is below the minimum for two calls, so
+    each turn made one call and the four-call limit is excluded.
+
+  **Not recorded:** the reason code, the call count and the tool sequence.
+
+  **Supported only:** a successful turn with cached tokens (lookup 2) most likely
+  received them on its final call, which faces no further check. The owner accepted the
+  historical investigation as sufficient; no further historical work.
+
+**Part B: money checks and preflight (offline).**
+- B1, preflight: all OK. Month to date US$9.12, session ceiling US$12.12, migration
+  `app_0015`.
+- B1, reconcile: the restart record shows `RECONCILED`, 0 lookups, US$0.
+- B2: `BUILD-CHECK-OK`, with a read-only database and no connection.
+
+**Part C: live session** `session-20261212T085522Z.json`. READY in about 6 s; LiveKit
+worker region Brazil, consistent with the Stage 1 region clarification.
+- **C2, visual (free):**
+  - teal executive summary;
+  - coral single-line heading "Manchester City Fitness & Scheduling: −0.05 xG";
+  - normal-weight explanation;
+  - no raw recovery marker;
+  - Match Reference and Power & Tempo unchanged.
+
+  Accepted for this checkpoint. The owner asked for a simpler default presentation, now
+  Stage 3 refinement F (`cp96_stage3_plan.md` §4A F). The disclosure showed that E1 was
+  excluded as incomplete or malformed, and that one sentence citing E1, E2 and E7–E10
+  was withdrawn. The summary's Barcelona reference is supported by active evidence E7,
+  so withdrawn reasoning is not presented as valid.
+- **C3:** "Where does each side rank on Power and Tempo right now? A short bulleted
+  list, please." This is the question that failed twice before.
+  - The answer is correct and rendered as bullets: City Power 4th, Tempo 6th; Chelsea
+    Power 10th, Tempo 2nd.
+  - Lucy noted her earlier error on Chelsea's Tempo.
+  - "Checked team ratings".
+- **C4,** sent 33 s after C3: the Tempo effect on expected goals.
+  - City +1.8%, Chelsea +4.1%, combined +6.0%, already in the model's 1.83 and 1.14.
+  - Bulleted; "Checked team ratings".
+- **C5:** `STOPPED (owner_stop)`, then `RECONCILED`:
+  - 2 lookups reserved and 2 settled, 0 unsettled, 0 overruns, 4 messages;
+  - **US$0.036563**; month to date 9.117169 → **9.153732**.
+
+  | Exchange | Calls | Tool | Input | Cached | Output | Charged |
+  |---|---|---|---|---|---|---|
+  | C3 | 2 | `team_ratings:ok` | 7,469 | 1,482 | 68 | US$0.019708 |
+  | C4 | 2 | `team_ratings:ok` | 6,065 | 3,042 | 105 | US$0.016855 |
+
+  Diagnostics: one content-free `lucy turn completed` line per turn, with the fixed
+  keys; no failure line. Info-level lines were written.
+- **C6:** no listeners on 8050 or 8081. OpenAI project US$6.90 of a US$25.00 enforced
+  limit (US$6.86 before; the US$0.04 difference matches the ledger after rounding).
+
+**Cached-input evidence: what is and is not proved.**
+- **Proved:**
+  - cached input was present in both live turns;
+  - both turns made two model calls with a successful tool call between them and
+    completed correctly;
+  - cached input was charged once at its own rate;
+  - the diagnostics are content-free.
+- **Not proved:** that any cached input arrived on a first call, before a subsequent
+  call. The ledger and the diagnostics hold per-turn totals only. Each turn's "shipped
+  check NO" describes usage after its final call.
+- **Strongly supported:** C4 exercised the corrected path.
+  - C3 followed a gap of more than two hours, so its cache was cold and its 1,482 cached
+    tokens most likely came on the second call.
+  - C4, sent while the cache was warm, cached 3,042 tokens, about twice as many,
+    consistent with hits on both calls.
+  - A first-call hit is the pattern of the original failures, which the shipped check
+    refuses (replay and offline test).
+
+  Per-call diagnostics would settle this; the owner decided they are not required.
+
+### 25.11 Status
+
+All retest steps passed. **Final Stage 2 acceptance is for the owner.** No provider call
+beyond the two authorised exchanges; no API-Football request, fresh research, migration,
+budget or ceiling change, or Stage 3 implementation. Stage 3 refinement F is recorded;
+the Stage 3 estimate is now about 8.5 to 9.5 working days in total, with about 8 to 9
+remaining. Stage 3 implementation awaits explicit authorisation.

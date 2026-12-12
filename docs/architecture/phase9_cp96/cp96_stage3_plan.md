@@ -381,6 +381,43 @@ different-match and paid-double-reserve.
 The owner can explore and view the numerical implications of a valid discussed scenario
 without approving any revision.
 
+### F. Research presentation: validation details out of the default view (owner, 12 Dec 2026)
+Recorded after the Stage 2 retest (C2). This changes presentation only: it does not
+change the research methodology, validation, recovery, sealing or any safeguard.
+
+- **Default view.** Keep:
+  - the executive summary;
+  - the coloured adjustment headings;
+  - Lucy's valid football reasoning;
+  - the Supporting evidence dropdown.
+
+  Remove the per-adjustment automatic-check commentary and the note under the summary.
+- **One collapsed "Research validation details" section** at the bottom of Lucy's
+  findings, shown only when the sealed record has recovery repairs or exclusions. It
+  lists:
+  - the excluded evidence, with its reason;
+  - withdrawn reasoning, quoted and marked "not used";
+  - removed adjustments;
+  - recalculated area totals.
+- **Unchanged underneath:** validation, recovery records, excluded evidence, audit
+  records, the sealed text and its integrity hash.
+- **Separation.** Excluded evidence and withdrawn reasoning never appear among active
+  supporting evidence, and are visually distinct inside the validation section.
+- **Nothing withdrawn is presented as valid.** The executive summary and active
+  explanations show only cleaned text. A test asserts that no withdrawn sentence and no
+  excluded evidence id reaches the default view.
+- **No invented reasoning.** If an adjustment's surviving evidence no longer supports
+  it, the view must not hide this. Today recovery removes such an effect; if a sealed
+  record ever kept an effect with no surviving evidence, the view shows a visible research
+  integrity notice on that adjustment, not in the collapsed section.
+- **Wording, from the retest:**
+  - avoid "recovery" in the validation section, because in Lucy's reasoning it means
+    rest between matches;
+  - explain or avoid unexplained jargon such as "post-cutoff" in owner-facing text.
+    This is a guidance and wording point, not a methodology change.
+- **Effort:** about 0.5 day, including tests and screenshots, inside Stage 3 (no
+  separate Stage 2 cycle).
+
 ### E. Effort impact
 These refinements add the following:
 
@@ -391,9 +428,10 @@ These refinements add the following:
 | Replace-or-add card semantics and wording, plus probes | about 0.5 day |
 | Automatic selection of the discussed view, with labels | about 0.25 day |
 | The C1 to C7 PostgreSQL tests | about 0.5 day |
-| **Total** | **about 2 days** |
+| Refinement F: research validation details section, tests, screenshots | about 0.5 day |
+| **Total** | **about 2.5 days** |
 
-The revised estimate to complete CP9.6 is **about 8 to 9 working days**, plus owner
+The revised estimate to complete CP9.6 is **about 8.5 to 9.5 working days**, plus owner
 review points. No migration is expected.
 
 ## 5. Implementation steps and tests (after approval)
@@ -421,8 +459,8 @@ review points. No migration is expected.
 
 | Item | Estimate |
 |---|---|
-| Stage 2 closure: review, push, one CI, Mac sync, targeted live retest | 0.5 day (owner time about 45 min) |
+| Stage 2 closure: review, push, one CI, Mac sync, targeted live retest | done (12 Dec 2026) |
 | Stage 3 steps 1 to 4 (offline) | 4 to 5 days |
 | Stage 3 regression, screenshots, docs, CI | 1 day |
 | Stage 3 live verification and close-out | 0.5 day |
-| **Total to complete CP9.6** | **about 8 to 9 working days** with the section 4A refinements (was 6 to 7), plus owner review points |
+| **Total to complete CP9.6** | **about 8.5 to 9.5 working days** with the section 4A refinements A to F (was 6 to 7), plus owner review points. With Stage 2 closure done, **about 8 to 9 working days remain** |
