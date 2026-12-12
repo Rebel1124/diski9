@@ -152,6 +152,13 @@ class ResearchDesk:
         runs.sort(key=lambda r: r.completed_at or r.requested_at, reverse=True)
         return runs[0] if runs else None
 
+    def researched_since(self, owner, since) -> dict[int, datetime]:
+        """Fixtures with completed research since ``since`` (fixture -> completion time);
+        a light read, no records loaded, no charge."""
+        owner = self._check(owner)
+        repo = self.rt.repo_for(owner)
+        return repo.researched_fixtures(owner.user_id, ASSISTANT, since)
+
     # ----------------------------------------------------------------- overview
     def overview(self, owner, fixture_id: int) -> dict:
         """What the research card shows: a running job, the newest sealed run and the

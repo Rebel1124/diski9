@@ -467,6 +467,20 @@ class PostgresResearchRepository:
             running = self._running_providers(conn)
         return summarise(rows, running, now, config)
 
+    def researched_fixtures(self, user_id, assistant, since) -> dict[int, datetime]:
+        """Fixtures with completed (succeeded, sealed) research since ``since``: fixture id
+        -> latest completion. A light read for This Week's Matches (no records loaded)."""
+        if str(user_id) != self.user_id:
+            return {}
+        with self._tx() as conn:
+            rows = conn.execute(
+                text("SELECT fixture_id, max(completed_at) FROM match_research.runs "
+                     "WHERE assistant = :a AND status = 'succeeded' AND record_hash IS NOT "
+                     "NULL AND completed_at >= :s GROUP BY fixture_id"),
+                {"a": assistant, "s": since},
+            ).all()  # fmt: skip
+        return {int(f): at for f, at in rows}
+
     def runs_for_fixture(self, user_id, assistant, fixture_id) -> list[Run]:
         if str(user_id) != self.user_id:
             return []

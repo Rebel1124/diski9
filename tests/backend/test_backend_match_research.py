@@ -141,6 +141,19 @@ def test_contract_success_sealed_verified_and_reloaded(svc):
     assert svc.web.current_proposal(run.id).proposal == run.outcome.proposal
 
 
+def test_researched_fixtures_lists_completed_research_since(svc):
+    """CP9.6 Stage 2 (C): This Week's Matches reads completed research with one light
+    query (no records loaded), only the owner's, only since the given time."""
+    ok = svc.finished(X.ex1_confirmed_injury)
+    since = ok.completed_at - timedelta(minutes=1)
+    got = svc.web.repo.researched_fixtures(svc.user, "lucy", since)
+    assert list(got) == [ok.context.fixture_id] and got[ok.context.fixture_id] == ok.completed_at
+    later = ok.completed_at + timedelta(seconds=1)
+    assert svc.web.repo.researched_fixtures(svc.user, "lucy", later) == {}
+    assert svc.web.repo.researched_fixtures(svc.user, "jenkins", since) == {}
+    assert svc.web.repo.researched_fixtures(str(uuid.uuid4()), "lucy", since) == {}
+
+
 def test_contract_rejected_failed_cancelled(svc):
     rej = svc.finished(lambda: X.ex1_confirmed_injury(-0.60, magnitude_basis="m"))
     assert rej.status == "rejected" and rej.sealed and not rej.actionable

@@ -157,12 +157,13 @@ def test_turn_in_flight_across_the_boundary_lands_in_the_new_week(store):
     assert texts(s.thread(D.MAIN))[0] == ("owner", "Who's the favourite?")
 
 
-def test_history_card_is_named_earlier_this_week(store):
+def test_history_card_is_named_this_weeks_matches(store):
     clock = Clock(D.NOW)
     svc = service(store, clock, InMemoryConversationStore(clock))
-    assert "Earlier this week" in _text(recent_card(svc))
+    t = _text(recent_card(svc))
+    assert "This Week's Matches" in t and "until Monday 00:00 SAST" in t
     svc.sessions = SessionStore(clock)  # no store: the session-only wording remains
-    assert "Earlier this session" in _text(recent_card(svc))
+    assert "until the session ends" in _text(recent_card(svc))
 
 
 def test_cleanup_runs_once_when_a_new_week_begins():

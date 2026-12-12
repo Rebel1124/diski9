@@ -277,8 +277,7 @@ def test_estimate_reconciliation_has_no_historical_tolerance():
 
 # ------------------------------------------------------------------ communication
 def test_guidance_v2_keeps_every_hard_rule_and_adds_screening():
-    g = rd.DISCUSSION_GUIDANCE
-    assert rd.DISCUSSION_GUIDANCE_VERSION == 2
+    g = rd.DISCUSSION_GUIDANCE_V2  # the C3-M text, kept verbatim (Lucy now uses v3)
     for phrase in ("calculate or invent", "a 70 is not a 70% chance", "20% stronger",
                    "compare scores across leagues", "playing speed", "already in them",
                    "words only, use words only", "Power edge", "a stake or a certainty",
@@ -289,7 +288,7 @@ def test_guidance_v2_keeps_every_hard_rule_and_adds_screening():
     # the C3-L text is preserved verbatim for the accepted run
     assert "quote, never calculate" in rd.DISCUSSION_GUIDANCE_V1
     assert c3l.INSTRUCTIONS.count(rd.DISCUSSION_GUIDANCE_V1) == 1
-    assert rd.DISCUSSION_GUIDANCE in c3l.INSTRUCTIONS_V2
+    assert rd.DISCUSSION_GUIDANCE_V2 in c3l.INSTRUCTIONS_V2
 
 
 def test_criteria_v2_revise_q9_add_q10_and_keep_the_hard_gates():

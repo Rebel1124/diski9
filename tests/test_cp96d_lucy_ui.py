@@ -123,7 +123,9 @@ def test_analyse_match_and_talk_are_placeholders_only(env):
         assert all(a in t for a in lucy_ui.RESEARCH_AREAS)
         modes = _by_type(page, "lucy-mode")
         assert [m.id["m"] for m in modes] == ["chat", "talk", "chat-back"]
-        assert lucy_ui.TALK_SOON in t and "Earlier this week" in t  # CP9.6-F weekly history
+        assert (
+            lucy_ui.TALK_SOON in t and "This Week's Matches" in t
+        )  # weekly history (Stage 2 name)
     root = pathlib.Path(lucy_ui.__file__).parent
     # CP9.6-F: the LiveKit *text* client is loaded in live mode (lucy_static/lucy_live.js);
     # no voice API anywhere in the interface or the live client

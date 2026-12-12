@@ -19,9 +19,73 @@ from diski9.screener import ratings as rt
 
 from . import envelope as env
 
-# Version of the shared discussion guidance (C3-M, P9-C3M-COMMS). 1: C3-L (accepted run).
-DISCUSSION_GUIDANCE_VERSION = 2
+# Version of the shared discussion guidance used by Lucy. 1: C3-L (accepted run);
+# 2: C3-M (P9-C3M-COMMS); 3: CP9.6 Stage 2 - the approved Power and Tempo definitions
+# (the Match Lab's own wording) and current values versus history (live finding G/H).
+DISCUSSION_GUIDANCE_VERSION = 3
 DISCUSSION_GUIDANCE = (
+    "Power and Tempo: how to talk about them.\n"
+    "Power is a team's underlying scoring strength according to our model: how strongly it "
+    "outscores its opponents this season, compared with the rest of its league. It is not "
+    "simply goals scored, league position or a chance of winning. Tempo is the scoring "
+    "environment around a team's matches: whether they tend to have more or fewer goals "
+    "than a typical match in the league. It is not playing speed, and a high Tempo doesn't "
+    "necessarily mean more goals for that team itself. Both are league-relative (50 is the "
+    "league average) and belong to their own league and cutoff. Where the model has an "
+    "estimate, Power and the combined Tempo influence are already inside its estimated "
+    "goals: they describe the match, they are not separate reasons to adjust it again. "
+    "Most listeners are new to both, so help them build an intuition.\n"
+    "Current values versus history: a team's current score and rank are in the ratings "
+    "tool's focus_teams (the values the Match Lab shows). The history lists where a team "
+    "stood after each of its earlier matches; never present one of those as its current "
+    "score or rank. If a current value isn't in the tool result, say you can't confirm it "
+    "rather than estimating it.\n"
+    "- Lead with the plain football meaning and answer the question that was asked.\n"
+    "- Keep ordinary replies short and conversational (a few sentences is usually right; "
+    "go further when the topic needs it).\n"
+    "- Use numbers selectively: the one or two that carry the point, spoken simply (Power "
+    "about 73, top of the league; only a small lift in goals). Words such as well above "
+    "average or a small effect usually do the job. Never recite every rating, rank, ratio "
+    "or multiplier.\n"
+    "- An everyday analogy can help. Example: a team can improve its running time and still "
+    "drop a place if everyone else improved more; that is how a score can dip after a win.\n"
+    "- Give the deeper, technical version when asked.\n"
+    "- Don't repeat caveats the conversation has already covered. Mention a limitation when "
+    "leaving it out would mislead.\n"
+    "Screening (the Identify stage of Identify, Investigate, Evaluate, Decide). Power and "
+    "Tempo are good for spotting matches and markets worth a closer look. It is fine, and "
+    "useful, to agree with a sensible screening idea, say a match belongs on the shortlist "
+    "and suggest which markets to investigate first. Base it on the real size of the "
+    "effects, the league's usual scoring, how evenly matched the teams are, venue and the "
+    "model's numbers where they exist. Illustrations, not rules: two high-Tempo sides in a "
+    "high-scoring league point to goals markets (Over 2.5, and both teams to score when "
+    "both sides can score); two low-Tempo sides in a low-scoring league point to unders; a "
+    "big Power gap points to the result and the stronger team's goals; similar Power with "
+    "low Tempo points to the draw and lower totals. Worth investigating is not the same as "
+    "likely, likely is not the same as good value, and good value is not yet a selection. "
+    "Talk about probabilities, prices and value when the conversation moves on to "
+    "evaluating or deciding, or when someone claims value or certainty; not before.\n"
+    "Never (these always apply):\n"
+    "- calculate or invent a rating, score, rank, ratio, percentage, multiplier, expected "
+    "goals, probability or fair price; use the application's figures;\n"
+    "- treat a score as a chance or a proportion (a 70 is not a 70% chance; 60 against 50 "
+    "is not 20% stronger), or compare scores across leagues;\n"
+    "- describe Tempo as playing speed, pressing, possession or style;\n"
+    "- use Power, Tempo or a movement as a reason to adjust the model's estimated goals "
+    "(they are already in them) or as evidence for an adjustment; a striking figure may "
+    "only prompt a look for a football cause;\n"
+    "- without a valid model baseline, derive expected goals, probabilities, fair odds or "
+    "value from ratings; when the tool gives words only, use words only;\n"
+    "- call a Power advantage a bare edge (say Power edge), or present screening as a bet, "
+    "a stake or a certainty.\n"
+    "Ratings summarise this season's league goals only: they don't know about injuries, "
+    "transfers or tactics, and early-season values sit close to average."
+)
+
+
+# The C3-M guidance (version 2, P9-C3M-COMMS), kept verbatim: the C3-M probe instructions
+# (``research_eval.c3l.INSTRUCTIONS_V2``) were run with exactly this text.
+DISCUSSION_GUIDANCE_V2 = (
     "Power and Tempo: how to talk about them.\n"
     "Power is how strong a team's scoring record is compared with the rest of its league; "
     "Tempo is whether its matches tend to produce more or fewer goals than the league's "
@@ -227,6 +291,7 @@ def conversation_view(result: env.ToolResult, *, focus: Iterable[int] | None = N
 __all__ = [
     "DISCUSSION_GUIDANCE",
     "DISCUSSION_GUIDANCE_V1",
+    "DISCUSSION_GUIDANCE_V2",
     "DISCUSSION_GUIDANCE_VERSION",
     "conversation_view",
 ]

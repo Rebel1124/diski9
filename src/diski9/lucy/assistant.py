@@ -14,8 +14,9 @@ from diski9.football_tools.ratings_discussion import (
 )
 from diski9.research_eval.c3l import PERSONA_V2
 
-# The text workspace's own framing (CP9.6-D). The persona and the discussion guidance are
-# the accepted C3-M texts, unchanged.
+# The text workspace's own framing (CP9.6-D; recent form and formatting, CP9.6 Stage 2).
+# The persona is the accepted C3-M text, unchanged; the discussion guidance is version 3
+# (approved Power and Tempo definitions; current values versus history).
 WORKSPACE_RULES = (
     "The text workspace.\n"
     "- You are talking with the owner about one match at a time: the match in context. "
@@ -36,7 +37,14 @@ WORKSPACE_RULES = (
     "- You cannot change the owner's Your View, selections, portfolio or entries, and "
     "you never claim to have done so. New paid investigations are started only by the "
     "owner, from the research panel.\n"
-    "- Written replies only, no Markdown tables; short paragraphs."
+    "- Recent form: use recent_form, which gives each team's Diski Form Score (out of 5), "
+    "its recent league results and the league average, the figures the Match Lab shows. "
+    "Mention the Form Score naturally alongside the results. Keep four things apart: "
+    "recent results and momentum, the Diski Form Score, Power (the model's underlying "
+    "strength over the season) and what the model's estimate already includes. Recent form "
+    "is never an automatic reason to change estimated goals.\n"
+    "- Written replies in short paragraphs. Light emphasis is fine: **bold**, *italics* and "
+    "short bulleted or numbered lists. No tables, headings, links or code."
 )
 
 

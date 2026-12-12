@@ -35,6 +35,7 @@ from diski9.lucy.service import LucyRefused, StaleContext
 
 from .icons import icon
 from .links import RESEARCH, lab_href
+from .lucy_markdown import render as render_markdown
 
 log = logging.getLogger(__name__)
 
@@ -165,7 +166,8 @@ def _bubble(turn, w: str):
             className=f"lucy-notice {turn.status}",
             role="status",
         )
-    kids = [html.Div(turn.text, className="lucy-text")]
+    # Lucy's replies are untrusted model text: light Markdown rendered safely (Stage 2, F)
+    kids = [html.Div(render_markdown(turn.text), className="lucy-text lucy-md")]
     if turn.checked:
         kids.append(
             html.Div(
@@ -226,11 +228,22 @@ def transcript(svc, w: str, blocked: bool = False) -> list:
     return out
 
 
+# CP9.6 Stage 2 (B): loading a match reads stored information only; shown while a change
+# of match is in flight (body[data-lucy-loading="1"]), distinct from Lucy thinking about a
+# question ("Thinking…") and from a paid investigation ("Analysing match…").
+LOADING_MATCH = "Loading match\u2026 stored information only, no AI charge"
+
+
+def loading_note() -> html.Span:
+    return html.Span(LOADING_MATCH, className="lucy-loading-note", role="status")
+
+
 def context_chip(c) -> list:
     if c is None:
-        return [html.Span("No match selected", className="lucy-ctx-none")]
+        return [html.Span("No match selected", className="lucy-ctx-none"), loading_note()]
     return [html.Span("Talking about", className="lucy-ctx-k"),
-            html.B(c.label, **{"data-lucy-fixture": str(c.fixture_id)})]  # fmt: skip
+            html.B(c.label, **{"data-lucy-fixture": str(c.fixture_id)}),
+            loading_note()]  # fmt: skip
 
 
 def composer(w: str, blocked: bool = False) -> html.Div:
@@ -458,20 +471,27 @@ def reference_view(c, market: str = "1X2") -> list:
     return reference(_data(), c.fixture_id if c else None, market, research=research)
 
 
+WEEK_TITLE = "This Week's Matches"
+
+
 def recent_card(svc) -> list:
-    s = svc.open()
-    ids = [f for f in s.recent_matches() if f != s.active]
+    """This Week's Matches (CP9.6 Stage 2, finding C): matches discussed or researched this
+    research week (until Monday 00:00 SAST), once each, latest first, the current one
+    marked. Each opens its own conversation; nothing here costs anything."""
+    try:
+        matches = svc.week_matches()
+    except LucyRefused:
+        matches = []
     weekly = svc.sessions.persistent
-    title = "Earlier this week" if weekly else "Earlier this session"
-    if not ids:
+    if not matches:
         return [
-            html.Div(title, className="lucy-card-k"),
+            html.Div(WEEK_TITLE, className="lucy-card-k"),
             html.P(
-                "Matches you discuss this week stay here, each with its own conversation, "
-                "until Monday 00:00 SAST."
+                "Matches you discuss or research this week appear here, each with its own "
+                "conversation, until Monday 00:00 SAST."
                 if weekly
-                else "Matches you discuss stay here, each with its own conversation, until "
-                "the session ends.",
+                else "Matches you discuss or research appear here, each with its own "
+                "conversation, until the session ends.",
                 className="muted small",
             ),
         ]
@@ -479,22 +499,36 @@ def recent_card(svc) -> list:
         f["fixture_id"]: f"{f['home_team']} v {f['away_team']}"
         for f in upcoming_fixtures(svc.store)
     }
-    return [
-        html.Div(title, className="lucy-card-k"),
-        html.Div(
-            [
-                html.Button(
-                    labels.get(f, f"Match {f}"),
-                    id={"type": "lucy-resume", "f": f},
-                    n_clicks=0,
-                    type="button",
-                    className="lucy-resume",
-                )
-                for f in ids
-            ],
-            className="lucy-resumes",
-        ),
-    ]
+
+    def tags(m) -> str:
+        t = []
+        if m["researched_at"] is not None:
+            t.append("Researched")
+        if m["talked"]:
+            t.append("Conversation")
+        return " · ".join(t)
+
+    rows = []
+    for m in matches:
+        f, label = m["fixture_id"], labels.get(m["fixture_id"], f"Match {m['fixture_id']}")
+        body = [html.Span(label, className="lucy-week-name")]
+        if m["current"]:
+            body.append(html.Span("Current", className="lucy-week-now"))
+        if tags(m):
+            body.append(html.Span(tags(m), className="lucy-week-tags"))
+        rows.append(
+            html.Div(body, className="lucy-resume current", **{"aria-current": "true"})
+            if m["current"]
+            else html.Button(
+                body,
+                id={"type": "lucy-resume", "f": f},
+                n_clicks=0,
+                type="button",
+                className="lucy-resume",
+            )  # fmt: skip
+        )
+    return [html.Div(WEEK_TITLE, className="lucy-card-k"),
+            html.Div(rows, className="lucy-resumes")]  # fmt: skip
 
 
 def usage_card(svc) -> list:
@@ -703,6 +737,16 @@ def stores() -> list:
         # drawn for (every action sends it back and is refused if it is no longer
         # current), and the latest ordered request to change it
         dcc.Store(id="lucy-ctx-cur", storage_type="memory", data=_binding()),
+        # Stage 2 (D): pressed by the browser (never by the owner) to redraw the current
+        # match when an older draw arrived after a newer one
+        html.Button(
+            id="lucy-ctx-redraw",
+            n_clicks=0,
+            type="button",
+            hidden=True,
+            tabIndex="-1",
+            **{"aria-hidden": "true"},
+        ),  # fmt: skip
         dcc.Store(id="lucy-ctx-req", storage_type="memory"),
         dcc.Store(id="lucy-ctx-drawn", storage_type="memory"),
     ]
@@ -832,9 +876,15 @@ def ask_card(fixture_id: int, label: str) -> html.Div:
 # marked as loading (actions wait); the binding's arrival clears it (``lucy-ctx-drawn``).
 # The server ignores a request older than one it has applied and never draws a change
 # that a newer one overtook (see ``lucy_context``).
-CTX_CAPTURE_JS = """function(picks, asks, resumes, cur, askIds, resumeIds) {
+CTX_CAPTURE_JS = """function(picks, asks, resumes, redraw, cur, askIds, resumeIds) {
     const nu = dash_clientside.no_update;
     const trig = (dash_clientside.callback_context.triggered || []).map(t => t.prop_id || '');
+    if (trig.some(p => p.indexOf('lucy-ctx-redraw') === 0)) {
+        // Stage 2 (D): an older draw is on screen after this tab's newest change; ask
+        // the server to redraw once it has applied that change (``want``)
+        document.body.dataset.lucyLoading = '1';
+        return {r: 1, want: window.__lucyCtxSent || 0, at: Date.now()};
+    }
     const seen = window.__lucyCtxSeen = window.__lucyCtxSeen || {};
     const current = cur && cur.f !== undefined ? cur.f : null;
     let fid = null, ask = false;
@@ -864,7 +914,9 @@ CTX_CAPTURE_JS = """function(picks, asks, resumes, cur, askIds, resumeIds) {
     window.__lucyCtxN = ((window.__lucyCtxN || 0) + 1) % 1000;
     window.__lucyCtxWant = fid;
     document.body.dataset.lucyLoading = '1';
-    return {f: fid, seq: Date.now() * 1000 + window.__lucyCtxN};
+    const seq = Date.now() * 1000 + window.__lucyCtxN;
+    window.__lucyCtxSent = seq;  // this tab's newest request (Stage 2: drawn before clearing)
+    return {f: fid, seq: seq};
 }"""
 
 SEND_JS = (
@@ -900,7 +952,7 @@ SEND_JS = (
             {type: 'Div', namespace: 'dash_html_components', props: {className: 'lucy-body',
              children: {type: 'Div', namespace: 'dash_html_components',
                         props: {className: 'lucy-dots',
-                                children: 'Lucy is checking the data'}}}}]}};
+                                children: 'Thinking\u2026'}}}}]}};
     const keep = (x) => (Array.isArray(x) ? x : (x ? [x] : []))
         .filter(c => !(c && c.props && c.props.className === 'lucy-chips'));
     return [{text: text, w: t.w, at: Date.now(), ctx: cur || null},
@@ -1111,6 +1163,20 @@ def register(app) -> None:
             [usage_card(svc) for _ in u_ids],
         )
 
+    @app.callback(
+        Output({"type": "lucy-recent", "w": ALL}, "children", allow_duplicate=True),
+        Input({"type": "lucy-usage", "w": ALL}, "children"),
+        State({"type": "lucy-recent", "w": ALL}, "id"),
+        prevent_initial_call=True,
+    )
+    def lucy_week_after_turn(_usage, r_ids):
+        """This Week's Matches after every reply (both the local and the live path redraw
+        the usage card when a turn ends), so a new conversation appears at once."""
+        svc = service()
+        if svc is None or not r_ids:
+            raise PreventUpdate
+        return [recent_card(svc) for _ in r_ids]
+
     # CP9.6 Stage 1: a change of match (the picker, Ask Lucy in Match Lab, or an earlier
     # match) becomes one ordered request (clicks are counted, not read from Dash's trigger
     # list). Every request is sent at once; the server applies them in the order they were
@@ -1121,6 +1187,7 @@ def register(app) -> None:
         Input({"type": "lucy-pick", "w": ALL}, "value"),
         Input({"type": "lucy-ask", "f": ALL}, "n_clicks"),
         Input({"type": "lucy-resume", "f": ALL}, "n_clicks"),
+        Input("lucy-ctx-redraw", "n_clicks"),
         State("lucy-ctx-cur", "data"),
         State({"type": "lucy-ask", "f": ALL}, "id"),
         State({"type": "lucy-resume", "f": ALL}, "id"),
@@ -1154,9 +1221,15 @@ def register(app) -> None:
         accepted change starts a new context generation; a late, older request changes
         nothing (the screen keeps the newer match)."""
         svc = service()
-        if svc is None or not isinstance(req, dict) or req.get("f") is None:
+        if not isinstance(req, dict) or svc is None:
             raise PreventUpdate
+        redraw = bool(req.get("r"))  # Stage 2: redraw what is current, change nothing
+        if not redraw and req.get("f") is None:
+            raise PreventUpdate
+        answered = req.get("want") if redraw else req.get("seq")
         try:
+            if redraw:
+                raise StaleContext(None)
             s, c = svc.set_context(None, req["f"], seq=req.get("seq"))
         except (StaleContext, ContextError):
             # an older request than one already applied (or an unknown match): nothing
@@ -1164,6 +1237,9 @@ def register(app) -> None:
             try:
                 s = svc.open()
             except LucyRefused:
+                raise PreventUpdate from None
+            if redraw and not (isinstance(answered, int) and s.ctx_seq >= answered):
+                # the newest change is still on its way: it draws itself
                 raise PreventUpdate from None
             c = svc.context(s)
         except LucyRefused:
@@ -1184,7 +1260,9 @@ def register(app) -> None:
                 [reference_view(c) for _ in ref_ids],
                 [findings_view(c) for _ in f_ids],
                 [not _running(svc, c) for _ in p_ids],
-                bound,
+                # ``q``: the request this draw answers (the browser clears its loading
+                # state only once its newest request is drawn)
+                {**bound, "q": answered},
             )
             if svc.binding(s) == bound:
                 return out
@@ -1194,6 +1272,25 @@ def register(app) -> None:
     # separate callback, because Dash does not re-run the capture from its own chain)
     app.clientside_callback(
         """function(cur) {
+        const nu = dash_clientside.no_update;
+        if (!cur) { return nu; }
+        window.__lucyCtxShown = cur;
+        if (typeof cur.q === 'number' && cur.q < (window.__lucyCtxSent || 0)) {
+            // Stage 2 (D): this draw answers an older request than this tab's newest
+            // change. Actions stay blocked; if no newer draw replaces it shortly (an older
+            // response delivered late), ask for a redraw of what is current.
+            document.body.dataset.lucyLoading = '1';
+            const tries = window.__lucyCtxTries = (window.__lucyCtxTries || 0) + 1;
+            if (tries <= 6) {
+                setTimeout(() => {
+                    const now = window.__lucyCtxShown;
+                    const btn = document.getElementById('lucy-ctx-redraw');
+                    if (btn && now === cur) { btn.click(); }
+                }, 700);
+            }
+            return nu;
+        }
+        window.__lucyCtxTries = 0;
         document.body.dataset.lucyLoading = '0';
         return Date.now();
     }""",

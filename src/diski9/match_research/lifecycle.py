@@ -269,6 +269,9 @@ class Repository(Protocol):
     def reconcile_abandoned(self, now, config, *, user_id, reconcile) -> list: ...
     def usage_summary(self, now: datetime, config, *, user_id) -> dict: ...
     def runs_for_fixture(self, user_id: str, assistant: str, fixture_id: int) -> list[Run]: ...
+    def researched_fixtures(
+        self, user_id: str, assistant: str, since: datetime
+    ) -> dict[int, datetime]: ...
 
 
 class InMemoryRepository:
@@ -494,6 +497,16 @@ class InMemoryRepository:
             return summarise(
                 [x for x in self.ledger if x["user_id"] == user_id], running, now, config
             )
+
+    def researched_fixtures(self, user_id, assistant, since) -> dict[int, datetime]:
+        out: dict[int, datetime] = {}
+        with self._lock:
+            for x in self._rows.values():
+                if ((x.user_id, x.assistant) == (user_id, assistant) and x.status == "succeeded"
+                        and x.sealed and x.completed_at and x.completed_at >= since):  # fmt: skip
+                    f = x.context.fixture_id
+                    out[f] = max(out.get(f, x.completed_at), x.completed_at)
+        return out
 
     def runs_for_fixture(self, user_id, assistant, fixture_id) -> list[Run]:
         return [copy.deepcopy(x) for x in self._rows.values()

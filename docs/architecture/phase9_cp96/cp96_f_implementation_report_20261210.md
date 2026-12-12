@@ -1064,3 +1064,141 @@ own rule. Correction: reporting clarity only. Readiness output should label each
 with the rule it applies ("display, 24 h" and "competitive editions, 6 h"). A regression
 test pins both rules (`test_odds_freshness_rules_are_distinct_by_design`). No rule was
 relaxed and no API-Football request was made.
+
+## 24. Stage 2: usability, analytical accuracy and presentation (offline, 12 Dec 2026)
+
+Authorised by the owner with Stage 1 acceptance. Offline only: no provider, LiveKit or
+API-Football calls, no migration, no Goal Model or Power & Tempo methodology change. One
+shared session, conversation, service and client remain across the Lucy tab, the floating
+assistant and Ask Lucy.
+
+### 24.1 Root causes established
+
+- **G, Tempo ranking.** The ratings tool calculates correctly and uses the same snapshot,
+  payload cutoff, competition population and ranking convention as the Match Lab card
+  (both call `ratings.league_ratings` at the cached payload's cutoff; verified equal by
+  test). The defect was in **what Lucy received**: the registry called
+  `conversation_view(...)` without a `focus`, so the league section's `focus_teams` was
+  **empty**. The current score, rank and descriptors of the two teams were omitted. What
+  remained was the history: each team's position after each of its last five matches
+  (earlier cutoffs), plus the matchup. Lucy had no current rank to quote, and her "1st" was
+  either an earlier history position or an invention. The live tool output is not logged
+  (privacy), so which of the two cannot be proven. A contradicting source in the research
+  findings was checked: they carry no ratings.
+- **H, "stronger scoring record".** The shared discussion guidance (version 2) itself
+  defined Power as "how strong a team's scoring record is".
+- **I, no Diski Form Score.** Lucy had no tool exposing it: `fixture_facts` gives only a
+  W/D/L string. The Form Score exists in the cached Engine payload that the Match Lab
+  reads.
+- **C, This Week's Matches empty.** By design, the card listed only matches **other than
+  the current one**, so with one match discussed it stayed empty. It was redrawn only on a
+  change of match, never after a reply, and it never included researched matches.
+- **K, freshness.** Two intentional rules (24 h display, 6 h competitive editions); no
+  enforcement defect (§23.5).
+- **D, residual out-of-order presentation.** A match-loading response delivered late by
+  the network could still be applied after a newer one. The server-side generation guard
+  kept actions safe, but the screen could show the older match. During verification Dash
+  was also found to coalesce the binding updates, so a client check that relies on seeing
+  every update is insufficient.
+
+### 24.2 Changes against each requirement
+
+- **A, research presentation.** The standalone Impact card is removed; the numbers live
+  once, in the Match Reference's "Lucy's research" column. Summary and What changed
+  combine into one **Lucy's recommendation** card with one row per material adjustment:
+  team, category, direction and amount (for example "-0.15 estimated goals for
+  Brookvale"), a concise football reason (the research's own first sentence, shown
+  shortened, never rewritten) and "Supporting evidence (n)" behind an expander with the
+  full rationale, mechanism and sources. Sealed research, recovery disclosures, provenance
+  and revision history are untouched.
+- **B, indicators.** An ordinary question shows **"Thinking…"** with the animated orb. A
+  change of match shows **"Loading match… stored information only, no AI charge"** beside
+  the match name (workspace and floating assistant). A confirmed investigation shows
+  **"Analysing match…"**, states that it is the paid research the owner confirmed, gives
+  honest elapsed time and shows an indeterminate bar, with no percentage and no "areas
+  checked".
+- **C, This Week's Matches.** `LucyService.week_matches()` lists every match with
+  conversation this research week (Monday 00:00 SAST) or research completed this week,
+  once each, latest first. The current match is marked "Current"; each row is tagged
+  "Researched" and/or "Conversation"; other rows reopen their own conversation. The card is
+  redrawn after every reply (both the local and the live path) as well as on a change of
+  match. Researched matches come from a new light read,
+  `researched_fixtures(user, assistant, since)` (PostgreSQL and in-memory; no records
+  loaded, no migration). Reading the list costs nothing. Retention is unchanged:
+  conversation turns only.
+- **D, stale presentation.** Each draw carries the request it answers (`q`). When the
+  shown draw answers an older request than the tab's newest, actions stay blocked. If no
+  newer draw replaces it within 0.7 s, the browser presses a hidden redraw control. The
+  server redraws only once it has applied that newest change; otherwise the newest draws
+  itself. Late replies keep their match, and the Stage 1 generation and request-id
+  safeguards are unchanged.
+- **E, styling.** The "No model estimate (words only)" badge is muted grey (text and
+  outline); "Model estimate available" stays gold. No other colour changes.
+- **F, safe Markdown.** `app/lucy_markdown.py` renders bold, italics, paragraphs and simple
+  bulleted or numbered lists as Dash components, in both views (one shared bubble).
+  Headings, links, images, code, tables and raw HTML stay literal text; nothing executes,
+  loads or navigates. The owner's own messages are unchanged. Lucy's instructions allow
+  light emphasis and lists, and forbid tables, headings, links and code.
+- **G, ratings grounding.** The registry passes the match's two teams as the focus, so
+  Lucy gets their current score, rank and descriptors: the figures the Match Lab shows.
+  The tests check equality with the Match Lab card. Guidance version 3 says current values
+  come from `focus_teams`, history positions are never current, and a missing value is
+  acknowledged rather than estimated.
+- **H, terminology.** Guidance version 3 uses the Match Lab's approved definitions:
+  - Power: underlying scoring strength, not goals scored, league position or win chance;
+  - Tempo: the scoring environment, not playing speed, and not necessarily more goals for
+    that team itself;
+  - league-relative and cutoff-specific;
+  - already in the estimated goals, so never a reason to adjust them again.
+
+  The C3-M version 2 text is kept verbatim as `DISCUSSION_GUIDANCE_V2` for its probe
+  record.
+- **I, Diski Form Score.** A read-only `recent_form` tool, pinned to the match in context,
+  quotes the cached payload the Match Lab reads: each team's Form Score ("2.10 out of 5"),
+  recent league results, the league average and the form difference. It calculates
+  nothing, and its notes say form is context, not Power, and not an extra adjustment.
+  Lucy's instructions keep results and momentum, Form Score, Power and what the model
+  already includes apart.
+- **J, chips.** The existing click path is covered in the browser: the chip sends its
+  text, "Thinking…" shows, then the chips go. A live chip interaction stays in the later
+  integrated acceptance.
+- **K.** Reporting clarified (§23.5) with a regression test pinning both rules.
+
+### 24.3 Verification (offline)
+
+- New `tests/test_cp96s2.py` (9 tests: G, H, I, C x2, F, B, K, plus a browser journey
+  covering the chip path, This Week's Matches before and after a reply, reopening a
+  conversation, Markdown in the workspace and in the Match Lab floating assistant, a
+  `<script>` reply left inert, and an older match-loading response held back by the
+  network for 2.5 s that does not stand).
+- New backend test `test_researched_fixtures_lists_completed_research_since` (memory and
+  PostgreSQL; run against a local PostgreSQL 16 test database). Backend research and
+  conversation suites: 57 passed.
+- Mutation checks, all caught:
+  - no focus;
+  - guidance version 2;
+  - form tool unregistered;
+  - researched matches ignored;
+  - plain-text replies;
+  - no redraw on a late draw;
+  - "checking the data" wording.
+- Updated assertions for the approved wording in the CP9.6-D/E/F suites and the C3-M
+  guidance test.
+- Regression selection (app, C3, CP9.6 including Stage 1, football tools, Match Lab,
+  research evaluation, builder, match research, research service): **956 passed, 1
+  skipped** (real-LiveKit test; `livekit-api` not installed locally).
+- `ruff check .` and `ruff format --check .` pass.
+- Desktop (1280) and mobile (390) screenshots: no horizontal overflow, no page errors.
+
+### 24.4 Limitations and open items
+
+- Not yet live-verified: Lucy's use of the new current ratings and the Form Score tool,
+  the Markdown in real replies, and the live chip path.
+- A late, older draw can be visible, dimmed and blocked, for up to about 0.7 s before the
+  redraw replaces it.
+- The words-only badge is not in the screenshots (the demonstration data has no words-only
+  match); the change is the CSS rule only.
+- The "Discuss with Lucy" form remains until Stage 3.
+- The owner's readiness script lives outside the repository; its labels need the two rules
+  named (§23.5).
+- No integrated CI has been run for Stage 2; it waits for the owner's review.

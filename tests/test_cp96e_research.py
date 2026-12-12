@@ -262,7 +262,9 @@ def test_card_states_confirmation_and_reuse(env):
         f = _text(findings(svc, c))
         assert "Lucy's research" in f and "Original research" in f
         assert "Not applied to Your View" in f and "I agree with this view" in f
-        assert "Discuss further" in f and "Impact" in f
+        # CP9.6 Stage 2 (A): one recommendation card; the numbers live in the Match Reference
+        assert "Discuss further" in f and "Lucy's recommendation" in f and "Impact" not in f
+        assert "What changed" not in f and "Supporting evidence" in f
         ref = _text(reference(data, D.MAIN, research=svc.research_view(D.MAIN)))
         assert "Lucy's research (original research)" in ref and "a proposal only" in ref
 
@@ -445,11 +447,11 @@ def test_browser_analyse_match_journey(env):
         widths.update(out["widths"])
     for w, r in widths.items():
         assert "Start a new investigation of" in r["confirm"] and "US$0.78" in r["confirm"], w
-        assert "Lucy is researching this match" in r["progress"], (w, r["progress"])
+        assert "Analysing match" in r["progress"], (w, r["progress"])
         assert "Run fresh research" in r["card"], (w, r["card"])
         f = r["findings"]
         assert "first-choice striker" in f and "Original research" in f, (w, f)
-        assert "Not applied to Your View" in f and "Lowers Brookvale's estimated goals" in f, w
+        assert "Not applied to Your View" in f and "estimated goals for Brookvale" in f, w
         assert "Lucy's research (original research)" in r["reference"], w
         assert "You agreed with this view" in r["agreed"], w
         assert "Let's discuss your research findings." in r["discuss"], w

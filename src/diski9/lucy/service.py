@@ -22,6 +22,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from decimal import Decimal
 
 from diski9.backend.auth.permissions import Forbidden, NotAuthenticated, require_feature
@@ -103,6 +104,36 @@ class LucyService:
     def open(self) -> Session:
         p, _ = self._owner()
         return self.sessions.open(p.user_id, self.assistant.key)
+
+    def week_matches(self, session: Session | None = None) -> list[dict]:
+        """This Week's Matches (CP9.6 Stage 2, finding C): every match with conversation
+        this research week (Monday 00:00 SAST) or research completed this week, once each,
+        latest activity first; the match in context is marked current. Reading it costs
+        nothing (no provider call, no reservation)."""
+        from .history import week_start
+
+        _, owner = self._owner()
+        s = session if session is not None else self.open()
+        since = s.week_start or week_start(self.sessions._clock())
+        talked = {
+            k: t.turns[-1].at
+            for k, t in s.threads.items()
+            if k is not None and any(x.role in ("owner", "lucy") for x in t.turns)
+        }
+        try:
+            researched = self.desk.researched_since(owner, since)
+        except Exception:  # noqa: BLE001 - the list still shows conversations
+            _log.warning("lucy: researched matches unavailable", exc_info=True)
+            researched = {}
+        out = []
+        for f in set(talked) | set(researched) | ({s.active} - {None}):
+            when = [t for t in (talked.get(f), researched.get(f)) if t is not None]
+            out.append({"fixture_id": int(f), "current": f == s.active,
+                        "talked": f in talked, "researched_at": researched.get(f),
+                        "last": max(when) if when else None})  # fmt: skip
+        floor = datetime.min.replace(tzinfo=UTC)
+        out.sort(key=lambda m: (m["last"] or floor, m["fixture_id"]), reverse=True)
+        return out
 
     def session(self, session_id: str | None) -> Session:
         p, _ = self._owner()

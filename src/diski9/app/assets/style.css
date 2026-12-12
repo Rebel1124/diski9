@@ -2526,7 +2526,7 @@ details.tg-level { margin-top: 8px; }
   border: 1px solid var(--border); color: var(--muted); }
 .lucy-state.s-a { color: var(--lucy-gold); border-color: var(--lucy-gold-line); }  /* CP9.6 S1: owner-approved gold */
 .lucy-state.s-b { color: #60a5fa; border-color: rgba(96, 165, 250, .4); }
-.lucy-state.s-c { color: #f2b84b; border-color: rgba(242, 184, 75, .4); }
+.lucy-state.s-c { color: var(--muted); border-color: var(--border); }  /* Stage 2: words only, muted grey */
 .lucy-egs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 8px 0 4px; }
 .lucy-eg { background: var(--surface-2); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; }
 .lucy-eg span { font-size: 12.5px; color: var(--muted); }
@@ -2746,3 +2746,42 @@ body:not([data-d9pending="0"])[data-d9pending] [id*='"t":"submit"'],
 body:not([data-d9pending="0"])[data-d9pending] [id*='"to":"review"'] {
   pointer-events: none; opacity: 0.55;
 }
+
+/* ------------------------------------------------- CP9.6 Stage 2 (Lucy) */
+/* Lucy's light Markdown (rendered safely as components) */
+.lucy-msg .lucy-text.lucy-md { white-space: normal; }
+.lucy-md p { margin: 0 0 8px; }
+.lucy-md p:last-child, .lucy-md ul:last-child, .lucy-md ol:last-child { margin-bottom: 0; }
+.lucy-md ul, .lucy-md ol { margin: 0 0 8px; padding-left: 20px; }
+.lucy-md li { margin: 2px 0; }
+.lucy-md strong { font-weight: 700; }
+/* loading a match (stored information only): visible only while a change is in flight */
+.lucy-loading-note { display: none; font-size: 12px; color: var(--muted); }
+body[data-lucy-loading="1"] .lucy-loading-note { display: inline-flex; align-items: center; gap: 6px; }
+body[data-lucy-loading="1"] .lucy-loading-note::before { content: ""; width: 10px; height: 10px; border-radius: 50%;
+  border: 2px solid var(--lucy-line); border-top-color: var(--lucy); animation: lucy-spin 1s linear infinite; }
+.lucy-ctx .lucy-loading-note { margin-left: 8px; }
+/* research in progress: honest, indeterminate bar (no percentage) */
+.lucy-r-bar { position: relative; height: 4px; border-radius: 2px; background: var(--surface-2); overflow: hidden;
+  margin-top: 6px; max-width: 260px; }
+.lucy-r-bar-fill { position: absolute; top: 0; bottom: 0; width: 35%; border-radius: 2px;
+  background: linear-gradient(90deg, var(--lucy), var(--lucy-gold)); animation: lucy-indet 1.6s ease-in-out infinite; }
+@keyframes lucy-indet { 0% { left: -35%; } 100% { left: 100%; } }
+@media (prefers-reduced-motion: reduce) {
+  .lucy-r-bar-fill { animation: none; left: 0; width: 100%; opacity: .5; }
+  body[data-lucy-loading="1"] .lucy-loading-note::before { animation: none; }
+}
+/* This Week's Matches */
+.lucy-resume { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; width: 100%; }
+.lucy-resume.current { cursor: default; border-color: var(--lucy-gold-line); background: var(--lucy-gold-dim); }
+.lucy-week-name { font-weight: 600; }
+.lucy-week-now { font-size: 11px; color: var(--lucy-gold); border: 1px solid var(--lucy-gold-line); border-radius: 999px;
+  padding: 0 7px; }
+.lucy-week-tags { flex-basis: 100%; font-size: 12px; color: var(--muted); }
+/* Lucy's recommendation: one line per adjustment, evidence behind an expander */
+.lucy-f-head { justify-content: flex-start; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.lucy-f-team { font-weight: 700; }
+.lucy-f-area { font-weight: 500; color: var(--muted); font-size: 13px; }
+.lucy-f-head .lucy-f-effect { margin: 0 0 0 auto; font-weight: 650; font-variant-numeric: tabular-nums; }
+.lucy-f-why { margin: 4px 0 2px; font-size: 14px; line-height: 1.45; }
+.lucy-f-why-full { line-height: 1.45; }

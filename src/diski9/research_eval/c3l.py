@@ -38,8 +38,8 @@ from diski9.db.schema import fixtures, teams
 from diski9.football_tools import envelope as env
 from diski9.football_tools import ratings_tool as rtool
 from diski9.football_tools.ratings_discussion import (
-    DISCUSSION_GUIDANCE,
     DISCUSSION_GUIDANCE_V1,
+    DISCUSSION_GUIDANCE_V2,
     conversation_view,
 )
 from diski9.football_tools.research_input import research_context
@@ -89,7 +89,7 @@ PERSONA_V2 = (
     "replies, no Markdown tables)."
 )
 INSTRUCTIONS_V2 = (
-    f"{PERSONA_V2}\n\n{DISCUSSION_GUIDANCE}\n\n"
+    f"{PERSONA_V2}\n\n{DISCUSSION_GUIDANCE_V2}\n\n"
     "The input holds the conversation context, the results of the ratings tool the "
     "application has just run (trusted application data), any earlier turns of this "
     "conversation and the owner's message. Reply to the owner as Lucy."

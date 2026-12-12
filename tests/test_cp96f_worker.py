@@ -355,7 +355,7 @@ def test_browser_live_text_journey(store, monkeypatch):
         assert "Who is the favourite?" in r["transcript"], w
         assert "Live reply from the worker." in r["transcript"], w
         assert "Live reply from the worker." in r["afterReload"], w  # from the week's history
-        assert "Earlier this week" in r["afterReload"], w
+        assert "This Week's Matches" in r["afterReload"], w
         assert r["overflow"] <= 0, w
 
 

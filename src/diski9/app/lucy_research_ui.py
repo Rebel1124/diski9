@@ -127,11 +127,23 @@ def research_card(svc, c, *, mode: str | None = None, message: str | None = None
                     html.Div(className="lucy-r-spin", **{"aria-hidden": "true"}),
                     html.Div(
                         [
-                            html.B("Lucy is researching this match"),
+                            html.B("Analysing match\u2026"),
+                            html.Div(
+                                "Lucy is running the investigation you confirmed (paid "
+                                "research, within the amount shown when you started it).",
+                                className="small",
+                            ),
                             html.Div(
                                 f"Running for {_elapsed(job.get('elapsed_s') or 0)} · "
                                 "usually a few minutes",
                                 className="muted small lucy-r-elapsed",
+                            ),
+                            # honest, indeterminate progress: the worker reports no stages,
+                            # so no percentage and no "areas checked" are ever shown
+                            html.Div(
+                                html.Span(className="lucy-r-bar-fill"),
+                                className="lucy-r-bar",
+                                **{"aria-hidden": "true"},
                             ),
                         ]
                     ),
@@ -217,124 +229,93 @@ def _team(c, side: str) -> str:
 
 
 def _effect_words(f: dict, c, numbers: bool) -> str:
+    """Direction and amount, in words (numbers only where the research state permits)."""
     team = _team(c, f["side"])
     if numbers and f.get("value") not in (None, ""):
         v = float(f["value"])
-        word = "Lowers" if v < 0 else "Raises"
-        return f"{word} {team}'s estimated goals by {abs(v):.2f}"
+        sign = "\u2212" if v < 0 else "+"
+        return f"{sign}{abs(v):.2f} estimated goals for {team}"
     d = f.get("direction")
     return {"down": f"Works against {team}", "up": f"Works in {team}'s favour"}.get(
         d, f"Affects {team}"
     )
 
 
+def _first_sentence(text: str | None) -> str:
+    """The research's own rationale, shortened for the default view (the full text stays
+    one click away; nothing is rewritten)."""
+    t = " ".join((text or "").split())
+    for end in (". ", "; "):
+        k = t.find(end)
+        if 0 < k < 220:
+            return t[: k + 1].rstrip(";") + ("" if end == ". " else ".")
+    return t if len(t) <= 220 else t[:217].rstrip() + "\u2026"
+
+
 def _factor(f: dict, c, numbers: bool) -> html.Div:
+    """One material adjustment: affected team, category, direction and amount, a concise
+    football reason, and the supporting evidence behind an expander (CP9.6 Stage 2, A)."""
     ev = f.get("evidence") or []
+    why = f.get("rationale") or ""
+    short = _first_sentence(why) or f"Because of {f['mechanism']}."
+    detail = []
+    if why and short != " ".join(why.split()):
+        detail.append(html.P(why, className="small lucy-f-why-full"))
+    detail.append(html.P(f"Mechanism: {f['mechanism']}", className="muted small"))
+    if ev:
+        detail.append(
+            html.Ul(
+                [
+                    html.Li(
+                        [
+                            html.Span(e.get("claim") or ""),
+                            html.Br(),
+                            html.Span(
+                                [
+                                    e.get("publisher") or "",
+                                    " \u00b7 ",
+                                    _local(e.get("published_at")),
+                                ],
+                                className="muted small",
+                            ),  # fmt: skip
+                            " ",
+                            html.A(
+                                "source",
+                                href=e.get("url"),
+                                target="_blank",
+                                rel="noopener noreferrer",
+                                className="small",
+                            )
+                            if e.get("url")
+                            else None,  # fmt: skip
+                        ]
+                    )
+                    for e in ev
+                ],
+                className="lucy-f-evidence",
+            )
+        )
     return html.Div(
         [
             html.Div(
                 [
+                    html.Span(_team(c, f["side"]), className="lucy-f-team"),
                     html.Span(f["area"], className="lucy-f-area"),
-                    html.Span(_team(c, f["side"]), className="muted small"),
+                    html.Span(_effect_words(f, c, numbers), className="lucy-f-effect"),
                 ],
                 className="lucy-f-head",
-            ),  # fmt: skip
-            html.Div(_effect_words(f, c, numbers), className="lucy-f-effect"),
-            html.Div(f"Why: {f['mechanism']}", className="muted small"),
+            ),
+            html.P(short, className="lucy-f-why"),
             html.Details(
                 [
-                    html.Summary(f"Evidence ({len(ev)})"),
-                    html.Ul(
-                        [
-                            html.Li(
-                                [
-                                    html.Span(e.get("claim") or ""),
-                                    html.Br(),
-                                    html.Span(
-                                        [
-                                            e.get("publisher") or "",
-                                            " · ",
-                                            _local(e.get("published_at")),
-                                        ],
-                                        className="muted small",
-                                    ),
-                                    " ",
-                                    html.A(
-                                        "source",
-                                        href=e.get("url"),
-                                        target="_blank",
-                                        rel="noopener noreferrer",
-                                        className="small",
-                                    )
-                                    if e.get("url")
-                                    else None,
-                                ]
-                            )
-                            for e in ev
-                        ],
-                        className="lucy-f-evidence",
-                    ),  # fmt: skip
+                    html.Summary(f"Supporting evidence ({len(ev)})" if ev else "More detail"),
+                    *detail,
                 ],
                 className="lucy-details",
-            )
-            if ev
-            else None,
+            ),  # fmt: skip
         ],
         className="lucy-f",
     )
-
-
-def _impact(v: dict, c) -> list:
-    fin = v["finals"]
-    rows = []
-    for side in ("home", "away"):
-        b, f = float(fin[side]["baseline"]), float(fin[side]["final"])
-        rows.append(html.Tr([html.Th(_team(c, side), scope="row"),
-                             html.Td(f"{b:.2f}", className="num"),
-                             html.Td(f"{f:.2f}", className="num strong"),
-                             html.Td(f"{f - b:+.2f}", className="num")]))  # fmt: skip
-    tb = sum(float(fin[s]["baseline"]) for s in fin)
-    tf = sum(float(fin[s]["final"]) for s in fin)
-    rows.append(html.Tr([html.Th("Total", scope="row"), html.Td(f"{tb:.2f}", className="num"),
-                         html.Td(f"{tf:.2f}", className="num strong"),
-                         html.Td(f"{tf - tb:+.2f}", className="num")],
-                        className="ref-total"))  # fmt: skip
-    start = "Market-implied" if v["state"] == "B" else "Diski 9 model"
-    goals = html.Table(
-        [html.Thead(html.Tr([html.Th("Estimated goals"), html.Th(start, className="num"),
-                             html.Th("Lucy's research", className="num"),
-                             html.Th("Change", className="num")])),
-         html.Tbody(rows)],
-        className="grid compact ref-table lucy-impact",
-    )  # fmt: skip
-    pr = v["probabilities"]
-
-    def table(market):
-        return html.Table(
-            [html.Thead(html.Tr([html.Th(""), html.Th(start, className="num"),
-                                 html.Th("Lucy's research", className="num")])),
-             html.Tbody([html.Tr([html.Th(lbl, scope="row"),
-                                  html.Td(pct1(pr["baseline"][k]), className="num"),
-                                  html.Td(pct1(pr["research"][k]), className="num strong")])
-                         for k, lbl in MARKET_KEYS[market]])],
-            className="grid compact ref-table",
-        )  # fmt: skip
-
-    return [
-        html.Div([goals, table("1X2")], className="lucy-impact-grid"),
-        html.Details(
-            [
-                html.Summary("Both Teams to Score and Over/Under 2.5"),
-                html.Div([table("BTTS"), table("OU25")], className="lucy-impact-grid"),
-            ],
-            className="lucy-details",
-        ),  # fmt: skip
-        html.P(
-            "Probabilities come from the same Goal Model calculation applied to Lucy's "
-            "estimated goals. Market odds are not part of her research.",
-            className="muted small",
-        ),  # fmt: skip
-    ]
 
 
 def _revisions(v: dict) -> list:
@@ -540,10 +521,10 @@ def findings(svc, c, *, confirm: dict | None = None) -> list:
     )  # fmt: skip
     factors = v.get("factors") or []
     body = [
-        html.P(v.get("summary") or "", className="lucy-f-summary"),
         html.Div(
             [
-                html.H3("What changed", className="ml-card-title"),
+                html.H3("Lucy's recommendation", className="ml-card-title"),
+                html.P(v.get("summary") or "", className="lucy-f-summary"),
                 html.Div([_factor(f, c, numbers) for f in factors], className="lucy-f-list")
                 if factors
                 else html.P("Nothing material changed the picture.", className="muted"),
@@ -558,8 +539,11 @@ def findings(svc, c, *, confirm: dict | None = None) -> list:
         ),  # fmt: skip
     ]
     if numbers:
-        body.append(html.Div([html.H3("Impact", className="ml-card-title"), *_impact(v, c)],
-                             className="ml-card lucy-f-card"))  # fmt: skip
+        # CP9.6 Stage 2 (A): the numbers live once, in the Match Reference's "Lucy's
+        # research" column (estimated goals, probabilities and odds); no Impact card here
+        body.append(html.P("The resulting estimated goals and probabilities are in the Match "
+                           "Reference below, in the Lucy's research column.",
+                           className="muted small"))  # fmt: skip
     else:
         body.append(html.P("No model estimate for this match, so Lucy describes the effects in "
                            "words rather than numbers.", className="muted small"))  # fmt: skip

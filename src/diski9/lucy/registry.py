@@ -31,6 +31,7 @@ from diski9.football_tools import (
     store_coverage,
     team_matches,
 )
+from diski9.football_tools.form_tool import recent_form
 from diski9.football_tools.ratings_discussion import conversation_view
 from diski9.football_tools.ratings_tool import team_ratings, team_ratings_qualitative
 
@@ -43,6 +44,7 @@ CHECKED = {
     "standings": "the league table",
     "head_to_head": "head-to-head",
     "team_matches": "recent matches",
+    "recent_form": "recent form",
     "resolve_fixture": "the fixture list",
     "resolve_team": "the team list",
     "store_coverage": "data coverage",
@@ -296,6 +298,14 @@ def build_registry(
                 lambda a: _view(head_to_head(store, c.home_id, c.away_id, limit=a["limit"])),
             ),
             ToolSpec(
+                "recent_form",
+                f"Recent form for {c.label}: both teams' Diski Form Score (0 to 5), their "
+                "recent league results and the league's average Form Score, exactly as the "
+                "Match Lab shows them. Use it whenever recent form is discussed.",
+                _schema({}),
+                lambda a: _view(recent_form(store, c.fixture_id)),
+            ),
+            ToolSpec(
                 "standings",
                 f"The {c.competition} table (the competition of the match in context), "
                 "optionally one team's row.",
@@ -317,7 +327,12 @@ def build_registry(
                     "team_ratings",
                     desc,
                     _schema({}),
-                    lambda a, fn=fn: conversation_view(fn(store, fixture_id=c.fixture_id)),
+                    # the two teams of the match are the focus: their current values
+                    # (score, rank, descriptors) at the model's cutoff, the figures the
+                    # Match Lab shows (Stage 2 finding G: without a focus they were left out)
+                    lambda a, fn=fn: conversation_view(
+                        fn(store, fixture_id=c.fixture_id), focus=(c.home_id, c.away_id)
+                    ),
                 )
             )
         if research is not None:

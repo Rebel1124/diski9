@@ -234,7 +234,8 @@ def test_one_anchor_across_findings_reference_and_conversation(env):
     assert tool["based_on"] == {**tool["based_on"], "research": "Approved revision 1",
                                 "revision": 1, "run": run_id}  # fmt: skip
     assert tool["estimated_goals"]["home"]["after"] == "1.26"  # the same numbers everywhere
-    assert "1.26" in panel and "1.26" in ref
+    # Stage 2 (A): the numbers appear once, in the Match Reference (no Impact duplicate)
+    assert "1.26" in ref and "1.26" not in panel
     assert "discussion" not in tool  # the earlier discussion rested on superseded research
 
 
@@ -256,7 +257,8 @@ def test_running_research_shows_a_plain_indicator(env):
     svc.research_start(D.OTHER, confirmed=True)
     try:
         t = _text(research_card(svc, resolve_context(store, D.OTHER)))
-        assert "Lucy is researching this match" in t and "Running for 0:0" in t
+        assert "Analysing match" in t and "Running for 0:0" in t
+        assert "paid research" in t and "%" not in t  # honest: no percentage
         assert "Stop research" in t
         for words in ("Searching for team news", "Checking sources", "Writing up"):
             assert words not in t  # never implies particular areas were checked
