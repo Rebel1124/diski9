@@ -2122,3 +2122,59 @@ passed:
 Stage 3 now awaits owner review, then Mac verification and the separately authorised
 minimal live acceptance session. No live provider call, API-Football request, migration
 or deployment was made.
+
+### 26.8 Formal owner acceptance of the Stage 3 implementation and CI (12 Dec 2026)
+
+**The CP9.6 Stage 3 offline implementation, its final refinements and integrated CI are
+formally accepted by the owner.**
+- Accepted implementation: `8ca55bd`.
+- CI 237 (run `48964121424`): 5,575 passed, 0 failures, 3 explained skips.
+- Documentation: `6bc19c2`.
+
+The owner is satisfied with:
+- the reassessment input-integrity refinement;
+- reasoning kept from areas without an adjustment;
+- the distinction between internal football context and validated research evidence;
+- the revision card wording and its phone and desktop presentation;
+- agreement and revision independence;
+- authoritative card state;
+- the concurrency and duplicate-execution safeguards.
+
+The documented limitations are accepted. No further refinement, broad regression or
+integrated CI is needed unless Mac or live verification finds a material defect.
+**Formal Stage 3 closure remains subject to Mac verification and live acceptance.**
+
+**Prepared for owner review (not run).** As in Stage 2, the runbooks and helpers were
+sent to the owner and are not in the repository.
+- **Mac verification**, all offline:
+  - safe sync with a docs-only check after `8ca55bd`;
+  - frozen dependencies;
+  - 86 targeted tests, including the two LiveKit tests CI skips;
+  - preflight and the last reconciliation;
+  - football-store readiness, with the store unchanged;
+  - the research-case list;
+  - preflight with the reduced allowance;
+  - the read-only build check;
+  - a read-only check of the actual City v Chelsea E1 record. It builds the reassessment
+    input in memory, checks it against the input-integrity rules, and confirms the
+    stored record and integrity hash unchanged.
+- **Minimal live acceptance** on City v Chelsea (the only researched match; kick-off
+  12 Dec 17:30 UTC):
+  - one exploratory question;
+  - one concrete challenge (City Fitness & Scheduling −0.05 → −0.10, built on the
+    research's own E2 and E7 facts);
+  - one confirmed reassessment;
+  - discussed view, original research, agreement and revision;
+  - workspace and dock consistency;
+  - a controlled restart with US$0 allowance and the pending revision decided from the
+    findings panel;
+  - reconciliation.
+- **Proposed session allowance: US$0.50** instead of US$3.00, applied by a wrapper in
+  the owner's process only.
+  - Worst-case reservations are US$0.355: two turns at US$0.09, one reassessment at
+    US$0.085 and one spare turn at US$0.09.
+  - Expected actual spend is about US$0.07–0.15.
+  - The US$20 and US$25 ceilings are unchanged.
+
+Live execution needs separate owner approval. No provider call, API-Football request,
+research run, migration or deployment was made.
