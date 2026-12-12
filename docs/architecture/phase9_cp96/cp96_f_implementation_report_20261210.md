@@ -828,7 +828,7 @@ token test passed text and is skipped in CI (the optional package is not install
 Reproduced offline at the CI 231 code with the locked `livekit-api` 2.0.1: both
 `signed_metadata` and `livekit_token` raised the same `TypeError`.
 
-### 21.3 Stage 1 (owner-authorised; implemented offline, report pending owner review)
+### 21.3 Stage 1 (owner-authorised; implemented offline at `49df959`)
 
 - **Identity boundary:** `web.owner_identity` converts the account id to its canonical
   text through `TrustedOwner` (strict; anything else raises), applied to the signed
@@ -864,4 +864,75 @@ Reproduced offline at the CI 231 code with the locked `livekit-api` 2.0.1: both
   one server-side session per owner, one conversation per match and one service, so every
   correction above applies to all three without entry-point-specific code.
 
-No migration, dependency or provider call. Not yet pushed; no CI run started.
+No migration, dependency or provider call. Pushed with owner authorisation; CI results in §22.
+
+## 22. Stage 1 integrated CI and offline acceptance (12 Dec 2026)
+
+### 22.1 CI 232 (failed: one test assertion)
+
+Run 48895749591 at `49df9597bbc578ecddf5783dd5e65bcb35bf02c6` (dispatched): 5,509
+collected, 5,506 passed, **1 failed**, 2 skipped, 0 errors; lint, formatting and the
+migration check passed; 61 min 34 s. The push also started CI 233, which the workflow's
+concurrency rule cancelled within 2 s before any step ran (the commit had no `[skip ci]`).
+
+The failure: `test_cp96s1_context.py::test_browser_switching_is_ordered_and_stale_actions_do_nothing`,
+the loading-guard assertion. It read the page's loading flag once, immediately after
+picking the fast-loading match, and saw `0`. The harder assertions in the same test
+(A -> B -> A ends on A; the last of two quick picks wins) passed. **Probable cause: a
+timing race in the test** (the read landed outside the short loading window). The failure
+was not reproduced locally, so this remains a probable, not proven, diagnosis.
+
+### 22.2 Test-only correction (`efa8d26`, owner-authorised)
+
+The loading-guard check now uses the deliberately slow match and waits for the loading
+state itself (no added sleeps or longer timeouts): it verifies the message box and
+suggestion chips are blocked while loading, that a chip pressed programmatically while
+loading sends nothing, and that both controls are available again once loading ends. It
+then returns to the other match so the stale-chip and stale-research checks run as before.
+Ordering, stale-action and no-reservation assertions are unchanged. No production change.
+
+Local verification: the corrected test passed 6 consecutive runs; both Stage 1 test files
+14 passed, 1 skipped (real LiveKit package not installed locally); repository-wide
+`ruff check .` and `ruff format --check .` passed. Guard-removal checks, each restored
+afterwards, were all caught: not setting the loading flag; removing the style rule that
+blocks the controls; removing the stop on sending while loading.
+
+### 22.3 CI 234 (passed) and owner acceptance
+
+Run 48914333448 at `efa8d26cdf19172ac74408106ec3de2d6ceb049e` (push-triggered; the only
+run): **5,509 collected, 5,507 passed, 0 failed, 2 skipped, 0 errors**; lint, formatting
+and the migration check passed; 67 min 40 s (suite 66 min 24 s). The runner supports
+AVX-512F, so the SkylakeX kernel test ran and passed. Skips, both justified: the LiveKit
+token test (`test_cp96f_worker.py:162`) and the real-LiveKit identity test
+(`test_cp96s1_session_boundary.py:260`), because `livekit-api` is not installed in CI.
+
+**Owner acceptance (12 Dec 2026):** the Stage 1 offline implementation and CI 234 are
+formally accepted at `efa8d26`. This is **not** final Stage 1 or CP9.6 acceptance.
+
+**Outstanding before final acceptance:**
+
+- A genuine authenticated live conversation is still unproven.
+- Both LiveKit tests skipped in CI must be run on the owner's Mac.
+- The residual out-of-order match-loading presentation issue is allocated to Stage 2.
+- OpenAI dashboard verification is outstanding.
+- LiveKit region verification is outstanding.
+
+**Live verification scope (requires separate explicit authorisation):** at most four
+turns; a typed conversation and a suggestion-chip interaction; Match Lab and
+floating-assistant access with conversation continuity; the same conversation shown in
+the Lucy workspace; clean shutdown and financial reconciliation. No fresh research or
+reassessment. US$3 session cap, US$20 application monthly ceiling and US$25 provider
+spend limit unchanged. Any API-Football refresh needs separate authorisation.
+
+### 22.4 Recorded for later stages (not authorised; no scope change now)
+
+- **Stage 2:** the "No model estimate (words only)" badge becomes muted neutral grey
+  (text and outline), same wording and logic; "Model estimate available" stays gold. No
+  other colour changes.
+- **Stage 2:** when the loading indicator is implemented, an older match-loading response
+  must never leave outdated match information on screen; the server-side generation and
+  ordering safeguards stay, without new infrastructure.
+- **Before Stage 3:** establish whether existing authoritative records can provide
+  atomic, single-use conversational confirmations for both paid and non-paid
+  consequential actions (for example formal agreement and revision approval), without
+  assuming paid reservation records suffice. Any migration needs owner approval first.
