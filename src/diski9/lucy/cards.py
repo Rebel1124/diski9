@@ -1,0 +1,142 @@
+"""Inline confirmation cards in Lucy's conversation (CP9.6 Stage 3, plan §2.1, §4A A-D).
+
+Cards are offered under a saved Lucy-side turn and carry signed tokens (:mod:`.confirm`).
+Three kinds of consequential action stay distinct:
+
+* **a paid reassessment** (``challenge``, and ``retry`` of an argument whose assessment
+  did not complete): Lucy independently reassesses the owner's point;
+* **a proposed revision** (``decide``): approve or decline a formal change to her research;
+* **a recorded agreement** (``agree``): with the discussed view, naming every condition.
+
+None of them applies anything to Your View, selections, bets or portfolios (CP9.7).
+
+This module builds tokens and words. It records nothing; the service runs confirmed
+actions under the conversation guard and the desk's own safeguards.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+from . import confirm
+from .challenges import _up, card_lines
+from .collaboration import assessment_reserved_usd
+
+FAILED_NOTICE = (
+    "Your point is recorded, but Lucy's reassessment didn't complete{why}. Nothing further "
+    "happens unless you ask again."
+)
+WHY = {
+    "budget": " (the AI allowance couldn't cover it)",
+    "insufficient_allowance": " (the AI allowance couldn't cover it)",
+    "provider_busy": " (the AI service was busy)",
+    "timeout": " (it took too long)",
+    "already_used": " (that confirmation had already been used)",
+    "rejected": " (her reply didn't pass the research checks, so nothing changed)",
+}
+CHARGED = " This attempt still used a small amount of the month's AI allowance."
+STALE = "That card is out of date, so nothing was done. Here is the latest view."
+OUTCOMES = {
+    "challenge_started": "Lucy is reassessing your point.",
+    "challenge_returned": "That point was already recorded; nothing was repeated.",
+    "retry_started": "Lucy is trying the reassessment again.",
+    "retry_answered": "Lucy has already answered that point.",
+    "busy": "Lucy is already reassessing this.",
+    "agreed": "Your agreement with the discussed view is recorded. Nothing is applied to "
+    "Your View.",
+    "agree_returned": "Your agreement was already recorded.",
+    "approved": "Revision approved. Lucy's research now uses it.",
+    "declined": "Revision declined. Lucy's research is unchanged.",
+    "decided_already": "That revision has already been decided.",
+    "insufficient_allowance": "The AI allowance left this month can't cover a reassessment "
+    "(up to US${needed:.2f}).",
+    "frozen": "This discussion was based on research that has since been revised.",
+    "context_changed": "You've moved to another match, so nothing was done.",
+    "invalid": "That card can't be used. Nothing was done.",
+    "unavailable": "Confirmations aren't available just now. Nothing was done.",
+}
+
+
+def challenge_token(view: dict, *, user_id: str, fixture_id: int, reply_seq: int,
+                    draft: dict) -> str:  # fmt: skip
+    d = (view or {}).get("discussion") or {}
+    return confirm.mint(act="challenge", user_id=user_id, fixture_id=fixture_id,
+                        reply_seq=reply_seq, run_id=draft["run_id"],
+                        thread_id=d.get("thread_id"), parent=d.get("last_hash"),
+                        draft=draft)  # fmt: skip
+
+
+def follow_up_tokens(view: dict, result: dict, *, user_id: str, fixture_id: int,
+                     reply_seq: int) -> list[str]:  # fmt: skip
+    """Cards under a completed or failed assessment: a retry for an argument still
+    waiting; a decision on a proposed revision; agreement with a changed discussed view.
+    Conditional scenarios are never offered for automatic activation."""
+    out: list[str] = []
+    run_id = (view or {}).get("run_id")
+    d = (view or {}).get("discussion") or {}
+    waiting = d.get("awaiting_assessment")
+    common = {"user_id": user_id, "fixture_id": fixture_id, "reply_seq": reply_seq,
+              "run_id": run_id}  # fmt: skip
+    if result.get("outcome") != "assessed":
+        if waiting:
+            out.append(confirm.mint(act="retry", thread_id=d.get("thread_id"),
+                                    parent=waiting["round_hash"],
+                                    argument_id=waiting["argument_id"], **common))  # fmt: skip
+        return out
+    rev = result.get("revision")
+    if rev is not None:
+        for dec in ("approved", "declined"):
+            out.append(confirm.mint(act="decide", revision=int(rev), decision=dec, **common))
+    if d.get("active") and not d.get("agreed_current"):
+        out.append(confirm.mint(act="agree", thread_id=d.get("thread_id"),
+                                parent=d.get("last_hash"), snapshot=d.get("snapshot_hash"),
+                                **common))  # fmt: skip
+    return out
+
+
+def result_turn(result: dict) -> tuple[str, str, str]:
+    """``(role, text, status)`` for the conversation turn that reports an assessment."""
+    oc = result.get("outcome")
+    charged = Decimal(str(result.get("charged_usd") or 0)) > 0
+    if oc == "assessed":
+        a = result.get("assessment") or {}
+        text = f"**{a.get('outcome') or 'Reassessed'}.** {a.get('rationale') or ''}".strip()
+        if result.get("revision") is not None:
+            text += ("\n\nThis rests on evidence in my research, so I've proposed it as a "
+                     "formal revision. It only takes effect if you approve it.")  # fmt: skip
+        return "lucy", text, "ok"
+    if oc in ("answered", "busy"):
+        return "", "", ""  # nothing to report: already answered, or in flight elsewhere
+    why = WHY.get(result.get("reason") or oc, "")
+    text = FAILED_NOTICE.format(why=why) + (CHARGED if charged else "")
+    return "notice", text, "failed"
+
+
+def describe(claims: dict, *, home: str, away: str, view: dict | None) -> dict:
+    """The card's words for rendering (from the verified token's claims)."""
+    act = claims["act"]
+    if act == "challenge":
+        return {"act": act, **card_lines(claims["draft"], home=home, away=away),
+                "go": "Ask Lucy to reassess", "no": "Not now"}  # fmt: skip
+    if act == "retry":
+        return {"act": act, "title": "Ask Lucy to try the reassessment again?",
+                "change": "Your point stays as it is; it isn't recorded twice.",
+                "cost": f"Paid check, about US${_up(assessment_reserved_usd())}. Lucy decides "
+                "independently.", "go": "Try again", "no": "Not now"}  # fmt: skip
+    if act == "decide":
+        word = "Approve" if claims["dec"] == "approved" else "Decline"
+        return {"act": act, "title": f"Revision {claims['rev']}", "go": word,
+                "decision": claims["dec"],
+                "cost": "Free. Approving changes Lucy's research; it never changes Your View, "
+                "selections or portfolios."}  # fmt: skip
+    d = (view or {}).get("discussion") or {}
+    conds = [c.get("text") or c.get("id") for c in d.get("open_conditions") or ()]
+    title = ("Agree with this discussed view, if these conditions hold?" if conds
+             else "Agree with this discussed view?")  # fmt: skip
+    return {"act": act, "title": title, "conditions": conds, "go": "I agree", "no": "Not now",
+            "cost": "Free. Recording agreement approves no revision and applies nothing to "
+            "Your View."}  # fmt: skip
+
+
+__all__ = ["OUTCOMES", "STALE", "challenge_token", "describe", "follow_up_tokens",
+           "result_turn"]  # fmt: skip

@@ -1,0 +1,528 @@
+"""CP9.6 Stage 3: conversational collaborative judgement (offline, scripted).
+
+The owner discusses Lucy's research in the chat. A concrete, reassessable point becomes a
+draft (read-only tool) and a compact card under her reply; only the owner's confirmation
+starts the paid, independent reassessment (the existing C2b path). Cards carry signed
+tokens bound to the displayed state and the originating reply; execution is single-use.
+A completed reassessment selects the new discussed view, with the original research one
+click away. Research validation details are consolidated (refinement F).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import time
+
+import pytest
+
+from diski9.app import create_app
+from diski9.app.data import ScreenerData
+from diski9.app.lucy_research_ui import CONTINUE, findings
+from diski9.app.lucy_views import options, select
+from diski9.db import make_engine
+from diski9.football_tools import FootballStore
+from diski9.lucy import challenges as drafts
+from diski9.lucy import confirm
+from diski9.lucy.demo import build_demo_service, demo_owner, ticking
+from diski9.lucy.history import StaleReply
+from diski9.lucy.registry import _research_view
+from diski9.research_service.settings import TrustedOwner
+
+from . import demo_store as D
+from .test_app import _text
+
+CONCRETE = "I disagree, the squad effect should be -0.25 instead. Please reassess."
+
+
+@pytest.fixture(scope="module")
+def env(tmp_path_factory):
+    path = tmp_path_factory.mktemp("lucy_s3") / "demo.sqlite"
+    D.build(path)
+    data = ScreenerData(make_engine(f"sqlite:///{path}"), ttl_seconds=0, clock=lambda: D.NOW)
+    store = FootballStore(f"sqlite:///{path}", clock=lambda: D.NOW)
+    return data, store
+
+
+def researched(store, fid=D.MAIN):
+    svc = build_demo_service(store, ticking(lambda: D.NOW))
+    svc.judge.run_in_thread = False
+    svc.research_start(fid, confirmed=True)
+    svc.desk._jobs[(demo_owner().user_id, fid)].thread.join(10)
+    svc.set_context(None, fid)
+    return svc
+
+
+def ledger(svc):
+    owner = TrustedOwner(demo_owner(D.NOW).user_id, established_by="server_session")
+    repo = svc.runtime.repo_for(owner)
+    return [(r["units"].get("activity"), r["units"]["kind"]) for r in repo.ledger
+            if r["operation"] == "lookup"]  # fmt: skip
+
+
+def assessments(svc):
+    """Paid assessment rows only (not the conversation turns' own reservations)."""
+    owner = TrustedOwner(demo_owner(D.NOW).user_id, established_by="server_session")
+    repo = svc.runtime.repo_for(owner)
+    return [r["units"]["kind"] for r in repo.ledger
+            if r["operation"] == "lookup" and r["model"] != "scripted-demo"]  # fmt: skip
+
+
+def card_tokens(svc, fid=D.MAIN, act=None):
+    s = svc.open()
+    out = []
+    for _, lst in sorted(svc.cards_for(s, fid).items()):
+        out += [tok for tok, c, _, _ in lst if act is None or c["act"] == act]
+    return out
+
+
+def challenge(svc):
+    svc.send(None, CONCRETE, bound=svc.binding())
+    (tok,) = card_tokens(svc, act="challenge")
+    return tok
+
+
+# ------------------------------------------------------------------ drafts
+def _view(store):
+    svc = researched(store)
+    return svc, svc.research_view(D.MAIN)
+
+
+def _args(**kw):
+    base = {"area": "squad", "side": "home", "semantics": "replace", "direction": "down",
+            "value": "-0.25", "point": "His replacement rarely scores.", "kind": None,
+            "source": None, "condition": None}  # fmt: skip
+    return {**base, **kw}
+
+
+def test_draft_validation_replace_add_and_refusals(env):
+    _, store = env
+    _, v = _view(store)
+    ok = drafts.validate(_args(), v, fixture_id=D.MAIN, numbers=True)
+    assert ok.draft["semantics"] == "replace" and ok.draft["current"] == "-0.15"
+    assert ok.draft["research_ref"] == "categories.squad.effects[0]"
+    add = drafts.validate(_args(semantics="add", value="-0.05"), v, fixture_id=D.MAIN,
+                          numbers=True)  # fmt: skip
+    assert add.draft and add.draft["current"] is None
+    bad = {
+        "bad_value": _args(value="lots"),
+        "words_only": _args(),  # numbers not permitted for this match
+        "same_value": _args(value="-0.15"),
+        "direction_mismatch": _args(direction="up"),
+        "no_effect_to_replace": _args(side="away"),
+        "empty_point": _args(point="  "),
+        "out_of_range": _args(value="-2.00"),
+    }
+    for code, args in bad.items():
+        got = drafts.validate(args, v, fixture_id=D.MAIN, numbers=code != "words_only")
+        assert (got.draft, got.problem) == (None, code)
+    assert drafts.validate(_args(), None, fixture_id=D.MAIN, numbers=True).problem == "no_research"
+
+
+def test_card_words_state_replacement_and_cost_plainly(env):
+    _, store = env
+    _, v = _view(store)
+    d = drafts.validate(_args(), v, fixture_id=D.MAIN, numbers=True).draft
+    w = drafts.card_lines(d, home="Brookvale", away="Ashford")
+    assert w["title"] == "Ask Lucy to reconsider Brookvale's Squad & Availability adjustment?"
+    assert "Now −0.15 xG; you suggest −0.25 xG instead (replacing hers" in w["change"]
+    assert "net change −0.10 xG" in w["change"]
+    assert w["cost"].startswith("Paid check, about US$0.09")  # rounded up, never understated
+    a = drafts.card_lines({**d, "semantics": "add", "current": None, "value": "-0.05"},
+                          home="Brookvale", away="Ashford")  # fmt: skip
+    assert "in addition to Lucy's adjustments" in a["change"]
+    arg, target = drafts.argument_from(d, home="Brookvale", away="Ashford", number=1)
+    assert arg["suggested_value"] == "-0.25" and target["category"] == "squad"
+    assert "replacing her adjustment rather than adding to it" in arg["elements"][0]["text"]
+
+
+def test_exploration_gets_conversation_and_no_card(env):
+    _, store = env
+    svc = researched(store)
+    for text in ("What did your research find?", "What if their striker is fit after all?",
+                 "Why do you think the squad matters here?"):  # fmt: skip
+        _, r = svc.send(None, text, bound=svc.binding())
+        assert r.status == "completed"
+    assert card_tokens(svc) == [] and assessments(svc) == []
+
+
+# ---------------------------------------------------------- confirmation path
+def test_concrete_point_offers_one_card_and_nothing_is_recorded(env):
+    _, store = env
+    svc = researched(store)
+    tok = challenge(svc)
+    c = confirm.verify(tok, user_id=demo_owner().user_id)
+    assert c["act"] == "challenge" and c["dh"] == confirm.draft_hash(c["draft"])
+    assert c["seq"] == svc.open().thread().turns[-1].seq  # Lucy's saved reply
+    assert svc.research_view(D.MAIN)["discussion"] is None  # nothing recorded yet
+    assert assessments(svc) == []
+
+
+def test_confirm_runs_once_and_duplicates_never_pay_twice(env):
+    _, store = env
+    svc = researched(store)
+    tok = challenge(svc)
+    first = svc.confirm_card(tok, bound=svc.binding())
+    assert first["outcome"] == "challenge_started"
+    for _ in range(3):  # double clicks, a second tab: the same token
+        again = svc.confirm_card(tok, bound=svc.binding())
+        assert again["outcome"] in ("challenge_returned", "stale")
+    assert assessments(svc) == ["reservation", "settlement"]  # exactly one paid check
+    d = svc.research_view(D.MAIN)["discussion"]
+    assert [r["who"] for r in d["rounds"]] == ["owner", "lucy"]  # one argument, one answer
+    # cross-process duplicate: a fresh session state, the same token
+    svc.open().card_state.clear()
+    assert svc.confirm_card(tok, bound=svc.binding())["outcome"] == "stale"
+    assert assessments(svc) == ["reservation", "settlement"]
+
+
+def test_record_argument_returns_the_same_round_for_the_same_nonce(env):
+    _, store = env
+    svc = researched(store)
+    tok = challenge(svc)
+    p, owner = svc._owner()
+    c = confirm.verify(tok, user_id=p.user_id)
+    a = svc.judge.record_argument(p, owner, c, home="Brookvale", away="Ashford")
+    b = svc.judge.record_argument(p, owner, c, home="Brookvale", away="Ashford")
+    assert (a["outcome"], b["outcome"]) == ("created", "returned")
+    assert a["argument_id"] == b["argument_id"] == "A1"
+
+
+def test_a_newer_reply_makes_the_card_stale(env):
+    _, store = env
+    svc = researched(store)
+    tok = challenge(svc)
+    svc.send(None, "Actually, what's the kick-off time?", bound=svc.binding())
+    assert svc.confirm_card(tok, bound=svc.binding())["outcome"] == "stale"
+    assert svc.research_view(D.MAIN)["discussion"] is None and assessments(svc) == []
+
+
+def test_guard_is_the_conversation_writer_lock(env):
+    """The latest-reply check and the action hold the same lock every conversation write
+    takes: a write attempted during the guard waits until the action is done."""
+    import threading
+
+    _, store = env
+    svc = researched(store)
+    challenge(svc)
+    conv = svc.sessions.history.bind(demo_owner().user_id, "lucy")
+    seq = conv.latest_reply_seq(D.MAIN)
+    order = []
+
+    def writer():
+        from diski9.lucy.sessions import Turn
+
+        conv.append(D.MAIN, [Turn("lucy", "late", D.NOW)])
+        order.append("write")
+
+    with conv.guard(D.MAIN, seq):
+        t = threading.Thread(target=writer)
+        t.start()
+        time.sleep(0.2)
+        order.append("action")
+    t.join(5)
+    assert order == ["action", "write"]
+    with pytest.raises(StaleReply), conv.guard(D.MAIN, seq):
+        pass
+
+
+def test_altered_expired_foreign_and_other_match_tokens_are_refused(env):
+    _, store = env
+    svc = researched(store)
+    tok = challenge(svc)
+    body, sig = tok.split(".")
+    claims = json.loads(confirm._unb64(body))
+    forged = confirm._b64(
+        confirm.canonical({**claims, "draft": {**claims["draft"], "value": "-0.90"}}).encode()
+    )
+    assert svc.confirm_card(f"{forged}.{sig}", bound=svc.binding())["outcome"] == "invalid"
+    with pytest.raises(confirm.TokenInvalid) as e:
+        confirm.verify(tok, user_id="00000000-0000-0000-0000-000000000000")
+    assert e.value.reason == "owner"
+    with pytest.raises(confirm.TokenInvalid) as e:
+        confirm.verify(tok, user_id=demo_owner().user_id, now=time.time() + 3600)
+    assert e.value.reason == "expired"
+    other = {**svc.binding(), "f": D.MAIN + 1}
+    assert svc.confirm_card(tok, bound=other)["outcome"] == "context_changed"
+    stale_screen = {**svc.binding(), "g": svc.binding()["g"] - 1}
+    assert svc.confirm_card(tok, bound=stale_screen)["outcome"] == "context_changed"
+    assert assessments(svc) == []
+
+
+# --------------------------------------------------------------- views
+def test_completed_reassessment_selects_the_discussed_view(env):
+    _, store = env
+    svc = researched(store)
+    svc.confirm_card(challenge(svc), bound=svc.binding())
+    v = svc.research_view(D.MAIN)
+    assert svc.view_choice(D.MAIN) == "discussed"
+    sel = select(v, svc.view_choice(D.MAIN))
+    assert sel["view_badge"] == "Proposed (not approved)"
+    assert sel["finals"]["home"]["final"] == v["discussion"]["finals"]["home"]  # 1.31
+    assert sel["probabilities"]["research"]["home"] != v["probabilities"]["research"]["home"]
+    orig = select(v, "research")  # the original research, one click away and unchanged
+    assert orig["finals"] == v["finals"] and orig["view_note"].startswith("Showing Lucy's original")
+    assert [k for k, _ in options(v)][:2] == ["research", "discussed"]
+    assert v["source"] == "original"  # nothing approved: the research itself is unchanged
+
+
+def test_follow_up_cards_agree_and_decide_are_bound_and_single_use(env):
+    _, store = env
+    svc = researched(store)
+    svc.confirm_card(challenge(svc), bound=svc.binding())
+    agree = card_tokens(svc, act="agree")
+    decide = card_tokens(svc, act="decide")
+    assert len(agree) == 1 and len(decide) == 2  # Approve and Decline of revision 1
+    assert svc.confirm_card(agree[0], bound=svc.binding())["outcome"] == "agreed"
+    assert svc.confirm_card(agree[0], bound=svc.binding())["outcome"] == "agree_returned"
+    v = svc.research_view(D.MAIN)
+    assert v["agreed"] and v["revisions"][0]["decision"] is None  # agreeing approves nothing
+    assert svc.confirm_card(decide[1], bound=svc.binding())["outcome"] == "declined"
+    assert svc.confirm_card(decide[0], bound=svc.binding())["outcome"] == "decided_already"
+    assert svc.research_view(D.MAIN)["revisions"][0]["decision"] == "declined"
+
+
+def test_agreement_binds_the_displayed_state(env):
+    """D6: an agreement token minted for one state cannot attach to a later one."""
+    _, store = env
+    svc = researched(store)
+    svc.confirm_card(challenge(svc), bound=svc.binding())
+    tok = svc.panel_tokens(D.MAIN)["agree"]
+    p, owner = svc._owner()
+    c = confirm.verify(tok, user_id=p.user_id)
+    moved = {**c, "parent": "0" * 64}
+    assert svc.judge.agree_bound(p, owner, moved)["outcome"] == "stale"
+    assert not svc.research_view(D.MAIN)["agreed"]
+
+
+def test_failed_assessment_records_the_point_and_offers_an_explicit_retry(env, monkeypatch):
+    import diski9.lucy.demo_research as dr
+
+    _, store = env
+    svc = researched(store)
+    real = dr.demo_assessment
+    monkeypatch.setattr(dr, "demo_assessment", lambda payload: {"kind": "nonsense"})
+    svc.confirm_card(challenge(svc), bound=svc.binding())
+    last = svc.open().thread().turns[-1]
+    assert last.role == "notice" and "Your point is recorded" in last.text
+    assert "Nothing further happens unless you ask again" in last.text
+    d = svc.research_view(D.MAIN)["discussion"]
+    assert d["awaiting_assessment"]["argument_id"] == "A1"  # recorded, unanswered
+    first = assessments(svc)
+    assert first == ["reservation", "settlement"]  # one attempt, no silent retry
+    (retry,) = card_tokens(svc, act="retry")
+    monkeypatch.setattr(dr, "demo_assessment", real)
+    assert svc.confirm_card(retry, bound=svc.binding())["outcome"] == "retry_started"
+    d = svc.research_view(D.MAIN)["discussion"]
+    assert [r["who"] for r in d["rounds"]] == ["owner", "lucy"]  # never duplicated
+    assert assessments(svc) == first + ["reservation", "settlement"]
+    for _ in range(2):  # the same retry again: no second dispatch
+        assert svc.confirm_card(retry, bound=svc.binding())["outcome"] in (
+            "retry_answered", "stale")  # fmt: skip
+    assert len(assessments(svc)) == 4
+
+
+def test_a_retry_card_used_after_its_attempt_failed_cannot_reserve_again(env, monkeypatch):
+    """The ledger identifier is the confirmation's: even with the argument still waiting
+    and the card's reply still the newest, the same confirmation cannot pay twice."""
+    import diski9.lucy.demo_research as dr
+
+    _, store = env
+    svc = researched(store)
+    monkeypatch.setattr(dr, "demo_assessment", lambda payload: {"kind": "nonsense"})
+    svc.confirm_card(challenge(svc), bound=svc.binding())
+    (retry,) = card_tokens(svc, act="retry")
+    p, owner = svc._owner()
+    c = confirm.verify(retry, user_id=p.user_id)
+    lid = confirm.lookup_id(c["n"])
+    r1 = svc.judge._assess(p, owner, c["run"], c["thr"], c["arg"], lid)
+    r2 = svc.judge._assess(p, owner, c["run"], c["thr"], c["arg"], lid)
+    assert r1["outcome"] == "rejected" and (r2["outcome"], r2["reason"]) == (
+        "refused",
+        "already_used",
+    )
+    assert assessments(svc).count("reservation") == 2  # the original and one retry
+
+
+def test_in_flight_guard_allows_one_attempt_per_argument(env):
+    _, store = env
+    svc = researched(store)
+    with svc.judge.locks.hold("lucy-assess:x:t:A1") as a, \
+            svc.judge.locks.hold("lucy-assess:x:t:A1") as b:  # fmt: skip
+        assert (a, b) == (True, False)
+    with svc.judge.locks.hold("lucy-assess:x:t:A1") as again:
+        assert again
+
+
+# ------------------------------------------------------------ presentation
+def test_findings_have_no_discuss_form_and_point_to_the_chat(env):
+    data, store = env
+    svc = researched(store)
+    app = create_app(data, lucy=svc)
+    with app.server.test_request_context("/lucy"):
+        _, c = svc.set_context(None, D.MAIN)
+        t = _text(findings(svc, c))
+    assert CONTINUE in t
+    for gone in ("Discuss with Lucy", "Ask Lucy to reassess", "Discuss further",
+                 "Let Lucy decide"):  # fmt: skip
+        assert gone not in t
+
+
+def test_findings_follow_the_selected_view(env):
+    data, store = env
+    svc = researched(store)
+    svc.confirm_card(challenge(svc), bound=svc.binding())
+    app = create_app(data, lucy=svc)
+    with app.server.test_request_context("/lucy"):
+        _, c = svc.set_context(None, D.MAIN)
+        t = _text(findings(svc, c))
+        assert "Proposed (not approved)" in t and "instead of" in t and "−0.20 xG" in t
+        svc.choose_view(D.MAIN, "research")
+        t = _text(findings(svc, c))
+        assert "Showing Lucy's original research (a discussed view exists)." in t
+
+
+def test_validation_details_are_consolidated_and_tools_see_only_validated_research():
+    """Refinement F with a real recovered record (the C2a reliability helpers)."""
+    from diski9.lucy import recovery_view
+
+    from .test_cp96s2r import _recovered
+
+    o = _recovered()
+    rec = recovery_view.view(o.recovery, [{"code": r.code, "where": r.where}
+                                          for r in o.excluded])  # fmt: skip
+    (eff,) = o.proposal.category("squad").effects
+    v = {
+        "available": True,
+        "run_id": "r",
+        "state": "A",
+        "recovery": rec,
+        "summary": o.proposal.summary,
+        "anchor": {},
+        "revisions": [],
+        "factors": [
+            {
+                "area": "Squad & Availability",
+                "category": "squad",
+                "side": eff.side,
+                "mechanism": "availability",
+                "direction": "down",
+                "value": str(eff.value),
+                "rationale": o.proposal.category("squad").rationale,
+                "evidence": [{"id": i, "claim": "c"} for i in eff.evidence_ids],
+            }
+        ],
+    }
+    rec = v["recovery"]
+    assert rec["partly_withdrawn"] and isinstance(rec["coverage_changes"], int)
+    out = _research_view(v, True)
+    text = json.dumps(out)
+    assert "[Removed in recovery" not in text  # markers never reach the model
+    assert "validation" in out and any(f.get("partly_withdrawn") for f in out["factors"]) or \
+        not v["factors"]  # fmt: skip
+    for e in rec["excluded"]:  # excluded evidence never appears among factor evidence
+        assert all(x.get("id") != e["id"] for f in out["factors"] for x in f["evidence"])
+    assert (
+        recovery_view.clean("A. [Removed in recovery: relied on excluded evidence E1.]")[0] == "A."
+    )
+
+
+def test_dropdown_is_sorted_by_home_then_away_then_kickoff(env):
+    data, store = env
+    svc = researched(store)
+    from diski9.app.lucy_ui import match_card
+
+    app = create_app(data, lucy=svc)
+    with app.server.test_request_context("/lucy"):
+        kids = match_card(svc, svc.context(svc.open()))
+    picker = next(k for k in kids if getattr(k, "id", None) == {"type": "lucy-pick", "w": "lw"})
+    labels = [o["label"] for o in picker.options]
+    key = [tuple(x.casefold() for x in lab.split(" · ")[0].split(" v ")) for lab in labels]
+    assert key == sorted(key) and len(labels) > 1
+
+
+def test_nothing_is_applied_to_your_view_selections_or_portfolios():
+    """Stage 3's new modules import no writer of Your View, drafts, selections, entries or
+    portfolios (the same rule as the earlier Lucy modules)."""
+    import ast
+    import pathlib
+
+    root = pathlib.Path(__file__).resolve().parents[1] / "src" / "diski9"
+    forbidden = ("your_view", "drafts", "submissions", "portfolios", "adoption", "persist",
+                 "entries")  # fmt: skip
+    for path in (root / "lucy" / "cards.py", root / "lucy" / "confirm.py",
+                 root / "lucy" / "challenges.py", root / "lucy" / "locks.py",
+                 root / "app" / "lucy_views.py"):  # fmt: skip
+        tree = ast.parse(path.read_text())
+        mods = {n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
+        mods |= {a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
+        assert not any(f in m for m in mods for f in forbidden), (path.name, mods)
+
+
+def test_worker_reply_carries_a_signed_card_for_the_web(env):
+    """LiveKit path: the worker offers the same card; the web keeps it only after the
+    signature and owner verify."""
+    _, store = env
+    svc = researched(store)
+    tok = challenge(svc)
+    s = svc.open()
+    s.cards.clear()
+    assert svc.accept_card(tok, D.MAIN) and card_tokens(svc) == [tok]
+    assert not svc.accept_card(tok + "x", D.MAIN)
+    assert not svc.accept_card(tok, D.MAIN + 1)
+
+
+def test_conditional_scenarios_are_never_selected_automatically():
+    v = {"available": True, "finals": {"home": {"baseline": "1.5", "final": "1.4"},
+                                       "away": {"baseline": "1.2", "final": "1.2"}},
+         "probabilities": {"baseline": {}, "research": {"home": 0.4}},
+         "discussion": {"active": [{"conditional": True}], "finals": None,
+                        "conditional": [{"texts": ["Smith is fit"], "finals": {"home": "1.6",
+                                                                               "away": "1.2"},
+                                         "probabilities": {"home": "0.45"}}]}}  # fmt: skip
+    assert [k for k, _ in options(v)] == ["research", "c0"]  # no unconditional discussed view
+    assert select(v, "discussed")["view_value"] == "research"
+    c0 = select(v, "c0")
+    assert c0["view_badge"] == "Conditional: if Smith is fit"
+    assert c0["finals"]["home"]["final"] == "1.6"
+
+
+def test_token_fields_are_all_bound(env):
+    """C4: every bound field is under the signature."""
+    _, store = env
+    svc = researched(store)
+    tok = challenge(svc)
+    body, sig = tok.split(".")
+    claims = json.loads(confirm._unb64(body))
+    for k in ("u", "f", "seq", "run", "thr", "parent", "act", "exp", "n", "dh"):
+        changed = dict(claims)
+        changed[k] = "x" if not isinstance(claims.get(k), int) else claims[k] + 1
+        forged = confirm._b64(confirm.canonical(changed).encode())
+        with pytest.raises(confirm.TokenInvalid):
+            confirm.verify(f"{forged}.{sig}", user_id=demo_owner().user_id)
+
+
+def test_replace_semantics_change_the_value_rather_than_adding(env):
+    _, store = env
+    svc = researched(store)
+    svc.confirm_card(challenge(svc), bound=svc.binding())
+    d = svc.research_view(D.MAIN)["discussion"]
+    (a,) = d["active"]
+    assert a["relation"] == "overrides_research_effect" and a["value"] == "-0.20"
+    assert d["finals"]["home"] == "1.31"  # 1.51 - 0.20, not 1.51 - 0.15 - 0.20
+
+
+def test_insufficient_allowance_records_the_point_but_never_dispatches(env, monkeypatch):
+    _, store = env
+    svc = researched(store)
+    tok = challenge(svc)
+    real = svc.usage
+
+    def poor():
+        return {**real(), "remaining_usd": 0}
+
+    monkeypatch.setattr(svc, "usage", poor)
+    assert svc.confirm_card(tok, bound=svc.binding())["outcome"] == "insufficient_allowance"
+    assert assessments(svc) == []
+    assert svc.open().thread().turns[-1].role == "notice"
+    assert dataclasses.is_dataclass(svc.open().thread().turns[-1])

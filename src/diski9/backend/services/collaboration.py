@@ -374,9 +374,16 @@ class _Base:
         return sc.recalculate(sc.current_snapshot(st.thread))
 
     # ------------------------------------------------------------------ writing
-    def _append(self, thread_id: str, kind: str, content: dict, key: str, expected_parent):
+    def _append(self, thread_id: str, kind: str, content: dict, key: str, expected_parent,
+                outcome: dict | None = None):  # fmt: skip
+        """Append one round. ``outcome`` (optional, CP9.6 Stage 3) receives
+        ``{"created": True}`` when this call stored the round and ``{"created": False}``
+        when an idempotent retry returned the stored one, so a caller can act (for
+        example reserve a paid assessment) only for the request that created it."""
         self._check()
         key = _key(key)
+        if outcome is not None:
+            outcome["created"] = False
         st, run, problems, _ = self._verified(thread_id)
         existing = st.round_for_key(key)
         if existing is not None:  # an idempotent retry returns the stored round
@@ -403,6 +410,8 @@ class _Base:
             if again is not None:  # a concurrent identical retry won the race
                 return self._same(again, kind, content, thread_id)
             raise
+        if outcome is not None:
+            outcome["created"] = True
         return self.read(st.id)
 
     def _same(self, rnd: sc.Round, kind: str, content: dict, thread_id: str) -> dict:
@@ -467,11 +476,15 @@ class OwnerCollaboration(_Base):
                 raise
             raise IdempotencyConflict("idempotency key already used") from None
 
-    def argue(self, thread_id: str, content: dict, *, idempotency_key: str, expected_parent):
-        return self._append(thread_id, "argument", content, idempotency_key, expected_parent)
+    def argue(self, thread_id: str, content: dict, *, idempotency_key: str, expected_parent,
+              outcome: dict | None = None):  # fmt: skip
+        return self._append(thread_id, "argument", content, idempotency_key, expected_parent,
+                            outcome)  # fmt: skip
 
-    def agree(self, thread_id: str, content: dict, *, idempotency_key: str, expected_parent):
-        return self._append(thread_id, "agreement", content, idempotency_key, expected_parent)
+    def agree(self, thread_id: str, content: dict, *, idempotency_key: str, expected_parent,
+              outcome: dict | None = None):  # fmt: skip
+        return self._append(thread_id, "agreement", content, idempotency_key, expected_parent,
+                            outcome)  # fmt: skip
 
     def withdraw_agreement(
         self, thread_id: str, content: dict, *, idempotency_key: str, expected_parent

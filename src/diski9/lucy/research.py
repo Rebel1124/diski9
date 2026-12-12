@@ -289,11 +289,13 @@ class ResearchDesk:
             c = (cur.get("adjustments") or {}).get(key) or (cur.get("qualitative") or {}).get(key)
             if not c:
                 continue
-            for eff in c.get("effects") or []:
+            for idx, eff in enumerate(c.get("effects") or []):
                 ev = [self._evidence(ev_index, run, i) for i in eff.get("evidence_ids") or []]
                 factors.append({
                     "area": AREAS.get(key, key),
                     "category": key,
+                    # the effect's reference in the current anchor (Stage 3 drafts)
+                    "ref": f"categories.{key}.effects[{idx}]",
                     "event_key": next((e.get("event_key") for e in ev if e), None),
                     "side": eff["side"],
                     "value": eff.get("value"),

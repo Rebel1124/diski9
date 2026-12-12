@@ -2802,3 +2802,35 @@ h4.lucy-f-head { display: block; margin: 0 0 4px; font-size: 15.5px; font-weight
 .lucy-f-rec-list li { margin: 3px 0; }
 .lucy-f-rec-list q { color: var(--text); font-style: italic; }
 @media (max-width: 560px) { h4.lucy-f-head { font-size: 15px; } .lucy-f-list { grid-template-columns: 1fr; } }
+
+/* CP9.6 Stage 3: inline confirmation cards in Lucy's conversation (compact, plain) */
+.lucy-cc {
+  margin: 4px 0 12px 44px;
+  max-width: 560px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent);
+  border-left-width: 3px;
+  border-radius: 10px;
+  background: var(--accent-dim);
+  font-size: 14px;
+}
+.lucy-cc-title { font-weight: 700; margin-bottom: 4px; }
+.lucy-cc-change { margin-bottom: 4px; }
+.lucy-cc-point { color: var(--text-muted, #9aa4b2); font-style: italic; margin-bottom: 4px; }
+.lucy-cc-extra, .lucy-cc-cost { font-size: 12.5px; color: var(--text-muted, #9aa4b2); }
+.lucy-cc-cond { margin: 2px 0 4px 18px; font-size: 13px; }
+.lucy-cc-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.lucy-cc-done { margin-top: 6px; font-size: 13px; color: var(--accent); }
+.lucy-continue { margin: 10px 0 4px; font-weight: 600; }
+.lucy-view-bar { margin: 4px 0 8px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.lucy-view-badge {
+  font-size: 12px; padding: 2px 8px; border-radius: 999px;
+  border: 1px solid var(--accent); color: var(--accent);
+}
+.lucy-view-note { margin: 6px 0 2px; }
+.lucy-f-discussed { border-left: 2px dashed var(--accent); padding-left: 10px; }
+.lucy-f-integrity { color: #f0857a; margin: 4px 0; }
+.lucy-validation { margin-top: 14px; }
+@media (max-width: 640px) {
+  .lucy-cc { margin-left: 0; max-width: none; }
+}

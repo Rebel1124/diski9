@@ -89,6 +89,7 @@ def live_pieces(*, engine=None, store=None, client=None) -> LivePieces:
     from diski9.research_service.settings import runtime_from_env
 
     from .collaboration import JudgementDesk
+    from .locks import PgLocks
     from .model import OpenAIConversationModel
     from .sessions import SessionStore
 
@@ -104,6 +105,8 @@ def live_pieces(*, engine=None, store=None, client=None) -> LivePieces:
         rt,
         OpenAIResponsesProvider(client, ASSESSMENT),
         store=lambda uid, actor: PostgresJudgementRepository(engine, user_id=uid, actor=actor),
+        # Stage 3: one paid assessment attempt per argument at a time, across processes
+        locks=PgLocks(engine),
     )
     return LivePieces(
         engine=engine,

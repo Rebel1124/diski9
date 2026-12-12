@@ -99,11 +99,46 @@ def _research_goals(research: dict | None):
 def research_label(research: dict) -> str:
     """The research anchor in the same words as ``lucy.research.anchor_label`` (tested
     equal; this module imports nothing from the Lucy package)."""
+    if research.get("view_value") not in (None, "research") and research.get("view_label"):
+        return research["view_label"]  # the discussed view or a conditional scenario
     a = research.get("anchor") or {}
     src = (
         f"approved revision {a.get('seq')}" if a.get("kind") == "revision" else "original research"
     )
     return f"Lucy's research ({src})"
+
+
+def _short(research: dict | None) -> str:
+    """The research column's short name for the selected view."""
+    v = (research or {}).get("view_value")
+    if v == "discussed":
+        return "Discussed view"
+    if isinstance(v, str) and v.startswith("c"):
+        return "If scenario"
+    return "Lucy's research"
+
+
+def view_toggle(research: dict | None):
+    """Research | Discussed view | If … (plan §4A B): shown only when there is more than
+    the research to choose from. Switching is local and free."""
+    opts = (research or {}).get("view_options") or []
+    if len(opts) < 2:
+        return None
+    return html.Div(
+        [
+            dcc.RadioItems(
+                id={"type": "lucy-ref-view", "w": "lw"},
+                options=[{"label": label, "value": k} for k, label in opts],
+                value=research.get("view_value") or "research",
+                inline=True,
+                className="ref-markets segmented lucy-view-toggle",
+            ),
+            html.Span(research.get("view_badge") or "", className="lucy-view-badge"),
+            html.P(research["view_note"], className="muted small")
+            if research.get("view_note") else None,
+        ],
+        className="lucy-view-bar",
+    )  # fmt: skip
 
 
 def goals_card(data, r: dict, research: dict | None = None) -> html.Div:
@@ -149,7 +184,7 @@ def goals_card(data, r: dict, research: dict | None = None) -> html.Div:
                     *(
                         [
                             row(
-                                "Lucy's research",
+                                _short(research),
                                 role_tag("Lucy", "lucy"),
                                 _research_goals(research),
                                 "Words only for this match (no model estimate)."
@@ -171,6 +206,9 @@ def goals_card(data, r: dict, research: dict | None = None) -> html.Div:
         hist = " Historical prices (no fresh consensus)." if freshness == "historical" else ""
         notes.append(html.P(MARKET_GOALS_HELP + hist + when, className="muted small"))
     if research and research.get("available"):
+        toggle = view_toggle(research)
+        if toggle is not None:
+            notes.insert(0, toggle)
         notes.append(html.P(
             f"{research_label(research)}: a proposal only, not applied to Your View.",
             className="muted small ref-research-note"))  # fmt: skip
@@ -210,7 +248,7 @@ def probabilities_block(data, r: dict, ov, market: str, research: dict | None = 
     if show_model:
         head.append(html.Th(model_head, className="num col-model"))
     if lucy:
-        head.append(html.Th("Lucy's research", className="num col-lucy"))
+        head.append(html.Th(_short(research), className="num col-lucy"))
     head += [
         html.Th("Market", className="num", title="Margin removed"),
         html.Th("Odds", className="num"),

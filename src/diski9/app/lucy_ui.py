@@ -201,11 +201,86 @@ def welcome(ctx_obj) -> html.Div:
     )
 
 
+CARD_STATE = {
+    "created": "Lucy is reassessing your point.",
+    "pending": "Lucy is trying the reassessment again.",
+    "returned": "Already recorded.",
+    "answered": "Lucy has already answered this.",
+    "agreed": "Agreement recorded.",
+    "approved": "Approved.",
+    "declined": "Declined.",
+    "decided_already": "Already decided.",
+    "dismissed": "Not now.",
+    "stale": "Out of date.",
+}
+
+
+def _card(cards: list, w: str, *, reassessing: bool) -> html.Div:
+    """One inline confirmation card (a revision's Approve and Decline share one card).
+    Compact, plain football language; the buttons carry signed tokens."""
+    tok, c, words, state = cards[0]
+    act = c["act"]
+    title = words.get("title")
+    lines = [html.Div(title, className="lucy-cc-title")]
+    if words.get("change"):
+        lines.append(html.Div(words["change"], className="lucy-cc-change"))
+    if words.get("point"):
+        lines.append(html.Div(html.Q(words["point"]), className="lucy-cc-point"))
+    if words.get("conditions"):
+        lines.append(html.Ul([html.Li(x) for x in words["conditions"]], className="lucy-cc-cond"))
+    if words.get("extra"):
+        lines.append(html.Div(words["extra"], className="lucy-cc-extra"))
+    lines.append(html.Div(words.get("cost") or "", className="lucy-cc-cost"))
+    if state is not None and state not in ("stale",):
+        text = CARD_STATE.get(state, "Done.")
+        if state in ("created", "pending") and not reassessing:
+            text = "Done. See Lucy's reply below."
+        lines.append(html.Div([icon("check", "ic-sm"), " ", text], className="lucy-cc-done",
+                              role="status"))  # fmt: skip
+    else:
+        buttons = [html.Button(words2["go"], id={"type": "lucy-card-go", "w": w, "t": t},
+                               n_clicks=0, type="button",
+                               className="ch-btn small lucy-r-go" if i == 0 or act != "decide"
+                               else "ch-btn small")
+                   for i, (t, _, words2, _) in enumerate(cards)]  # fmt: skip
+        if words.get("no"):
+            buttons.append(html.Button(words["no"], id={"type": "lucy-card-no", "w": w, "t": tok},
+                                       n_clicks=0, type="button",
+                                       className="ch-btn small lucy-cc-no"))  # fmt: skip
+        lines.append(html.Div(buttons, className="lucy-cc-actions"))
+    return html.Div(lines, className=f"lucy-cc lucy-cc-{act}", role="group",
+                    **{"aria-label": title or "Confirmation"})  # fmt: skip
+
+
+def _cards_under(entries: list, w: str, reassessing: bool) -> list:
+    """Group a reply's cards: one card per action, Approve and Decline of the same
+    revision together."""
+    groups: dict = {}
+    for e in entries:
+        c = e[1]
+        key = ("decide", c.get("rev")) if c["act"] == "decide" else (c["act"], c["n"])
+        groups.setdefault(key, []).append(e)
+    for lst in groups.values():  # a revision's card shows the state of either decision
+        state = next((x[3] for x in lst if x[3] is not None), None)
+        if state is not None:
+            lst[0] = (*lst[0][:3], state)
+    return [_card(lst, w, reassessing=reassessing) for lst in groups.values()]
+
+
 def transcript(svc, w: str, blocked: bool = False) -> list:
     s = svc.open()
     c = svc.context(s)
     turns = s.thread().turns
-    out = [welcome(c), *[_bubble(t, w) for t in turns]]
+    try:
+        cards = svc.cards_for(s, s.active) if s.active is not None else {}
+        reassessing = bool(cards) and svc.assessing(s.active)
+    except Exception:  # noqa: BLE001 - no cards; the conversation still shows
+        cards, reassessing = {}, False
+    out = [welcome(c)]
+    for t in turns:
+        out.append(_bubble(t, w))
+        if t.seq is not None and t.seq in cards:
+            out += _cards_under(cards[t.seq], w, reassessing)
     if not turns:
         out.append(
             html.Div(
@@ -355,7 +430,16 @@ def match_card(svc, c) -> list:
             "label": f"{f['home_team']} v {f['away_team']} · {f['competition']}",
             "value": f["fixture_id"],
         }
-        for f in upcoming_fixtures(svc.store)
+        # alphabetical by home team, then away team, then kick-off (presentation only:
+        # the eligible fixtures, labels and selection behaviour are unchanged)
+        for f in sorted(
+            upcoming_fixtures(svc.store),
+            key=lambda f: (
+                str(f.get("home_team", "")).casefold(),
+                str(f.get("away_team", "")).casefold(),
+                str(f.get("kickoff", "")),
+            ),
+        )  # fmt: skip
     ]
     picker = dcc.Dropdown(
         id={"type": "lucy-pick", "w": WORKSPACE},
@@ -460,12 +544,13 @@ def reference_view(c, market: str = "1X2") -> list:
     so no figure of the previous match can remain). CP9.6-E: with Lucy's research view
     (original or approved revision) as its own labelled column."""
     from .lucy_reference import reference
+    from .lucy_views import select
 
     research = None
     svc = service()
     if c is not None and svc is not None:
         try:
-            research = svc.research_view(c.fixture_id)
+            research = select(svc.research_view(c.fixture_id), svc.view_choice(c.fixture_id))
         except LucyRefused:
             research = None
     return reference(_data(), c.fixture_id if c else None, market, research=research)
@@ -749,6 +834,9 @@ def stores() -> list:
         ),  # fmt: skip
         dcc.Store(id="lucy-ctx-req", storage_type="memory"),
         dcc.Store(id="lucy-ctx-drawn", storage_type="memory"),
+        # Stage 3: polls while Lucy's confirmed reassessment runs, then redraws the
+        # conversation, the findings and the Match Reference once
+        dcc.Interval(id="lucy-card-poll", interval=1000, disabled=True),
     ]
 
 
@@ -1126,6 +1214,8 @@ def register(app) -> None:
         except LucyRefused:
             raise PreventUpdate from None
         svc.sessions.reload(s)
+        if reply.get("card"):  # Stage 3: a card offered under Lucy's reply (signed by the
+            svc.accept_card(reply["card"], reply.get("fixture_id"))  # worker; verified here)
         out = _after_turn(svc, t_ids, s_ids, i_ids, st_ids, o_ids, u_ids)
         notes = []
         if reply.get("status") == "failed" and not reply.get("reason"):
@@ -1308,6 +1398,117 @@ def register(app) -> None:
     lucy_research_ui.register(app, service, _current, reference_view)
 
     @app.callback(
+        Output({"type": "lucy-transcript", "w": ALL}, "children", allow_duplicate=True),
+        Output({"type": "lucy-findings", "w": ALL}, "children", allow_duplicate=True),
+        Output({"type": "lucy-ref", "w": ALL}, "children", allow_duplicate=True),
+        Output({"type": "lucy-usage", "w": ALL}, "children", allow_duplicate=True),
+        Output({"type": "lucy-status", "w": ALL}, "children", allow_duplicate=True),
+        Output("lucy-card-poll", "disabled", allow_duplicate=True),
+        Input({"type": "lucy-card-go", "w": ALL, "t": ALL}, "n_clicks"),
+        Input({"type": "lucy-card-no", "w": ALL, "t": ALL}, "n_clicks"),
+        State({"type": "lucy-transcript", "w": ALL}, "id"),
+        State({"type": "lucy-findings", "w": ALL}, "id"),
+        State({"type": "lucy-ref", "w": ALL}, "id"),
+        State({"type": "lucy-usage", "w": ALL}, "id"),
+        State({"type": "lucy-status", "w": ALL}, "id"),
+        State("lucy-ctx-cur", "data"),
+        prevent_initial_call=True,
+    )
+    def lucy_card(go, no, t_ids, f_ids, r_ids, u_ids, st_ids, bound):
+        """A confirmation card (or a findings action) was used: the service runs it in the
+        agreed order; the screen is redrawn from the authoritative state."""
+        svc = service()
+        from dash import ctx as dash_ctx
+
+        trig = dash_ctx.triggered_id
+        if svc is None or not isinstance(trig, dict):
+            raise PreventUpdate
+        clicks = go if trig["type"] == "lucy-card-go" else no
+        if not any(clicks):
+            raise PreventUpdate  # rendered, not clicked
+        try:
+            if trig["type"] == "lucy-card-no":
+                svc.dismiss_card(trig["t"])
+                res = None
+            else:
+                res = svc.confirm_card(trig["t"], bound=bound)
+            c = _current()
+        except LucyRefused:
+            raise PreventUpdate from None
+        msg = html.P(res["message"], className="lucy-r-msg", role="status") if res else None
+        running = c is not None and svc.assessing(c.fixture_id)
+        a = allowance(svc)
+        return (
+            [transcript(svc, i["w"], a.get("state", "ok") != "ok") + ([msg] if msg else [])
+             for i in t_ids],
+            [lucy_research_ui.findings(svc, c) for _ in f_ids],
+            [reference_view(c) for _ in r_ids],
+            [usage_card(svc) for _ in u_ids],
+            [status_bar(a) for _ in st_ids],
+            not running,
+        )  # fmt: skip
+
+    @app.callback(
+        Output({"type": "lucy-transcript", "w": ALL}, "children", allow_duplicate=True),
+        Output({"type": "lucy-findings", "w": ALL}, "children", allow_duplicate=True),
+        Output({"type": "lucy-ref", "w": ALL}, "children", allow_duplicate=True),
+        Output({"type": "lucy-usage", "w": ALL}, "children", allow_duplicate=True),
+        Output("lucy-card-poll", "disabled", allow_duplicate=True),
+        Input("lucy-card-poll", "n_intervals"),
+        State({"type": "lucy-transcript", "w": ALL}, "id"),
+        State({"type": "lucy-findings", "w": ALL}, "id"),
+        State({"type": "lucy-ref", "w": ALL}, "id"),
+        State({"type": "lucy-usage", "w": ALL}, "id"),
+        prevent_initial_call=True,
+    )
+    def lucy_card_poll(_n, t_ids, f_ids, r_ids, u_ids):
+        """While Lucy reassesses: nothing changes on screen; when she has finished, her
+        reply, any new cards, the selected view and the numbers are redrawn once."""
+        svc = service()
+        if svc is None:
+            raise PreventUpdate
+        try:
+            c = _current()
+            if c is not None and svc.assessing(c.fixture_id):
+                raise PreventUpdate
+        except LucyRefused:
+            raise PreventUpdate from None
+        a = allowance(svc)
+        return (
+            [transcript(svc, i["w"], a.get("state", "ok") != "ok") for i in t_ids],
+            [lucy_research_ui.findings(svc, c) for _ in f_ids],
+            [reference_view(c) for _ in r_ids],
+            [usage_card(svc) for _ in u_ids],
+            True,
+        )
+
+    @app.callback(
+        Output({"type": "lucy-ref", "w": ALL}, "children", allow_duplicate=True),
+        Output({"type": "lucy-findings", "w": ALL}, "children", allow_duplicate=True),
+        Input({"type": "lucy-ref-view", "w": ALL}, "value"),
+        State({"type": "lucy-ref", "w": ALL}, "id"),
+        State({"type": "lucy-findings", "w": ALL}, "id"),
+        State("lucy-ctx-cur", "data"),
+        prevent_initial_call=True,
+    )
+    def lucy_ref_view(values, r_ids, f_ids, bound):
+        """Research | Discussed view | If ...: stored views only, recalculated locally and
+        free; selecting one approves nothing and applies nothing (plan §4A B)."""
+        svc = service()
+        if svc is None or not values or not values[0]:
+            raise PreventUpdate
+        try:
+            c = _current()
+            if c is None or not svc.is_current(bound) or values[0] == svc.view_choice(
+                    c.fixture_id):  # fmt: skip
+                raise PreventUpdate
+            svc.choose_view(c.fixture_id, values[0])
+        except LucyRefused:
+            raise PreventUpdate from None
+        return ([reference_view(c) for _ in r_ids],
+                [lucy_research_ui.findings(svc, c) for _ in f_ids])  # fmt: skip
+
+    @app.callback(
         Output({"type": "lucy-ref-probs", "w": ALL}, "children"),
         Input({"type": "lucy-ref-market", "w": ALL}, "value"),
         prevent_initial_call=True,
@@ -1331,7 +1532,10 @@ def register(app) -> None:
         r, ov, _ = _context(data, c.fixture_id)
         if r is None:
             raise PreventUpdate
-        return [probabilities_block(data, r, ov, market, research=svc.research_view(c.fixture_id))]
+        from .lucy_views import select
+
+        research = select(svc.research_view(c.fixture_id), svc.view_choice(c.fixture_id))
+        return [probabilities_block(data, r, ov, market, research=research)]
 
     # Chat | Talk: the choice persists for the browser session; both modes show the same
     # conversation (Talk only replaces the composer with the voice placeholder)

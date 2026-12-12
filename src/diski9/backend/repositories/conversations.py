@@ -51,11 +51,23 @@ class _Bound:
     def __init__(self, store: PostgresConversationStore, user_id: str, assistant: str):
         self.store, self.user_id, self.assistant = store, user_id, assistant
 
-    def append(self, fixture_id: int, turns) -> None:
+    def _lock(self, conn: Connection, fixture_id: int) -> None:
+        # one writer per user and match at a time (sequence numbers stay contiguous); the
+        # same lock serialises Stage 3 confirmations with conversation writes (``guard``)
+        conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
+                     {"k": f"lucy-conv:{self.user_id}:{int(fixture_id)}"})  # fmt: skip
+
+    def _latest(self, conn: Connection, fixture_id: int) -> int | None:
+        return conn.execute(text(
+            "SELECT max(seq) FROM match_research.conversation_turns WHERE user_id = :u "
+            "AND assistant = :a AND fixture_id = :f AND role IN ('lucy', 'notice') "
+            "AND week_start = match_research.current_research_week_start()"),
+            {"u": self.user_id, "a": self.assistant, "f": int(fixture_id)}).scalar()  # fmt: skip
+
+    def append(self, fixture_id: int, turns) -> list[int]:
+        out: list[int] = []
         with self.store._tx(self.user_id) as conn:
-            # one writer per user and match at a time (sequence numbers stay contiguous)
-            conn.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
-                         {"k": f"lucy-conv:{self.user_id}:{int(fixture_id)}"})  # fmt: skip
+            self._lock(conn, fixture_id)
             seq = conn.execute(text(
                 "SELECT coalesce(max(seq), 0) FROM match_research.conversation_turns "
                 "WHERE user_id = :u AND assistant = :a AND fixture_id = :f "
@@ -64,6 +76,7 @@ class _Bound:
             ).scalar()  # fmt: skip
             for t in turns:
                 seq += 1
+                out.append(seq)
                 conn.execute(text(
                     "INSERT INTO match_research.conversation_turns "
                     "(user_id, assistant, fixture_id, seq, role, body, checked, status) "
@@ -71,6 +84,26 @@ class _Bound:
                     {"u": self.user_id, "a": self.assistant, "f": int(fixture_id), "s": seq,
                      "r": t.role, "b": t.text[:8000], "c": json.dumps(list(t.checked)),
                      "st": None if t.status == "ok" else t.status})  # fmt: skip
+        return out
+
+    def latest_reply_seq(self, fixture_id: int) -> int | None:
+        with self.store._tx(self.user_id) as conn:
+            return self._latest(conn, fixture_id)
+
+    @contextmanager
+    def guard(self, fixture_id: int, reply_seq: int) -> Iterator[None]:
+        """Hold this match thread's writer lock (the advisory lock every ``append`` takes)
+        for the body, after checking that ``reply_seq`` is still the newest Lucy-side turn.
+        The lock is a transaction lock: it is released when the body has finished (its own
+        writes, in other transactions, are committed by then), so no conversation write can
+        land between the check and the confirmed action. Raises ``StaleReply``."""
+        from diski9.lucy.history import StaleReply
+
+        with self.store._tx(self.user_id) as conn:
+            self._lock(conn, fixture_id)
+            if (self._latest(conn, fixture_id) or 0) != reply_seq:  # 0: no reply yet
+                raise StaleReply("a newer reply exists")
+            yield
 
     def load_week(self) -> dict[int, list[dict]]:
         out: dict[int, list[dict]] = {}

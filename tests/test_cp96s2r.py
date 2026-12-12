@@ -303,14 +303,25 @@ def test_recovery_marker_is_explained_not_shown_raw():
     out = _render(f, rec)
     assert "[Removed in recovery" not in out and "relied on excluded evidence e3." not in out
     assert "The first-choice striker is out." in out and "\u22120.15 xG" in out
-    assert "An automatic check excluded evidence e3 because it failed validation." in out
-    assert "published after the research cut-off" in out
-    assert "written reasoning for this area relied on it and was withdrawn" in out
-    assert "An adjustment in this area that depended on it was removed" in out
-    assert "did not depend on it and is unchanged" in out
-    assert "Withdrawn reasoning (not used)" in out and "late fitness test" in out
-    assert "Removed adjustment for Brookvale (+0.10 xG): no evidence remains." in out
     assert '"e1 "' in out  # supporting evidence is labelled with its id
+    # CP9.6 Stage 3, refinement F: no check commentary on the adjustment by default; the
+    # same facts are in one collapsed Research validation details section
+    assert "automatic check" not in out and "Withdrawn reasoning" not in out
+    val = _validation(rec)
+    assert "Research validation details" in val
+    assert "Excluded evidence e3: its source was published after the research cut-off." in val
+    assert "withdrawn reasoning (not used)" in val and "late fitness test" in val
+    assert "removed adjustment for Brookvale (+0.10 xG), because no evidence remains." in val
+    assert "Partly withdrawn reasoning: in Squad & Availability" in val
+
+
+def _validation(rec) -> str:
+    from diski9.app.lucy_research_ui import _validation as section
+    from diski9.lucy.context import MatchContext
+
+    c = MatchContext(1, "Brookvale", "Ashford", "L", "2026-01-01", 1, 2, 3, 2026, "A", None)
+    return json.dumps(section({"recovery": rec}, c).to_plotly_json(),
+                      default=lambda x: x.to_plotly_json(), ensure_ascii=False)  # fmt: skip
 
 
 def test_a_kept_citation_says_the_adjustment_stays():
@@ -332,17 +343,18 @@ def test_a_kept_citation_says_the_adjustment_stays():
     out = _render(f, rec)
     assert "Brookvale Fitness & Scheduling: " in out and "\u22120.05 xG" in out
     assert "Three games in a week." in out and "[Removed in recovery" not in out
-    assert "This adjustment stays" in out and "matched to the pages Lucy actually read" in out
-    assert "was removed" not in out  # no adjustment was removed here
-    # withdrawn adjustment without withdrawn reasoning: no claim that reasoning was withdrawn
+    val = _validation(rec)
+    assert "the adjustment stays" in val and "matched to the pages Lucy actually read" in val
+    assert "removed adjustment" not in val  # no adjustment was removed here
+    # a withdrawn adjustment without withdrawn reasoning: no claim that reasoning was withdrawn
     rec2 = recovery_view.view({"status": "recovered", "repairs": [
         {"action": "effect_removed", "where": "categories.fitness.effects[1]",
          "because": "no evidence remains", "removed": {"side": "home", "value": "-0.03"}},
         {"action": "citation_removed", "where": "categories.fitness.effects[1]",
          "removed": ["E5"], "reasons": ["post_kickoff"]}]})  # fmt: skip
-    out2 = _render({**f, "rationale": "Three games in a week."}, rec2)
-    assert "written reasoning" not in out2 and "An adjustment in this area" in out2
-    assert "Removed adjustment for Brookvale (\u22120.03 xG): no evidence remains." in out2
+    val2 = _validation(rec2)
+    assert "withdrawn reasoning" not in val2 and "Partly withdrawn" not in val2
+    assert "removed adjustment for Brookvale (\u22120.03 xG), because no evidence remains." in val2
     assert recovery_view.view({"status": "refused"}) is None  # only recovered runs
 
 

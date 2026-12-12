@@ -83,6 +83,7 @@ class TurnResult:
     model_calls: int = 0
     detail: str | None = None  # non-sensitive diagnostic code (logs only, never shown)
     message: str | None = None  # the owner-facing notice for a failed turn
+    card: str | None = None  # Stage 3: a signed confirmation card offered under the reply
 
 
 _log = logging.getLogger(__name__)
@@ -225,9 +226,11 @@ def run_turn(
     cancel: CancelToken | None = None,
     research=None,
     owner_tools=None,
+    drafts=None,
 ) -> TurnResult:
     """Run one turn and record it in the session's current thread. ``research`` and
-    ``owner_tools`` (CP9.6-E) are supplied by the trusted service for this owner."""
+    ``owner_tools`` (CP9.6-E) are supplied by the trusted service for this owner;
+    ``drafts`` (Stage 3) is the read-only ``draft_challenge`` collector, if offered."""
     text = (text or "").strip()
     if not text:
         return TurnResult("refused", reason="empty_message")
@@ -254,18 +257,20 @@ def run_turn(
             cancel or CancelToken(),
             research,
             owner_tools,
+            drafts,
         )
 
 
 def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
-                 research=None, owner_tools=None) -> TurnResult:  # fmt: skip
+                 research=None, owner_tools=None, drafts=None) -> TurnResult:  # fmt: skip
     context = None
     if session.active is not None:
         try:
             context = resolve_context(store, session.active)
         except ContextError:
             context = None  # e.g. the match kicked off: facts-only conversation
-    registry = build_registry(store, context, research=research, owner_tools=owner_tools)
+    registry = build_registry(store, context, research=research, owner_tools=owner_tools,
+                              drafts=drafts)  # fmt: skip
     tools = registry.describe()
     thread = session.thread()
     items = _items(assistant, context, session, text, registry)

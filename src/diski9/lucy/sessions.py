@@ -38,6 +38,7 @@ class Turn:
     at: datetime
     checked: tuple[str, ...] = ()  # tools consulted for a Lucy reply
     status: str = "ok"  # ok | refused | failed (for Lucy turns and notices)
+    seq: int | None = None  # the turn's sequence number in the weekly history, once saved
 
 
 @dataclass
@@ -80,6 +81,12 @@ class Session:
     # for and are refused when it is no longer current.
     ctx_gen: int = 0
     ctx_seq: int = 0
+    # CP9.6 Stage 3: confirmation cards offered under saved Lucy-side turns,
+    # ``(fixture_id, seq) -> [signed token, ...]``. Held in memory only: an unconfirmed
+    # card is never persisted and may expire on restart (owner decision D5).
+    cards: dict = field(default_factory=dict)
+    card_state: dict = field(default_factory=dict)  # nonce -> what became of the card
+    view_choice: dict = field(default_factory=dict)  # fixture_id -> research | discussed | cN
 
     def thread(self, fixture_id: int | None = None) -> Thread:
         key = self.active if fixture_id is None else fixture_id
@@ -95,7 +102,7 @@ class Session:
 
 def _turn(row: dict) -> Turn:
     return Turn(row["role"], row["body"], row["created_at"], tuple(row.get("checked") or ()),
-                row.get("status") or "ok")  # fmt: skip
+                row.get("status") or "ok", row.get("seq"))  # fmt: skip
 
 
 class SessionStore:
@@ -156,11 +163,22 @@ class SessionStore:
             s.week_start = None
             self._roll(s, self._clock())
 
-    def persist(self, s: Session, fixture_id: int | None, turns) -> None:
-        """Store new turns of a match thread in this week's history (no-op without one)."""
+    def persist(self, s: Session, fixture_id: int | None, turns) -> list[int]:
+        """Store new turns of a match thread in this week's history (no-op without one).
+        The saved turns carry their sequence numbers afterwards; returns them."""
         if self.history is None or fixture_id is None or not turns:
-            return
-        self.history.bind(s.user_id, s.assistant).append(fixture_id, turns)
+            return []
+        turns = list(turns)
+        seqs = self.history.bind(s.user_id, s.assistant).append(fixture_id, turns) or []
+        if len(seqs) == len(turns):
+            from dataclasses import replace
+
+            thread = s.thread(fixture_id)
+            for t, q in zip(turns, seqs, strict=True):
+                for i, x in enumerate(thread.turns):
+                    if x is t:
+                        thread.turns[i] = replace(t, seq=q)
+        return list(seqs)
 
     def _expire(self, now: datetime) -> None:
         for sid in [s for s, v in self._sessions.items() if now - v.last_used > IDLE_TTL]:

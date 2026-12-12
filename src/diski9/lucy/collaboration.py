@@ -41,6 +41,7 @@ from decimal import Decimal
 from diski9.backend.services.collaboration import (
     AssistantCollaboration,
     CollaborationError,
+    IdempotencyConflict,
     InMemoryJudgementStore,
     OwnerCollaboration,
 )
@@ -112,9 +113,15 @@ class JudgementDesk:
     ``provider`` the tool-free ``ASSESSMENT`` provider (an offline transport in the
     demonstration and tests; the live adapter only in the authorised runtime)."""
 
-    def __init__(self, runtime, provider, *, store=None, run_in_thread: bool = True):
+    def __init__(self, runtime, provider, *, store=None, run_in_thread: bool = True,
+                 locks=None):  # fmt: skip
         self.rt = runtime
         self.provider = provider
+        # the in-flight guard for paid attempts per argument (Stage 3): in-process here,
+        # PostgreSQL session advisory locks in production (``locks.PgLocks``)
+        from .locks import LocalLocks
+
+        self.locks = locks if locks is not None else LocalLocks()
         self._stores: dict[int, InMemoryJudgementStore] = {}
         self._store = store
         self.run_in_thread = run_in_thread
@@ -157,7 +164,18 @@ class JudgementDesk:
                 return v
         if not create:
             return None
-        return own.open_thread(run_id, anchor=anchor, idempotency_key=str(uuid.uuid4()))
+        # one deterministic key per run and anchor: concurrent first actions (two tabs,
+        # two processes) open the same thread instead of two (Stage 3)
+        key = str(uuid.uuid5(uuid.NAMESPACE_URL, f"diski9:lucy:thread:{run_id}:{anchor}"))
+        try:
+            return own.open_thread(run_id, anchor=anchor, idempotency_key=key)
+        except IdempotencyConflict:
+            # a concurrent first action (another tab or process) opened it a moment ago
+            # under the same key: use that thread (the database admitted exactly one)
+            found = self.thread(principal, owner, run_id, create=False)
+            if found is None:
+                raise
+            return found
 
     # ------------------------------------------------------------ challenge
     def challenge(
@@ -362,6 +380,167 @@ class JudgementDesk:
             expected_parent=t["last_hash"],
         )
 
+    # ------------------------------------------------ Stage 3: bound actions
+    # Each takes claims already verified by ``confirm.verify`` and runs inside the
+    # conversation guard (the caller holds it). They never read the thread's state at
+    # click time as the state to act on: the token's displayed state is the parent.
+
+    def record_argument(self, principal, owner, claims: dict, *, home: str, away: str) -> dict:
+        """Record the owner's argument from the token's draft (``created`` or
+        ``returned``), or refuse it as ``stale``."""
+        from .challenges import argument_from
+
+        draft = claims["draft"]
+        svc, own, _ = self._handles(principal, owner)
+        run = svc.repo.get(claims["run"])
+        anchor = self._anchor(run)
+        want = {"kind": "original", "seq": None} if anchor == "original" else \
+            {"kind": "revision", "seq": anchor}  # fmt: skip
+        if draft.get("run_id") != claims["run"] or (
+            (draft.get("anchor") or {}).get("seq") != want["seq"]
+        ):
+            return {"outcome": "stale"}  # the research has been revised since
+        t = self.thread(principal, owner, claims["run"], create=True)
+        if claims.get("thr") and t["thread_id"] != claims["thr"]:
+            return {"outcome": "stale"}
+        stored = own.repo.load(t["thread_id"])
+        existing = stored.round_for_key(claims["n"])
+        if existing is not None:  # the same confirmation again: never a second round
+            return {"outcome": "returned", "thread_id": t["thread_id"],
+                    "argument_id": existing.content.get("id")}  # fmt: skip
+        parent = claims.get("parent") if claims.get("thr") else t["last_hash"]
+        if parent != t["last_hash"]:
+            return {"outcome": "stale"}
+        n = sum(1 for r in t["rounds"] if r["kind"] == "argument") + 1
+        arg, _ = argument_from(draft, home=home, away=away, number=n)
+        done: dict = {}
+        try:
+            t = own.argue(t["thread_id"], arg, idempotency_key=claims["n"],
+                          expected_parent=parent, outcome=done)  # fmt: skip
+        except CollaborationError as exc:
+            if "superseded" in str(exc):
+                return {"outcome": "frozen"}
+            return {"outcome": "stale"}
+        return {"outcome": "created" if done.get("created") else "returned",
+                "thread_id": t["thread_id"], "argument_id": arg["id"]}  # fmt: skip
+
+    def pending_argument(self, principal, owner, claims: dict) -> dict:
+        """For a retry card: the bound argument if it is still the thread's last round
+        and unanswered (``pending``), ``answered``, or ``stale``."""
+        _, own, _ = self._handles(principal, owner)
+        t = own.read(claims["thr"])
+        rounds = t["rounds"]
+        mine = [r for r in rounds if r["kind"] == "argument"
+                and r["content"].get("id") == claims.get("arg")]  # fmt: skip
+        if not mine or mine[-1]["round_hash"] != claims.get("parent"):
+            return {"outcome": "stale"}
+        if rounds[-1]["round_hash"] != claims["parent"]:
+            return {"outcome": "answered", "thread_id": t["thread_id"]}
+        return {"outcome": "pending", "thread_id": t["thread_id"], "argument_id": claims["arg"]}
+
+    def agree_bound(self, principal, owner, claims: dict) -> dict:
+        """The owner's agreement with exactly the snapshot shown (D6): the token's
+        displayed parent and snapshot, its nonce as the idempotency key."""
+        svc, own, _ = self._handles(principal, owner)
+        t = own.read(claims["thr"])
+        thread = own.repo.load(t["thread_id"]).thread
+        snap = sc.current_snapshot(thread)
+        if t["last_hash"] != claims["parent"] or snap["snapshot_hash"] != claims["snap"]:
+            existing = own.repo.load(t["thread_id"]).round_for_key(claims["n"])
+            if existing is not None:
+                return {"outcome": "returned"}
+            return {"outcome": "stale"}
+        conds = sorted(open_conditions(t, snap))
+        done: dict = {}
+        try:
+            own.agree(t["thread_id"], {"kind": "agreement", "snapshot_hash": claims["snap"],
+                                       "conditional": bool(conds), "condition_ids": conds},
+                      idempotency_key=claims["n"], expected_parent=claims["parent"],
+                      outcome=done)  # fmt: skip
+        except CollaborationError:
+            return {"outcome": "stale"}
+        return {"outcome": "created" if done.get("created") else "returned",
+                "conditional": bool(conds)}  # fmt: skip
+
+    def start_assessment(self, principal, owner, *, run_id: str, thread_id: str,
+                         argument_id: str, lookup_id: str, remaining_usd=None,
+                         on_done=None) -> str:  # fmt: skip
+        """Start Lucy's paid assessment of one recorded, unanswered argument: ``started``,
+        ``busy`` (an attempt for it is already in flight here) or
+        ``insufficient_allowance``. Only the request that created the argument, or that
+        won an authorised retry, calls this."""
+        if remaining_usd is not None and Decimal(str(remaining_usd)) < assessment_reserved_usd():
+            return "insufficient_allowance"
+        key = (owner.user_id, run_id)
+        with self._lock:
+            job = self._jobs.get(key)
+            if job is not None and not job.done:
+                return "busy"
+            job = _Job()
+            self._jobs[key] = job
+
+        def work():
+            job.result = self._assess(principal, owner, run_id, thread_id, argument_id,
+                                      lookup_id)  # fmt: skip
+            if on_done is not None:
+                try:
+                    on_done(job.result)
+                except Exception:  # noqa: BLE001 - the result stays readable via status
+                    import logging
+
+                    logging.getLogger(__name__).warning("lucy: assessment result not posted",
+                                                        exc_info=True)  # fmt: skip
+
+        job.thread = threading.Thread(target=work, name="lucy-assess", daemon=True)
+        job.thread.start()
+        if not self.run_in_thread:
+            job.thread.join()
+        return "started"
+
+    def _assess(self, principal, owner, run_id, thread_id, argument_id, lookup_id) -> dict:
+        """Under the argument's in-flight guard (one paid attempt per argument at a time,
+        across processes): re-check it is unanswered, reserve once under the confirmation's
+        ledger identifier, call, validate and append Lucy's assessment to that argument."""
+        base = {"thread_id": thread_id, "argument_id": argument_id}
+        with self.locks.hold(f"lucy-assess:{owner.user_id}:{thread_id}:{argument_id}") as got:
+            if not got:
+                return {"outcome": "busy", **base}
+            try:
+                svc, own, asst = self._handles(principal, owner)
+                t = own.read(thread_id)
+                last = t["rounds"][-1] if t["rounds"] else None
+                if last is None or last["kind"] != "argument" or \
+                        last["content"].get("id") != argument_id:  # fmt: skip
+                    return {"outcome": "answered", **base}
+                arg = last["content"]
+                n = int(str(argument_id).lstrip("A") or 0)
+                st = own.repo.load(thread_id).thread
+                run = svc.repo.get(run_id)
+                request = c2b.build_request(run, st, arg, f"S{n}")
+                call = assess_once(self.rt, owner=owner, provider=self.provider,
+                                   request=request, lookup_id=lookup_id)  # fmt: skip
+                if call.status != "completed":
+                    return {"outcome": "refused" if call.status == "refused" else "failed",
+                            "reason": call.reason, "charged_usd": call.cap_relevant_usd,
+                            **base}  # fmt: skip
+                content, _notes = c2b.normalise(call.output, f"S{n}", arg["id"])
+                try:
+                    t = asst.assess(thread_id, content, idempotency_key=f"assess:{lookup_id}",
+                                    expected_parent=t["last_hash"])  # fmt: skip
+                except (sc.JudgementRejected, CollaborationError):
+                    return {"outcome": "rejected", "charged_usd": call.cap_relevant_usd, **base}
+                revision = self._offer_revision(svc, run, own.repo.load(thread_id).thread,
+                                                content)  # fmt: skip
+                return {"outcome": "assessed", "revision": revision,
+                        "charged_usd": call.cap_relevant_usd,
+                        "assessment": {"outcome": OUTCOME_WORDS.get(content.get("outcome"),
+                                                                    content.get("outcome")),
+                                       "rationale": content.get("rationale")},
+                        **base}  # fmt: skip
+            except CollaborationError as exc:
+                return {"outcome": "frozen" if "superseded" in str(exc) else "refused",
+                        "reason": "thread", **base}  # fmt: skip
+
     # ----------------------------------------------------------------- view
     def view(self, principal, owner, run_id: str) -> dict | None:
         """The discussion as the workspace shows it, football first."""
@@ -375,7 +554,8 @@ class JudgementDesk:
         for r in t["rounds"]:
             c = r["content"]
             if r["kind"] == "argument":
-                rounds.append({"who": "owner", "text": c["elements"][0]["text"]})
+                rounds.append({"who": "owner", "text": c["elements"][0]["text"],
+                               "id": c.get("id")})  # fmt: skip
             elif r["kind"] == "assessment":
                 rounds.append(
                     {
@@ -423,10 +603,22 @@ class JudgementDesk:
         agreed_current = any(
             r["content"]["snapshot_hash"] == snap["snapshot_hash"] for r in agreements
         )
+        last = t["rounds"][-1] if t["rounds"] else None
+        waiting = last if last is not None and last["kind"] == "argument" else None
         return {
             "thread_id": t["thread_id"],
             "status": t["status"],
             "anchor": t["anchor"],
+            # the displayed authoritative state (Stage 3 cards bind it)
+            "last_hash": t["last_hash"],
+            "snapshot_hash": snap["snapshot_hash"],
+            # an owner argument still waiting for Lucy's assessment (retry only)
+            "awaiting_assessment": None
+            if waiting is None
+            else {
+                "argument_id": waiting["content"].get("id"),
+                "round_hash": waiting["round_hash"],
+            },  # fmt: skip
             "rounds": rounds,
             "active": [
                 {

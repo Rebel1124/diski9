@@ -72,6 +72,7 @@ def view(record: dict | None, excluded_reasons=None) -> dict | None:
     excluded: dict[str, str] = _excluded_reasons(excluded_reasons)
     areas: dict[str, dict] = {}
     summary_withdrawn: list[str] = []
+    coverage_changes = 0  # coverage entries that lost a citation of excluded evidence
 
     def area(key: str) -> dict:
         return areas.setdefault(key, {"citations_dropped": [], "kept": False,
@@ -96,6 +97,8 @@ def view(record: dict | None, excluded_reasons=None) -> dict | None:
                 "side": eff.get("side"), "value": eff.get("value"),
                 "because": r.get("because") or "the remaining evidence could not support it",
             })  # fmt: skip
+        elif act == "coverage_citation_removed":
+            coverage_changes += 1
         elif act == "narrative_redacted":
             removed = [s for s in r.get("removed") or [] if isinstance(s, str)]
             if where == "summary":
@@ -109,6 +112,10 @@ def view(record: dict | None, excluded_reasons=None) -> dict | None:
         "areas": areas,
         "summary_withdrawn": summary_withdrawn,
         "removed_effects": int(record.get("removed_effects") or 0),
+        "coverage_changes": coverage_changes,
+        # areas whose reasoning had a sentence withdrawn: what remains there is shown as
+        # partly withdrawn (owner decision, option A); it is not re-verified or rewritten
+        "partly_withdrawn": sorted(k for k, a in areas.items() if a["withdrawn"]),
     }
 
 

@@ -30,7 +30,9 @@ from diski9.research_providers import pricing
 from diski9.research_service.investigate import usage_summary
 from diski9.research_service.settings import TrustedOwner
 
+from . import cards, confirm
 from .assistant import LUCY, Assistant
+from .challenges import DraftCollector
 from .context import ContextError, MatchContext, resolve_context
 from .engine import TURN_RESERVATION, TurnResult, owner_message, run_turn
 from .model import is_offline
@@ -209,6 +211,8 @@ class LucyService:
                 tools = self.owner_tools_factory(p)
             except Exception:  # noqa: BLE001 - refused or unavailable: tools left out
                 tools = None
+        drafts = DraftCollector(lambda fid: self._with_discussion(p, owner, fid)) \
+            if self.judge is not None and self.sessions.history is not None else None  # fmt: skip
         result = run_turn(
             self.runtime,
             owner,
@@ -219,6 +223,7 @@ class LucyService:
             assistant=self.assistant,
             research=lambda fid: self._with_discussion(p, owner, fid),
             owner_tools=tools,
+            drafts=drafts,
         )
         if result.status == "refused" and result.reason not in ("empty_message",):
             text = owner_message(result.reason)
@@ -230,11 +235,245 @@ class LucyService:
                 if not (last and last.role == "notice" and last.text == text):
                     s.thread().add(Turn("notice", text, self.runtime.clock(), status="refused"))
         thread = s.thread(fid)
+        new_turns = thread.turns[before:]
+        seqs: list[int] = []
         try:  # the week's history (no-op without a store); a failure never loses the reply
-            self.sessions.persist(s, fid, thread.turns[before:])
+            seqs = self.sessions.persist(s, fid, new_turns)
         except Exception:  # noqa: BLE001
             _log.warning("lucy: weekly history not saved for this turn", exc_info=True)
+        if drafts is not None and drafts.draft and result.status == "completed" and seqs:
+            # the card goes under Lucy's saved reply (the last turn of this exchange)
+            self._offer(p, owner, s, fid, seqs[-1],
+                        lambda view: cards.challenge_token(view, user_id=p.user_id,
+                                                           fixture_id=fid, reply_seq=seqs[-1],
+                                                           draft=drafts.draft))  # fmt: skip
         return s, result
+
+    # ---------------------------------------------------------- Stage 3 cards
+    def _offer(self, p, owner, s, fid, seq, make) -> None:
+        try:
+            tok = make(self._with_discussion(p, owner, fid))
+        except Exception:  # noqa: BLE001 - no card; the conversation goes on
+            _log.warning("lucy: confirmation card not offered", exc_info=True)
+            return
+        with s.lock:
+            s.cards.setdefault((fid, seq), []).append(tok)
+
+    def accept_card(self, token: str, fixture_id) -> bool:
+        """A card minted elsewhere (the Lucy worker, LiveKit path) for this owner: kept
+        for display only after its signature and owner verify."""
+        p, _ = self._owner()
+        try:
+            c = confirm.verify(token, user_id=p.user_id)
+        except confirm.TokenInvalid:
+            return False
+        if fixture_id is not None and c["f"] != fixture_id:
+            return False
+        s = self.open()
+        with s.lock:
+            lst = s.cards.setdefault((c["f"], c["seq"]), [])
+            if token not in lst:
+                lst.append(token)
+        return True
+
+    def cards_for(self, session: Session, fixture_id) -> dict:
+        """``seq -> [(claims, words, state), ...]`` for rendering this match's cards."""
+        p, owner = self._owner()
+        out: dict = {}
+        items = [(k[1], t) for k, v in list(session.cards.items()) if k[0] == fixture_id
+                 for t in v]  # fmt: skip
+        if not items:
+            return out
+        try:
+            ctx = resolve_context(self.store, fixture_id)
+            home, away = ctx.home, ctx.away
+        except ContextError:
+            home, away = "Home", "Away"
+        view = self._with_discussion(p, owner, fixture_id)
+        for seq, tok in items:
+            try:
+                c = confirm.verify(tok, user_id=p.user_id, now=0)  # expiry shown, not hidden
+            except confirm.TokenInvalid:
+                continue
+            words = cards.describe(c, home=home, away=away, view=view)
+            out.setdefault(seq, []).append((tok, c, words, session.card_state.get(c["n"])))
+        return out
+
+    def confirm_card(self, token: str, *, bound: dict | None) -> dict:
+        """Run one confirmed card, in the agreed order (plan §4A C and G):
+
+        1. verify the token (signature, owner, expiry, draft hash; no write);
+        2. refuse a stale screen (another match or generation: Stage 1);
+        3. under the conversation guard (the writer lock every conversation append takes,
+           with the originating reply checked to be the newest): append, or return, the
+           bound round, or set the decision once;
+        4. only the request that created the argument (or won an authorised retry)
+           reserves and dispatches Lucy's paid assessment; returned, stale and losing
+           requests stop before any reservation.
+        Returns ``{"outcome", "message"}``."""
+        from .history import StaleReply
+
+        p, owner = self._owner()
+        s = self.open()
+
+        def done(key, **kw):
+            msg = cards.OUTCOMES.get(key) or cards.STALE
+            return {"outcome": key, "message": msg.format(**kw) if kw else msg}
+
+        try:
+            c = confirm.verify(token, user_id=p.user_id)
+        except confirm.TokenInvalid as exc:
+            return done("stale" if exc.reason == "expired" else "invalid")
+        if bound is None or not self.is_current(bound) or bound.get("f") != c["f"]:
+            return done("context_changed")
+        used = s.card_state.get(c["n"])
+        if used is not None and used != "dismissed":  # this confirmation was already used
+            return done({"challenge": "challenge_returned", "retry": "retry_answered",
+                         "agree": "agree_returned"}.get(c["act"], "decided_already"))  # fmt: skip
+        h = self.sessions.history
+        if h is None or self.judge is None:
+            return done("unavailable")
+        conv = h.bind(p.user_id, self.assistant.key)
+        names = self._names(c["f"])
+        try:
+            with conv.guard(c["f"], c["seq"]):
+                if c["act"] == "challenge":
+                    r = self.judge.record_argument(p, owner, c, home=names[0], away=names[1])
+                elif c["act"] == "retry":
+                    r = self.judge.pending_argument(p, owner, c)
+                elif c["act"] == "agree":
+                    r = self.judge.agree_bound(p, owner, c)
+                else:
+                    try:
+                        self.desk.decide(owner, c["run"], c["rev"], c["dec"])
+                        r = {"outcome": c["dec"]}
+                    except Exception:  # noqa: BLE001 - set once: already decided
+                        r = {"outcome": "decided_already"}
+        except StaleReply:
+            return done("stale")
+        oc = r["outcome"]
+        with s.lock:
+            s.card_state[c["n"]] = oc
+        if c["act"] == "agree":
+            return done({"created": "agreed", "returned": "agree_returned"}.get(oc, oc))
+        if c["act"] == "decide":
+            return done(oc)
+        if oc not in ("created", "pending"):
+            return done({"returned": "challenge_returned", "answered": "retry_answered"}
+                        .get(oc, oc))  # fmt: skip
+        try:
+            remaining = self.usage()["remaining_usd"]
+        except Exception:  # noqa: BLE001 - the ledger reservation still decides
+            remaining = None
+        fid = c["f"]
+        started = self.judge.start_assessment(
+            p, owner, run_id=c["run"], thread_id=r["thread_id"], argument_id=r["argument_id"],
+            lookup_id=confirm.lookup_id(c["n"]), remaining_usd=remaining,
+            on_done=lambda res: self._post_result(p, owner, s, fid, res))  # fmt: skip
+        if started == "insufficient_allowance":
+            from .collaboration import assessment_reserved_usd
+
+            self._post_result(p, owner, s, fid, {"outcome": "refused",
+                                                 "reason": "insufficient_allowance"})  # fmt: skip
+            return done("insufficient_allowance", needed=assessment_reserved_usd())
+        if started != "started":
+            return done("busy")
+        return done("challenge_started" if c["act"] == "challenge" else "retry_started")
+
+    def _names(self, fid) -> tuple[str, str]:
+        try:
+            ctx = resolve_context(self.store, fid)
+            return ctx.home, ctx.away
+        except ContextError:
+            return "the home side", "the away side"
+
+    def _post_result(self, p, owner, s, fid, result: dict) -> None:
+        """Lucy's assessment (or why it didn't complete) as a conversation turn, with the
+        follow-up cards under it. Never a silent retry."""
+        role, text, status = cards.result_turn(result)
+        if not role:
+            return
+        turn = Turn(role, text, self.runtime.clock(), status=status)
+        with s.lock:
+            s.thread(fid).add(turn)
+        seqs = self.sessions.persist(s, fid, [turn])
+        if not seqs:
+            return
+        view = self._with_discussion(p, owner, fid)
+        d = (view or {}).get("discussion") or {}
+        if result.get("outcome") == "assessed" and d.get("active") and d.get("finals"):
+            # a valid new unconditional discussed view is selected automatically; the
+            # original research stays one click away; conditional scenarios never are
+            with s.lock:
+                s.view_choice[fid] = "discussed"
+        for tok in cards.follow_up_tokens(view, result, user_id=p.user_id, fixture_id=fid,
+                                          reply_seq=seqs[-1]):  # fmt: skip
+            with s.lock:
+                s.cards.setdefault((fid, seqs[-1]), []).append(tok)
+
+    def panel_tokens(self, fixture_id) -> dict:
+        """Bound tokens for the actions the findings panel offers (a pending revision's
+        Approve / Decline, agreement with the discussed view), minted now and tied to the
+        newest Lucy-side turn, so they go through the same confirmation path as cards.
+        Empty where confirmations are unavailable."""
+        p, owner = self._owner()
+        h = self.sessions.history
+        if h is None or self.judge is None or fixture_id is None:
+            return {}
+        try:
+            seq = h.bind(p.user_id, self.assistant.key).latest_reply_seq(fixture_id) or 0
+            v = self._with_discussion(p, owner, fixture_id)
+        except Exception:  # noqa: BLE001 - no actions offered
+            return {}
+        if not v or not v.get("available"):
+            return {}
+        common = {"user_id": p.user_id, "fixture_id": fixture_id, "reply_seq": seq,
+                  "run_id": v["run_id"]}  # fmt: skip
+        out: dict = {"decide": {}, "agree": None}
+        for r in v.get("revisions") or ():
+            if not r.get("decision"):
+                out["decide"][r["seq"]] = {
+                    d: confirm.mint(act="decide", revision=int(r["seq"]), decision=d, **common)
+                    for d in ("approved", "declined")
+                }
+        d = v.get("discussion") or {}
+        if d.get("active") and not d.get("agreed_current") and d.get("status") == "active":
+            out["agree"] = confirm.mint(act="agree", thread_id=d.get("thread_id"),
+                                        parent=d.get("last_hash"),
+                                        snapshot=d.get("snapshot_hash"), **common)  # fmt: skip
+        return out
+
+    def assessing(self, fixture_id) -> bool:
+        """Whether Lucy's reassessment for this match's research is still running."""
+        try:
+            v = self.research_view(fixture_id)
+        except LucyRefused:
+            return False
+        if not v or not v.get("available") or self.judge is None:
+            return False
+        js = self.judge.status(self._owner()[1], v["run_id"])
+        return bool(js and js.get("running"))
+
+    # the Match Reference's selected view (plan §4A B): per match, shared by the
+    # workspace and the floating assistant; switching is local and free
+    def view_choice(self, fixture_id) -> str:
+        s = self.open()
+        return s.view_choice.get(fixture_id, "research")
+
+    def choose_view(self, fixture_id, choice: str) -> None:
+        s = self.open()
+        with s.lock:
+            s.view_choice[fixture_id] = choice
+
+    def dismiss_card(self, token: str) -> None:
+        p, _ = self._owner()
+        try:
+            c = confirm.verify(token, user_id=p.user_id, now=0)
+        except confirm.TokenInvalid:
+            return
+        s = self.open()
+        with s.lock:
+            s.card_state.setdefault(c["n"], "dismissed")
 
     # --------------------------------------------------------------- research
     def _research_view(self, owner, fixture_id) -> dict | None:

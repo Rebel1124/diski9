@@ -311,6 +311,40 @@ def _compose(text: str, outputs: list[tuple[str, dict]], ctx: dict) -> str:
     return " ".join(parts)
 
 
+_XG = re.compile(r"([+\-\u2212]?\d\.\d{1,2})")
+REPLACE_WORDS = ("instead", "should be", "rather than", "replace")
+ADD_WORDS = ("also", "in addition", "another", "on top", "extra")
+ASK_WORDS = ("reassess", "reconsider", "factor", "change it", "should be", "instead")
+
+
+def _draft_args(text: str, research: dict) -> dict | None:
+    """A concrete, reassessable point (a value and a request to reconsider), mapped onto
+    the research the owner is discussing; anything vaguer gets a conversational answer."""
+    t = text.lower()
+    m = _XG.search(text)
+    if m is None or not _has(t, *ASK_WORDS):
+        return None
+    factors = (research or {}).get("factors") or []
+    if not factors:
+        return None
+    f = next((x for x in factors if x.get("area", "").split(" ")[0].lower() in t), factors[0])
+    value = m.group(1).replace("\u2212", "-")
+    sem = "add" if _has(t, *ADD_WORDS) and not _has(t, *REPLACE_WORDS) else "replace"
+    cur = float(f.get("value") or 0)
+    up = float(value) > (cur if sem == "replace" else 0)
+    return {
+        "area": f.get("category") or "squad",
+        "side": f.get("side") or "home",
+        "semantics": sem,
+        "direction": "up" if up else "down",
+        "value": value,
+        "point": text.strip()[:400],
+        "kind": None,
+        "source": None,
+        "condition": None,
+    }
+
+
 def demo_policy(instructions: str, items: list[dict], tools: list[dict]) -> ModelStep:
     text, at = _last_user(items)
     ctx = _context(items)
@@ -330,7 +364,24 @@ def demo_policy(instructions: str, items: list[dict], tools: list[dict]) -> Mode
         if plan:
             calls = tuple(FunctionCall(f"call_{i}", n, a) for i, (n, a) in enumerate(plan))
             return ModelStep(calls=calls, usage=_usage(items, ""))
+    names_done = {n for n, _ in outputs}
+    research = next((r for n, r in outputs if n == "research_findings"), None)
+    if ("draft_challenge" in {t["name"] for t in tools} and "draft_challenge" not in names_done
+            and research and research.get("status") == "ok"):  # fmt: skip
+        args = _draft_args(text, research)
+        if args is not None:
+            return ModelStep(calls=(FunctionCall("call_draft", "draft_challenge", args),),
+                             usage=_usage(items, ""))  # fmt: skip
     reply = _compose(text, outputs, ctx)
+    drafted = next((r for n, r in outputs if n == "draft_challenge"), None)
+    if drafted is not None:
+        reply = (
+            "I see the case you're making. I won't pre-judge it: if you want a formal "
+            "reassessment, confirm it on the card below. It's a separate paid check, "
+            "and I'll weigh it independently against my research."
+            if drafted.get("status") == "ok"
+            else f"Before I can offer a formal reassessment: {drafted.get('message')}"
+        )
     return ModelStep(text=reply, usage=_usage(items, reply))
 
 

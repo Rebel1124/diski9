@@ -34,7 +34,9 @@ from dataclasses import dataclass, field
 
 from diski9.research_service.settings import TrustedOwner
 
+from . import cards
 from .assistant import LUCY, Assistant
+from .challenges import DraftCollector
 from .engine import TurnResult, owner_message, run_turn
 from .sessions import SessionStore, Turn
 from .web import LucyUnavailable, verify_metadata
@@ -106,6 +108,10 @@ class TextHandler:
             session.active = int(fixture_id)
         fid = session.active
         before = len(session.thread(fid).turns)
+        research = self._research(owner, principal)
+        drafts = DraftCollector(research) \
+            if research is not None and self.judge is not None \
+            and self.sessions.history is not None else None  # fmt: skip
         result = run_turn(
             self.runtime,
             owner,
@@ -114,8 +120,9 @@ class TextHandler:
             model=self.model,
             store=self.store,
             assistant=self.assistant,
-            research=self._research(owner, principal),
+            research=research,
             owner_tools=tools,
+            drafts=drafts,
         )
         if result.status == "refused" and result.reason not in ("empty_message",):
             session.thread(fid).add(
@@ -123,10 +130,18 @@ class TextHandler:
                     "notice", owner_message(result.reason), self.runtime.clock(), status="refused"
                 )  # fmt: skip
             )
+        seqs: list[int] = []
         try:  # the week's history; a failure never loses the reply
-            self.sessions.persist(session, fid, session.thread(fid).turns[before:])
+            seqs = self.sessions.persist(session, fid, session.thread(fid).turns[before:])
         except Exception:  # noqa: BLE001
             log.warning("lucy worker: weekly history not saved for this turn", exc_info=True)
+        if drafts is not None and drafts.draft and result.status == "completed" and seqs:
+            try:  # Stage 3: the signed card goes back with the reply; the web shows it
+                result.card = cards.challenge_token(research(fid), user_id=owner.user_id,
+                                                    fixture_id=fid, reply_seq=seqs[-1],
+                                                    draft=drafts.draft)  # fmt: skip
+            except Exception:  # noqa: BLE001 - no card; the reply still goes back
+                log.warning("lucy worker: confirmation card not offered", exc_info=True)
         return result
 
 
@@ -195,6 +210,7 @@ class TextBridge:
             "checked": list(res.checked or ()),
             "fixture_id": fid,
             "rid": rid,
+            **({"card": res.card} if res.card else {}),
         }
         await self.send(json.dumps(out, default=str), REPLY_TOPIC)
         return out

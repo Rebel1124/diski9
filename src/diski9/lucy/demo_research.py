@@ -153,6 +153,38 @@ def demo_assessment(payload: dict) -> dict:
         )
     eff = effects[0]
     value = Decimal(eff["value"])
+    suggested = arg.get("suggested_value")
+    if suggested is not None and text.startswith("instead of lucy's"):
+        # Stage 3 replace semantics (scripted demo): meet the owner part of the way,
+        # rounded to 0.05, as an override of the research effect
+        want = Decimal(str(suggested))
+        new = ((value + want) / 2 / Decimal("0.05")).quantize(Decimal("1")) * Decimal("0.05")
+        new = new.quantize(Decimal("0.01"))
+        lucy = {"id": "L1", "text": "The research records this ("
+                + ", ".join(eff["evidence_ids"]) + ").", "kind": "verified_fact",
+                "bearing": "supports", "evidence_ids": list(eff["evidence_ids"]),
+                "premises": []}  # fmt: skip
+        same = new == want
+        return _strict({
+            **base,
+            "outcome": "full_agreement" if same else "partial_agreement",
+            "element_assessments": [{**ea, "standing": "accepted_with_reservations",
+                                     "note": "Part of this is consistent with the research "
+                                     "evidence."}] if not same else
+            [{**ea, "standing": "accepted", "note": "Consistent with the research evidence."}],
+            "rationale": (f"You're right that {value:+.2f} understates it, but I'd go to "
+                          f"{new:+.2f} rather than {want:+.2f}: the evidence supports a "
+                          "bigger effect, not that much.") if not same else
+            f"Agreed: {new:+.2f} instead of {value:+.2f}.",
+            "elements": [lucy],
+            "proposal": {"ops": [{"op": "override", "adj": {
+                "id": "J1", "category": target["category"], "side": target["side"],
+                "event_key": target.get("event_key"), "mechanism": eff["mechanism"],
+                "value": f"{new:.2f}", "relation": "overrides_research_effect",
+                "research_ref": eff["ref"], "basis": [el["id"], "L1"], "conditional": False,
+                "condition_ids": [], "magnitude_basis": MAGNITUDE,
+                "incremental_rationale": REPLACES, "incorporation_basis": None}}]},
+        })  # fmt: skip
     stronger = any(
         w in text
         for w in ("underplay", "more than", "bigger", "worse", "weaker", "scored once", "rarely")

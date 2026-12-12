@@ -265,9 +265,12 @@ def test_card_states_confirmation_and_reuse(env):
         assert "does not use your AI allowance" in t
         f = _text(findings(svc, c))
         assert "Lucy's research" in f and "Original research" in f
-        assert "Not applied to Your View" in f and "I agree with this view" in f
+        # CP9.6 Stage 3: no agreement action without a discussed view; the conversation is
+        # where the owner challenges or discusses (the Discuss form and chip are gone)
+        assert "Not applied to Your View" in f and "I agree" not in f
+        assert "Continue the conversation with her in the chat." in f
         # CP9.6 Stage 2 (A): one recommendation card; the numbers live in the Match Reference
-        assert "Discuss further" in f and "Lucy's recommendation" in f and "Impact" not in f
+        assert "Discuss further" not in f and "Lucy's recommendation" in f and "Impact" not in f
         assert "What changed" not in f and "Supporting evidence" in f
         ref = _text(reference(data, D.MAIN, research=svc.research_view(D.MAIN)))
         assert "Lucy's research (original research)" in ref and "a proposal only" in ref
@@ -416,13 +419,8 @@ const { chromium } = require('playwright');
     r.reference = await p.locator('.lucy-ref').innerText();
     await p.locator('.lucy-findings').scrollIntoViewIfNeeded();
     await shot('research_findings', true);
-    await p.locator('.lucy-findings button', { hasText: 'I agree with this view' }).click();
-    await p.waitForSelector('.lucy-agreed', { timeout: 8000 });
-    r.agreed = await p.locator('.lucy-agreed').innerText();
-    const before = await p.evaluate(() => document.querySelectorAll('.lucy-page .lucy-msg.lucy:not(.welcome):not(.typing)').length);
-    await p.locator('.lucy-findings button', { hasText: 'Discuss further' }).click();
-    await p.waitForFunction((n) => document.querySelectorAll('.lucy-page .lucy-msg.lucy:not(.welcome):not(.typing)').length > n, before, { timeout: 20000 });
-    r.discuss = await p.locator('.lucy-page .lucy-transcript').innerText();
+    r.continue = await p.locator('.lucy-findings .lucy-continue').innerText();
+    r.discussButtons = await p.locator('.lucy-findings button', { hasText: /Discuss|I agree/ }).count();
     r.overflow = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     out.widths[w] = r;
   }
@@ -459,6 +457,6 @@ def test_browser_analyse_match_journey(env):
             "Not applied to Your View" in f and "Brookvale Squad & Availability: \u22120.15 xG" in f
         ), w
         assert "Lucy's research (original research)" in r["reference"], w
-        assert "You agreed with this view" in r["agreed"], w
-        assert "Let's discuss your research findings." in r["discuss"], w
+        assert "Continue the conversation with her in the chat." in r["continue"], w
+        assert r["discussButtons"] == 0, w  # Stage 3: no Discuss form, chip or bare agree
         assert r["overflow"] <= 0, (w, r["overflow"])

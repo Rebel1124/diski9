@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from uuid import uuid4
 
 from diski9.match_research import budget
-from diski9.match_research.lifecycle import ResearchService
+from diski9.match_research.lifecycle import LifecycleError, ResearchService
 from diski9.match_research.provider import ProviderFailure
 from diski9.research_providers import pricing
 from diski9.research_providers.openai_responses import (
@@ -74,10 +74,17 @@ def assess_once(
     provider,
     request: dict,
     cancel: CancelToken | None = None,
+    lookup_id: str | None = None,
 ) -> AssessmentCall:
     """One budgeted tool-free call (a collaborative assessment, or a C3-L discussion probe
     with the ``DISCUSSION_PROBE`` settings and their smaller reservation). Every refusal
-    happens before any provider request; nothing is retried."""
+    happens before any provider request; nothing is retried.
+
+    ``lookup_id`` (CP9.6 Stage 3): a caller-chosen ledger identifier, derived from a
+    confirmation's nonce. The ledger accepts one reservation per identifier for ever
+    (checked under the per-owner lock), so a confirmation can reserve, and therefore
+    dispatch, at most once, even after its first attempt settled or failed; a second
+    attempt is refused ``already_used`` before any provider request."""
     require_runtime(rt, owner)
     cancel = cancel or CancelToken()
     cfg = getattr(provider, "cfg", None)
@@ -106,13 +113,18 @@ def assess_once(
                                      dict(units), pricing.SAFETY_FACTOR,
                                      activity="conversation",
                                      charge_model=budget.USAGE_V2)  # fmt: skip
-    lookup_id = str(uuid4())
+    lookup_id = lookup_id or str(uuid4())
     try:
         repo.reserve_lookup(lookup_id, reservation, user_id=owner.user_id,
                             assistant=ASSISTANT, reconcile=svc.seal_abandoned)  # fmt: skip
     except budget.BudgetRefused as exc:
         slot.release_unused()
         return AssessmentCall("refused", reason=exc.reason)
+    except LifecycleError as exc:
+        slot.release_unused()
+        if "already used" in str(exc):  # this confirmation has already reserved once
+            return AssessmentCall("refused", reason="already_used")
+        raise
     except Exception:
         slot.release_unused()
         raise

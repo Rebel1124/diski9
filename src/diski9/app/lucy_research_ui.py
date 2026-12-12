@@ -15,16 +15,14 @@ CP9.7. State C shows words only.
 
 from __future__ import annotations
 
-import json
-
-from dash import ALL, Input, Output, State, ctx, dcc, html, no_update
+from dash import ALL, Input, Output, State, ctx, html, no_update
 from dash.exceptions import PreventUpdate
 
 from diski9.lucy import recovery_view
 from diski9.lucy.research import AREAS, MESSAGES, reserved_usd
 from diski9.lucy.service import LucyRefused
 
-from .data import MARKET_KEYS, pct1
+from .data import pct1
 from .icons import icon
 
 WORKSPACE = "lw"
@@ -263,69 +261,26 @@ def _first_sentence(text: str | None) -> str:
 
 
 def _summary(v: dict) -> list:
-    """The executive summary (teal card). A recovery note inside the sealed summary is shown
-    as a plain sentence, with any withdrawn sentences one click away."""
-    text, _, recovered = recovery_view.clean(v.get("summary"))
-    out = [html.P(text, className="lucy-f-summary")]
-    rec = v.get("recovery") or {}
-    if recovered or rec:
-        gone = rec.get("summary_withdrawn") or []
-        note = ("An automatic check excluded some evidence from this research and withdrew "
-                "the reasoning that relied on it; the details are shown with each adjustment "
-                "below.")  # fmt: skip
-        kids = [html.Span(note)]
-        if gone:
-            kids.append(html.Details([html.Summary("Withdrawn from this summary"),
-                                      html.Ul([html.Li(html.Q(t)) for t in gone])],
-                                     className="lucy-details"))  # fmt: skip
-        out.append(html.Div(kids, className="small muted lucy-f-rec"))
-    return out
+    """The executive summary (teal card): the sealed summary with any recovery marker
+    removed for display (the sealed text is unchanged). What the automatic check withdrew
+    is listed in the Research validation details section (refinement F)."""
+    text, _, _ = recovery_view.clean(v.get("summary"))
+    return [html.P(text, className="lucy-f-summary")]
 
 
-def _recovery_detail(f: dict, c, rec: dict | None, marked: list[str]) -> list:
-    """What recovery changed in this area, in words (WP2.3): the adjustment that remains,
-    the evidence excluded and why, the reasoning withdrawn, and any effect removed. Read
-    from the sealed recovery record; nothing is rewritten or hidden."""
-    area = ((rec or {}).get("areas") or {}).get(f.get("category")) or {}
-    ids = sorted(set(marked) | set(area.get("citations_dropped") or []))
-    if not ids and not area:
+def _integrity(f: dict, rec: dict | None) -> list:
+    """A material research integrity concern stays visible on the adjustment itself
+    (refinement F): an adjustment that the automatic check left with no supporting
+    evidence. Recovery normally removes such an adjustment; this is never hidden."""
+    if not rec or f.get("evidence"):
         return []
-    why = {e["id"]: e["reason"] for e in (rec or {}).get("excluded") or []}
-    names = ", ".join(f"evidence {i}" for i in ids) or "some evidence"
-    removed = area.get("effects_removed") or []
-    withdrawn = bool(area.get("withdrawn")) or bool(marked)
-    # each sentence states only what the sealed record shows: excluded evidence, withdrawn
-    # written reasoning, a kept or a removed adjustment (no replacement reasoning)
-    lead = f"An automatic check excluded {names} because it failed validation."
-    if withdrawn:
-        lead += (" Part of Lucy's written reasoning for this area relied on it and was "
-                 "withdrawn; it is listed below and is not used.")  # fmt: skip
-    if area.get("kept"):
-        lead += (" This adjustment stays: its remaining evidence was rechecked and supports it "
-                 "on its own, at the same value.")  # fmt: skip
-    elif removed:
-        one = len(removed) == 1
-        lead += (f" {'An adjustment' if one else str(len(removed)) + ' adjustments'} in this "
-                 f"area that depended on it {'was' if one else 'were'} removed. The adjustment "
-                 "shown here did not depend on it and is unchanged; the area's total was "
-                 "recalculated from the adjustments that remain.")  # fmt: skip
-    else:
-        lead += " The adjustment shown here did not depend on it and is unchanged."
-    items = [html.Li(f"Excluded evidence {i}: {why.get(i, 'it did not pass the evidence checks')}"
-                     ".") for i in ids]  # fmt: skip
-    items += [html.Li(["Withdrawn reasoning (not used): ", html.Q(t)])
-              for t in area.get("withdrawn") or []]  # fmt: skip
-    for e in area.get("effects_removed") or []:
-        team = _team(c, e.get("side")) if e.get("side") in ("home", "away") else "a team"
-        val = e.get("value")
-        amount = f" ({float(val):+.2f} xG)".replace("-", "\u2212") if val not in (None, "") else ""
-        items.append(html.Li(f"Removed adjustment for {team}{amount}: {e.get('because')}."))
-    return [
-        html.P(lead, className="small lucy-f-rec"),
-        html.Details([html.Summary("What the check changed"),
-                      html.Ul(items, className="small lucy-f-rec-list")],
-                     className="lucy-details lucy-f-rec-details"),
-    ]  # fmt: skip
+    area = (rec.get("areas") or {}).get(f.get("category")) or {}
+    if not area.get("citations_dropped"):
+        return []
+    return [html.P([icon("info", "ic-sm"), " Research integrity: this adjustment has no "
+                    "supporting evidence left after the automatic check. Treat it with "
+                    "caution; see Research validation details."],
+                   className="small lucy-f-integrity", role="note")]  # fmt: skip
 
 
 def _factor(f: dict, c, numbers: bool, rec: dict | None = None) -> html.Div:
@@ -388,7 +343,7 @@ def _factor(f: dict, c, numbers: bool, rec: dict | None = None) -> html.Div:
                 className=f"lucy-f-head lucy-f-{tone}",
             ),  # fmt: skip
             html.P(short, className="lucy-f-why"),
-            *_recovery_detail(f, c, rec, marked),
+            *_integrity(f, rec),
             html.Details(
                 [
                     html.Summary(f"Supporting evidence ({len(ev)})" if ev else "More detail"),
@@ -401,45 +356,85 @@ def _factor(f: dict, c, numbers: bool, rec: dict | None = None) -> html.Div:
     )
 
 
-def _revisions(v: dict) -> list:
+def _validation(v: dict, c) -> html.Details | None:
+    """Research validation details (refinement F, owner options A and B): one collapsed
+    section, shown only when the automatic check changed something. It lists, from the
+    sealed recovery record: excluded evidence and why; reasoning withdrawn in each area
+    (quoted, not used), including areas without an adjustment; areas whose remaining
+    reasoning was partly withdrawn; removed adjustments; and coverage changes. Excluded
+    and withdrawn material is never shown among the active supporting evidence."""
+    rec = v.get("recovery") or {}
+    if not rec:
+        return None
+    items = []
+    for e in rec.get("excluded") or []:
+        items.append(html.Li(f"Excluded evidence {e['id']}: {e['reason']}."))
+    for t in rec.get("summary_withdrawn") or []:
+        items.append(html.Li(["Withdrawn from the summary (not used): ", html.Q(t)]))
+    for key, area in sorted((rec.get("areas") or {}).items()):
+        name = AREAS.get(key, key)
+        for t in area.get("withdrawn") or []:
+            items.append(html.Li([f"{name}, withdrawn reasoning (not used): ", html.Q(t)]))
+        for e in area.get("effects_removed") or []:
+            team = _team(c, e["side"]) if e.get("side") in ("home", "away") else "a team"
+            val = e.get("value")
+            amount = (f" ({float(val):+.2f} xG)".replace("-", "\u2212")
+                      if val not in (None, "") else "")  # fmt: skip
+            items.append(html.Li(f"{name}: removed adjustment for {team}{amount}, because "
+                                 f"{e.get('because')}."))  # fmt: skip
+        if area.get("kept"):
+            items.append(html.Li(f"{name}: the adjustment stays; its remaining evidence was "
+                                 "rechecked and supports it on its own."))  # fmt: skip
+    partly = [AREAS.get(k, k) for k in rec.get("partly_withdrawn") or []]
+    if partly:
+        items.append(html.Li(
+            "Partly withdrawn reasoning: in " + ", ".join(partly) + ", part of Lucy's written "
+            "reasoning was withdrawn. What remains there was not rewritten or re-verified, "
+            "so read it with that in mind."))  # fmt: skip
+    if rec.get("coverage_changes"):
+        n = rec["coverage_changes"]
+        items.append(html.Li(f"{n} coverage note{'s' if n != 1 else ''} lost a citation of "
+                             "excluded evidence."))  # fmt: skip
+    return html.Details(
+        [html.Summary("Research validation details"),
+         html.P("An automatic check reviewed this research before it was saved. Nothing "
+                "listed here is used; the findings above show only what passed.",
+                className="small muted"),
+         html.Ul(items, className="small lucy-f-rec-list")],
+        className="lucy-details lucy-validation",
+    )  # fmt: skip
+
+
+def _go(label: str, token: str, cls: str = "ch-btn small") -> html.Button:
+    """A consequential action: it carries its signed confirmation token (Stage 3) and
+    runs through the same confirmation path as the cards in the chat."""
+    return html.Button(label, id={"type": "lucy-card-go", "w": WORKSPACE, "t": token},
+                       n_clicks=0, type="button", className=cls)  # fmt: skip
+
+
+def _revisions(v: dict, toks: dict | None = None) -> list:
     out = []
     for r in v.get("revisions", []):
         if r.get("decision"):
             out.append(html.P(f"Revision {r['seq']}: {r['decision']}.", className="muted small"))
             continue
+        pair = ((toks or {}).get("decide") or {}).get(r["seq"])
         out.append(
             html.Div(
                 [
                     html.B(f"Lucy proposes revision {r['seq']}"),
                     html.P(r.get("reason") or "", className="small"),
-                    html.Div(
-                        [
-                            html.Button(
-                                "Approve",
-                                id={"type": "lucy-r-decide", "seq": r["seq"], "d": "approved"},
-                                n_clicks=0,
-                                type="button",
-                                className="ch-btn small lucy-r-go",
-                            ),
-                            html.Button(
-                                "Decline",
-                                id={"type": "lucy-r-decide", "seq": r["seq"], "d": "declined"},
-                                n_clicks=0,
-                                type="button",
-                                className="ch-btn small",
-                            ),
-                        ],
-                        className="lucy-r-actions",
-                    ),  # fmt: skip
-                    html.P(
-                        "Approving updates Lucy's research view only. Nothing is applied "
-                        "to Your View.",
-                        className="muted small",
-                    ),  # fmt: skip
+                    html.Div([_go("Approve", pair["approved"], "ch-btn small lucy-r-go"),
+                              _go("Decline", pair["declined"])],
+                             className="lucy-r-actions") if pair else
+                    html.P("Ask Lucy about it in the chat to approve or decline it.",
+                           className="muted small"),
+                    html.P("Approving updates Lucy's research view only. Nothing is applied "
+                           "to Your View.", className="muted small"),
                 ],
                 className="lucy-rev",
             )
-        )
+        )  # fmt: skip
     return out
 
 
@@ -454,137 +449,50 @@ def _pp(x) -> str:
     return pct1(float(x)) if x is not None else "—"
 
 
-def _discussion(svc, v: dict, c, numbers: bool, confirm: dict | None) -> html.Div:
-    """Discuss with Lucy: the exchange so far, what it changes, and the challenge box.
-    A challenge is a separate paid check by Lucy, confirmed first."""
-    from diski9.lucy.collaboration import assessment_reserved_usd
+CONTINUE = (
+    "Want to challenge Lucy's findings or discuss an adjustment? Continue the "
+    "conversation with her in the chat."
+)
 
+
+def _discussed_factors(v: dict, sel: dict, c, numbers: bool) -> list:
+    """The selected discussed view's adjustments (or a conditional scenario's), from the
+    discussion's own active layer: replacements shown against Lucy's research value,
+    additions as their own lines. Labelled; never research, never approved."""
     d = v.get("discussion") or {}
-    kids = [html.H3("Discuss with Lucy", className="ml-card-title"),
-            html.P("Think Lucy has missed something or got the size of an effect wrong? Tell "
-                   "her, and she'll reassess it properly against her research.",
-                   className="muted small")]  # fmt: skip
-    for r in d.get("rounds") or []:
-        if r["who"] == "owner":
-            kids.append(html.Div(html.Div(r["text"], className="lucy-text"),
-                                 className="lucy-msg owner lucy-j-owner"))  # fmt: skip
-        else:
-            kids.append(html.Div([
-                html.Span(className="lucy-avatar"),
-                html.Div([
-                    html.Span(r["outcome"], className="lucy-j-outcome"),
-                    html.Div(r.get("rationale") or "", className="lucy-text"),
-                    html.Div("Your point: " + ", ".join(r.get("standings") or []),
-                             className="muted small") if r.get("standings") else None,
-                    html.Div("Only if: " + "; ".join(x for x in r["conditions"] if x),
-                             className="small lucy-j-cond") if r.get("conditions") else None,
-                    html.Div(["What could change this: ", r["uncertainty"]],
-                             className="muted small") if r.get("uncertainty") else None,
-                ], className="lucy-body"),
-            ], className="lucy-msg lucy lucy-j-lucy"))  # fmt: skip
-    active = [a for a in d.get("active") or [] if not a.get("conditional")]
-    if numbers and active and d.get("finals") and v.get("finals"):
-        fin, rfin = d["finals"], v["finals"]
-        rp, dp = (v.get("probabilities") or {}).get("research") or {}, d.get("probabilities") or {}
-        rows = [
-            html.Tr(
-                [
-                    html.Th(_team(c, s), scope="row"),
-                    html.Td(rfin[s]["final"], className="num"),
-                    html.Td(fin[s], className="num strong"),
-                ]
-            )
-            for s in ("home", "away")
-        ]
-        rows += [html.Tr([html.Th(lbl, scope="row"), html.Td(_pp(rp.get(k)), className="num"),
-                          html.Td(_pp(dp.get(k)), className="num strong")])
-                 for k, lbl in MARKET_KEYS["1X2"]]  # fmt: skip
-        kids.append(html.Div([
-            html.Div("What the discussion changes", className="lucy-card-k"),
-            html.Table([html.Thead(html.Tr([html.Th(""),
-                                            html.Th("Lucy's research", className="num"),
-                                            html.Th("After discussion", className="num")])),
-                        html.Tbody(rows)], className="grid compact ref-table lucy-j-impact"),
-            html.P("A discussed view, not active research: it becomes part of Lucy's research "
-                   "only through a revision you approve.", className="muted small"),
-        ], className="lucy-j-change"))  # fmt: skip
-    for cs in d.get("conditional") or []:
-        line = ["Only if ", "; ".join(cs.get("texts") or cs.get("conditions") or []), ": "]
-        if numbers and cs.get("finals"):
-            f = cs["finals"]
-            line.append(f"{_team(c, 'home')} {f['home']}, {_team(c, 'away')} {f['away']}")
-        kids.append(html.P([html.B("Conditional scenario (not active). "), *line],
-                           className="small lucy-j-cond"))  # fmt: skip
-    status = svc.research_challenge_status(v["run_id"]) if svc is not None else None
-    if status and status.get("running"):
-        kids.append(html.Div([html.Div(className="lucy-r-spin"),
-                              html.B("Lucy is reassessing your point")],
-                             className="lucy-r-progress", role="status"))  # fmt: skip
-        return html.Div(kids, className="ml-card lucy-f-card lucy-j")
-    if status and not status.get("running") and status.get("outcome") not in (None, "assessed"):
-        from diski9.lucy.collaboration import MESSAGES as JM
-
-        kids.append(
-            html.P(
-                JM.get(status["outcome"], JM["refused"]).format(needed=assessment_reserved_usd()),
-                className="lucy-r-msg",
-                role="status",
-            )
-        )
-    options = [{"label": "A general point", "value": "general"}] + [
-        {"label": f"{f['area']} · {_team(c, f['side'])}",
-         "value": json.dumps({"category": f["category"], "side": f["side"],
-                              "event_key": f.get("event_key")})}
-        for f in v.get("factors") or [] if f.get("category")
-    ]  # fmt: skip
-    confirm = confirm or {}
-    from diski9.lucy.collaboration import OWNER_KINDS
-
-    kinds = [{"label": "Let Lucy decide", "value": "auto"}] + [
-        {"label": label, "value": k} for k, label in OWNER_KINDS.items()
-    ]
-    kids += [
-        dcc.Dropdown(id={"type": "lucy-j-target", "w": WORKSPACE}, options=options,
-                     value=confirm.get("target") or (options[1]["value"] if len(options) > 1
-                                                     else "general"),
-                     clearable=False, className="lucy-j-target"),
-        dcc.Textarea(id={"type": "lucy-j-text", "w": WORKSPACE}, value=confirm.get("text", ""),
-                     placeholder="For example: his replacement has scored once all season, so "
-                     "the absence matters more than you allowed.", maxLength=1500,
-                     className="lucy-j-text"),
-        html.Div([
-            dcc.Dropdown(id={"type": "lucy-j-kind", "w": WORKSPACE}, options=kinds,
-                         value=confirm.get("kind") or "auto", clearable=False,
-                         className="lucy-j-kind"),
-            dcc.Input(id={"type": "lucy-j-source", "w": WORKSPACE}, type="text",
-                      value=confirm.get("source", ""), maxLength=200,
-                      placeholder="Source, if any (a link or publication)",
-                      className="lucy-j-source"),
-        ], className="lucy-j-meta"),
-        html.P("Lucy weighs every point herself. New information can change the discussed "
-               "view within the usual limits; it becomes part of her research only once "
-               "research can verify it, and then only as a revision you approve.",
-               className="muted small"),
-    ]  # fmt: skip
-    if confirm.get("text"):
-        kids.append(html.Div([
-            html.P(f"This is a separate check by Lucy: up to US${_cap(assessment_reserved_usd())} "
-                   "of your AI allowance (usually less).", className="small"),
-            html.Div([_btn("Ask Lucy", "lucy-j-go", cls="ch-btn small lucy-r-go"),
-                      _btn("Cancel", "lucy-j-back")], className="lucy-r-actions"),
-        ], className="lucy-r-confirm", role="dialog"))  # fmt: skip
-    else:
-        kids.append(html.Div(_btn("Ask Lucy to reassess", "lucy-j-ask", cls="ch-btn small"),
-                             className="lucy-r-actions"))  # fmt: skip
-    return html.Div(kids, className="ml-card lucy-f-card lucy-j")
+    cond = str(sel.get("view_value", "")).startswith("c")
+    active = [a for a in d.get("active") or () if cond or not a.get("conditional")]
+    research = {(f["category"], f["side"]): f for f in v.get("factors") or []}
+    out = []
+    for a in active:
+        f = research.get((a.get("category"), a.get("side")))
+        area = AREAS.get(a.get("category"), a.get("category"))
+        line = {"side": a["side"], "value": a.get("value"), "direction": None}
+        replaced = a.get("relation") == "overrides_research_effect" and f is not None
+        was = (f" instead of {_effect_words(f, c, numbers)} in Lucy's research"
+               if replaced else " in addition to Lucy's research")  # fmt: skip
+        out.append(html.Div(
+            [html.H4([f"{_team(c, a['side'])} {area}: ",
+                      html.Span(_effect_words(line, c, numbers), className="lucy-f-amt")],
+                     className=f"lucy-f-head lucy-f-{_direction(line, numbers)}"),
+             html.P(f"Discussed{was} (not approved)." + (" Applies only if its conditions "
+                    "hold." if a.get("conditional") else ""), className="lucy-f-why")],
+            className="lucy-f lucy-f-discussed"))  # fmt: skip
+    return out
 
 
 def findings(svc, c, *, confirm: dict | None = None) -> list:
-    """The "Lucy's research" panel for the match in context (empty without research)."""
+    """The "Lucy's research" panel for the match in context (empty without research).
+    It follows the view selected in the Match Reference (plan §4A B)."""
+    from .lucy_views import select
+
     if svc is None or c is None:
         return []
     try:
         v = svc.research_view(c.fixture_id)
+        sel = select(v, svc.view_choice(c.fixture_id))
+        toks = svc.panel_tokens(c.fixture_id)
+        assessing = svc.assessing(c.fixture_id)
     except LucyRefused:
         return []
     if not v:
@@ -603,66 +511,64 @@ def findings(svc, c, *, confirm: dict | None = None) -> list:
         className="ref-top",
     )  # fmt: skip
     factors = v.get("factors") or []
+    showing = (sel or {}).get("view_value") or "research"
+    banner = None
+    if showing != "research":
+        banner = html.P([html.B(sel.get("view_badge") or ""), " \u00b7 Shown with the Match "
+                         "Reference below. Lucy's original research is one click away there."],
+                        className="small lucy-view-note")  # fmt: skip
+    elif sel and sel.get("view_note"):
+        banner = html.P(sel["view_note"], className="small muted lucy-view-note")
+    adjustments = (
+        _discussed_factors(v, sel, c, numbers) if showing != "research"
+        else [_factor(f, c, numbers, v.get("recovery")) for f in factors]
+    )  # fmt: skip
     body = [
         html.Div(
             [
                 html.H3("Lucy's recommendation", className="ml-card-title"),
                 *_summary(v),
-                html.Div(
-                    [_factor(f, c, numbers, v.get("recovery")) for f in factors],
-                    className="lucy-f-list",
-                )
-                if factors
+                banner,
+                html.Div(adjustments, className="lucy-f-list") if adjustments
                 else html.P("Nothing material changed the picture.", className="muted"),
-                html.P(
-                    "Nothing material found in: " + ", ".join(v.get("nothing_material") or []),
-                    className="muted small",
-                )
-                if v.get("nothing_material")
-                else None,
+                html.P("Nothing material found in: " + ", ".join(v.get("nothing_material") or []),
+                       className="muted small")
+                if v.get("nothing_material") and showing == "research" else None,
             ],
             className="ml-card lucy-f-card",
-        ),  # fmt: skip
-    ]
+        ),
+    ]  # fmt: skip
     if numbers:
-        # CP9.6 Stage 2 (A): the numbers live once, in the Match Reference's "Lucy's
-        # research" column (estimated goals, probabilities and odds); no Impact card here
         body.append(html.P("The resulting estimated goals and probabilities are in the Match "
-                           "Reference below, in the Lucy's research column.",
-                           className="muted small"))  # fmt: skip
+                           "Reference below.", className="muted small"))  # fmt: skip
     else:
         body.append(html.P("No model estimate for this match, so Lucy describes the effects in "
                            "words rather than numbers.", className="muted small"))  # fmt: skip
     if v.get("uncertainty"):
         body.append(html.P(["What could change this: ", v["uncertainty"]],
                            className="small lucy-f-unc"))  # fmt: skip
-    collab = [
-        html.Button(
-            "Discuss further",
-            id={"type": "lucy-chip", "w": WORKSPACE, "i": DISCUSS_INDEX},
-            n_clicks=0,
-            type="button",
-            className="ch-btn small",
-        ),  # fmt: skip
-    ]
+    collab = []
+    if assessing:
+        collab.append(html.P([html.Span(className="lucy-dots"), " Lucy is reassessing your point."],
+                             className="small lucy-j-running", role="status"))  # fmt: skip
     conds = (v.get("discussion") or {}).get("open_conditions") or []
     if v.get("agreed"):
-        collab.append(html.Span([icon("check", "ic-sm"), " You agreed with this view"
+        collab.append(html.Span([icon("check", "ic-sm"), " You agreed with the discussed view"
                                  + (" (on its conditions)" if conds else "")],
                                 className="lucy-agreed"))  # fmt: skip
-    elif conds:
-        # conditional positions are only agreed conditionally, naming every condition
-        collab.append(_btn("I agree, if these conditions hold", "lucy-r-agree"))
-        collab.append(html.Ul([html.Li(c.get("text") or c["id"]) for c in conds],
-                              className="small lucy-j-cond"))  # fmt: skip
-    else:
-        collab.append(_btn("I agree with this view", "lucy-r-agree"))
+    elif toks.get("agree"):
+        collab.append(_go("I agree, if these conditions hold" if conds else
+                          "I agree with the discussed view", toks["agree"]))  # fmt: skip
+        if conds:
+            collab.append(html.Ul([html.Li(x.get("text") or x["id"]) for x in conds],
+                                  className="small lucy-j-cond"))  # fmt: skip
     body += [
-        html.Div(_revisions(v), className="lucy-revs"),
-        _discussion(svc, v, c, numbers, confirm),
-        html.Div(collab, className="lucy-r-actions lucy-collab"),
+        html.Div(_revisions(v, toks), className="lucy-revs"),
+        html.Div(collab, className="lucy-r-actions lucy-collab") if collab else None,
+        html.P(CONTINUE, className="lucy-continue"),
         html.P("Only you can approve a revision or record agreement. Applying a view to Your "
                "View comes later and always needs your action.", className="muted small"),
+        _validation(v, c),
     ]  # fmt: skip
     return [head, html.Div(body, className="lucy-f-body")]
 
@@ -682,8 +588,6 @@ def register(app, service, current_context, refresh_reference) -> None:
         Input({"type": "lucy-r-back", "w": ALL}, "n_clicks"),
         Input({"type": "lucy-r-stop", "w": ALL}, "n_clicks"),
         Input({"type": "lucy-r-poll", "w": ALL}, "n_intervals"),
-        Input({"type": "lucy-r-decide", "seq": ALL, "d": ALL}, "n_clicks"),
-        Input({"type": "lucy-r-agree", "w": ALL}, "n_clicks"),
         State({"type": "lucy-research", "w": ALL}, "id"),
         State({"type": "lucy-findings", "w": ALL}, "id"),
         State({"type": "lucy-ref", "w": ALL}, "id"),
@@ -691,15 +595,15 @@ def register(app, service, current_context, refresh_reference) -> None:
         State("lucy-ctx-cur", "data"),
         prevent_initial_call=True,
     )
-    def lucy_research(analyse, go, back, stop, ticks, decide, agree, r_ids, f_ids, ref_ids,
-                      p_ids, bound):  # fmt: skip
+    def lucy_research(analyse, go, back, stop, ticks, r_ids, f_ids, ref_ids, p_ids,
+                      bound):  # fmt: skip
         svc = service()
         trig = ctx.triggered_id
         if svc is None or not isinstance(trig, dict):
             raise PreventUpdate
         kind = trig["type"]
         clicked = {"lucy-r-analyse": analyse, "lucy-r-go": go, "lucy-r-back": back,
-                   "lucy-r-stop": stop, "lucy-r-decide": decide, "lucy-r-agree": agree}  # fmt: skip
+                   "lucy-r-stop": stop}  # fmt: skip
         if kind in clicked and not any(clicked[kind]):
             raise PreventUpdate  # rendered, not clicked
         try:
@@ -745,14 +649,6 @@ def register(app, service, current_context, refresh_reference) -> None:
                         needed=reserved_usd()
                     )
                 refresh = True
-            elif kind == "lucy-r-decide":
-                v = svc.research_view(c.fixture_id)
-                svc.research_decide(v["run_id"], trig["seq"], trig["d"])
-                refresh = True
-            elif kind == "lucy-r-agree":
-                v = svc.research_view(c.fixture_id)
-                svc.research_agree(v["run_id"])
-                refresh = True
         except LucyRefused:
             raise PreventUpdate from None
         except Exception:  # noqa: BLE001 - shown plainly, never a crash
@@ -766,60 +662,5 @@ def register(app, service, current_context, refresh_reference) -> None:
             [not running] * len(p_ids),
         )  # fmt: skip
 
-    @app.callback(
-        Output({"type": "lucy-findings", "w": ALL}, "children", allow_duplicate=True),
-        Output({"type": "lucy-r-poll", "w": ALL}, "disabled", allow_duplicate=True),
-        Input({"type": "lucy-j-ask", "w": ALL}, "n_clicks"),
-        Input({"type": "lucy-j-go", "w": ALL}, "n_clicks"),
-        Input({"type": "lucy-j-back", "w": ALL}, "n_clicks"),
-        State({"type": "lucy-j-text", "w": ALL}, "value"),
-        State({"type": "lucy-j-target", "w": ALL}, "value"),
-        State({"type": "lucy-j-kind", "w": ALL}, "value"),
-        State({"type": "lucy-j-source", "w": ALL}, "value"),
-        State({"type": "lucy-findings", "w": ALL}, "id"),
-        State({"type": "lucy-r-poll", "w": ALL}, "id"),
-        State("lucy-ctx-cur", "data"),
-        prevent_initial_call=True,
-    )
-    def lucy_judge(ask, go, back, texts, targets, kinds, sources, f_ids, p_ids, bound):
-        """Ask Lucy to reassess: confirm the paid check, then run it (polled)."""
-        svc = service()
-        trig = ctx.triggered_id
-        if svc is None or not isinstance(trig, dict):
-            raise PreventUpdate
-        clicked = {"lucy-j-ask": ask, "lucy-j-go": go, "lucy-j-back": back}[trig["type"]]
-        if not any(clicked):
-            raise PreventUpdate
-        try:
-            c = current_context()
-            v = svc.research_view(c.fixture_id) if c is not None else None
-        except LucyRefused:
-            raise PreventUpdate from None
-        if not v or not v.get("available"):
-            raise PreventUpdate
-        if trig["type"] != "lucy-j-back" and not svc.is_current(bound):
-            return [findings(svc, c) for _ in f_ids], [no_update] * len(p_ids)
-        text = (texts or [""])[0] or ""
-        target = (targets or ["general"])[0] or "general"
-        kind = (kinds or ["auto"])[0] or "auto"
-        source = ((sources or [""])[0] or "").strip()
-        poll = [no_update] * len(p_ids)
-        if trig["type"] == "lucy-j-ask":
-            if not text.strip():
-                raise PreventUpdate
-            return [findings(svc, c, confirm={"text": text, "target": target, "kind": kind,
-                                              "source": source})
-                    for _ in f_ids], poll  # fmt: skip
-        if trig["type"] == "lucy-j-back":
-            return [findings(svc, c) for _ in f_ids], poll
-        tgt = None if target == "general" else json.loads(target)
-        try:
-            svc.research_challenge(v["run_id"], text, target=tgt, confirmed=True,
-                                   kind=None if kind == "auto" else kind,
-                                   source=source or None)  # fmt: skip
-        except LucyRefused:
-            raise PreventUpdate from None
-        return [findings(svc, c) for _ in f_ids], [False] * len(p_ids)
 
-
-__all__ = ["DISCUSS_INDEX", "DISCUSS_TEXT", "findings", "register", "research_card"]
+__all__ = ["CONTINUE", "DISCUSS_INDEX", "DISCUSS_TEXT", "findings", "register", "research_card"]

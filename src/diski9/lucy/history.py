@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
+from contextlib import contextmanager
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
@@ -35,13 +36,24 @@ def week_start(now: datetime) -> datetime:
     return datetime.combine(loc.date() - timedelta(days=loc.weekday()), time(0), SAST)
 
 
+class StaleReply(RuntimeError):
+    """A confirmation's originating reply is no longer the newest in its match thread."""
+
+
+REPLY_ROLES = ("lucy", "notice")
+
+
+def _latest(rows) -> int | None:
+    return max((r["seq"] for r in rows if r["role"] in REPLY_ROLES), default=None)
+
+
 class InMemoryConversationStore:
     """Offline mirror of ``app_0015`` (shared rows; ``bind`` returns a per-user view)."""
 
     def __init__(self, clock: Callable[[], datetime]):
         self.clock = clock
         self._rows: list[dict] = []
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
 
     def bind(self, user_id: str, assistant: str = "lucy") -> _Bound:
         return _Bound(self, str(user_id), assistant)
@@ -59,24 +71,45 @@ class _Bound:
     def __init__(self, store: InMemoryConversationStore, user_id: str, assistant: str):
         self.store, self.user_id, self.assistant = store, user_id, assistant
 
-    def append(self, fixture_id: int, turns) -> None:
+    def _mine(self, fixture_id: int, wk) -> list[dict]:
+        return [r for r in self.store._rows if r["user_id"] == self.user_id
+                and r["assistant"] == self.assistant and r["fixture_id"] == int(fixture_id)
+                and r["week_start"] == wk]  # fmt: skip
+
+    def append(self, fixture_id: int, turns) -> list[int]:
         """Append turns to this week's thread for ``fixture_id`` (the week is decided at
-        write time, as the database does)."""
+        write time, as the database does). Returns the sequence numbers assigned."""
         s = self.store
         now = s.clock()
         wk = week_start(now)
+        out: list[int] = []
         with s._lock:
-            seq = max((r["seq"] for r in s._rows if r["user_id"] == self.user_id
-                       and r["assistant"] == self.assistant and r["fixture_id"] == fixture_id
-                       and r["week_start"] == wk), default=0)  # fmt: skip
+            seq = max((r["seq"] for r in self._mine(fixture_id, wk)), default=0)
             for t in turns:
                 seq += 1
+                out.append(seq)
                 s._rows.append({
                     "user_id": self.user_id, "assistant": self.assistant,
                     "fixture_id": int(fixture_id), "week_start": wk, "seq": seq,
                     "role": t.role, "body": t.text, "checked": list(t.checked),
                     "status": None if t.status == "ok" else t.status, "created_at": now,
                 })  # fmt: skip
+        return out
+
+    def latest_reply_seq(self, fixture_id: int) -> int | None:
+        """The newest Lucy-side turn (a reply or a notice) of this week's thread."""
+        with self.store._lock:
+            return _latest(self._mine(fixture_id, week_start(self.store.clock())))
+
+    @contextmanager
+    def guard(self, fixture_id: int, reply_seq: int):
+        """Hold the thread's writer lock (the one ``append`` takes) while a confirmation
+        runs, after checking that ``reply_seq`` is still the newest Lucy-side turn. Raises
+        :class:`StaleReply` otherwise. No conversation write can interleave."""
+        with self.store._lock:
+            if (_latest(self._mine(fixture_id, week_start(self.store.clock()))) or 0) != reply_seq:
+                raise StaleReply("a newer reply exists")
+            yield
 
     def load_week(self) -> dict[int, list[dict]]:
         """This user's turns of the current week by fixture (previous weeks invisible)."""
@@ -91,4 +124,4 @@ class _Bound:
         return out
 
 
-__all__ = ["InMemoryConversationStore", "week_start"]
+__all__ = ["REPLY_ROLES", "InMemoryConversationStore", "StaleReply", "week_start"]

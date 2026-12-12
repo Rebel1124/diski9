@@ -53,6 +53,7 @@ CHECKED = {
     "my_selections": "your selections",
     "my_portfolio_review": "your portfolio",
     "my_your_view": "your Your View",
+    "draft_challenge": "your point",
 }
 
 
@@ -102,7 +103,7 @@ def _validate(spec: ToolSpec, args) -> dict:
             lo, hi = sch.get("minimum"), sch.get("maximum")
             if (lo is not None and v < lo) or (hi is not None and v > hi):
                 raise ValueError(f"{k} out of range")
-        if isinstance(v, str) and len(v) > 120:
+        if isinstance(v, str) and len(v) > sch.get("maxLength", 120):
             raise ValueError(f"{k} too long")
     return args
 
@@ -164,6 +165,18 @@ def _research_view(view: dict | None, numbers: bool) -> dict:
 
     pending = [r for r in view.get("revisions", []) if not r.get("decision")]
     d = view.get("discussion") or None
+    # refinement F (Stage 3): only validated research reaches the conversation. Recovery
+    # markers are removed (display copies; the sealed text is unchanged), areas where a
+    # sentence was withdrawn are flagged, and excluded evidence never appears (the sealed
+    # proposal no longer lists it)
+    from . import recovery_view
+
+    rec = view.get("recovery") or {}
+    partly = set(rec.get("partly_withdrawn") or ())
+
+    def clean(t):
+        return recovery_view.clean(t)[0] if t else t
+
     out = {
         "status": "ok",
         # the explicit anchor: the same research the findings panel and the Match
@@ -173,11 +186,13 @@ def _research_view(view: dict | None, numbers: bool) -> dict:
                      "sealed_at": when(view.get("sealed_at"))},  # fmt: skip
         "provenance": "approved revision" if view.get("source") == "revision"
         else "original sealed research",
-        "summary": view.get("summary"),
+        "summary": clean(view.get("summary")),
         "evidence_newest_published_at": when(view.get("evidence_newest_at")),
         "factors": [
             {k: f[k] for k in ("area", "side", "mechanism", "direction")}
-            | {"why": f.get("rationale")}
+            | {"category": f.get("category")}
+            | {"why": clean(f.get("rationale"))}
+            | ({"partly_withdrawn": True} if f.get("category") in partly else {})
             | ({"value": f["value"]} if numbers else {})
             | {"evidence": [{"claim": e.get("claim"), "publisher": e.get("publisher"),
                              "published_at": e.get("published_at")}
@@ -191,11 +206,16 @@ def _research_view(view: dict | None, numbers: bool) -> dict:
             "conditional_scenarios": len((d or {}).get("conditional") or []),
         },
         "owner_agreed": view.get("agreed", False),
+        **({"validation": "An automatic check excluded some evidence from this research and "
+            "withdrew the reasoning that relied on it. Only what is listed here is validated "
+            "research: never cite withdrawn reasoning or excluded evidence, and where a factor "
+            "is partly_withdrawn, say its remaining reasoning was partly withdrawn rather than "
+            "presenting it as fully supported."} if rec else {}),
         "note": "Research is a proposal only: nothing has been applied to Your View, "
         "selections or portfolios, and only the owner can approve a revision or record "
-        "agreement. If the owner disagrees with a research finding, suggest they challenge "
-        "it in Discuss with Lucy, where it can become a formal reassessment for them to "
-        "approve or decline.",
+        "agreement. If the owner disagrees with a finding, discuss it with them here; when "
+        "they make a concrete point they want reconsidered, offer a formal reassessment "
+        "with draft_challenge (they confirm it on a card; it is a separate paid check).",
     }  # fmt: skip
     if d:
         out["discussion"] = {
@@ -237,6 +257,7 @@ def build_registry(
     *,
     research: Callable[[int], dict | None] | None = None,
     owner_tools=None,
+    drafts: Callable[[int, bool, dict], dict] | None = None,
 ) -> Registry:
     """The tools the model may use for this turn, decided by the server.
 
@@ -344,6 +365,19 @@ def build_registry(
                     + ("" if c.numbers_permitted else " Words only for this match."),
                     _schema({}),
                     lambda a: _research_view(research(c.fixture_id), c.numbers_permitted),
+                )
+            )
+        if drafts is not None and research is not None:
+            # CP9.6 Stage 3: read-only; it only offers the owner a confirmation card
+            from . import challenges as dr
+            from .collaboration import assessment_reserved_usd
+
+            specs.append(
+                ToolSpec(
+                    "draft_challenge",
+                    dr.DESCRIPTION.replace("{cost:.2f}", dr._up(assessment_reserved_usd())),
+                    dr.PARAMETERS,
+                    lambda a: drafts(c.fixture_id, c.numbers_permitted, a),
                 )
             )
     if owner_tools is not None:
