@@ -2732,3 +2732,69 @@ Owner review of CP9.6 after CI 242 asked for one presentation refinement and one
 - Updated screenshots: `evidence/enh_20261213/recommendation_{closed,open}_{1280,390}.png` and `recommendation_open_768.png`.
 
 **Model Signal threshold:** the implementation is the approved AND condition, unchanged. `challenge/signal.py` rejects an outcome when `abs(model − market) < max(0.10, 0.20 × market) − 1e-9`, so a signal requires both an absolute gap of at least 10 percentage points and a gap of at least 20% of the market probability. The eligibility and probability-validity checks (eligible outcome, market in (0,1], model in [0,1], finite numbers) are unchanged. The completion report's chat summary ("10-point or 20% relative difference") was a wording error; the repository documentation already stated the exact formula.
+
+## 28. CP9.6 closure reconciliation (13 Dec 2026)
+
+The owner formally accepted the consolidated enhancement package A–K, including Model Signal and the final width refinement, and asked for the CP9.6 closure reconciliation (register P9-CP96-CLOSED). The Master Roadmap and Chat Handover are unchanged pending the owner's review of this record. CP9.7 is not started.
+
+### 28.1 Deliverables and acceptance records
+
+| Part | Scope | Accepted | Register |
+|---|---|---|---|
+| A | Plan, wireframes, US$20 application ceiling | 10 Dec | P9-CP96-A-ACCEPT |
+| B + C | Match Lab Power & Tempo, four-stage Match Lab; Training Ground topics 8–10 | 10 Dec (`ce87b77`) | P9-CP96-BC-ACCEPT |
+| D | Lucy core, text workspace, dock, Ask Lucy, Match Reference | 10 Dec (`b6cc500`, `b0f0bce`) | P9-CP96-D-ACCEPT |
+| E | Research desk, findings, revisions, collaboration (offline) | 10 Dec (`a38f705`) | P9-CP96-E-ACCEPT |
+| F | Live worker and transport, weekly persistence, owner tools, corrections | CI 228, CI 231 (`677d449`) | P9-CP96-F-CI228-ACCEPT, P9-CP96-F-CORRECTIONS-ACCEPTED |
+| Stage 1 | Reliability, identity, connectivity; third live session | CI 234 (`efa8d26`), live 12 Dec | P9-CP96-S1-ACCEPT |
+| Stage 2 | Usability, analytical accuracy, presentation; live and Mac retest | CI 235/236 (`c46c439`) | P9-CP96-S2-ACCEPT |
+| Stage 3 | Conversational collaborative judgement, R1–R6, corrective checkpoint | CI 240 (`41a88c3`), live 13 Dec | P9-CP96-S3-CLOSED |
+| Enhancement package A–K | League Statistics, Probabilities card, Open in Match Lab, Form Score retirement, streaks, prose and citations, historical names, mobile, zero format, held messages, **Model Signal (K)** | CI 242 (`a2fa9d4`) + refinement `c352ce3` | P9-CP96-ENH-IMPL, P9-CP96-ENH-ACCEPT |
+
+Model Signal is implemented and accepted within CP9.6 as workstream K (design P9-MSIG-DESIGN; rule `abs(D9 − market) >= max(0.10, 0.20 × market)` with a 1e-9 tolerance on that comparison only, eligible outcomes with valid probabilities only). It is not an outstanding enhancement. P9-CP96-LOS and P9-CP96-POST-S3-ENH are delivered by the package.
+
+### 28.2 Acceptance criteria (design §12.1, as reconciled in plan §3)
+
+| Criterion | Status | Evidence |
+|---|---|---|
+| Guests and non-entitled accounts refused at the endpoint | Met | `test_cp96d_lucy_core` (endpoint, entitlement); `test_cp96s1_session_boundary` (live transport) |
+| App builds and suite passes without the `lucy` extra | Met | CI runs without `livekit-api`; the two dependent tests skip by design |
+| Conversation survives tab navigation | Met | dock browser test (`dockAfterNav`); weekly persistence D-3a (`app_0015`); live continuity in Stage 1 |
+| State C (reconciled, decision 5): qualitative research only; numeric and market tools refused on the server | Met | CP9.6-E/F tests; accepted in P9-CP96-A-ACCEPT |
+| Research from the button and from a text request runs the same operation and limits; panel updates | Met (text and button) | CP9.6-E tests; Stage 3 live. **Voice request deferred to CP9.8** (plan §3, reconciliation 3) |
+| Natural variations recognised; ambiguous fixture produces a question, not a guess | Met (offline) | `test_ambiguous_or_unknown_references_reach_the_model_as_questions`; live sessions. Model behaviour, not a deterministic rule |
+| Citations clickable | Met | Enhancement F (safe links, source chips) |
+| "Lucy unavailable" isolation | Met | `test_unavailable_when_no_lucy_service_is_configured` and related tests |
+| Mandatory CP9.6-F deliverables A–H (P9-CP96-E-ACCEPT) | Met | Accepted across F, Stages 1–3 |
+| Live acceptance and financial reconciliation (closure condition in P9-CP96-F-CORRECTIONS-ACCEPTED) | Met | Stage 1, Stage 2 and R1–R6 live sessions, each reconciled within its cap; no ceiling breach |
+
+All mandatory CP9.6 criteria are met, subject to the accepted limitations in §28.4.
+
+### 28.3 Final accepted baseline
+
+- **Integrated CI acceptance baseline:** CI 242, run `49100470774`, commit `a2fa9d4`: 5,755 passed, 0 failed, 3 skipped (saved-research file outside the repository; optional `livekit-api` twice). CI 241 (`f28d04a`, one test synchronisation race) is preserved in §27.3.
+- **Final implementation commit:** `c352ce3`, a one-line CSS change after CI 242 (owner-waived integrated CI). Targeted validation: popover browser test 3 of 3 at 390, 768 and 1280 px; 196 targeted tests including the golden sealed-input test; lint and formatting clean (§27.6). `a2fa9d4..c352ce3` changes `style.css` and one test file only.
+- Documentation commits after it are documentation only.
+- Branch `feature/phase-9-lucy`; not merged to `main`; no production database, migration or deployment.
+
+### 28.4 Accepted limitations (carried forward, not reopened)
+
+- Live paths not exercised: the discussed-view update and formal revision paths (Lucy kept her estimates); chip-click path and restart persistence were not passed live in Stage 1; corrections after the R1–R6 session were validated offline only.
+- Model behaviour, not deterministic rules: recognising repeated arguments; adherence to the new prose, streak and Form Score wording; ambiguity handling.
+- Per-call cached-token attribution not recorded (Stage 2).
+- The live path sends the fixture id without the match generation (reviewed residual).
+- `refresh_buttons` does not update the card `aria-label` (pre-existing).
+- Timing-sensitive tests: the builder rapid-selection test (fixed 2.6 s wait); other browser tests that read state immediately after a click were not audited.
+- Evidence chips link to the source, not an in-page anchor.
+
+### 28.5 Deferred work and future validation (preserved)
+
+- **CP9.7:** Your View integration (proposal card, replace-not-accumulate, refusals, save) and CP9.7-A State B rule change; P9-CP97-EDITION-PARAMS investigation.
+- **CP9.8:** voice (STT, TTS, turn detection, barge-in, keyterms, audio orb, reconnect); voice-request research criterion; Test 4 recognition retest at the 90% threshold; latency exception (P9-CP91B-LATENCY-EXCEPTION); voice runaway-guard assessment.
+- **CP9.9:** Presentation Mode; structured research fields (P9-CP95E-FUTURE-2).
+- **CP9.10:** security review including app-table RLS (P9-CP910-RLS-REVIEW), evaluation, provider-failure drills, API-Football prohibition proof, Phase 8 reconciliation, full CI, Phase 9 closure.
+- **Not authorised, recorded:** D-2 Form Score payload removal with an `ENGINE_VERSION` bump and cache recomputation; dead `views.analysis_card` cleanup; Lucy access to Model Signal; further Model Signal calibration; internal Diski 9 evidence with provenance (Stage 2 E1 option C); in-page evidence anchors.
+
+### 28.6 For owner decision
+
+- **P9-CP96-PORTFOLIO-REVIEW** (planning-only CP9.6 acceptance scenario: a read-only Lucy review of the owner's betslip and portfolio). The read-only Challenge-data tools exist and were verified on a controlled local database (CP9.6-F (F)), but the end-to-end scenario was never authorised or run. Recommendation: not a closure blocker; carry it to CP9.7, where portfolio and Your View context meet, or to CP9.9 (portfolio view), as the owner prefers.
