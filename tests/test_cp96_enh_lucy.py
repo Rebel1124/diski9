@@ -625,6 +625,16 @@ const { chromium } = require('playwright');
                popW: rc.width, inner: innerWidth, nextIsInvite: next.classList.contains('lucy-invite'),
                links: [...pop.querySelectorAll('a')].map(a => [a.innerText, a.getAttribute('href'), a.getAttribute('rel'), a.getAttribute('target')]),
                popOverflow: pop.scrollWidth <= pop.clientWidth + 1,
+               // owner refinement: the open panel spans the recommendation card's content
+               // width, edge to edge with the teal summary and the gold invitation
+               edges: (() => { const card = d.closest('.lucy-f-card');
+                 const box = (sel) => { const e = card.querySelector(sel); if (!e) return null;
+                   const b = e.getBoundingClientRect(); return [b.left, b.right]; };
+                 const cs = getComputedStyle(card); const cr = card.getBoundingClientRect();
+                 return { pop: [rc.left, rc.right], summary: box('.lucy-f-summary'), invite: box('.lucy-invite'),
+                          content: [cr.left + parseFloat(cs.borderLeftWidth) + parseFloat(cs.paddingLeft),
+                                    cr.right - parseFloat(cs.borderRightWidth) - parseFloat(cs.paddingRight)],
+                          cardOverflow: card.scrollWidth <= card.clientWidth + 1 }; })(),
                active: document.activeElement === d.querySelector('summary') };
     });
     r.closed = await card();
@@ -726,6 +736,10 @@ def test_browser_probabilities_talking_about_popover_reply_and_week(env):
         assert o["open"] and o["popVisible"] and o["popOverflow"], (w, o)
         assert o["left"] >= 0 and o["right"] <= o["inner"] and o["maxH"].endswith("px")
         assert o["ovy"] == "auto"
+        e = o["edges"]  # full card content width, aligned with the summary and invitation
+        for other in (e["summary"], e["invite"], e["content"]):
+            assert abs(e["pop"][0] - other[0]) <= 1 and abs(e["pop"][1] - other[1]) <= 1, (w, e)
+        assert e["cardOverflow"], (w, e)
         hrefs = [lk[1] for lk in o["links"]]
         assert CLEAN_LONG in hrefs and "https://brookvale.example/news/team-news" in hrefs
         assert all(lk[2] == REL and lk[3] == "_blank" for lk in o["links"])
