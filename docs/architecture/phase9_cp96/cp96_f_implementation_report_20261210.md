@@ -2540,3 +2540,18 @@ The live acceptance record (§26.12) and its financial reconciliation are unchan
 - Local: `test_cp96s3_correct.py` 7 passed; the live-client browser tests passed; the Lucy, C2b and research suites gave 671 passed and 1 skipped; `ruff check .` and `ruff format --check .` were clean (918 files).
 - Integrated CI 240 (run `49061546964`, commit `41a88c3`, the one authorised run for this checkpoint): **success**. 5,605 passed, 0 failed, 2 skipped. Lint and format passed. The pytest run took 3,596.8 s (about 1 h). There are 5 more tests than CI 239: the 7 new tests, less the removed `no_effect_to_replace` case and the old card-wording assertion folded into the updated tests. The skips are the two explained `livekit-api` optional-package skips; the runner did not hit the hardware-dependent AVX512F skip.
 - No paid provider or live LiveKit calls, API-Football requests, migrations or deployments were made.
+
+### 26.14 Formal Stage 3 closure (owner, 13 Dec 2026)
+
+**CP9.6 Stage 3 is formally accepted and closed.** The acceptance covers:
+- the R1–R6 live acceptance results (§26.12: session `session-20261213T023815Z.json` and its restart, `R1R6-RECONCILED`, `SEAL-INTACT`);
+- the subsequent corrective checkpoint (§26.13: commit `41a88c3`; integrated CI 240, run `49061546964`: 5,605 passed, 0 failed, 2 skipped; lint and formatting clean). The three corrective requirements were addressed satisfactorily.
+
+**Accepted limitations:**
+- The discussed-view update and formal revision paths were not exercised live, because Lucy maintained her original estimates.
+- The corrections were validated offline, not in another paid live session.
+- Recognising repeated arguments that bring no new reasoning remains a model judgement, not a deterministic server-side rule.
+
+**No further paid live calibration is required for Stage 3.**
+
+**Next:** read-only dependency review and one consolidated proposal for the post-Stage 3 enhancement package. The owner has incorporated the Model Signal enhancement into this package (register P9-CP96-ENH-PLAN). Implementation is not authorised.
