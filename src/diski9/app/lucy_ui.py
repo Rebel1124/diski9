@@ -28,6 +28,7 @@ from diski9.lucy.context import (
     STATE_WORDS,
     ContextError,
     resolve_context,
+    stored_fixtures,
     upcoming_fixtures,
 )
 from diski9.lucy.demo_model import DEMO_LABEL
@@ -35,6 +36,7 @@ from diski9.lucy.service import LucyRefused, StaleContext
 
 from .icons import icon
 from .links import RESEARCH, lab_href
+from .lucy_markdown import Refs
 from .lucy_markdown import render as render_markdown
 
 log = logging.getLogger(__name__)
@@ -157,7 +159,7 @@ def orb(w: str, size: str = "", state: str = "idle") -> html.Div:
     )
 
 
-def _bubble(turn, w: str):
+def _bubble(turn, w: str, c=None):
     if turn.role == "owner":
         return html.Div(html.Div(turn.text, className="lucy-text"), className="lucy-msg owner")
     if turn.role == "notice":
@@ -166,8 +168,10 @@ def _bubble(turn, w: str):
             className=f"lucy-notice {turn.status}",
             role="status",
         )
-    # Lucy's replies are untrusted model text: light Markdown rendered safely (Stage 2, F)
-    kids = [html.Div(render_markdown(turn.text), className="lucy-text lucy-md")]
+    # Lucy's replies are untrusted model text: light Markdown rendered safely (Stage 2, F),
+    # with safe links and the current match's name for its internal id (enhancement F)
+    refs = Refs(fixture=(c.fixture_id, c.label)) if c is not None else None
+    kids = [html.Div(render_markdown(turn.text, refs), className="lucy-text lucy-md")]
     if turn.checked:
         kids.append(
             html.Div(
@@ -289,7 +293,7 @@ def transcript(svc, w: str, blocked: bool = False) -> list:
         cards, reassessing = {}, False
     out = [welcome(c)]
     for t in turns:
-        out.append(_bubble(t, w))
+        out.append(_bubble(t, w, c))
         if t.seq is not None and t.seq in cards:
             out += _cards_under(cards[t.seq], w, reassessing)
     if not turns:
@@ -372,6 +376,18 @@ def composer(w: str, blocked: bool = False) -> html.Div:
     )
 
 
+def hold_note(w: str) -> html.Div:
+    """CP9.6 enhancement J: the composer's status line for a message held while a match
+    loads (filled as plain text by ``diski9.js``; empty otherwise)."""
+    return html.Div(
+        "",
+        id={"type": "lucy-hold", "w": w},
+        className="lucy-hold",
+        role="status",
+        **{"aria-live": "polite"},
+    )
+
+
 def conversation(svc, w: str) -> list:
     a = allowance(svc)
     blocked = a.get("state", "ok") != "ok"
@@ -389,6 +405,7 @@ def conversation(svc, w: str) -> list:
             className="lucy-status",
             role="status",
         ),
+        hold_note(w),
         composer(w, blocked),
     ]
 
@@ -442,6 +459,22 @@ def talk_panel() -> html.Div:
     )
 
 
+OPEN_LAB = "Open in Match Lab"
+
+
+def open_lab(c) -> html.Div | dcc.Link:
+    """CP9.6 enhancement C: "Open in Match Lab", directly under the Talking About heading.
+    The same dedicated link as before (``/lab?fixture=<id>&ctx=research``, client-side, no
+    callback); visibly disabled when no match is chosen. The navbar's Match Lab link is
+    separate and keeps its own behaviour."""
+    kids = [icon("tactics", "ic-sm"), html.Span(OPEN_LAB), html.Span("\u2192",
+            className="lucy-open-lab-arrow", **{"aria-hidden": "true"})]  # fmt: skip
+    if c is None:
+        return html.Div(kids, className="lucy-open-lab disabled", role="link",
+                        title="Choose a match first", **{"aria-disabled": "true"})  # fmt: skip
+    return dcc.Link(kids, href=lab_href(c.fixture_id, RESEARCH), className="lucy-open-lab")
+
+
 def match_card(svc, c) -> list:
     """The match in context, with the model's figures where the research state allows."""
     data = None
@@ -472,7 +505,7 @@ def match_card(svc, c) -> list:
         placeholder="Choose a match",
         className="lucy-pick",
     )
-    kids = [html.Div("Talking about", className="lucy-card-k"), picker]
+    kids = [html.Div("Talking about", className="lucy-card-k"), open_lab(c), picker]
     if c is None:
         kids.append(
             html.P(
@@ -533,13 +566,6 @@ def match_card(svc, c) -> list:
                     className="muted small",
                 )
             )
-    kids.append(
-        dcc.Link(
-            ["Open in Match Lab", icon("arrow-right", "ic-sm")],
-            href=lab_href(c.fixture_id, RESEARCH),
-            className="ch-lab-link lucy-open-lab",
-        )
-    )
     return kids
 
 
@@ -582,6 +608,35 @@ def reference_view(c, market: str = "1X2") -> list:
 WEEK_TITLE = "This Week's Matches"
 
 
+def week_labels(svc, fixture_ids) -> tuple[dict, set]:
+    """Names for This Week's Matches (CP9.6 enhancement G) and the ids already played.
+    Upcoming fixtures first; then the local football store by id (a match that has kicked
+    off or finished keeps its name); then the teams recorded in the saved research input;
+    only then "Match no longer listed (ref <id>)". Stored data only: no provider or
+    API-Football call."""
+    labels = {f["fixture_id"]: f"{f['home_team']} v {f['away_team']}"
+              for f in upcoming_fixtures(svc.store)}  # fmt: skip
+    played: set = set()
+    missing = [i for i in fixture_ids if i not in labels]
+    try:
+        stored = stored_fixtures(svc.store, missing) if missing else {}
+    except Exception:  # noqa: BLE001 - names are informative; the list still shows
+        log.warning("lucy: stored fixture names unavailable", exc_info=True)
+        stored = {}
+    for i in missing:
+        if i in stored:
+            labels[i] = f"{stored[i]['home_team']} v {stored[i]['away_team']}"
+            if stored[i]["played"]:
+                played.add(i)
+            continue
+        try:
+            teams = svc.saved_research_teams(i)
+        except Exception:  # noqa: BLE001 - as above
+            teams = None
+        labels[i] = f"{teams[0]} v {teams[1]}" if teams else f"Match no longer listed (ref {i})"
+    return labels, played
+
+
 def recent_card(svc) -> list:
     """This Week's Matches (CP9.6 Stage 2, finding C): matches discussed or researched this
     research week (until Monday 00:00 SAST), once each, latest first, the current one
@@ -603,10 +658,7 @@ def recent_card(svc) -> list:
                 className="muted small",
             ),
         ]
-    labels = {
-        f["fixture_id"]: f"{f['home_team']} v {f['away_team']}"
-        for f in upcoming_fixtures(svc.store)
-    }
+    labels, played = week_labels(svc, [m["fixture_id"] for m in matches])
 
     def tags(m) -> str:
         t = []
@@ -618,8 +670,10 @@ def recent_card(svc) -> list:
 
     rows = []
     for m in matches:
-        f, label = m["fixture_id"], labels.get(m["fixture_id"], f"Match {m['fixture_id']}")
+        f, label = m["fixture_id"], labels[m["fixture_id"]]
         body = [html.Span(label, className="lucy-week-name")]
+        if f in played:
+            body.append(html.Span("played", className="lucy-week-played"))
         if m["current"]:
             body.append(html.Span("Current", className="lucy-week-now"))
         if tags(m):
@@ -633,6 +687,7 @@ def recent_card(svc) -> list:
                 n_clicks=0,
                 type="button",
                 className="lucy-resume",
+                **{"data-lucy-f": str(f), "data-lucy-label": label},
             )  # fmt: skip
         )
     return [html.Div(WEEK_TITLE, className="lucy-card-k"),
@@ -974,6 +1029,7 @@ def ask_card(fixture_id: int, label: str) -> html.Div:
                 n_clicks=0,
                 type="button",
                 className="ch-btn primary lucy-ask",
+                **{"data-lucy-f": str(fixture_id), "data-lucy-label": label},
             ),
         ],
         className="ml-card lucy-ask-card",
@@ -987,7 +1043,7 @@ def ask_card(fixture_id: int, label: str) -> html.Div:
 # marked as loading (actions wait); the binding's arrival clears it (``lucy-ctx-drawn``).
 # The server ignores a request older than one it has applied and never draws a change
 # that a newer one overtook (see ``lucy_context``).
-CTX_CAPTURE_JS = """function(picks, asks, resumes, redraw, cur, askIds, resumeIds) {
+CTX_CAPTURE_JS = """function(picks, asks, resumes, redraw, cur, askIds, resumeIds, pickOpts) {
     const nu = dash_clientside.no_update;
     const trig = (dash_clientside.callback_context.triggered || []).map(t => t.prop_id || '');
     if (trig.some(p => p.indexOf('lucy-ctx-redraw') === 0)) {
@@ -1024,6 +1080,20 @@ CTX_CAPTURE_JS = """function(picks, asks, resumes, redraw, cur, askIds, resumeId
     if (fid === null || fid === target) { return nu; }
     window.__lucyCtxN = ((window.__lucyCtxN || 0) + 1) % 1000;
     window.__lucyCtxWant = fid;
+    // enhancement J: the requested match's name, so a held message can say which match
+    // it waits for (the picker's options, else the button that asked for it)
+    let label = null;
+    (pickOpts || []).forEach(os => (os || []).forEach(o => {
+        if (label === null && o && o.value === fid) {
+            label = String(o.label).split(' \u00b7 ')[0];
+        }
+    }));
+    if (label === null) {
+        const el = document.querySelector('[data-lucy-label][data-lucy-f="' + fid + '"]');
+        if (el) { label = el.getAttribute('data-lucy-label'); }
+    }
+    window.__lucyWantLabel = label;
+    if (window.diski9LucyHold) { window.diski9LucyHold.changing(fid, label); }
     document.body.dataset.lucyLoading = '1';
     const seq = Date.now() * 1000 + window.__lucyCtxN;
     window.__lucyCtxSent = seq;  // this tab's newest request (Stage 2: drawn before clearing)
@@ -1038,8 +1108,17 @@ SEND_JS = (
     const none = [nu, (ids || []).map(() => nu), (transcripts || []).map(() => nu),
                   (ids || []).map(() => nu)];
     if (!t || typeof t !== 'object') { return none; }
-    // a match is loading: nothing is sent against an ambiguous match (the text stays)
-    if (document.body.dataset.lucyLoading === '1') { return none; }
+    // a match is loading: nothing is sent against an ambiguous match (the text stays).
+    // Enhancement J: a Send or Enter with text says so in the composer; nothing is sent
+    // later by itself - the owner presses Send again once the match is ready.
+    if (document.body.dataset.lucyLoading === '1') {
+        if (t.type !== 'lucy-chip' && window.diski9LucyHold) {
+            const k = (ids || []).findIndex(i => i.w === t.w);
+            const fired = k >= 0 && (t.type === 'lucy-send' ? clicks[k] : submits[k]);
+            if (fired && String(values[k] || '').trim()) { window.diski9LucyHold.hold(t.w); }
+        }
+        return none;
+    }
     let text = '';
     if (t.type === 'lucy-chip') {
         const k = (chipIds || []).findIndex(c => c.w === t.w && c.i === t.i);
@@ -1064,6 +1143,7 @@ SEND_JS = (
              children: {type: 'Div', namespace: 'dash_html_components',
                         props: {className: 'lucy-dots',
                                 children: 'Thinking\u2026'}}}}]}};
+    if (t.type !== 'lucy-chip' && window.diski9LucyHold) { window.diski9LucyHold.sent(t.w); }
     const keep = (x) => (Array.isArray(x) ? x : (x ? [x] : []))
         .filter(c => !(c && c.props && c.props.className === 'lucy-chips'));
     return [{text: text, w: t.w, at: Date.now(), ctx: cur || null},
@@ -1326,6 +1406,7 @@ def register(app) -> None:
         State("lucy-ctx-cur", "data"),
         State({"type": "lucy-ask", "f": ALL}, "id"),
         State({"type": "lucy-resume", "f": ALL}, "id"),
+        State({"type": "lucy-pick", "w": ALL}, "options"),
         prevent_initial_call=True,
     )
 
@@ -1427,6 +1508,10 @@ def register(app) -> None:
         }
         window.__lucyCtxTries = 0;
         document.body.dataset.lucyLoading = '0';
+        // enhancement J: a held message is not sent; the notice says the match is ready
+        if (window.diski9LucyHold) {
+            setTimeout(() => window.diski9LucyHold.ready(cur.f), 0);
+        }
         return Date.now();
     }""",
         Output("lucy-ctx-drawn", "data"),

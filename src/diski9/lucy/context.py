@@ -10,10 +10,10 @@ from dataclasses import dataclass
 
 from sqlalchemy import select
 
-from diski9.db.schema import fixtures
+from diski9.db.schema import fixtures, teams
 from diski9.football_tools import research_context, resolve_fixture
 from diski9.football_tools.resolve import _fixture_label, _upcoming_for, team_universe
-from diski9.football_tools.store import competition_names
+from diski9.football_tools.store import FINAL_STATUSES, competition_names
 
 STATE_WORDS = {
     "A": "Model estimate available",
@@ -109,4 +109,34 @@ def upcoming_fixtures(store, limit: int = 40) -> list[dict]:
         return [_fixture_label(r, names, comps) for r in rows]
 
 
-__all__ = ["STATE_WORDS", "ContextError", "MatchContext", "resolve_context", "upcoming_fixtures"]
+def stored_fixtures(store, fixture_ids) -> dict[int, dict]:
+    """Team names for fixtures by id from the local football store, whatever their date
+    or status (CP9.6 enhancement G: a match discussed earlier in the week keeps its name
+    after kick-off). ``{fixture_id: {"home_team", "away_team", "played"}}``; ids not in
+    the store are left out. Stored data only: no provider call."""
+    ids = sorted({int(i) for i in fixture_ids if i is not None})
+    if not ids:
+        return {}
+    with store.read() as conn:
+        rows = conn.execute(select(fixtures).where(fixtures.c.id.in_(ids))).all()
+        team_ids = {t for r in rows for t in (r.home_team_id, r.away_team_id)}
+        q = select(teams.c.id, teams.c.name).where(teams.c.id.in_(team_ids))
+        names = dict(conn.execute(q).all()) if team_ids else {}
+    out = {}
+    for r in rows:
+        if r.home_team_id not in names or r.away_team_id not in names:
+            continue
+        f = _fixture_label(r, names, {})  # the resolver's own labelling
+        out[int(r.id)] = {"home_team": f["home_team"], "away_team": f["away_team"],
+                          "played": f["status"] in FINAL_STATUSES}  # fmt: skip
+    return out
+
+
+__all__ = [
+    "STATE_WORDS",
+    "ContextError",
+    "MatchContext",
+    "resolve_context",
+    "stored_fixtures",
+    "upcoming_fixtures",
+]

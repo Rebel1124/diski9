@@ -97,6 +97,106 @@ document.addEventListener("keydown", function (e) {
   window.addEventListener("scroll", reflow, true);
 })();
 
+/* CP9.6 enhancement F: "What could change this?" in Lucy's recommendation is a native
+   <details> (mouse, keyboard and touch work without this script). It stays open until
+   dismissed: its own summary, a click or tap outside it, or Escape, which also returns
+   focus to its summary when focus was inside. Display only: nothing is sent and no Dash
+   callback listens to it. */
+(function () {
+  const SEL = "details.lucy-wcc[open]";
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape") return;
+    const open = document.querySelectorAll(SEL);
+    if (!open.length) return;
+    const active = document.activeElement;
+    open.forEach(function (d) {
+      const inside = active && d.contains(active);
+      d.open = false;
+      const s = d.querySelector(":scope > summary");
+      if (inside && s) s.focus();
+    });
+  });
+  document.addEventListener("click", function (e) {
+    const t = e.target;
+    document.querySelectorAll(SEL).forEach(function (d) {
+      if (!(t instanceof Node) || !d.contains(t)) d.open = false;
+    });
+  });
+})();
+
+/* CP9.6 enhancement J: a message held while a match loads. Send stays held (nothing is
+   dispatched against a match that is still loading) and says so in the composer; when the
+   match is ready the notice says so, and nothing is ever sent automatically. If the match
+   changes while a message is held, the text stays in the box, the notice names the new
+   match and a deliberate Send is required. Text is only ever set as plain text (Dash
+   children strings), never as HTML. While loading, Send is marked aria-disabled. */
+(function () {
+  let held = null;  // {w, fid, label, changed}
+  function setNote(w, text) {
+    if (!window.dash_clientside || !window.dash_clientside.set_props) return;
+    try { window.dash_clientside.set_props({type: "lucy-hold", w: w}, {children: text}); }
+    catch (e) { /* that view is not on screen */ }
+  }
+  function chipLabel(fid) {
+    const el = document.querySelector('[data-lucy-fixture="' + fid + '"]');
+    return el ? el.textContent.trim() : null;
+  }
+  function waiting() {
+    const name = held.label || "the selected match";
+    return (held.changed ? "You changed match to " + name + ". " : "") +
+      "Waiting for " + name + " to finish loading. Your message hasn't been sent; " +
+      "press Send when it's ready.";
+  }
+  window.diski9LucyHold = {
+    /* Send or Enter pressed with text while a match loads: hold it and say so */
+    hold: function (w) {
+      const shown = window.__lucyCtxShown;
+      const fid = window.__lucyCtxWant !== undefined ? window.__lucyCtxWant
+                                                     : (shown ? shown.f : null);
+      const label = window.__lucyWantLabel || null;
+      const changed = !!(held && held.w === w && held.changed);
+      held = {w: w, fid: fid, label: label, changed: changed};
+      setNote(w, waiting());
+    },
+    /* the match in context is changing (picker, an earlier match, Ask Lucy) */
+    changing: function (fid, label) {
+      if (!held || fid === held.fid) return;
+      held.fid = fid; held.label = label || null; held.changed = true;
+      setNote(held.w, waiting());
+    },
+    /* the requested match is drawn: say it is ready; never send */
+    ready: function (fid) {
+      if (!held) return;
+      if (fid !== held.fid) { held.changed = true; held.fid = fid; held.label = null; }
+      const name = chipLabel(fid) || held.label || "The selected match";
+      held.label = name;
+      setNote(held.w, held.changed
+        ? "You changed match to " + name + ". Your message hasn't been sent; press Send " +
+          "to ask about " + name + "."
+        : name + " is ready. Press Send.");
+    },
+    /* the owner sent a message from this composer: the held state ends */
+    sent: function (w) {
+      if (held && held.w === w) { held = null; }
+      setNote(w, "");
+    },
+    state: function () { return held ? Object.assign({}, held) : null; }
+  };
+  function sync() {
+    const on = document.body && document.body.dataset.lucyLoading === "1";
+    document.querySelectorAll(".lucy-send").forEach(function (b) {
+      if (on) { b.setAttribute("aria-disabled", "true"); }
+      else { b.removeAttribute("aria-disabled"); }
+    });
+  }
+  function watch() {
+    new MutationObserver(sync).observe(document.body,
+      {attributes: true, attributeFilter: ["data-lucy-loading"]});
+    sync();
+  }
+  if (document.body) { watch(); } else { document.addEventListener("DOMContentLoaded", watch); }
+})();
+
 /* Training Ground (CP3B-1): open the topic card a link points to (/learn#tg-...).
    Works for direct loads, in-page chip links and dcc.Link navigation (no hashchange). */
 (function () {

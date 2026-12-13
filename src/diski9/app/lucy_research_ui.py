@@ -21,9 +21,11 @@ from dash.exceptions import PreventUpdate
 from diski9.lucy import recovery_view
 from diski9.lucy.research import AREAS, MESSAGES, reserved_usd
 from diski9.lucy.service import LucyRefused
+from diski9.lucy.xg_text import signed_xg
 
 from .data import pct1
 from .icons import icon
+from .lucy_markdown import REL, Refs, prose, safe_href
 
 WORKSPACE = "lw"
 DISCUSS_INDEX = 99  # the "Discuss further" chip (sent as a conversation turn)
@@ -232,9 +234,7 @@ def _effect_words(f: dict, c, numbers: bool) -> str:
     sign is always explicit, so colour is never the only indication of direction."""
     team = _team(c, f["side"])
     if numbers and f.get("value") not in (None, ""):
-        v = float(f["value"])
-        sign = "\u2212" if v < 0 else ("+" if v > 0 else "\u00b1")
-        return f"{sign}{abs(v):.2f} xG"
+        return signed_xg(f["value"])  # rounded first: zero reads "0.00 xG" (enhancement I)
     d = f.get("direction")
     return {"down": f"works against {team}", "up": f"works in {team}'s favour"}.get(
         d, f"affects {team}"
@@ -244,8 +244,8 @@ def _effect_words(f: dict, c, numbers: bool) -> str:
 def _direction(f: dict, numbers: bool) -> str:
     """neg | pos | zero: the heading colour (muted coral, teal, neutral)."""
     if numbers and f.get("value") not in (None, ""):
-        v = float(f["value"])
-        return "neg" if v < 0 else ("pos" if v > 0 else "zero")
+        words = signed_xg(f["value"])  # the colour follows the rounded, shown amount
+        return "neg" if words[0] == "\u2212" else ("pos" if words[0] == "+" else "zero")
     return {"down": "neg", "up": "pos"}.get(f.get("direction"), "zero")
 
 
@@ -260,12 +260,25 @@ def _first_sentence(text: str | None) -> str:
     return t if len(t) <= 220 else t[:217].rstrip() + "\u2026"
 
 
-def _summary(v: dict) -> list:
+def refs(v: dict, c) -> Refs:
+    """What the sealed prose may refer to (CP9.6 enhancement F): this run's listed
+    evidence (id -> its source and title) and the current fixture's id and name. Used for
+    presentation only; the sealed text, ids and URLs are not changed."""
+    ev = {}
+    for i, e in (v.get("evidence_refs") or {}).items():
+        when = e.get("published_at")
+        title = " \u00b7 ".join(x for x in (e.get("publisher") or "Source",
+                                            _dated(when) if when else "") if x)  # fmt: skip
+        ev[i] = {"url": e.get("url"), "title": title}
+    return Refs(evidence=ev, fixture=(c.fixture_id, c.label) if c is not None else None)
+
+
+def _summary(v: dict, rf: Refs | None = None) -> list:
     """The executive summary (teal card): the sealed summary with any recovery marker
     removed for display (the sealed text is unchanged). What the automatic check withdrew
     is listed in the Research validation details section (refinement F)."""
     text, _, _ = recovery_view.clean(v.get("summary"))
-    return [html.P(text, className="lucy-f-summary")]
+    return [html.P(prose(text, rf), className="lucy-f-summary")]
 
 
 def _integrity(f: dict, rec: dict | None) -> list:
@@ -283,7 +296,7 @@ def _integrity(f: dict, rec: dict | None) -> list:
                    className="small lucy-f-integrity", role="note")]  # fmt: skip
 
 
-def _factor(f: dict, c, numbers: bool, rec: dict | None = None) -> html.Div:
+def _factor(f: dict, c, numbers: bool, rec: dict | None = None, rf: Refs | None = None) -> html.Div:
     """One material adjustment: one prominent heading line (team, area and signed amount,
     coloured by direction), a concise football reason, then the supporting evidence and any
     recovery detail behind expanders (CP9.6 Stage 2 A; owner refinements WP2.2/2.3)."""
@@ -292,7 +305,7 @@ def _factor(f: dict, c, numbers: bool, rec: dict | None = None) -> html.Div:
     short = _first_sentence(why) or f"Because of {f['mechanism']}."
     detail = []
     if why and short != why:
-        detail.append(html.P(why, className="small lucy-f-why-full"))
+        detail.append(html.P(prose(why, rf), className="small lucy-f-why-full"))
     detail.append(html.P(f"Mechanism: {f['mechanism']}", className="muted small"))
     if ev:
         detail.append(
@@ -301,7 +314,7 @@ def _factor(f: dict, c, numbers: bool, rec: dict | None = None) -> html.Div:
                     html.Li(
                         [
                             html.B(f"{e['id']} ", className="lucy-f-evid") if e.get("id") else None,
-                            html.Span(e.get("claim") or ""),
+                            html.Span(prose(e.get("claim"), rf)),
                             html.Br(),
                             html.Span(
                                 [
@@ -314,12 +327,12 @@ def _factor(f: dict, c, numbers: bool, rec: dict | None = None) -> html.Div:
                             " ",
                             html.A(
                                 "source",
-                                href=e.get("url"),
+                                href=safe_href(e.get("url")),
                                 target="_blank",
-                                rel="noopener noreferrer",
+                                rel=REL,
                                 className="small",
                             )
-                            if e.get("url")
+                            if safe_href(e.get("url"))
                             else None,  # fmt: skip
                         ]
                     )
@@ -342,7 +355,7 @@ def _factor(f: dict, c, numbers: bool, rec: dict | None = None) -> html.Div:
                 ],
                 className=f"lucy-f-head lucy-f-{tone}",
             ),  # fmt: skip
-            html.P(short, className="lucy-f-why"),
+            html.P(prose(short, rf), className="lucy-f-why"),
             *_integrity(f, rec),
             html.Details(
                 [
@@ -378,8 +391,7 @@ def _validation(v: dict, c) -> html.Details | None:
         for e in area.get("effects_removed") or []:
             team = _team(c, e["side"]) if e.get("side") in ("home", "away") else "a team"
             val = e.get("value")
-            amount = (f" ({float(val):+.2f} xG)".replace("-", "\u2212")
-                      if val not in (None, "") else "")  # fmt: skip
+            amount = f" ({signed_xg(val)})" if val not in (None, "") else ""
             items.append(html.Li(f"{name}: removed adjustment for {team}{amount}, because "
                                  f"{e.get('because')}."))  # fmt: skip
         if area.get("kept"):
@@ -412,7 +424,7 @@ def _go(label: str, token: str, cls: str = "ch-btn small") -> html.Button:
                        n_clicks=0, type="button", className=cls)  # fmt: skip
 
 
-def _revisions(v: dict, toks: dict | None = None) -> list:
+def _revisions(v: dict, toks: dict | None = None, rf: Refs | None = None) -> list:
     out = []
     for r in v.get("revisions", []):
         if r.get("decision"):
@@ -423,7 +435,7 @@ def _revisions(v: dict, toks: dict | None = None) -> list:
             html.Div(
                 [
                     html.B("Update Lucy's research?"),
-                    html.P(r.get("reason") or "", className="small"),
+                    html.P(prose(r.get("reason"), rf), className="small lucy-f-text"),
                     html.Div([_go("Approve revision", pair["approved"], "ch-btn small lucy-r-go"),
                               _go("Decline", pair["declined"])],
                              className="lucy-r-actions") if pair else
@@ -454,6 +466,28 @@ CONTINUE = (
     "Want to challenge Lucy's findings or discuss an adjustment? Continue the "
     "conversation with her in the chat."
 )
+WHAT_COULD_CHANGE = "What could change this?"
+
+
+def what_could_change(v: dict, rf: Refs | None = None):
+    """The "What could change this?" popover (CP9.6 enhancement F): the research's own
+    uncertainty text, complete and unedited, behind a collapsed native disclosure inside
+    Lucy's recommendation (mouse, keyboard and touch work without script; ``diski9.js``
+    adds Escape and outside-click dismissal). Presentation only: it has no id and no
+    callback, so opening or closing it changes nothing and calls nothing."""
+    text = v.get("uncertainty")
+    if not text:
+        return None
+    return html.Details(
+        [
+            html.Summary([icon("info", "ic-sm"), html.Span(WHAT_COULD_CHANGE)],
+                         className="lucy-wcc-sum"),
+            html.Div(html.P(prose(text, rf), className="lucy-f-unc"),
+                     className="lucy-wcc-pop", role="region",
+                     **{"aria-label": WHAT_COULD_CHANGE}),
+        ],
+        className="lucy-wcc",
+    )  # fmt: skip
 
 
 def _discussed_factors(v: dict, sel: dict, c, numbers: bool) -> list:
@@ -520,21 +554,24 @@ def findings(svc, c, *, confirm: dict | None = None) -> list:
                         className="small lucy-view-note")  # fmt: skip
     elif sel and sel.get("view_note"):
         banner = html.P(sel["view_note"], className="small muted lucy-view-note")
+    rf = refs(v, c)
     adjustments = (
         _discussed_factors(v, sel, c, numbers) if showing != "research"
-        else [_factor(f, c, numbers, v.get("recovery")) for f in factors]
+        else [_factor(f, c, numbers, v.get("recovery"), rf) for f in factors]
     )  # fmt: skip
     body = [
         html.Div(
             [
                 html.H3("Lucy's recommendation", className="ml-card-title"),
-                *_summary(v),
+                *_summary(v, rf),
                 banner,
                 html.Div(adjustments, className="lucy-f-list") if adjustments
                 else html.P("Nothing material changed the picture.", className="muted"),
                 html.P("Nothing material found in: " + ", ".join(v.get("nothing_material") or []),
                        className="muted small")
                 if v.get("nothing_material") and showing == "research" else None,
+                # CP9.6 enhancement F: what could change it, immediately above the invitation
+                what_could_change(v, rf),
                 # owner refinement R1: the invitation and the validation details belong to
                 # the recommendation itself
                 html.Div(CONTINUE, className="lucy-continue lucy-invite"),
@@ -549,9 +586,6 @@ def findings(svc, c, *, confirm: dict | None = None) -> list:
     else:
         body.append(html.P("No model estimate for this match, so Lucy describes the effects in "
                            "words rather than numbers.", className="muted small"))  # fmt: skip
-    if v.get("uncertainty"):
-        body.append(html.P(["What could change this: ", v["uncertainty"]],
-                           className="small lucy-f-unc"))  # fmt: skip
     collab = []
     if assessing:
         collab.append(html.P([html.Span(className="lucy-dots"), " Lucy is reassessing your point."],
@@ -568,7 +602,7 @@ def findings(svc, c, *, confirm: dict | None = None) -> list:
             collab.append(html.Ul([html.Li(x.get("text") or x["id"]) for x in conds],
                                   className="small lucy-j-cond"))  # fmt: skip
     body += [
-        html.Div(_revisions(v, toks), className="lucy-revs"),
+        html.Div(_revisions(v, toks, rf), className="lucy-revs"),
         html.Div(collab, className="lucy-r-actions lucy-collab") if collab else None,
     ]  # fmt: skip
     return [head, html.Div(body, className="lucy-f-body")]

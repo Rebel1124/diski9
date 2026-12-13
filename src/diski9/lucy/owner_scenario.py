@@ -24,6 +24,7 @@ from diski9.match_research import calculation, policy
 from diski9.match_research.framework import limit, on_step
 
 from .research import ALL_KEYS, AREAS
+from .xg_text import signed_xg
 
 LABEL = "Your scenario (not endorsed by Lucy)"
 BADGE = "Your scenario (not endorsed by Lucy)"
@@ -93,7 +94,7 @@ class Outcome:
 
 
 def _xg(v: Decimal) -> str:
-    return f"{'+' if v > 0 else '−' if v < 0 else '±'}{abs(v):.2f} xG"
+    return signed_xg(v)  # rounded first: a zero reads "0.00 xG" (CP9.6 enhancement I)
 
 
 def compute(args: dict, view: dict | None, *, home: str, away: str) -> Outcome:

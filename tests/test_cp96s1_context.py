@@ -117,8 +117,11 @@ const { chromium } = require('playwright');
   // while a match is loading, the composer and chips wait (nothing is sent), then return.
   // Uses the slow match (A) and waits on the loading state itself, not on elapsed time.
   const loading = () => p.evaluate(() => document.body.dataset.lucyLoading);
+  // CP9.6 enhancement J: the composer stays usable (a press of Send explains the hold);
+  // Send itself is marked aria-disabled while the match loads
   const blocked = () => p.evaluate(() => ({
     composer: getComputedStyle(document.querySelector('.lucy-page .lucy-composer')).pointerEvents,
+    send: document.querySelector('.lucy-page .lucy-send').getAttribute('aria-disabled'),
     chips: getComputedStyle(document.querySelector('.lucy-page .lucy-chips')).pointerEvents }));
   const owned = () => p.locator('.lucy-page .lucy-msg.owner').count();
   await pick(B);
@@ -188,8 +191,10 @@ def test_browser_switching_is_ordered_and_stale_actions_do_nothing(env):
     assert "Brookvale v Ashford" in r["aba"]["ctx"] and "Brookvale" in r["aba"]["pick"]
     assert "Brookvale v Ashford" in r["fastSlow"]["ctx"]
     g = r["guard"]
-    assert g["during"] == {"composer": "none", "chips": "none"} and g["stillLoading"] == "1"
-    assert g["after"] == {"composer": "auto", "chips": "auto"} and g["ownedDelta"] == 0
+    assert g["during"] == {"composer": "auto", "send": "true", "chips": "none"}
+    assert g["stillLoading"] == "1"
+    assert g["after"] == {"composer": "auto", "send": None, "chips": "auto"}
+    assert g["ownedDelta"] == 0
     assert "match changed" in r["staleChip"]
     assert "Start a new investigation of Brookvale v Ashford?" in r["confirm"]
     assert "match changed" in r["staleStart"]

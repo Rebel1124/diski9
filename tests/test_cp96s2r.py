@@ -374,7 +374,7 @@ def test_adjustment_heading_is_one_signed_line_coloured_by_direction():
         "evidence": [],
     }
     for value, tone, text in (("-0.05", "neg", "−0.05 xG"), ("0.10", "pos", "+0.10 xG"),
-                              ("0", "zero", "±0.00 xG")):  # fmt: skip
+                              ("0", "zero", "0.00 xG")):  # fmt: skip
         h = _factor({**base, "value": value}, c, True).children[0]
         assert h.className == f"lucy-f-head lucy-f-{tone}"
         assert h.children[0] == "Manchester City Fitness & Scheduling: "

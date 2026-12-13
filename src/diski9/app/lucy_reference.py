@@ -11,7 +11,8 @@ already uses, through the same resolver.
   market baseline (``ScreenerData.market_baseline``: fitted to bookmaker consensus,
   fresh or historical, or unavailable with its reason);
 * model against market: ``diski9.odds.value.compare`` via ``lab.market_value`` - model
-  probability, margin-removed market probability and the observed consensus odds;
+  probability and margin-removed market probability (the observed odds stay in the
+  Match Lab; CP9.6 enhancement B);
 * Power and Tempo: ``power_tempo.view_model`` and its team cards and story.
 
 Owner simplification (CP9.6-D close): only these three cards. Form, positions,
@@ -38,10 +39,6 @@ LUCY_NOTE = (
 MARKET_GOALS_HELP = (
     "Market-implied estimated goals are fitted to the bookmakers' consensus prices: a way "
     "of reading the market, not an independent prediction."
-)
-ODDS_NOTE = (
-    "Odds are the bookmaker consensus as observed, margin included. Market probabilities "
-    "have the margin removed. Model probabilities are Diski 9's own."
 )
 
 
@@ -229,10 +226,25 @@ def goals_card(data, r: dict, research: dict | None = None) -> html.Div:
     return _card("Estimated goals", table, *notes, cls="ref-goals-card")
 
 
-# ---------------------------------------------------------- probabilities and odds
+# ---------------------------------------------------------------- probabilities
+OUTCOME_WIDTH = 34  # per cent; the numeric columns share the rest exactly equally
+
+
+def _colgroup(n_numeric: int) -> html.Colgroup:
+    """Fixed column widths (CP9.6 enhancement B): the outcome column 34%, the numeric
+    columns genuinely equal (22% each when there are three)."""
+    each = (100 - OUTCOME_WIDTH) / max(n_numeric, 1)
+    cols = [html.Col(className="ref-col-outcome", style={"width": f"{OUTCOME_WIDTH}%"})]
+    cols += [
+        html.Col(className="ref-col-num", style={"width": f"{each:g}%"}) for _ in range(n_numeric)
+    ]
+    return html.Colgroup(cols)
+
+
 def probabilities_block(data, r: dict, ov, market: str, research: dict | None = None) -> list:
-    """Model (or market-implied fit) against margin-removed market probabilities and the
-    observed odds, for one market. No edge, EV or recommendation."""
+    """Model (or market-implied fit), the selected research view and the margin-removed
+    market probabilities, for one market. No odds column in the Lucy interface (CP9.6
+    enhancement B; the Match Lab and Home keep theirs), no edge, EV or recommendation."""
     from diski9.screener.starting_point import starting_point
 
     from .lab import displayed_market, is_market_implied, market_value
@@ -243,8 +255,8 @@ def probabilities_block(data, r: dict, ov, market: str, research: dict | None = 
     implied = is_market_implied(r)
     probs = sp["probabilities"] if sp else None
     dm = displayed_market(ov, market)
-    # State C: market and odds only. ``compare`` is reused for the margin removal and
-    # the odds; the placeholder model values are never displayed.
+    # State C: market only. ``compare`` is reused for the margin removal; the placeholder
+    # model values are never displayed.
     mv = market_value(market, ov, probs or {k: 0.0 for k, _ in keys})
     model_head = "Market-implied (fitted)" if implied else "Diski 9 model"
     show_model = probs is not None
@@ -254,11 +266,8 @@ def probabilities_block(data, r: dict, ov, market: str, research: dict | None = 
     if show_model:
         head.append(html.Th(model_head, className="num col-model"))
     if lucy:
-        head.append(html.Th(_short(research), className="num col-lucy"))
-    head += [
-        html.Th("Market", className="num", title="Margin removed"),
-        html.Th("Odds", className="num"),
-    ]
+        head.append(html.Th(_short(research), className="num col-view"))
+    head.append(html.Th("Market", className="num", title="Margin removed"))
     rows = []
     labels = dict(keys)
     if mv is not None:
@@ -267,12 +276,10 @@ def probabilities_block(data, r: dict, ov, market: str, research: dict | None = 
             if show_model:
                 cells.append(html.Td(pct1(o.probability), className="num col-model"))
             if lucy:
-                cells.append(html.Td(pct1(lucy[o.key]), className="num col-lucy"))
-            cells += [
+                cells.append(html.Td(pct1(lucy[o.key]), className="num col-view"))
+            cells.append(
                 html.Td(pct1(o.market_probability) if o.market_probability is not None else "—",
-                        className="num"),
-                html.Td(f"{float(o.odds):.2f}" if o.odds else "—", className="num"),
-            ]  # fmt: skip
+                        className="num"))  # fmt: skip
             rows.append(html.Tr(cells))
     elif show_model:
         for k, label in keys:
@@ -281,8 +288,7 @@ def probabilities_block(data, r: dict, ov, market: str, research: dict | None = 
                     [
                         html.Th(label, scope="row"),
                         html.Td(pct1(probs[k]), className="num col-model"),
-                        *([html.Td(pct1(lucy[k]), className="num col-lucy")] if lucy else []),
-                        html.Td("—", className="num"),
+                        *([html.Td(pct1(lucy[k]), className="num col-view")] if lucy else []),
                         html.Td("—", className="num"),
                     ]
                 )  # fmt: skip
@@ -291,40 +297,35 @@ def probabilities_block(data, r: dict, ov, market: str, research: dict | None = 
     if rows:
         out.append(
             html.Table(
-                [html.Thead(html.Tr(head)), html.Tbody(rows)],
+                [_colgroup(len(head) - 1), html.Thead(html.Tr(head)), html.Tbody(rows)],
                 className="grid compact ref-table ref-probs",
             )  # fmt: skip
         )
     else:
         out.append(_unavailable("No model estimate and no bookmaker prices for this market."))
+    # footnotes: at most two short lines - the market's freshness, then the caveats
     if dm is None:
         out.append(_unavailable("No bookmaker prices stored for this market."))
     else:
         out.append(
             html.P(
-                f"Odds {freshness_text(dm, data)} (times {data.tz_label}).",
-                className="muted small",
+                f"Market: margin removed; prices {freshness_text(dm, data)} "
+                f"(times {data.tz_label}).",
+                className="muted small ref-foot",
             )
         )
+    caveats = []
     if implied:
-        out.append(
-            html.P(
-                "The fitted row comes from the same prices, so it is not an independent "
-                "view of the market.",
-                className="muted small",
-            )  # fmt: skip
-        )
+        caveats.append("The fitted row comes from the same prices, so it is not independent.")
     elif not show_model:
-        out.append(_unavailable("No model or market-implied estimate for this match."))
+        caveats.append("No model or market-implied estimate for this match.")
     if lucy:
-        out.append(
-            html.P(
-                f"{research_label(research)}: the Goal Model calculation applied to "
-                "her estimated goals; a proposal only.",
-                className="muted small",
-            )
+        caveats.append(
+            f"{research_label(research)}: the Goal Model applied to her estimated goals; "
+            "a proposal only."
         )
-    out.append(html.P(ODDS_NOTE, className="muted small"))
+    if caveats:
+        out.append(html.P(" ".join(caveats), className="muted small ref-foot"))
     return out
 
 
@@ -337,7 +338,7 @@ def probabilities_card(data, r: dict, ov, market: str = "1X2", research=None) ->
         className="ref-markets segmented",
     )
     return _card(
-        "Probabilities and odds",
+        "Probabilities",
         selector,
         html.Div(
             probabilities_block(data, r, ov, market, research=research),
@@ -401,7 +402,7 @@ def reference(data, fixture_id, market: str = "1X2", research: dict | None = Non
         ),
         html.P(
             "Form, league positions, head-to-head and the Power and Tempo charts are in the "
-            "Match Lab (Open in Match Lab above). Ask Lucy about any of them.",
+            "Match Lab (Open in Match Lab, under Talking About). Ask Lucy about any of them.",
             className="muted small ref-more-note",
         ),
     ]  # fmt: skip
