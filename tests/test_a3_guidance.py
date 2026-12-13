@@ -1,6 +1,8 @@
-"""Scenario A3, Checkpoint 3: user guidance, the high-risk underdog warning and the
-educational popovers (presentation only: no calculation, eligibility, scoring or
-configuration changes)."""
+"""Scenario A3, Checkpoint 3: user guidance and the educational popovers (presentation
+only: no calculation, eligibility, scoring or configuration changes).
+
+The high-risk underdog warning was retired in CP9.6 (workstream K) and replaced by the
+Model Signal: tests/test_cp96_model_signal.py."""
 
 from __future__ import annotations
 
@@ -15,18 +17,11 @@ from pathlib import Path
 import pytest
 
 from diski9.app import education, lab, views
-from diski9.app.challenge import components as c
 from diski9.app.challenge import pages
-from diski9.app.challenge.service import DEMO_POOL, DEMO_ROUND_ID, ChallengeService, key_str
+from diski9.app.challenge.service import DEMO_POOL, DEMO_ROUND_ID, ChallengeService
 from diski9.app.data import LEAGUE_SHORT
 from diski9.challenge.config import A3_432_V1, BROAD60_432_V1, DEFAULT_CONFIG
-from diski9.challenge.guidance import (
-    HIGH_RISK_UNDERDOG,
-    high_risk_selections,
-    is_high_risk_underdog,
-)
 from diski9.challenge.roundsheet import snapshot_from_research_pool
-from diski9.challenge.structured import make_outcome
 from diski9.odds.implied import normalise
 from diski9.odds.value import edge_pp, expected_value
 
@@ -84,7 +79,7 @@ def test_glossary_holds_the_approved_definitions():
     assert set(education.GLOSSARY) == set(APPROVED)  # Checkpoint 3.1 adds only Reference Odds
 
 
-def test_approved_guidance_and_warning_wording():
+def test_approved_guidance_wording():
     assert education.GUIDANCE_TITLE == "Understanding Model Probabilities"
     assert education.GUIDANCE_P1.startswith(
         "Goal Model probabilities are estimates, not guarantees."
@@ -92,11 +87,8 @@ def test_approved_guidance_and_warning_wording():
     assert "genuine advantage (Edge) or positive Expected Value (EV)" in education.GUIDANCE_P1
     assert "explore the Match Lab for additional factors" in education.GUIDANCE_P2
     assert "review the match factors on this page" in education.GUIDANCE_P2_LAB
-    assert education.UNDERDOG_TITLE == "High-Risk Underdog Selection"
-    assert "(at least 10% but below 20%)" in education.UNDERDOG_P1
-    assert "often assigned higher probabilities to underdogs" in education.UNDERDOG_P2
-    assert "may be overestimating their chances" in education.UNDERDOG_P2
-    assert "genuine Edge or positive Expected Value (EV)" in education.UNDERDOG_P3
+    # CP9.6 K: the high-risk underdog warning is retired (no text, no component)
+    assert not [n for n in dir(education) if "UNDERDOG" in n.upper()]
 
 
 def test_glossary_is_the_single_source_for_decide_help():
@@ -149,43 +141,6 @@ def test_term_suffix_keeps_label_button_and_punctuation_together():
     assert "details.term-info > summary { position: relative; width: 24px; height: 24px;" in css
 
 
-# =============================================================== underdog warning
-AT = POOL and snapshot_from_research_pool(POOL, DEMO_ROUND_ID, LEAGUE_SHORT, A3_432_V1).snapshot_at
-
-
-def _o(p, model=None, fid=1, outcome="AWAY", seen=None):
-    return make_outcome(fid, "1X2", outcome, p, Decimal(str(round(0.95 / p, 2))),
-                        model if model is not None else p, 5, seen or AT, 39)  # fmt: skip
-
-
-@pytest.mark.parametrize(
-    ("p", "expected"),
-    [(down(0.10), False), (0.10, True), (up(0.10), True), (0.15, True),
-     (down(0.20), True), (0.20, False), (up(0.20), False), (0.35, False)],
-)  # fmt: skip
-def test_warning_boundaries_at_adjacent_floats(p, expected):
-    assert HIGH_RISK_UNDERDOG.contains(p) is expected
-    assert is_high_risk_underdog(_o(p), AT, A3_432_V1) is expected
-
-
-def test_warning_uses_the_market_probability_not_the_goal_model():
-    assert is_high_risk_underdog(_o(0.15, model=0.40), AT, A3_432_V1)  # market 15%
-    assert not is_high_risk_underdog(_o(0.25, model=0.12), AT, A3_432_V1)  # market 25%
-
-
-def test_warning_needs_eligibility_in_the_rounds_configuration():
-    assert not is_high_risk_underdog(_o(0.15), AT, BROAD60_432_V1)  # ineligible under v1
-    stale = _o(0.15, seen=AT - timedelta(days=2))  # quotes too old: not eligible
-    assert not is_high_risk_underdog(stale, AT, A3_432_V1)
-
-
-def test_selected_outcomes_only_each_once_and_never_fixture_level():
-    risky = _o(0.15, fid=7, outcome="AWAY")
-    safe_same_fixture = _o(0.70, fid=7, outcome="HOME")
-    assert high_risk_selections([safe_same_fixture], AT, A3_432_V1) == []
-    assert high_risk_selections([risky, risky], AT, A3_432_V1) == [risky]
-
-
 # ----------------------------------------------------------- application views
 def _service(snap):
     data = types.SimpleNamespace(clock=lambda: snap.snapshot_at + timedelta(hours=1), engine=None)
@@ -197,88 +152,6 @@ def snaps():
     v1 = snapshot_from_research_pool(POOL, DEMO_ROUND_ID, LEAGUE_SHORT, BROAD60_432_V1)
     a3 = snapshot_from_research_pool(POOL, DEMO_ROUND_ID, LEAGUE_SHORT, A3_432_V1)
     return v1, a3
-
-
-def a3_keys(snap, n_risky=2, only=None):
-    """A valid A3 portfolio with ``n_risky`` Challenger picks at 10%-20% (optionally only
-    from the fixture ids in ``only``, e.g. the builder's first page)."""
-    need = {"A": 4, "B": 3, "C": 2}
-    picks, used = {"A": [], "B": [], "C": []}, set()
-    outcomes = [o for o in snap.outcomes if only is None or o.fixture_id in only]
-    for o in outcomes:  # the high-risk picks first
-        if (
-            len(picks["C"]) < n_risky
-            and HIGH_RISK_UNDERDOG.contains(o.market_probability)
-            and o.fixture_id not in used
-        ):
-            picks["C"].append(o)
-            used.add(o.fixture_id)
-    for o in outcomes:
-        b = A3_432_V1.classify(o.market_probability)
-        if b is None or o.fixture_id in used or len(picks[b]) >= need[b]:
-            continue
-        if b == "C" and HIGH_RISK_UNDERDOG.contains(o.market_probability):
-            continue
-        picks[b].append(o)
-        used.add(o.fixture_id)
-    chosen = [o for b in "ABC" for o in picks[b]]
-    assert len(chosen) == 9
-    return [key_str(o.key) for o in chosen], picks["C"][:n_risky]
-
-
-def test_tracker_shows_one_warning_and_follows_selection_and_deselection(snaps):
-    _, a3 = snaps
-    svc = _service(a3)
-    keys, risky = a3_keys(a3, 2)
-    t = pages.tracker_view(svc, a3, keys, False)
-    panels = classes(t, "ch-risk-panel")
-    assert len(panels) == 1  # two qualifying picks: one panel, not two
-    assert "Includes 2 high-risk underdogs" in text(panels[0])
-    assert education.UNDERDOG_P2 in text(panels[0])
-    hrefs = [n.href for n in walk(panels[0]) if getattr(n, "href", None)]
-    assert a3.is_demo  # demonstration rounds link with research context (CP3A-3)
-    assert sorted(hrefs) == sorted(f"/lab?fixture={o.fixture_id}&ctx=research" for o in risky)
-    one = [k for k in keys if k != key_str(risky[0].key)]
-    t1 = pages.tracker_view(svc, a3, one, False)
-    assert "Includes a high-risk underdog" in text(classes(t1, "ch-risk-panel")[0])
-    none = [k for k in one if k != key_str(risky[1].key)]
-    assert classes(pages.tracker_view(svc, a3, none, False), "ch-risk-panel") == []
-
-
-def test_no_warning_on_a_v1_round(snaps):
-    v1, a3 = snaps
-    keys, risky = a3_keys(a3, 1)
-    # under v1 the 10-20% outcome is not eligible: no tag, no panel
-    assert classes(pages.tracker_view(_service(v1), v1, keys, False), "ch-risk-panel") == []
-    o = risky[0]
-    btn = c.outcome_button(o, None, None, False, config=v1.config)
-    assert classes(btn, "ch-risk-tag") == []
-
-
-def test_review_reminder_once_with_the_full_text_collapsed(snaps):
-    _, a3 = snaps
-    svc = _service(a3)
-    keys, _ = a3_keys(a3, 2)
-    state = dict(pages.DEFAULT_STATE, mode="demo", fp=a3.fingerprint, selections=keys)
-    r = pages.review(svc, a3, keys, svc.availability("demo"), state, lambda d, f="": "")
-    panels = classes(r, "ch-risk-panel")
-    assert len(panels) == 1 and "ch-risk-review" in panels[0].className
-    details = [n for n in walk(panels[0]) if type(n).__name__ == "Details"]
-    assert details and not getattr(details[0], "open", False)  # collapsed by default
-    # no forced acknowledgement: the submit control has no extra gating element
-    assert not [n for n in walk(r) if "acknowledge" in str(getattr(n, "id", "")).lower()]
-
-
-def test_outcome_card_tag_only_for_eligible_high_risk_outcomes(snaps):
-    _, a3 = snaps
-    risky = next(o for o in a3.outcomes if HIGH_RISK_UNDERDOG.contains(o.market_probability))
-    safe = next(o for o in a3.outcomes if 0.30 <= o.market_probability < 0.40)
-    rb = c.outcome_button(risky, "C", None, False, config=a3.config)
-    sb = c.outcome_button(safe, "C", None, False, config=a3.config)
-    assert len(classes(rb, "ch-risk-tag")) == 1 and education.UNDERDOG_SHORT in rb.title
-    assert classes(sb, "ch-risk-tag") == [] and education.UNDERDOG_SHORT not in sb.title
-    _, _, title = c.outcome_state(risky, "C", None, False, config=a3.config)
-    assert education.UNDERDOG_SHORT in title  # in-place updates keep the explanation
 
 
 # ------------------------------------------------------ one explanation per view

@@ -24,6 +24,11 @@
   --out-home: #60a5fa;
   --out-draw: #36c9a8;
   --out-away: #e5ae52;
+  /* CP9.6 Model Signal (outcome cards only): muted coral, warmer than --loss and distinct
+     from the Challenger and away-outcome ambers */
+  --signal: #f4a08a;
+  --signal-dim: rgba(240, 128, 104, 0.14);
+  --signal-line: rgba(240, 128, 104, 0.55);
   --radius: 10px;
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   color-scheme: dark;
@@ -1579,7 +1584,7 @@ td.warn { color: var(--warn); }
   .nav-inner > .nav-links { flex-wrap: wrap; overflow: visible; }
 }
 
-/* Scenario A3: educational terms, guidance and the high-risk underdog indicator */
+/* Scenario A3: educational terms and guidance */
 .term { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 th .term { justify-content: flex-end; }
 /* 24 x 24 CSS px interactive target (WCAG 2.2 target size). The visible circle stays
@@ -1600,15 +1605,33 @@ details.term-info > .info-pop { white-space: normal; text-align: left; max-width
 .model-guidance > summary { display: flex; align-items: center; gap: 6px; padding: 8px 18px 8px 0;
   font-size: 13px; }
 .model-guidance p { margin: 0 0 6px; line-height: 1.5; }
-.ch-risk-tag { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; font-weight: 600;
-  color: var(--warn); }
-.ch-risk-panel { margin: 8px 0; padding: 8px 10px; border-left: 3px solid var(--warn);
-  background: var(--warn-dim); border-radius: 6px; }
-.ch-risk-panel > p { margin: 0 0 4px; color: var(--warn); display: flex; align-items: center; gap: 4px; }
-.ch-risk-panel .acc { border-top: 0; }
-.ch-risk-panel .acc > summary { padding: 4px 18px 4px 0; font-size: 12.5px; }
-.ch-risk-panel p { line-height: 1.5; }
-.ch-risk-links { margin: 6px 0 0; padding-left: 18px; }
+/* CP9.6 K: the Model Signal pill (Home and Match Lab outcome cards). A separate native
+   <details> beside the selection button, on the card's top-right edge; every market of
+   a fixture with a signal gets the same room above its cards, so the pill never covers
+   the odds, the outcome name or the bucket tag and the market groups stay aligned.
+   Behaviour (one open at a time, viewport placement, Escape) is shared with the term
+   popovers in diski9.js. */
+.ch-sig-wrap { position: relative; display: grid; min-width: 0; }
+.ch-sig-wrap > .ch-out { min-width: 0; }
+.ch-mkts:has(.ch-sig-wrap) .ch-outs { padding-top: 17px; row-gap: 21px; }
+details.ch-sig { position: absolute; top: -17px; right: 6px; z-index: 3; }
+details.ch-sig > summary { position: relative; list-style: none; cursor: pointer; display: inline-flex;
+  align-items: center; gap: 4px; height: 18px; box-sizing: border-box; padding: 0 7px;
+  border-radius: 999px; border: 1px solid var(--signal-line); color: var(--signal);
+  background: linear-gradient(var(--signal-dim), var(--signal-dim)), var(--bg);
+  font-size: 11px; font-weight: 600; line-height: 1; white-space: nowrap; }
+/* 24 px touch target, extended upwards (away from the card's text) */
+details.ch-sig > summary::before { content: ""; position: absolute; left: 0; right: 0; top: -7px; bottom: 0; }
+details.ch-sig > summary::-webkit-details-marker { display: none; }
+details.ch-sig[open] > summary, details.ch-sig > summary:hover { border-color: var(--signal); }
+details.ch-sig > summary:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+.ch-sig-dot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; flex: none; }
+details.ch-sig > .ch-sig-pop { top: 22px; left: auto; right: 0; border-color: var(--signal-line);
+  white-space: normal; text-align: left; max-width: calc(100vw - 24px); }
+@media (max-width: 600px) {
+  details.ch-sig { right: 4px; }
+  details.ch-sig > summary { padding: 0 6px; gap: 3px; font-size: 10.5px; }
+}
 /* Phones: the button sits under its column heading so it adds no column width
    (the Match Lab model-versus-market table keeps every column visible). */
 @media (max-width: 480px) {

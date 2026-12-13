@@ -1,7 +1,8 @@
 # ruff: noqa: F811  (pytest fixtures imported from other test modules are used as arguments)
-"""Scenario A3, Checkpoint 3: browser checks of the educational popovers, the general
-guidance and the high-risk underdog warning on desktop, tablet and phone, with mouse,
-keyboard and touch. Set DISKI9_SHOTS=<dir> to save the screenshots.
+"""Scenario A3, Checkpoint 3: browser checks of the educational popovers and the general
+guidance on desktop, tablet and phone, with mouse, keyboard and touch; CP9.6 K: the
+Model Signal pill on the Home and Match Lab outcome cards at 1280, 768 and 390 px, and
+no high-risk underdog warning anywhere. Set DISKI9_SHOTS=<dir> to save the screenshots.
 
 The Weekly Challenge demonstration round is built under ``a3-432-v1`` (since
 Checkpoint 4C also the no-database default; the test-only patch of the demo
@@ -11,18 +12,20 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import threading
 import time
+from dataclasses import replace
 
 import pytest
 
 from diski9.app.challenge import service as service_mod
 from diski9.challenge.config import A3_432_V1
 
-from .test_a3_guidance import a3_keys
-from .test_app import _free_port, data, populated  # noqa: F401
+from .test_app import EPL_FIX, _free_port, data, populated  # noqa: F401
+from .test_cp96_model_signal import _signal_portfolio
 from .test_market_value import valued  # noqa: F401
 
 NODE = shutil.which("node") is not None
@@ -162,40 +165,25 @@ const sel = (o) => `[id='${JSON.stringify(o)}']`;
     r.guidanceText = await p.locator('.model-guidance').innerText();
     await shot(p, `${name}-builder-guidance-open`);
     await press(p.locator('.model-guidance > summary'));
-    // select the portfolio with two high-risk underdogs
+    // select a valid portfolio (it includes outcomes that carry a Model Signal)
     for (let i = 0; i < KEYS.length; i++) {
       await press(p.locator(sel({ k: KEYS[i], t: 'pick' }))); await idle();
       await until(p, (n) => (document.querySelector('.ch-total') || {}).innerText === `${n}/9`, i + 1);
     }
-    await until(p, () => document.querySelectorAll('.ch-risk-panel').length === 1);
     r.total = await p.locator('.ch-total').innerText();
-    r.cardTags = await p.locator('.ch-risk-tag').count();
-    r.trackerPanels = await p.locator('.ch-risk-panel').count();
-    r.trackerText = await p.locator('.ch-risk-panel').first().innerText();
-    await p.locator('.ch-risk-panel').first().scrollIntoViewIfNeeded();
-    await shot(p, `${name}-tracker-warning`);
-    await press(p.locator('.ch-risk-panel details > summary').first());
-    await until(p, () => document.querySelector('.ch-risk-panel details').open);
-    r.whyText = await p.locator('.ch-risk-panel').first().innerText();
-    await shot(p, `${name}-tracker-warning-open`);
-    // deselect one high-risk pick, then the other, then select both again
-    await press(p.locator(sel({ k: RISKY[0], t: 'pick' }))); await idle();
-    await until(p, () => /Includes a high-risk underdog/.test((document.querySelector('.ch-risk-panel') || {}).innerText || ''));
-    r.afterOne = await p.locator('.ch-risk-panel').first().innerText();
-    await press(p.locator(sel({ k: RISKY[1], t: 'pick' }))); await idle();
-    await until(p, () => !document.querySelector('.ch-risk-panel'));
-    r.afterBoth = await p.locator('.ch-risk-panel').count();
-    for (const k of RISKY) { await press(p.locator(sel({ k, t: 'pick' }))); await idle(); }
-    await until(p, () => /2 high-risk underdogs/.test((document.querySelector('.ch-risk-panel') || {}).innerText || ''));
-    r.reselected = await p.locator('.ch-risk-panel').count();
+    // CP9.6 K: the high-risk underdog warning is retired; the tracker shows no signal
+    r.riskEls = await p.locator('.ch-risk-tag, .ch-risk-panel').count();
+    r.trackerSig = await p.locator('.ch-side .ch-sig').count();
+    r.trackerText = await p.locator('.ch-side').first().innerText();
     r.overflowBuilder = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     // final review
     await press(p.locator(sel({ i: 'stepper', t: 'nav', to: 'review' }))); await idle();
-    await p.waitForSelector('.ch-risk-review');
-    r.reviewPanels = await p.locator('.ch-risk-panel').count();
+    await p.waitForSelector('.ch-table th details.term-info');
+    r.reviewRisk = await p.locator('.ch-risk-tag, .ch-risk-panel, .ch-sig').count();
+    r.reviewText = await p.locator('#ch-root').innerText();
     r.reviewTerms = await p.locator('.ch-table th details.term-info').count();
     r.reviewTargets = await targets(p, '.ch-table');
-    await p.locator('.ch-risk-review').scrollIntoViewIfNeeded();
+    await p.locator('.ch-table').first().scrollIntoViewIfNeeded();
     await shot(p, `${name}-review-closed`);
     r.reviewPop = await openTerm(p, p.locator('.ch-table th details.term-info > summary').first(), how);
     await shot(p, `${name}-review-popover-open`);
@@ -266,6 +254,140 @@ LAB = r"""
 """
 
 
+# CP9.6 K: the Model Signal pill on the Home and Match Lab outcome cards
+SIGNAL = r"""
+const { chromium } = require('playwright');
+const SVIEWS = [
+  ['1280', { viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2, hasTouch: true }],
+  ['768', { viewport: { width: 768, height: 1024 }, deviceScaleFactor: 2, hasTouch: true }],
+  ['390', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }],
+];
+const btnSel = (t) => `[id='${JSON.stringify({ k: KEY, t })}']`;
+async function shot(p, name) { if (SHOTS) await p.screenshot({ path: `${SHOTS}/${name}.png` }); }
+async function geometry(p, scope) {
+  // every visible pill against every text element of the outcome cards and the
+  // fixture header (name, odds, numbers, bucket tag, market label): no overlap
+  return await p.evaluate((scope) => {
+    const root = document.querySelector(scope);
+    const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    const vis = (e) => e.offsetParent !== null;
+    const pills = [...root.querySelectorAll('details.ch-sig > summary')].filter(vis);
+    const texts = [...root.querySelectorAll('.ch-out-name, .ch-odds, .ch-out-nums > span, .ch-tag-s, ' +
+      '.ch-mkt, .ch-lab-link, .ch-fx-teams, .ch-fx-meta')].filter(vis);
+    const out = { pills: pills.length, overlaps: [], minW: 1e9, minH: 1e9, outside: 0, target: 0, inView: 0 };
+    for (const s of pills) {
+      const r = s.getBoundingClientRect();
+      out.minW = Math.min(out.minW, r.width); out.minH = Math.min(out.minH, r.height);
+      if (r.left < 0 || r.right > window.innerWidth) out.outside++;
+      for (const t of texts) {
+        if (hit(r, t.getBoundingClientRect())) out.overlaps.push(t.className + ': ' + t.innerText);
+      }
+      for (const q of pills) if (q !== s && hit(r, q.getBoundingClientRect())) out.overlaps.push('pill');
+      // the 24 px touch target extends upwards, away from the card text
+      if (r.top < 8 || r.bottom > window.innerHeight) continue;  // checked where on screen
+      out.inView++;
+      const top = document.elementFromPoint((r.left + r.right) / 2, r.bottom - 23);
+      if (top && top.closest('summary') === s) out.target++;
+    }
+    return out;
+  }, scope);
+}
+async function state(p, scope) {
+  return await p.evaluate((scope) => JSON.stringify({
+    cards: [...document.querySelectorAll(scope + ' .ch-out')].map((b) => b.id + '=' + b.className + (b.disabled ? ':d' : '')),
+    total: [...document.querySelectorAll('.ch-total, .ch-strip-total')].map((e) => e.innerText),
+  }), scope);
+}
+async function act(p, pill, how) {
+  if (how === 'mouse') await pill.click();
+  else if (how === 'touch') await pill.tap();
+  else { await pill.focus(); await p.keyboard.press(how === 'space' ? 'Space' : 'Enter'); }
+  await p.waitForTimeout(450);  // an (unwanted) selection callback would have run by now
+}
+async function popBox(pill) {
+  return await pill.evaluate((s) => {
+    const d = s.parentElement, pop = d.querySelector('.info-pop'), r = pop.getBoundingClientRect();
+    return { open: d.open, left: r.left, right: r.right, top: r.top, bottom: r.bottom,
+             w: window.innerWidth, h: window.innerHeight, text: pop.innerText };
+  });
+}
+async function methods(p, pill, scope, name, where) {
+  const out = {};
+  for (const how of ['mouse', 'keyboard', 'space', 'touch']) {
+    await pill.scrollIntoViewIfNeeded();
+    const before = await state(p, scope);
+    await act(p, pill, how);
+    const box = await popBox(pill);
+    const mid = await state(p, scope);
+    if (how === 'mouse') await shot(p, `${where}-${name}-open`);
+    if (how === 'mouse' || how === 'touch') await act(p, pill, how);
+    else { await p.keyboard.press('Escape'); await p.waitForTimeout(450); }
+    const after = await state(p, scope);
+    out[how] = { box, closed: !(await pill.evaluate((s) => s.parentElement.open)),
+                 same: before === mid && mid === after,
+                 focus: await p.evaluate(() => (document.activeElement || {}).tagName) };
+  }
+  return out;
+}
+(async () => {
+  const b = await chromium.launch();
+  const res = {};
+  for (const [name, opts] of SVIEWS) {
+    const ctx = await b.newContext(opts);
+    const p = await ctx.newPage();
+    const r = { errors: [] };
+    p.on('pageerror', e => r.errors.push(e.message));
+    const idle = async () => { await p.waitForTimeout(350); await p.waitForLoadState('networkidle'); };
+    await p.goto(BASE);  // the open competitive round's builder on Home
+    await p.waitForSelector(btnSel('pick'), { state: 'visible', timeout: 20000 }); await idle();
+    const fx = p.locator('.ch-fx').filter({ has: p.locator(btnSel('pick')) }).first();
+    const sigs = async (el) => await el.evaluate((e) => [...e.querySelectorAll('.ch-sig-wrap')].map(
+      (w) => JSON.parse(w.querySelector('.ch-out').id).k + '=' + w.querySelector('details').className));
+    r.homeSigs = await sigs(fx);
+    r.homeAll = await p.locator('#ch-root .ch-sig-wrap').count();
+    await fx.scrollIntoViewIfNeeded();
+    await p.evaluate(() => window.scrollBy(0, -60));
+    await shot(p, `home-${name}-closed`);
+    r.home = await geometry(p, '#ch-root');
+    const pill = p.locator(`.ch-sig-wrap:has(${btnSel('pick')}) details.ch-sig > summary`);
+    r.homeMethods = await methods(p, pill, '#ch-root', name, 'home');
+    // on a selected card: opening and closing the explanation keeps the selection
+    await p.locator(btnSel('pick')).click(); await idle();
+    await p.waitForFunction((s) => document.querySelector(s).classList.contains('is-selected'), btnSel('pick'));
+    r.selectedMethods = await methods(p, pill, '#ch-root', name, 'selected');
+    r.stillSelected = await p.locator(btnSel('pick')).evaluate((e) => e.classList.contains('is-selected'));
+    // a tap outside closes an open pill, without selecting anything
+    const before = await state(p, '#ch-root');
+    await pill.click(); await p.waitForTimeout(200);
+    await fx.locator('.ch-fx-teams').click(); await p.waitForTimeout(450);
+    r.outsideClosed = !(await pill.evaluate((s) => s.parentElement.open));
+    r.outsideSame = before === (await state(p, '#ch-root'));
+    r.selectedSig = await p.locator(`.ch-sig-wrap:has(${btnSel('pick')})`).count();
+    await p.locator(btnSel('pick')).click(); await idle();  // deselect again
+    r.overflowHome = await p.evaluate(() => document.scrollingElement.scrollWidth - window.innerWidth);
+    // the same match in the Match Lab (Decide stage)
+    await fx.locator('.ch-lab-link').click();
+    await p.waitForURL(/lab/);
+    await p.locator('.lab-tab.t-decide').click();
+    await p.waitForSelector(`#lab-challenge ${btnSel('labpick')}`, { state: 'visible', timeout: 20000 });
+    await idle();
+    r.labSigs = await sigs(p.locator('#lab-challenge'));
+    await p.locator('#lab-challenge .ch-mkts').scrollIntoViewIfNeeded();
+    await p.evaluate(() => window.scrollBy(0, -40));
+    await shot(p, `lab-${name}-closed`);
+    r.lab = await geometry(p, '#lab-challenge');
+    const lpill = p.locator(`.ch-sig-wrap:has(${btnSel('labpick')}) details.ch-sig > summary`);
+    r.labMethods = await methods(p, lpill, '#lab-challenge', name, 'lab');
+    r.overflowLab = await p.evaluate(() => document.scrollingElement.scrollWidth - window.innerWidth);
+    res[name] = r;
+    await ctx.close();
+  }
+  console.log(JSON.stringify(res));
+  await b.close();
+})().catch(e => { console.error(e); process.exit(1); });
+"""
+
+
 def _inside(pop) -> bool:
     return (
         pop["open"]
@@ -297,7 +419,7 @@ def _run(script: str) -> dict:
 
 
 @pytest.mark.skipif(not NODE, reason="node not available")
-def test_browser_challenge_guidance_terms_and_underdog_warning(data, monkeypatch):
+def test_browser_challenge_guidance_terms_and_no_underdog_warning(data, monkeypatch):
     if not _node_ok():
         pytest.skip("playwright for node not available")
     from diski9.app import create_app
@@ -307,14 +429,13 @@ def test_browser_challenge_guidance_terms_and_underdog_warning(data, monkeypatch
 
     snap = ChallengeService(data).demo()
     assert snap.config is A3_432_V1
-    keys, risky = a3_keys(snap, 2, {f.fixture_id for f in snap.fixtures[:10]})
-    risky_keys = [f"{o.fixture_id}|{o.market}|{o.outcome}" for o in risky]
+    keys = _signal_portfolio(snap, {f.fixture_id for f in snap.fixtures[:10]})
     server, port = _serve(create_app(data))
     shots = os.environ.get("DISKI9_SHOTS", "")
     try:
         head = (
             f"const BASE = 'http://127.0.0.1:{port}/'; const SHOTS = {json.dumps(shots)};\n"
-            f"const KEYS = {json.dumps(keys)}; const RISKY = {json.dumps(risky_keys)};\n"
+            f"const KEYS = {json.dumps(keys)};\n"
         )
         out = _run(head + COMMON + CHALLENGE)
     finally:
@@ -334,12 +455,10 @@ def test_browser_challenge_guidance_terms_and_underdog_warning(data, monkeypatch
         assert r["oneOpen"] == 1, name
         assert "explore the Match Lab" in r["guidanceText"]
         assert r["total"] == "9/9", name
-        assert r["cardTags"] >= 2, name
-        assert r["trackerPanels"] == 1 and "2 high-risk underdogs" in r["trackerText"], name
-        assert "often assigned higher probabilities to underdogs" in r["whyText"]
-        assert "a high-risk underdog" in r["afterOne"] and r["afterBoth"] == 0, name
-        assert r["reselected"] == 1, name
-        assert r["reviewPanels"] == 1 and r["reviewTerms"] == 2, name
+        assert r["riskEls"] == 0 and r["trackerSig"] == 0 and r["reviewRisk"] == 0, name
+        for t in (r["trackerText"], r["reviewText"]):
+            assert not re.search(r"high[- ]risk|underdog|Model Signal", t, re.I), name
+        assert r["reviewTerms"] == 2, name
         assert _inside(r["reviewPop"]), (name, r["reviewPop"])
         assert r["overflowBuilder"] <= 0 and r["overflowReview"] <= 0, name
     phone = out["phone"]
@@ -382,3 +501,64 @@ def test_browser_screener_and_match_lab_terms(valued):
         for pop in r["labPops"]:
             assert _inside(pop), (name, pop)  # inside the scrolling table, still on screen
         assert r["overflow"] <= 0, name
+
+
+@pytest.mark.skipif(not NODE, reason="node not available")
+def test_browser_model_signal_pill_on_home_and_match_lab(data, monkeypatch):
+    """CP9.6 K: the pill never covers the odds, the outcome name or the bucket tag (390,
+    768 and 1280 px); it opens and closes by mouse, keyboard (Enter, Space, Escape) and
+    touch without selecting or deselecting the outcome; the explanation stays in the
+    viewport; Home and the Match Lab show the same signals; no horizontal scroll."""
+    if not _node_ok():
+        pytest.skip("playwright for node not available")
+    from diski9.app import create_app
+    from diski9.challenge.signal import EXPLANATION
+
+    from .test_cp96_model_signal import bucket_of, flagged
+
+    monkeypatch.setattr(service_mod, "DEFAULT_CONFIG", A3_432_V1)  # demo round only (test)
+    app = create_app(data)
+    svc = app.server.config["DISKI9_CHALLENGE"]
+    demo, live = svc.demo(), svc.live()
+    # an open competitive round: the test data's own EPL match (so the Match Lab has its
+    # detail and shows the round's outcome cards for it) plus the demonstration pool
+    outs = tuple(replace(o, latest_observation_at=live.snapshot_at) for o in demo.outcomes)
+    snap = replace(live, fixtures=live.fixtures + demo.fixtures, outcomes=live.outcomes + outs)
+    monkeypatch.setattr(svc, "live", lambda: snap)
+    assert svc.availability("live").playable
+    o = next(o for o in flagged(snap) if o.fixture_id == EPL_FIX and str(o.market) == "1X2")
+    assert bucket_of(snap, o) is not None
+    key = f"{o.fixture_id}|{o.market}|{o.outcome}"
+    direction = "higher" if o.model_probability > o.market_probability else "lower"
+    server, port = _serve(app)
+    shots = os.environ.get("DISKI9_SHOTS", "")
+    try:
+        head = (
+            f"const BASE = 'http://127.0.0.1:{port}/'; const SHOTS = {json.dumps(shots)};\n"
+            f"const KEY = {json.dumps(key)};\n"
+        )
+        out = _run(head + SIGNAL)
+    finally:
+        server.shutdown()
+    for name in ("1280", "768", "390"):
+        r = out[name]
+        assert r["errors"] == [], (name, r["errors"])
+        assert any(s.startswith(key + "=") for s in r["homeSigs"]), (name, r["homeSigs"])
+        assert f"{key}=ch-sig sig-{direction}" in r["homeSigs"], name
+        assert sorted(r["homeSigs"]) == sorted(r["labSigs"]), name  # Home = Match Lab
+        assert r["selectedSig"] == 1, name  # a selected card keeps its signal
+        for where in ("home", "lab"):
+            g = r[where]
+            assert g["pills"] >= 1 and g["overlaps"] == [], (name, where, g)
+            assert g["outside"] == 0 and g["minH"] >= 18, (name, where, g)
+            # the 24 px touch target, checked on screen
+            assert g["inView"] >= 1 and g["target"] == g["inView"], (name, where, g)
+        for group in ("homeMethods", "selectedMethods", "labMethods"):
+            for how, m in r[group].items():
+                assert _inside(m["box"]), (name, group, how, m)  # opened, in the viewport
+                assert m["box"]["text"] == EXPLANATION[direction], (name, group, how)
+                assert m["closed"] and m["same"], (name, group, how, m)  # selection unchanged
+                if how in ("keyboard", "space"):
+                    assert m["focus"] == "SUMMARY", (name, group, how)  # Escape returns focus
+        assert r["stillSelected"] and r["outsideClosed"] and r["outsideSame"], name
+        assert r["overflowHome"] <= 0 and r["overflowLab"] <= 0, name

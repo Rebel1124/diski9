@@ -16,7 +16,6 @@ from diski9.challenge.config import (
     ChallengeConfig,
     get_config,
 )
-from diski9.challenge.guidance import high_risk_selections
 from diski9.challenge.roundsheet import RoundStatus
 from diski9.challenge.scoring import POINTS_150_75_V2
 from diski9.challenge.structured import (
@@ -1025,7 +1024,6 @@ def tracker_view(service, snap, sels, is_locked: bool, prefs=None, personal=None
         fx = snap.fixture(o.fixture_id)
         return f"{fx.home} v {fx.away}"
 
-    risk = risk_panel(snap, chosen, cfg, "tracker")
     body = c.tracker(
         stats,
         nine,
@@ -1036,7 +1034,6 @@ def tracker_view(service, snap, sels, is_locked: bool, prefs=None, personal=None
         ev,
         port is not None and not is_locked,
         is_locked,
-        risk_panel=risk,
         note=note,
         basis=pa.SOURCE_LABEL[source],
         pending=pending,
@@ -1140,16 +1137,6 @@ def source_note(source: str, chosen, personal, n: int, implied=None) -> str | No
     if source == "personal":
         return pa.personal_summary(chosen, personal, implied) or None
     return None
-
-
-def risk_panel(snap, chosen, cfg, where: str):
-    """One high-risk underdog warning for the SELECTED outcomes whose own market
-    probability is in [10%, 20%) and that are eligible in the round's configuration."""
-    picks = []
-    for o in high_risk_selections(chosen, snap.snapshot_at, cfg):
-        fx = snap.fixture(o.fixture_id)
-        picks.append((f"{fx.home} v {fx.away}: {c.outcome_text(o)}", o.fixture_id))
-    return education.underdog_panel(picks, where, None if snap.is_demo else snap.round_id)
 
 
 # --------------------------------------------------------------- analysis
@@ -1892,7 +1879,6 @@ def review(service, snap, sels, avail, state, local, personal=None) -> html.Div:
             ),
             html.Div(
                 [
-                    risk_panel(snap, list(port.selections), cfg, "review"),
                     picks_table(rows),
                     html.P(
                         f"Allocation: Foundation 40, Balanced 30, Challenger 20, The Diski 9 "
@@ -2043,7 +2029,6 @@ def rolling_review(service, snap, sels, avail, state, local, personal, rv) -> ht
             blocked,
             html.Div(
                 [
-                    risk_panel(snap, list(port.selections), cfg, "review"),
                     picks_table(rows, basis=True),
                     html.P(
                         "Basis: the probability recorded with each prediction - your own "

@@ -35,7 +35,7 @@ from . import components as c
 from . import training_pt
 
 # ---------------------------------------------------------------- worked numbers
-# The CP3B-0 illustrative portfolio (a valid A3 portfolio with one high-risk underdog)
+# The CP3B-0 illustrative portfolio (a valid A3 portfolio)
 EXAMPLE = (0.85, 0.80, 0.75, 0.65, 0.55, 0.50, 0.45, 0.25, 0.15)
 SIZES = tuple(b.selections for b in A3_432_V1.buckets)  # 4 / 3 / 2
 STAKES = tuple(b.credits for b in A3_432_V1.buckets)  # 40 / 30 / 20
