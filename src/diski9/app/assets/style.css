@@ -2941,3 +2941,42 @@ a.lucy-cite:hover { color: var(--accent); border-color: var(--accent-line); }
 @media (max-width: 640px) {
   .lucy-cc { margin-left: 0; max-width: none; }
 }
+
+/* CP9.7 Stage 2c: Lucy's Your View proposal card (inside the confirmation-card frame) */
+.lucy-cc-yv { max-width: 640px; }
+.lucy-yv-sub { font-size: 13px; color: var(--text-muted, #9aa4b2); margin-bottom: 4px; }
+.lucy-yv-sub strong { color: var(--text); font-weight: 650; }
+.lucy-yv-sec { margin-top: 10px; }
+.lucy-yv-k { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; font-weight: 650;
+  color: var(--text-muted, #9aa4b2); margin-bottom: 4px; }
+.lucy-yv-list label { display: flex; gap: 8px; align-items: flex-start; padding: 5px 0;
+  border-bottom: 1px solid var(--border); cursor: pointer; }
+.lucy-yv-tick { margin-top: 3px; accent-color: var(--accent); flex: none; }
+/* Dash colours a whole checklist option on hover and focus-within, which turned the
+   adjustment text and numbers teal after a click; here the text keeps the standard
+   foreground, hover gets a neutral tint and keyboard focus a visible ring on the box */
+.lucy-cc-yv .lucy-yv-list .dash-options-list-option:hover,
+.lucy-cc-yv .lucy-yv-list .dash-options-list-option:focus-within,
+.lucy-cc-yv .lucy-yv-acks .dash-options-list-option:hover,
+.lucy-cc-yv .lucy-yv-acks .dash-options-list-option:focus-within { color: var(--text); }
+.lucy-cc-yv .lucy-yv-list .dash-options-list-option:not(:has(input[disabled])):hover {
+  background: color-mix(in srgb, var(--text) 5%, transparent); }
+.lucy-cc-yv .lucy-yv-tick:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lucy-yv-row { display: flex; flex-wrap: wrap; gap: 2px 12px; flex: 1; align-items: baseline; }
+.lucy-yv-where { flex: 1 1 210px; }
+.lucy-yv-team { font-weight: 600; }
+.lucy-yv-vals, .lucy-yv-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lucy-yv-now { font-weight: 650; }
+.lucy-yv-change { font-size: 12.5px; color: var(--text-muted, #9aa4b2); white-space: nowrap; }
+.lucy-yv-rest { margin: 2px 0 4px 18px; padding: 0; font-size: 13.5px; }
+.lucy-yv-table { width: 100%; margin-top: 6px; }
+.lucy-yv-table td.strong { color: var(--text); font-weight: 650; }
+.lucy-yv-more { margin-top: 10px; font-size: 13.5px; }
+.lucy-yv-more > summary { cursor: pointer; color: var(--accent); }
+.lucy-yv-acks label { display: flex; gap: 8px; align-items: flex-start; font-size: 13.5px; margin-top: 4px; }
+.lucy-yv-refused { margin: 4px 0 6px; }
+.lucy-yv-link { color: var(--accent); font-size: 13.5px; display: inline-block; margin-top: 6px; }
+@media (max-width: 640px) {
+  .lucy-cc-yv { max-width: none; }
+  table.grid.lucy-yv-table th, table.grid.lucy-yv-table td { padding-left: 3px; padding-right: 3px; font-size: 12.5px; }
+}

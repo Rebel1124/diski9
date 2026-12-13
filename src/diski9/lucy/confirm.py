@@ -15,6 +15,11 @@ The token binds, under an HMAC with the Lucy session secret:
   the conversation writer lock at confirmation);
 * for a challenge, the **canonical draft** itself and its SHA-256 (the argument is built
   from the token's draft, never from client fields);
+* CP9.7 Stage 2c: for a Your View approval (``your_view``), the exact proposal
+  (``x``: live stamp and parameter hash, saved version and state identity, source
+  identity and hash, the discussion's snapshot, the selected slots and values, the
+  acknowledgements and the preview hash); the newest-reply rule does not apply to it
+  (T-2: it is bound to state, and superseded proposals are refused by the service);
 * an expiry and a random nonce. The nonce is the argument round's idempotency key and
   derives the ledger identifier of the paid call, so a confirmation is single-use in the
   database, across tabs, processes and restarts.
@@ -34,7 +39,7 @@ import uuid
 
 VERSION = 1
 TTL_S = 600  # ten minutes
-ACTIONS = ("challenge", "retry", "agree", "decide")
+ACTIONS = ("challenge", "retry", "agree", "decide", "your_view")
 _LOCAL = secrets.token_bytes(32)  # only when no session secret is configured (one process)
 
 
@@ -100,6 +105,7 @@ def mint(
     ttl_s: int = TTL_S,
     secret: bytes | None = None,
     nonce: str | None = None,
+    bind: dict | None = None,
 ) -> str:
     """A signed confirmation. ``nonce`` (R5): a deterministic nonce for an action the
     server starts itself after Lucy's reply is saved, so a repeated delivery of the same
@@ -124,6 +130,11 @@ def mint(
         "exp": int((now if now is not None else time.time()) + ttl_s),
         "n": nonce or secrets.token_hex(16),
     }
+    if bind is not None:  # CP9.7 Stage 2c: the exact Your View proposal (only then present,
+        # so the canonical form of every other action's token is unchanged)
+        if act != "your_view":
+            raise ValueError("only a Your View approval carries a proposal binding")
+        body["x"] = bind
     raw = canonical(body).encode()
     sig = hmac.new(_key(secret), b"lucy-confirm/1\x00" + raw, hashlib.sha256).digest()
     return f"{_b64(raw)}.{_b64(sig)}"
@@ -156,6 +167,8 @@ def verify(token, *, user_id: str, now: float | None = None,
         raise TokenInvalid("expired")
     if claims.get("draft") is not None and draft_hash(claims["draft"]) != claims.get("dh"):
         raise TokenInvalid("draft")
+    if (claims["act"] == "your_view") != isinstance(claims.get("x"), dict):
+        raise TokenInvalid("malformed")
     return claims
 
 

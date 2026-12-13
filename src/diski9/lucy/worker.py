@@ -40,6 +40,7 @@ from .challenges import DraftCollector
 from .engine import TurnResult, owner_message, run_turn
 from .owner_scenario import ScenarioCollector
 from .sessions import SessionStore, Turn
+from .view_proposal import YourViewCollector
 from .web import LucyUnavailable, verify_metadata
 
 log = logging.getLogger(__name__)
@@ -135,6 +136,11 @@ class TextHandler:
             if research is not None and self.judge is not None \
             and self.sessions.history is not None else None  # fmt: skip
         scenarios = ScenarioCollector(research, self._names) if research is not None else None
+        # CP9.7 Stage 2c: the owner's Your View proposal request; the web process (which
+        # holds the live baseline and the saved view) builds the card. Only where the
+        # owner's Challenge data is available (the same condition as the owner tools).
+        yv_req = YourViewCollector(research) \
+            if research is not None and tools is not None else None  # fmt: skip
         result = run_turn(
             self.runtime,
             owner,
@@ -148,6 +154,7 @@ class TextHandler:
             drafts=drafts,
             scenarios=scenarios,
             fact_check=self._fact_check_tool(owner),
+            your_view=yv_req,
         )
         if result.status == "refused" and result.reason not in ("empty_message",):
             session.thread(fid).add(
@@ -176,6 +183,8 @@ class TextHandler:
                 log.warning("lucy worker: reassessment action not prepared", exc_info=True)
         if scenarios is not None and scenarios.args and result.status == "completed":
             result.scenario = dict(scenarios.args)  # R4: recomputed by the web process
+        if yv_req is not None and yv_req.args and result.status == "completed":
+            result.your_view = dict(yv_req.args)  # Stage 2c: resolved by the web process
         return result
 
 
@@ -251,6 +260,7 @@ class TextBridge:
             "rid": rid,
             **({"card": res.card} if res.card else {}),
             **({"scenario": res.scenario} if getattr(res, "scenario", None) else {}),
+            **({"your_view": res.your_view} if getattr(res, "your_view", None) else {}),
         }
         await self.send(json.dumps(out, default=str), REPLY_TOPIC)
         return out

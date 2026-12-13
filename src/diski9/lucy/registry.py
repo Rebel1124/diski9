@@ -55,6 +55,7 @@ CHECKED = {
     "my_your_view": "your Your View",
     "draft_challenge": "your point",
     "explore_scenario": "your scenario",
+    "propose_your_view": "a Your View proposal",
     "fact_check": "an outside source",
 }
 
@@ -278,6 +279,7 @@ def build_registry(
     drafts: Callable[[int, bool, dict], dict] | None = None,
     scenarios: Callable[[int, dict], dict] | None = None,
     fact_check: Callable[[dict], dict] | None = None,
+    your_view: Callable[[int, dict], dict] | None = None,
 ) -> Registry:
     """The tools the model may use for this turn, decided by the server.
 
@@ -413,6 +415,19 @@ def build_registry(
                     osc.DESCRIPTION,
                     osc.PARAMETERS,
                     lambda a: scenarios(c.fixture_id, a),
+                )  # fmt: skip
+            )
+        if your_view is not None and research is not None and c.numbers_permitted:
+            # CP9.7 Stage 2c: read-only; it only asks the server for a proposal card -
+            # the owner applies it, Lucy never writes Your View
+            from . import view_proposal as yvt
+
+            specs.append(
+                ToolSpec(
+                    "propose_your_view",
+                    yvt.DESCRIPTION,
+                    yvt.PARAMETERS,
+                    lambda a: your_view(c.fixture_id, a),
                 )  # fmt: skip
             )
     if fact_check is not None and context is not None:

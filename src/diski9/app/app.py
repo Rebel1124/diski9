@@ -206,6 +206,12 @@ def create_app(data: ScreenerData, auth=None, lucy=None) -> Dash:
     service = ChallengeService(data, backend=competition_backend(auth))
     app.server.config["DISKI9_CHALLENGE"] = service
     app.server.config["DISKI9_LUCY"] = lucy
+    if lucy is not None and getattr(lucy, "your_view", None) is None:
+        # CP9.7 Stage 2c: Lucy's Your View proposals (previews only until the Stage 2c+
+        # durable approval record exists: no recorder, so nothing can be applied)
+        from . import lucy_your_view
+
+        lucy.your_view = lucy_your_view.desk(service, data)
     app.layout = lambda: build_shell(data, service)
     register_callbacks(app, data, service)
     register_challenge(app, data, service)

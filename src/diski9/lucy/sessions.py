@@ -92,6 +92,9 @@ class Session:
     # (fixture_id, revision seq) -> what a revision Lucy proposed here changes (card words)
     revision_info: dict = field(default_factory=dict)
     view_choice: dict = field(default_factory=dict)  # fixture_id -> research | discussed | cN
+    # CP9.7 Stage 2c: Your View proposal cards, ``(fixture_id, seq) -> card`` (in memory,
+    # like the Stage 3 cards; nothing is saved until the owner applies one)
+    your_view_cards: dict = field(default_factory=dict)
 
     def thread(self, fixture_id: int | None = None) -> Thread:
         key = self.active if fixture_id is None else fixture_id

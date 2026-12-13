@@ -34,6 +34,7 @@ from diski9.lucy.context import (
 from diski9.lucy.demo_model import DEMO_LABEL
 from diski9.lucy.service import LucyRefused, StaleContext
 
+from . import lucy_your_view_ui
 from .icons import icon
 from .links import RESEARCH, lab_href
 from .lucy_markdown import Refs
@@ -291,11 +292,17 @@ def transcript(svc, w: str, blocked: bool = False) -> list:
         reassessing = s.active is not None and svc.assessing(s.active)
     except Exception:  # noqa: BLE001 - no cards; the conversation still shows
         cards, reassessing = {}, False
+    try:  # CP9.7 Stage 2c: Your View proposal cards
+        yv_cards = svc.your_view_cards_for(s, s.active) if s.active is not None else {}
+    except Exception:  # noqa: BLE001
+        yv_cards = {}
     out = [welcome(c)]
     for t in turns:
         out.append(_bubble(t, w, c))
         if t.seq is not None and t.seq in cards:
             out += _cards_under(cards[t.seq], w, reassessing)
+        if t.seq is not None and t.seq in yv_cards:
+            out.append(lucy_your_view_ui.card(yv_cards[t.seq], w))
     if not turns:
         out.append(
             html.Div(
@@ -1325,6 +1332,14 @@ def register(app) -> None:
         here = svc.binding(s) if fid is not None and fid == s.active else None
         if reply.get("scenario") and here is not None:  # R4: recomputed here, never trusted
             svc.keep_scenario(reply["scenario"], fid, generation=here["g"])
+        if reply.get("your_view") and here is not None:  # Stage 2c: built here, not trusted
+            try:
+                seq = svc.sessions.history.bind(s.user_id, svc.assistant.key) \
+                    .latest_reply_seq(fid)  # fmt: skip
+                if seq:
+                    svc.propose_your_view(reply["your_view"], fid, reply_seq=seq)
+            except Exception:  # noqa: BLE001 - no card; the reply stands
+                log.warning("lucy: Your View proposal not prepared", exc_info=True)
         if reply.get("card"):  # R5: the reassessment the owner asked for (signed by the
             # worker, verified here) starts now; another screen means it does not start
             svc.accept_card(reply["card"], fid, bound=here)
@@ -1577,6 +1592,74 @@ def register(app) -> None:
             [status_bar(a) for _ in st_ids],
             not running,
         )  # fmt: skip
+
+    # ---------------------------------------------- CP9.7 Stage 2c Your View card
+    @app.callback(
+        Output({"type": "lucy-transcript", "w": ALL}, "children", allow_duplicate=True),
+        Input({"type": "lucy-yv-rows", "w": ALL, "f": ALL, "s": ALL}, "value"),
+        Input({"type": "lucy-yv-acks", "w": ALL, "f": ALL, "s": ALL}, "value"),
+        State({"type": "lucy-yv-rows", "w": ALL, "f": ALL, "s": ALL}, "id"),
+        State({"type": "lucy-yv-acks", "w": ALL, "f": ALL, "s": ALL}, "id"),
+        State({"type": "lucy-transcript", "w": ALL}, "id"),
+        prevent_initial_call=True,
+    )
+    def lucy_yv_select(rows, acks, row_ids, ack_ids, t_ids):
+        """A row or an acknowledgement was ticked: the preview and its confirmation are
+        rebuilt on the server (selecting is never approval)."""
+        svc = service()
+        from dash import ctx as dash_ctx
+
+        trig = dash_ctx.triggered_id
+        if svc is None or not isinstance(trig, dict):
+            raise PreventUpdate
+        f, seq, w = trig["f"], trig["s"], trig["w"]
+        sel = next((v for v, i in zip(rows, row_ids, strict=False)
+                    if (i["f"], i["s"], i["w"]) == (f, seq, w)), None)  # fmt: skip
+        ack = next((v for v, i in zip(acks, ack_ids, strict=False)
+                    if (i["f"], i["s"], i["w"]) == (f, seq, w)), None) or []  # fmt: skip
+        if sel is None:
+            raise PreventUpdate
+        try:
+            svc.reselect_your_view(f, seq, [tuple(x.split("|")) for x in sel],
+                                   {k: True for k in ack})  # fmt: skip
+        except LucyRefused:
+            raise PreventUpdate from None
+        a = allowance(svc)
+        return [transcript(svc, i["w"], a.get("state", "ok") != "ok") for i in t_ids]
+
+    @app.callback(
+        Output({"type": "lucy-transcript", "w": ALL}, "children", allow_duplicate=True),
+        Input({"type": "lucy-yv-apply", "w": ALL, "f": ALL, "s": ALL}, "n_clicks"),
+        Input({"type": "lucy-yv-no", "w": ALL, "f": ALL, "s": ALL}, "n_clicks"),
+        State({"type": "lucy-transcript", "w": ALL}, "id"),
+        State("lucy-ctx-cur", "data"),
+        prevent_initial_call=True,
+    )
+    def lucy_yv_decide(go, no, t_ids, bound):
+        """Apply (the owner's explicit approval, through the server's application path) or
+        Not now. The card then shows what happened, from the authoritative state."""
+        svc = service()
+        from dash import ctx as dash_ctx
+
+        trig = dash_ctx.triggered_id
+        if svc is None or not isinstance(trig, dict):
+            raise PreventUpdate
+        if not any((go or []) + (no or [])):
+            raise PreventUpdate  # rendered, not clicked
+        try:
+            if trig["type"] == "lucy-yv-no":
+                svc.dismiss_your_view(trig["f"], trig["s"])
+                res = None
+            else:
+                res = svc.apply_your_view(trig["f"], trig["s"], bound=bound)
+        except LucyRefused:
+            raise PreventUpdate from None
+        msg = None
+        if res and res.get("outcome") in ("acknowledge", "context_changed", "invalid"):
+            msg = html.P(res["message"], className="lucy-r-msg", role="status")
+        a = allowance(svc)
+        return [transcript(svc, i["w"], a.get("state", "ok") != "ok") + ([msg] if msg else [])
+                for i in t_ids]  # fmt: skip
 
     @app.callback(
         Output({"type": "lucy-transcript", "w": ALL}, "children", allow_duplicate=True),

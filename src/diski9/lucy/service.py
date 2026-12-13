@@ -39,6 +39,8 @@ from .model import is_offline
 from .owner_scenario import ScenarioCollector
 from .research import ResearchDesk
 from .sessions import Session, SessionStore, Turn
+from .view_proposal import WORDS as YV_WORDS
+from .view_proposal import YourViewCollector
 
 _log = logging.getLogger(__name__)
 
@@ -69,6 +71,9 @@ class LucyService:
     owner_tools_factory: Callable[[object], object] | None = None
     desk: ResearchDesk | None = None
     judge: object = None  # lucy.collaboration.JudgementDesk (structured discussion)
+    # CP9.7 Stage 2c: Your View proposals (``app.lucy_proposal_desk.YourViewDesk``), built by
+    # the server where the competition database exists; ``None`` leaves the tool out
+    your_view: object = None
 
     def __post_init__(self):
         if self.desk is None:
@@ -219,6 +224,8 @@ class LucyService:
             if self.judge is not None and self.sessions.history is not None else None  # fmt: skip
         scenarios = ScenarioCollector(lambda fid: self._with_discussion(p, owner, fid),
                                       self._names)  # fmt: skip
+        yv_req = YourViewCollector(lambda fid: self._with_discussion(p, owner, fid)) \
+            if self.your_view is not None else None  # fmt: skip
         result = run_turn(
             self.runtime,
             owner,
@@ -232,6 +239,7 @@ class LucyService:
             drafts=drafts,
             scenarios=scenarios,
             fact_check=self._fact_check_tool(owner),
+            your_view=yv_req,
         )
         if result.status == "refused" and result.reason not in ("empty_message",):
             text = owner_message(result.reason)
@@ -253,6 +261,13 @@ class LucyService:
         if scenarios.args and result.status == "completed" \
                 and self.keep_scenario(scenarios.args, fid, generation=gen):  # fmt: skip
             result.scenario = dict(scenarios.args)  # the screen redraws the reference
+        if yv_req is not None and yv_req.args and result.status == "completed" and seqs:
+            # CP9.7 Stage 2c: the proposal card under Lucy's reply (built here, read-only)
+            result.your_view = dict(yv_req.args)
+            try:
+                self.propose_your_view(yv_req.args, fid, reply_seq=seqs[-1])
+            except Exception:  # noqa: BLE001 - no card; the reply stands
+                _log.warning("lucy: Your View proposal not prepared", exc_info=True)
         if drafts is not None and (drafts.draft or drafts.retry) \
                 and result.status == "completed" and seqs:  # fmt: skip
             # R5: the owner asked; start the reassessment now Lucy's reply is saved
@@ -387,6 +402,8 @@ class LucyService:
             c = confirm.verify(token, user_id=p.user_id)
         except confirm.TokenInvalid as exc:
             return done("stale" if exc.reason == "expired" else "invalid")
+        if c["act"] == "your_view":  # only the Your View card applies its own approval
+            return done("invalid")
         if bound is None or not self.is_current(bound) or bound.get("f") != c["f"]:
             return done("context_changed")
         used = s.card_state.get(c["n"])
@@ -545,6 +562,71 @@ class LucyService:
         s = self.open()
         with s.lock:
             s.card_state.setdefault(c["n"], "dismissed")
+
+    # ------------------------------------------------- CP9.7 Stage 2c Your View
+    def propose_your_view(self, args: dict, fixture_id, *, reply_seq: int,
+                          selected=None, acks=None) -> dict | None:  # fmt: skip
+        """Build (or rebuild) the Your View proposal card under Lucy's reply ``reply_seq``.
+        Read-only: nothing is saved until the owner applies it."""
+        if self.your_view is None or fixture_id is None:
+            return None
+        p, owner = self._owner()
+        card = self.your_view.propose(p, owner, self.desk, self.judge, int(fixture_id), args,
+                                      reply_seq=reply_seq, selected=selected,
+                                      acks=acks)  # fmt: skip
+        s = self.open()
+        with s.lock:
+            s.your_view_cards[(int(fixture_id), int(reply_seq))] = card
+        return card
+
+    def your_view_cards_for(self, session: Session, fixture_id) -> dict:
+        """``seq -> card`` for this match (the newest proposal is the one that can apply)."""
+        return {k[1]: c for k, c in list(session.your_view_cards.items()) if k[0] == fixture_id}
+
+    def reselect_your_view(self, fixture_id, reply_seq: int, selected, acks) -> dict | None:
+        """The owner ticked or unticked a row or an acknowledgement: the preview and its
+        confirmation are rebuilt on the server (the previous confirmation is superseded)."""
+        s = self.open()
+        card = s.your_view_cards.get((int(fixture_id), int(reply_seq)))
+        if card is None or card.get("outcome") is not None:
+            return card
+        return self.propose_your_view(card["args"], fixture_id, reply_seq=reply_seq,
+                                      selected=selected, acks=acks)  # fmt: skip
+
+    def apply_your_view(self, fixture_id, reply_seq: int, *, bound: dict | None) -> dict:
+        """The owner pressed Apply: the desk applies exactly the approved proposal or says
+        why nothing was saved. Only the authenticated owner's click reaches this."""
+        p, owner = self._owner()
+        s = self.open()
+        card = s.your_view_cards.get((int(fixture_id), int(reply_seq)))
+        if card is None or not card.get("token") or self.your_view is None:
+            return {"outcome": "invalid", "message": YV_WORDS["invalid"]}
+        if bound is None or not self.is_current(bound) or bound.get("f") != int(fixture_id):
+            return {"outcome": "context_changed", "message": YV_WORDS["context_changed"]}
+        res = self.your_view.apply(
+            p,
+            owner,
+            self.desk,
+            self.judge,
+            card["token"],
+            shown=(card.get("proposal") or {}).get("comparisons"),
+        )
+        if res["outcome"] not in ("acknowledge", "unavailable"):  # the card stays open
+            with s.lock:
+                card["outcome"] = res
+        return res
+
+    def dismiss_your_view(self, fixture_id, reply_seq: int) -> None:
+        """Not now: the proposal is retired; nothing was saved."""
+        p, _ = self._owner()
+        s = self.open()
+        card = s.your_view_cards.get((int(fixture_id), int(reply_seq)))
+        if card is None or card.get("outcome") is not None:
+            return
+        if card.get("nonce") and self.your_view is not None:
+            self.your_view.book.retire(p.user_id, fixture_id, card["nonce"])
+        with s.lock:
+            card["outcome"] = {"outcome": "cancelled", "message": YV_WORDS["cancelled"]}
 
     # --------------------------------------------------------------- research
     def _research_view(self, owner, fixture_id) -> dict | None:

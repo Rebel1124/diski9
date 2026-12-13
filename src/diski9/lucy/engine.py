@@ -85,6 +85,9 @@ class TurnResult:
     message: str | None = None  # the owner-facing notice for a failed turn
     card: str | None = None  # Stage 3 / R5: a signed action started after the reply is saved
     scenario: dict | None = None  # R4: the owner's scenario arguments (recomputed by the web)
+    # CP9.7 Stage 2c: the owner's Your View proposal request (source and areas only; the
+    # web process resolves, checks and previews it)
+    your_view: dict | None = None
 
 
 _log = logging.getLogger(__name__)
@@ -230,6 +233,7 @@ def run_turn(
     drafts=None,
     scenarios=None,
     fact_check=None,
+    your_view=None,
 ) -> TurnResult:
     """Run one turn and record it in the session's current thread. ``research`` and
     ``owner_tools`` (CP9.6-E) are supplied by the trusted service for this owner;
@@ -263,12 +267,13 @@ def run_turn(
             drafts,
             scenarios,
             fact_check,
+            your_view,
         )
 
 
 def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
                  research=None, owner_tools=None, drafts=None, scenarios=None,
-                 fact_check=None) -> TurnResult:  # fmt: skip
+                 fact_check=None, your_view=None) -> TurnResult:  # fmt: skip
     context = None
     if session.active is not None:
         try:
@@ -277,7 +282,7 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
             context = None  # e.g. the match kicked off: facts-only conversation
     registry = build_registry(store, context, research=research, owner_tools=owner_tools,
                               drafts=drafts, scenarios=scenarios,
-                              fact_check=fact_check)  # fmt: skip
+                              fact_check=fact_check, your_view=your_view)  # fmt: skip
     tools = registry.describe()
     thread = session.thread()
     items = _items(assistant, context, session, text, registry)
