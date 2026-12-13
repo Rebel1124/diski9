@@ -20,7 +20,15 @@ from decimal import Decimal
 from dash import Dash, html
 from sqlalchemy import insert, select
 from svc_helpers import principal
-from test_backend_cp97_your_view_apply import FID, Judge, Recorder, Research, make_run, values
+from test_backend_cp97_your_view_apply import (
+    FID,
+    Judge,
+    Recorder,
+    Research,
+    make_run,
+    no_source_lock,
+    values,
+)
 
 from diski9.app import create_app, lucy_your_view, lucy_your_view_ui
 from diski9.app import lucy_proposal as yp
@@ -29,6 +37,7 @@ from diski9.app.data import ScreenerData
 from diski9.app.lucy_proposal_desk import YourViewDesk
 from diski9.backend.db import transaction
 from diski9.backend.db.schema import users
+from diski9.backend.repositories.your_view_approvals import SharedProposalBook
 from diski9.backend.services import your_view as yv
 from diski9.db import make_engine
 from diski9.football_tools import FootballStore
@@ -162,7 +171,8 @@ def test_browser_proposal_selection_and_apply(engine, tmp_path):
     _demo_user(engine)
     rec = Recorder()
     svc.your_view = YourViewDesk(engine, lambda fid: lucy_your_view.live_baseline(None, data, fid),
-                                 recorder=rec)  # fmt: skip
+                                 recorder=rec, book=SharedProposalBook(engine),
+                                 source_lock=no_source_lock)  # fmt: skip
     lb = svc.your_view.live(D.MAIN)
     p = svc.principal()
     ctx = yv.LiveContext(D.MAIN, lb.stamp)
@@ -238,7 +248,8 @@ def _gallery_cards(engine) -> list:
     seqs = iter(range(1, 100))
 
     def card(name, live, research, **kw):
-        d = YourViewDesk(engine, lambda fid: live, recorder=Recorder())
+        d = YourViewDesk(engine, lambda fid: live, recorder=Recorder(),
+                         book=SharedProposalBook(engine))  # fmt: skip
         args = {"source": kw.pop("source", "research"), "areas": [], "side": None}
         c = d.propose(p, "owner", research, Judge(), FID, args, reply_seq=next(seqs), **kw)
         c["teams"] = {"home": "Brookvale", "away": "Ashford"}

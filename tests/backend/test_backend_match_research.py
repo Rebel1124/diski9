@@ -272,9 +272,11 @@ def test_schema_objects_exist(engine):
             ).scalars()
         )
     # app_0014 (CP9.5-F4) adds the collaborative judgement tables;
-    # app_0015 (CP9.6-F) adds the owner's weekly conversation history
+    # app_0015 (CP9.6-F) adds the owner's weekly conversation history;
+    # app_0016 (CP9.7 Stage 2c+) adds Your View applications and the current proposal
     assert tables == {"runs", "revisions", "usage_ledger", "judgement_threads",
-                      "judgement_rounds", "conversation_turns"}  # fmt: skip
+                      "judgement_rounds", "conversation_turns", "your_view_applications",
+                      "your_view_proposals"}  # fmt: skip
     assert {
         "uq_runs_one_running",
         "ix_runs_user",
@@ -294,7 +296,8 @@ def test_schema_objects_exist(engine):
     } <= trig
     assert rls == {"runs": True, "revisions": True, "usage_ledger": True,
                    "judgement_threads": True, "judgement_rounds": True,
-                   "conversation_turns": True}  # fmt: skip
+                   "conversation_turns": True, "your_view_applications": True,
+                   "your_view_proposals": True}  # fmt: skip
     assert {
         "diski9_app_own_runs",
         "diski9_research_own_runs",

@@ -18,7 +18,8 @@ import pytest
 from svc_helpers import principal
 
 from diski9.app import lucy_proposal as yp
-from diski9.app.lucy_proposal_desk import YourViewDesk
+from diski9.app.lucy_proposal_desk import ProposalBook, YourViewDesk
+from diski9.backend.repositories.your_view_approvals import SharedProposalBook
 from diski9.backend.services import your_view as yv
 from diski9.backend.services import your_view_apply as apply_svc
 from diski9.backend.services.common import VersionConflict
@@ -89,7 +90,27 @@ class Recorder:
         if self.fail:
             raise RuntimeError("approval record insert failed")
         self.rows[rec["nonce"]] = {"version_before": rec["version_before"],
-                                   "version_after": rec["version_after"]}  # fmt: skip
+                                   "version_after": rec["version_after"],
+                                   "fixture_id": rec.get("fixture_id"),
+                                   "preview_hash": rec.get("preview_hash")}  # fmt: skip
+
+
+class OpenProposal:
+    """Test double for the shared current proposal in the direct ``apply`` race tests
+    (the real ``SharedProposalBook`` is used everywhere else)."""
+
+    shared = True
+
+    def check(self, conn, user_id, fixture_id, nonce):
+        pass
+
+    def consume(self, conn, user_id, fixture_id, nonce):
+        pass
+
+
+def no_source_lock(conn, run_id):
+    """These tests use in-memory stand-ins for the research run (no run row to lock);
+    the real run lock is exercised in ``test_backend_cp97_stage2c_plus``."""
 
 
 def live(stamp=STAMP, ph=PH, state="A"):
@@ -99,7 +120,9 @@ def live(stamp=STAMP, ph=PH, state="A"):
 
 def desk(engine, *, recorder=None, baseline=None):
     box = {"live": baseline or live()}
-    d = YourViewDesk(engine, lambda fid: box["live"], recorder=recorder)
+    d = YourViewDesk(engine, lambda fid: box["live"], recorder=recorder,
+                     book=SharedProposalBook(engine) if recorder is not None else ProposalBook(),
+                     source_lock=no_source_lock)  # fmt: skip
     d.box = box
     return d
 
@@ -143,7 +166,10 @@ def test_apply_replaces_selected_slots_and_keeps_everything_else(engine):
     assert v.state["cats"]["squad"]["away"] == 0.10
     assert v.state["cats"]["tactics"]["away"] == 0.12  # untouched, off-grid kept exactly
     assert v.state["manual"] == {"home": 0.03, "away": 0.0}  # Section D untouched
-    assert rec.rows[card["nonce"]] == {"version_before": 1, "version_after": 2}
+    assert {k: rec.rows[card["nonce"]][k] for k in ("version_before", "version_after")} == {
+        "version_before": 1,
+        "version_after": 2,
+    }
 
 
 def test_unselected_rows_and_explicit_zero(engine):
@@ -258,7 +284,7 @@ def test_unrelated_activity_keeps_a_valid_proposal(engine):
     d = desk(engine, recorder=Recorder())
     research = Research(make_run())
     card = propose(d, p, research)
-    d.book.issue(p.user_id, FID + 1, "another-match")  # another match's proposal
+    d.book.issue(p.user_id, FID + 1, "e" * 32)  # another match's proposal
     assert apply(d, p, research, card)["outcome"] == "applied"
 
 
@@ -285,6 +311,63 @@ def test_source_baseline_and_view_changes_after_preview_refuse(engine):
     yv.save_your_view(engine, p, yv.LiveContext(FID, STAMP), st, expected_version=0)
     assert apply(d, p, research, card)["outcome"] == "stale"
     assert saved(engine, p).state == st  # the owner's own edit stands
+
+
+def _discussion(snapshot_hash, squad_home):
+    vals = {k: {"home": "0.00", "away": "0.00"} for k in KEYS}
+    vals["squad"]["home"] = squad_home
+    return {"thread_id": "t1", "status": "active", "anchor": {"kind": "original", "seq": None},
+            "rounds": [{"kind": "argument", "snapshot_hash": None},
+                       {"kind": "assessment", "snapshot_hash": snapshot_hash}],
+            "current_snapshot": {"snapshot_hash": snapshot_hash, "values": vals,
+                                 "conditional": False, "condition_scenarios": [],
+                                 "pending_reassessment": []}}  # fmt: skip
+
+
+def test_a_reassessment_never_changes_the_saved_view_and_needs_a_new_approval(engine):
+    """Stage 2c+ closure (owner §2): a completed reassessment never writes Your View; it
+    makes an outstanding proposal stale (nothing saved, the proposal retired); a pending
+    reassessment refuses both proposing and applying; the newer position is applied only
+    through a new preview and approval; the card keeps saved and proposed apart."""
+    p = principal(engine)
+    d = desk(engine, recorder=Recorder())
+    research = Research(make_run())
+    judge = Judge(_discussion("s1", "-0.05"))
+    card = propose(d, p, research, judge, source="discussed", areas=["squad"])
+    assert apply(d, p, research, card, judge)["outcome"] == "applied"
+    approved = saved(engine, p)
+    assert approved.state["cats"]["squad"]["home"] == -0.05
+
+    # an outstanding proposal for s2, then Lucy completes a reassessment (s3)
+    judge.thread_view = _discussion("s2", "-0.10")
+    card = propose(d, p, research, judge, source="discussed", areas=["squad"])
+    assert card["token"]
+    judge.thread_view = _discussion("s3", "-0.25")
+    assert saved(engine, p) == approved  # the reassessment wrote nothing to Your View
+    assert apply(d, p, research, card, judge)["outcome"] == "stale"
+    assert saved(engine, p) == approved  # the superseded assessment saved nothing
+    assert not d.book.is_current(p.user_id, FID, card["nonce"])  # and is retired
+
+    # a pending reassessment: neither a proposal nor an earlier approval goes through
+    card = propose(d, p, research, judge, source="discussed", areas=["squad"])
+    judge.running = True
+    assert propose(d, p, research, judge, source="discussed")["refused"] == "discussion_running"
+    assert apply(d, p, research, card, judge)["outcome"] == "stale"
+    assert saved(engine, p) == approved
+    judge.running = False
+
+    # the newer position: a new preview shows the saved value and the latest assessment
+    # separately, and only its own approval saves it
+    card = propose(d, p, research, judge, source="discussed", areas=["squad"])
+    [row] = [r for r in card["proposal"]["rows"] if r["selected"]]
+    assert (row["key"], row["side"], row["before"], row["after"]) == (
+        "squad",
+        "home",
+        "-0.05",
+        "-0.25",
+    )
+    assert apply(d, p, research, card, judge)["outcome"] == "applied"
+    assert saved(engine, p).state["cats"]["squad"]["home"] == -0.25
 
 
 def test_exceptional_aggregate_needs_the_bound_acknowledgement(engine):
@@ -329,8 +412,9 @@ def test_duplicate_and_interrupted_requests_return_the_original_receipt(engine):
     card = propose(d, p, research)
     first = apply(d, p, research, card)
     again = apply(d, p, research, card)  # a double click or a resent request
-    assert first["outcome"] == "applied" and again["outcome"] == "applied"
+    assert first["outcome"] == "applied" and again["outcome"] == "repeated"
     assert again.get("repeated") and again["receipt"] == rec.rows[card["nonce"]]
+    assert again["receipt"]["version_after"] == 1
     assert saved(engine, p).version == 1  # written once
 
 
@@ -360,7 +444,7 @@ def test_concurrent_applies_of_one_approval_write_once(engine):
         t.join(20)
     first = [o for o in out if o["outcome"] == "applied" and not o.get("repeated")]
     assert len(first) == 1, out  # one wrote; the others got the receipt or were retired
-    assert all(o["outcome"] in ("applied", "superseded") for o in out), out
+    assert all(o["outcome"] in ("applied", "repeated", "superseded") for o in out), out
     assert saved(engine, p).version == 1 and len(rec.rows) == 1
 
 
@@ -413,11 +497,11 @@ def test_identical_first_save_committed_after_the_lock_is_not_reported_as_ours(e
     target["cats"]["squad"]["home"] = 0.1
     rec = Recorder()
 
-    def recheck():  # after the lock read found no row
+    def recheck(conn):  # after the lock read found no row
         yv.save_your_view(engine, p, ctx, target, expected_version=0)
 
     with pytest.raises(apply_svc.ApplyRefused) as exc:
-        apply_svc.apply(engine, p, ctx, expected_version=0,
+        apply_svc.apply(engine, p, ctx, nonce="0" * 32, proposals=OpenProposal(), expected_version=0,
                         expected_state_hash=yp.digest(yv.zero_state()), expected_preview="pv",
                         rebuild=lambda current: (target, "pv"), recheck=recheck, recorder=rec,
                         record={"nonce": "n1"}, state_hash=yp.digest)  # fmt: skip
@@ -443,9 +527,9 @@ def test_two_first_saves_race_and_exactly_one_wins(engine):
             return target, "pv"
 
         try:
-            apply_svc.apply(engine, p, ctx, expected_version=0,
+            apply_svc.apply(engine, p, ctx, nonce="0" * 32, proposals=OpenProposal(), expected_version=0,
                             expected_state_hash=yp.digest(yv.zero_state()), expected_preview="pv",
-                            rebuild=rebuild, recheck=lambda: None, recorder=Recorder(),
+                            rebuild=rebuild, recheck=lambda conn: None, recorder=Recorder(),
                             record={"nonce": str(value)}, state_hash=yp.digest)  # fmt: skip
             out.append("applied")
         except VersionConflict:

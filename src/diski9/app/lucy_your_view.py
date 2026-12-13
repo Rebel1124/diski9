@@ -83,17 +83,63 @@ def live_baseline(service, data, fixture_id: int) -> LiveBaseline | None:
     )
 
 
-def desk(service, data, *, recorder=None):
+APPLY_FLAG = "DISKI9_LUCY_YOUR_VIEW_APPLY"
+
+
+def application_requested(environ=None) -> bool:
+    """The explicit activation switch (off by default). Setting it is the production
+    activation step, which needs the owner's separate authorisation (Stage 2c+ record)."""
+    import os
+
+    return (environ if environ is not None else os.environ).get(APPLY_FLAG) == "1"
+
+
+def application_schema_ready(engine) -> bool:
+    """Whether ``app_0016`` is present on this database (fail closed when unsure)."""
+    from sqlalchemy import text
+
+    try:
+        with engine.connect() as conn:
+            got = conn.execute(text(
+                "SELECT to_regclass('match_research.your_view_applications') IS NOT NULL "
+                "AND to_regclass('match_research.your_view_proposals') IS NOT NULL"
+            )).scalar()  # fmt: skip
+        return bool(got)
+    except Exception:  # noqa: BLE001 - unknown means not ready
+        return False
+
+
+def desk(service, data, *, recorder=None, environ=None):
     """The Your View proposal desk for this app, or None without a competition database.
-    ``recorder``: the Stage 2c+ durable approval record; without it applying is not
-    available (proposals and previews still are)."""
+
+    Previews only (no recorder, process-local book) unless applying is explicitly
+    requested **and** the ``app_0016`` schema is present: then the durable approval
+    recorder, the shared current-proposal book and the source run lock are configured
+    together (Stage 2c+), never one without the others. ``recorder`` (tests only) replaces
+    the PostgreSQL recorder only on that activated path."""
     from diski9.app.lucy_proposal_desk import YourViewDesk
+    from diski9.backend.repositories.your_view_approvals import (
+        PostgresApprovalRecorder,
+        SharedProposalBook,
+    )
 
     backend = getattr(service, "backend", None)
     if backend is None:
         return None
-    return YourViewDesk(backend.engine, lambda fid: live_baseline(service, data, fid),
-                        recorder=recorder)  # fmt: skip
+    engine = backend.engine
+    live = lambda fid: live_baseline(service, data, fid)  # noqa: E731
+    if application_requested(environ) and application_schema_ready(engine):
+        return YourViewDesk(engine, live,
+                            recorder=recorder or PostgresApprovalRecorder(engine),
+                            book=SharedProposalBook(engine))  # fmt: skip
+    return YourViewDesk(engine, live)
 
 
-__all__ = ["comparisons", "desk", "live_baseline"]
+__all__ = [
+    "APPLY_FLAG",
+    "application_requested",
+    "application_schema_ready",
+    "comparisons",
+    "desk",
+    "live_baseline",
+]

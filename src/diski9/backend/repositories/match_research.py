@@ -48,6 +48,7 @@ from diski9.match_research.lifecycle import TERMINAL, LifecycleError, Revision, 
 from diski9.match_research.validation import Outcome
 
 from ..db.engine import transaction
+from . import ambient
 
 RUNTIME_ROLES = ("diski9_app", "diski9_research")
 
@@ -99,6 +100,14 @@ class PostgresResearchRepository:
 
     @contextmanager
     def _tx(self) -> Iterator[Connection]:
+        joined = ambient.current(self.engine, self.db_role)  # CP9.7 Stage 2c+
+        if joined is not None:
+            ambient.join(joined, self.user_id)
+            try:
+                yield joined
+            except DBAPIError as exc:
+                raise LifecycleError(f"research store refused the change: {exc.orig}") from exc
+            return
         try:
             with transaction(self.engine) as conn:
                 if self.db_role:

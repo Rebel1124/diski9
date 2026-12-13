@@ -39,6 +39,7 @@ from diski9.backend.services.collaboration import (
 from diski9.match_research import scenario as sc
 
 from ..db.engine import transaction
+from . import ambient
 
 ACTORS = ("owner", "assistant")
 WEB_ROLE = "diski9_app"
@@ -77,6 +78,14 @@ class PostgresJudgementRepository:
 
     @contextmanager
     def _tx(self) -> Iterator[Connection]:
+        joined = ambient.current(self.engine, self.db_role)  # CP9.7 Stage 2c+
+        if joined is not None:
+            ambient.join(joined, self.user_id)
+            try:
+                yield joined
+            except DBAPIError as exc:
+                raise _map(exc) from exc
+            return
         try:
             with transaction(self.engine) as conn:
                 if self.db_role:

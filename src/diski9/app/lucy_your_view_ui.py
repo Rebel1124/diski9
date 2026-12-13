@@ -252,7 +252,7 @@ def _result(card: dict) -> html.Div:
         # Stage 2c+ approval record); they are not shown to the owner
         for note in rec.get("market_notes") or ():
             kids.append(html.Div(note, className="lucy-cc-extra"))
-    if res.get("outcome") in ("applied", "stale", "unavailable"):
+    if res.get("outcome") in ("applied", "repeated", "stale", "unavailable"):
         kids.append(dcc.Link("Open in Match Lab", href=lab_href(card["fixture_id"], RESEARCH),
                              className="lucy-yv-link"))  # fmt: skip
     return html.Div(kids)

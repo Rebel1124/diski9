@@ -9,17 +9,22 @@ into a proposal card and, on the owner's explicit approval, applies it:
   deterministic preview. An applicable, non-empty proposal gets a signed confirmation
   (``confirm`` action ``your_view``) bound to the exact proposal; changing the selection
   or an acknowledgement rebuilds it on the server and issues a new one.
-* **Genuine invalidation (T-2).** The desk keeps, per owner and match, the one proposal
-  that may still be applied (``ProposalBook``). Issuing a proposal supersedes the
-  previous one; applying or refusing as stale retires it. An older confirmation is
-  refused even though its own signature and binding are still valid. Ordinary
-  conversation does not touch it. The book is held in this process (like the Lucy
-  sessions); see the Stage 2c record for the cross-process dependency.
-* **Apply.** Only through ``backend.services.your_view_apply`` (one transaction, row
-  lock, version and state identity, source and baseline re-checked after the lock,
-  preview recomputed, existing ``write_in``), and only where a durable approval recorder
-  is configured (Stage 2c+). Without one the card says that applying is not available
-  yet and nothing can be written.
+* **Genuine invalidation (T-2, D-1).** Per owner and match there is one proposal that may
+  still be applied. Issuing a proposal supersedes the previous one; cancelling, applying
+  or refusing as stale closes it. An older confirmation is refused even though its own
+  signature and binding are still valid. Ordinary conversation does not touch it. To
+  apply, the book must be ``SharedProposalBook`` (``app_0016``), read and consumed under
+  a row lock inside the application transaction, so every web worker agrees; the
+  process-local ``ProposalBook`` serves previews only.
+* **Apply.** Only through ``backend.services.your_view_apply``: one transaction that
+  locks the current proposal, the Your View row and the source's run row, re-reads the
+  source through the same transaction, recomputes the preview, writes with the existing
+  ``write_in``, inserts the durable approval record and consumes the proposal. Applying
+  needs the durable recorder, the shared book and the source lock (Stage 2c+); without
+  any of them the card says applying is not available and nothing can be written.
+* **Replay.** A repeated or interrupted approval returns its original receipt (by nonce,
+  the owner's own record, matching this token's match and preview), also after expiry;
+  never inferred from current values, and never a second write.
 
 No paid call, no research write, no selection, betslip or portfolio write.
 """
@@ -30,6 +35,8 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from diski9.backend.repositories import ambient
+from diski9.backend.repositories import your_view_approvals as approvals
 from diski9.backend.services import your_view as yv
 from diski9.backend.services import your_view_apply as apply_svc
 from diski9.backend.services.common import ServiceError, VersionConflict
@@ -39,6 +46,8 @@ from . import lucy_proposal as yp
 
 OUTCOMES = {
     "applied": "Your View is updated. Open the Match Lab to see it.",
+    "repeated": "These changes were already applied to Your View. Open the Match Lab to see "
+    "your current view.",
     "unavailable": "Applying Lucy's proposals to Your View isn't switched on yet. You can "
     "enter these values in the Match Lab yourself.",
     "superseded": "This proposal has been replaced by a newer one, so nothing was saved.",
@@ -53,7 +62,12 @@ OUTCOMES = {
 
 
 class ProposalBook:
-    """The proposal that may still be applied, per (owner, match): T-2 invalidation."""
+    """The proposal that may still be applied, per (owner, match): T-2 invalidation, held
+    in THIS process only. Used where applying is unavailable (previews only); it never
+    enables applying (``shared`` is false), because a second web worker would not see it.
+    Applying needs ``SharedProposalBook`` (D-1, ``app_0016``)."""
+
+    shared = False
 
     def __init__(self):
         self._lock = threading.Lock()
@@ -66,6 +80,9 @@ class ProposalBook:
     def is_current(self, user_id, fixture_id, nonce: str) -> bool:
         with self._lock:
             return self._current.get((str(user_id), int(fixture_id))) == nonce
+
+    def verdict(self, user_id, fixture_id, nonce: str) -> str | None:
+        return None if self.is_current(user_id, fixture_id, nonce) else "superseded"
 
     def retire(self, user_id, fixture_id, nonce: str) -> bool:
         """Retire ``nonce`` if it is still the current one (exactly one caller wins)."""
@@ -85,11 +102,16 @@ class YourViewDesk:
     # how the saved view is read for a preview (default: the Your View service; offline
     # tests may supply a reader, never a writer)
     view_reader: Callable | None = None
-    book: ProposalBook = field(default_factory=ProposalBook)
+    book: object = field(default_factory=ProposalBook)  # SharedProposalBook to apply
+    # the source lock taken inside the application transaction (Stage 2c+): the run row,
+    # which every research and discussion writer also locks
+    source_lock: Callable | None = approvals.lock_run
 
     @property
     def available(self) -> bool:
-        return self.recorder is not None
+        """Applying needs all three Stage 2c+ pieces; any missing one fails closed."""
+        return (self.recorder is not None and getattr(self.book, "shared", False)
+                and self.source_lock is not None)  # fmt: skip
 
     # ------------------------------------------------------------------ sources
     @staticmethod
@@ -171,30 +193,54 @@ class YourViewDesk:
             return out("invalid")
         if c["act"] != "your_view":
             return out("invalid")
-        fid, x = c["f"], c["x"]
-        if self.recorder is not None:  # B.2 step 1: an earlier application's receipt
-            got = self.recorder.receipt(principal, c["n"])
-            if got is not None:
-                return out("applied", receipt=got, repeated=True)
+        fid, x, nonce = c["f"], c["x"], c["n"]
+
+        def replay():
+            """B.2 step 1 / B.3: the original receipt of THIS approval (authenticated
+            owner, authentic token, the owner's own record by nonce, and the record must
+            be the one this token approved); never inferred from current values."""
+            if self.recorder is None:
+                return None
+            got = self.recorder.receipt(principal, nonce)
+            if got is None:
+                return None
+            if got.get("fixture_id") != int(fid) or got.get("preview_hash") != x["pv"]:
+                return out("invalid")
+            return out("repeated", receipt=got, repeated=True)
+
+        found = replay()
+        if found is not None:
+            return found
         if not self.available:
             return out("unavailable")
         try:
             confirm.verify(token, user_id=principal.user_id)
         except confirm.TokenInvalid:
             return out("expired")
-        if not self.book.is_current(principal.user_id, fid, c["n"]):
-            return out("superseded")
+        why = self.book.verdict(principal.user_id, fid, nonce)
+        if why is not None:
+            # early answer (the transaction checks again); a duplicate of an approval
+            # applied a moment ago still gets its original receipt
+            return replay() or out(why if why in OUTCOMES else "invalid")
         src_kind = x["src"]["kind"]
         needs = x.get("ack") or {}
         slots = [(k, s) for k, s, _ in x["slots"]]
         live = self.live(fid)
         if live is None or live.stamp != x["stamp"] or live.params_hash != x["params"]:
-            self.book.retire(principal.user_id, fid, c["n"])
+            self.book.retire(principal.user_id, fid, nonce)
             return out("stale", reason="baseline")
         seen: dict = {}
+        record = {"fixture_id": fid, "source": x["src"], "baseline_stamp": x["stamp"],
+                  "baseline_state": live.state, "params": x["params"],
+                  "preview_hash": x["pv"], "acks": needs}  # fmt: skip
 
-        def recheck():
-            src, run, jh = self._source(principal, owner, research, judge, fid, src_kind)
+        def recheck(conn):
+            # inside the application transaction: lock the source's run row first (every
+            # revision and discussion writer conflicts with it), then read the source
+            # through this same transaction
+            self.source_lock(conn, x["src"]["run"])
+            with ambient.using(conn):
+                src, run, jh = self._source(principal, owner, research, judge, fid, src_kind)
             if src.ident() != x["src"] or jh != x["jh"]:
                 raise yp.Refused("stale_source")
             yp.check_baseline(run, live)
@@ -208,39 +254,41 @@ class YourViewDesk:
             if p.binding()["slots"] != x["slots"]:
                 raise apply_svc.ApplyRefused("preview")
             seen["p"] = p
+            record["slots_before_after"] = [(r["key"], r["side"], r["before"], r["after"])
+                                            for r in p.rows if r["selected"]]  # fmt: skip
             return p.target, p.preview_hash
 
-        record = {"fixture_id": fid, "source": x["src"], "slots": x["slots"],
-                  "baseline_stamp": x["stamp"], "params": x["params"],
-                  "preview_hash": x["pv"], "acks": needs, "nonce": c["n"]}  # fmt: skip
+        def refused(reason):
+            found = replay()  # B.3: the same approval applied by another request
+            if found is not None:
+                return found
+            if reason in ("superseded", "expired", "cancelled"):
+                return out(reason)
+            if reason == "consumed":
+                return out("invalid")
+            self.book.retire(principal.user_id, fid, nonce)
+            return out("stale", reason=reason)
+
         try:
             done = apply_svc.apply(
-                self.engine, principal, live.context,
+                self.engine, principal, live.context, nonce=nonce,
                 expected_version=x["ver"], expected_state_hash=x["sh"],
                 expected_preview=x["pv"], rebuild=rebuild, recheck=recheck,
-                recorder=self.recorder, record=record, state_hash=yp.digest,
+                recorder=self.recorder, proposals=self.book, record=record,
+                state_hash=yp.digest,
             )  # fmt: skip
         except apply_svc.ApplyUnavailable:
             return out("unavailable")
         except apply_svc.ApplyRefused as exc:
             if exc.reason == "acknowledgement":
                 return out("acknowledge")
-            got = self.recorder.receipt(principal, c["n"])
-            if got is not None:  # B.3: the same approval applied by another request
-                return out("applied", receipt=got, repeated=True)
-            self.book.retire(principal.user_id, fid, c["n"])
-            return out("stale", reason=exc.reason)
+            return refused(exc.reason)
         except (yp.Refused, VersionConflict) as exc:
-            # B.3: a duplicate of an approval that another request has just applied (for
-            # example two first saves racing) gets that application's receipt, by nonce
-            got = self.recorder.receipt(principal, c["n"])
-            if got is not None:
-                return out("applied", receipt=got, repeated=True)
-            self.book.retire(principal.user_id, fid, c["n"])
-            return out("stale", reason=getattr(exc, "code", "version"))
+            return refused(getattr(exc, "code", "version"))
+        except ambient.AmbientMismatch:
+            return out("unavailable")
         except ServiceError as exc:
             return {"outcome": "refused", "message": exc.message}
-        self.book.retire(principal.user_id, fid, c["n"])
         p = seen["p"]
         return out("applied", receipt={
             "version_before": done.version_before,

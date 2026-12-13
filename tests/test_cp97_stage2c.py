@@ -17,7 +17,7 @@ from diski9.app import lab, lucy_your_view, lucy_your_view_ui
 from diski9.app import lucy_proposal as yp
 from diski9.app.app import ASSETS
 from diski9.app.data import ScreenerData
-from diski9.app.lucy_proposal_desk import OUTCOMES, YourViewDesk
+from diski9.app.lucy_proposal_desk import OUTCOMES, ProposalBook, YourViewDesk
 from diski9.backend.services import your_view as yv
 from diski9.db import make_engine
 from diski9.football_tools import FootballStore
@@ -375,8 +375,16 @@ def _yv_service(env, *, available=False):
         lambda fid: lucy_your_view.live_baseline(None, data, fid),
         recorder=object() if available else None,
         view_reader=reader,
+        book=_SharedForPresentation() if available else ProposalBook(),
     )
     return svc
+
+
+class _SharedForPresentation(ProposalBook):
+    """Card rendering only: claims to be shared so the Apply button shows. It is never
+    passed to the transactional apply (that path is covered on PostgreSQL)."""
+
+    shared = True
 
 
 def test_a_proposal_card_from_the_demo_research_and_nothing_applies_without_2c_plus(env):
@@ -463,3 +471,69 @@ def test_proposal_styles_are_scoped_and_keep_focus_visible():
     assert rules and all(ln.lstrip().startswith(".lucy-cc-yv") for ln in rules)
     assert ".lucy-cc-yv .lucy-yv-tick:focus-visible { outline: 2px solid var(--accent)" in block
     assert "color: var(--text)" in block
+
+
+# ------------------------------------------------------------- Stage 2c+ (offline)
+def test_applying_fails_closed_without_every_stage_2c_plus_piece():
+    from diski9.backend.repositories.your_view_approvals import SharedProposalBook
+
+    live = lambda fid: None  # noqa: E731
+    shared = SharedProposalBook(None)
+    assert not YourViewDesk(None, live).available  # previews only
+    assert not YourViewDesk(None, live, recorder=object()).available  # local book
+    assert not YourViewDesk(None, live, recorder=object(), book=shared,
+                            source_lock=None).available  # fmt: skip
+    assert not YourViewDesk(None, live, book=shared).available  # no recorder
+    assert YourViewDesk(None, live, recorder=object(), book=shared).available
+
+
+def test_the_app_desk_stays_previews_only_unless_explicitly_activated_with_the_schema():
+    class Backend:
+        engine = make_engine("sqlite://")  # no app_0016 here
+
+    service = SimpleNamespace(backend=Backend())
+    assert not lucy_your_view.application_requested({})
+    assert not lucy_your_view.application_requested({lucy_your_view.APPLY_FLAG: "true"})
+    assert lucy_your_view.application_requested({lucy_your_view.APPLY_FLAG: "1"})
+    off = lucy_your_view.desk(service, None, environ={})
+    assert off is not None and not off.available
+    # requested, but the schema is not present: still previews only (fail closed)
+    on = lucy_your_view.desk(service, None, environ={lucy_your_view.APPLY_FLAG: "1"})
+    assert not on.available
+    assert not lucy_your_view.application_schema_ready(Backend.engine)
+
+
+def test_the_application_record_hash_is_canonical_and_covers_every_authorised_field():
+    from diski9.backend.repositories import your_view_approvals as ap
+
+    rec = {"fixture_id": FID, "nonce": "a" * 32, "preview_hash": "b" * 64,
+           "baseline_state": "A", "baseline_stamp": f"1.1|{FID}|1.55|1.15",
+           "params": "p" * 16, "acks": {"exceptional": True},
+           "source": {"origin": "revision", "run": "11111111-1111-1111-1111-111111111111",
+                      "seq": 2, "thread": None, "hash": "c" * 64},
+           "slots_before_after": [("fitness", "home", Decimal("-0.05"), Decimal("-0.15"))],
+           "section_d": {"home": 0.03, "away": 0.0},
+           "version_before": 3, "version_after": 4}  # fmt: skip
+    uid = "22222222-2222-2222-2222-222222222222"
+    row = ap.application_row(uid, rec)
+    assert row["source_kind"] == "revision" and row["revision_seq"] == 2
+    assert row["slots"]["selected"] == [{"category": "fitness", "side": "home",
+                                         "before": "-0.05", "after": "-0.15"}]  # fmt: skip
+    assert row["slots"]["section_d"] == {"home": "0.03", "away": "0.0"}
+    assert row["exceptional_acknowledged"] and not row["superseded_original_acknowledged"]
+    assert row["record_hash"] == ap.record_hash(row)
+    for field, other in (("version_after", 5), ("preview_hash", "d" * 64),
+                         ("source_hash", "e" * 64), ("nonce", "f" * 32)):  # fmt: skip
+        assert ap.record_hash({**row, field: other}) != row["record_hash"], field
+    moved = {
+        **row,
+        "slots": {
+            **row["slots"],
+            "selected": [
+                {"category": "fitness", "side": "home", "before": "-0.05", "after": "-0.20"}
+            ],
+        },
+    }
+    assert ap.record_hash(moved) != row["record_hash"]
+    original = ap.application_row(uid, {**rec, "source": {**rec["source"], "origin": "original"}})
+    assert original["source_kind"] == "research" and original["revision_seq"] is None

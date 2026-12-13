@@ -40,6 +40,7 @@ from sqlalchemy import Connection, Engine, literal_column, select, text
 
 from ..auth.permissions import Capability, Principal, authorize
 from ..db import transaction
+from ..repositories import your_view_approvals as approvals
 from . import your_view as yv
 from .common import ServiceError, map_db_errors, require_active
 
@@ -60,6 +61,19 @@ class ApplyRefused(ServiceError):
     def __init__(self, reason: str, message: str | None = None):
         super().__init__(message or "This proposal is out of date.", code="apply_refused")
         self.reason = reason
+
+
+class ProposalState(Protocol):
+    """The shared current proposal (D-1): ``check`` locks and verifies it inside the
+    application transaction, ``consume`` closes it there. ``shared`` must be true: a
+    process-local book cannot protect a multi-worker deployment, so it never enables
+    applying."""
+
+    shared: bool
+
+    def check(self, conn: Connection, user_id, fixture_id, nonce: str) -> None: ...
+
+    def consume(self, conn: Connection, user_id, fixture_id, nonce: str) -> None: ...
 
 
 class ApprovalRecorder(Protocol):
@@ -85,22 +99,36 @@ def apply(
     principal: Principal,
     ctx: yv.LiveContext,
     *,
+    nonce: str,
     expected_version: int,
     expected_state_hash: str,
     expected_preview: str,
     rebuild: Callable[[dict], tuple[dict, str]],
-    recheck: Callable[[], None],
+    recheck: Callable[[Connection], None],
     recorder: ApprovalRecorder | None,
+    proposals: ProposalState | None,
     record: dict,
     state_hash: Callable[[dict], str],
 ) -> Applied:
+    """Apply one approved proposal in ONE transaction (Stage 1 addendum B.2, Stage 2c+).
+
+    Lock order: the owner's account (FOR SHARE), the current-proposal pointer (FOR
+    UPDATE), the Your View row (FOR UPDATE), then the source's run row (FOR NO KEY UPDATE,
+    inside ``recheck``). Every check is made after its lock; the Your View write, the
+    approval record and the consumption of the proposal commit together or not at all.
+    """
     authorize(principal, Capability.PERSIST_OWN_ANALYSIS)
-    if recorder is None:
+    if recorder is None or proposals is None or not getattr(proposals, "shared", False):
         raise ApplyUnavailable("Applying Lucy's proposals to Your View isn't available yet.")
     if not isinstance(ctx, yv.LiveContext):
         raise ApplyRefused("context", "Only the live Match Lab view can take Lucy's proposals.")
     with map_db_errors(), transaction(engine) as conn:
+        approvals.set_owner(conn, principal.user_id)  # the trusted identity for RLS
         require_active(conn, principal.user_id)
+        try:  # T-2 / D-1: only the owner's current, open, unexpired proposal
+            proposals.check(conn, principal.user_id, ctx.fixture_id, nonce)
+        except approvals.ProposalRefused as exc:
+            raise ApplyRefused(exc.reason) from None
         r = yv._resolve(conn, ctx)
         row = yv._row(conn, principal.user_id, r, for_update=True)
         view = yv._view(row, r)
@@ -113,7 +141,10 @@ def apply(
         current = view.state if view.state is not None else yv.zero_state()
         if state_hash(current) != expected_state_hash:
             raise ApplyRefused("state")
-        recheck()  # source eligibility and baseline compatibility, after the lock
+        try:  # source eligibility and baseline compatibility, under the run lock
+            recheck(conn)
+        except approvals.ProposalRefused as exc:
+            raise ApplyRefused(exc.reason) from None
         target, preview = rebuild(current)
         if preview != expected_preview:
             raise ApplyRefused("preview")
@@ -122,8 +153,11 @@ def apply(
             raise ApplyRefused("state")
         if not _written_here(conn, principal, r):  # another request's first save
             raise ApplyRefused("version")
-        recorder.record(conn, principal, {**record, "version_before": expected_version,
-                                          "version_after": saved.version})  # fmt: skip
+        recorder.record(conn, principal, {**record, "nonce": nonce,
+                                          "version_before": expected_version,
+                                          "version_after": saved.version,
+                                          "section_d": dict(current["manual"])})  # fmt: skip
+        proposals.consume(conn, principal.user_id, ctx.fixture_id, nonce)
         return Applied(expected_version, saved.version, saved)
 
 
@@ -143,4 +177,11 @@ def _written_here(conn: Connection, principal: Principal, r) -> bool:
     return bool(conn.execute(q).scalar())
 
 
-__all__ = ["Applied", "ApplyRefused", "ApplyUnavailable", "ApprovalRecorder", "apply"]
+__all__ = [
+    "Applied",
+    "ApplyRefused",
+    "ApplyUnavailable",
+    "ApprovalRecorder",
+    "ProposalState",
+    "apply",
+]
