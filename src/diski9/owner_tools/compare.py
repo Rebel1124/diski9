@@ -245,9 +245,10 @@ CONFIGURATION_STATUSES = (
 def model_configuration(research: dict, edition: dict | None) -> tuple[bool | None, str]:
     """``(model_configuration_match, model_configuration_status)`` for State A: whether
     the Goal Model **parameter hash** recorded with the research equals the edition's.
-    True/False only when both hashes are recorded; editions published so far do not
-    record one (``round_snapshots.params_hash`` is never written), so a recorded-stamp
-    match is never presented as a verified full model-configuration match. State B (a
+    True/False only when both hashes are recorded. Only editions published since
+    CP9.7 Stage 2d record one (K-7: from the payloads actually used, and only when
+    they agree); earlier editions never do, so a recorded-stamp match is never
+    presented as a verified full model-configuration match. State B (a
     market fit, no Goal Model parameters) is not applicable."""
     if research.get("state") != "A":
         return None, "not_applicable"

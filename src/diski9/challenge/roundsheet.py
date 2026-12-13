@@ -35,6 +35,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -87,6 +88,12 @@ class RoundSnapshot:
     # matchup identity (stored before P8-IDENT). Not part of the fingerprint, so every
     # stored edition keeps its fingerprint.
     matchup: dict | None = None
+    # CP9.7 Stage 2d (K-7, P9-CP97-EDITION-PARAMS): {fixture id: Goal Model parameter
+    # hash (or None when unrecorded)} of the independently modelled fixtures (State A,
+    # ``goal_model.available``) as read from the payloads actually used by the live
+    # builder; None when not recorded (stored editions, demonstrations). State B
+    # market-implied fixtures never appear. Not part of the fingerprint.
+    model_params: dict | None = None
 
     def matchup_marker(self, fixture_id) -> tuple[bool, str | None]:
         """``(recorded, marker)`` of one fixture in this edition."""
@@ -327,6 +334,7 @@ def build_live_snapshot(
             .order_by(fx_table.c.kickoff_utc, fx_table.c.id)
         ).all()
         markers: dict[int, str] = {}
+        params: dict[int, str | None] = {}
         for row in rows:
             diag["fixtures_in_window"] += 1
             payload = payloads.get(row.id)
@@ -359,6 +367,8 @@ def build_live_snapshot(
                 continue
             gm = payload.get("goal_model") or {}
             has_model = bool(gm.get("available"))
+            if has_model:  # K-7: the parameters this payload's estimates were built with
+                params[row.id] = gm.get("params_hash")
             diag["fixtures_with_model" if has_model else "fixtures_without_model"] += 1
             # identical to challenge_consensus (strict, no stale fallback), but keeps the
             # exclusion reasons so the UI can explain an unavailable round
@@ -438,7 +448,38 @@ def build_live_snapshot(
         "Strict Challenge consensus at the snapshot time; read-only.",
         diag,
         matchup=markers,
+        model_params=params,
     )
+
+
+PARAMS_HASH_RE = re.compile(r"[0-9a-f]{16}")
+
+
+def edition_params_hash(snap: RoundSnapshot) -> tuple[str | None, dict]:
+    """K-7 (P9-CP97-EDITION-PARAMS, addendum C.2): the Goal Model parameter hash of an
+    edition and its provenance diagnostic, from the payloads that actually produced
+    its frozen model estimates - never the currently configured parameters.
+
+    Over the fixtures that contributed offers and were independently modelled (State
+    A): one verified value -> that value; any missing or malformed -> None
+    (``missing``); two or more values -> None (``conflict``); none such (all State B
+    or no model) -> None (``not_applicable``). An edition without recorded payload
+    provenance (``model_params`` None) -> None (``missing``)."""
+    if snap.model_params is None:
+        return None, {"status": "missing", "reason": "not_recorded"}
+    contributing = {o.fixture_id for o in snap.outcomes}
+    seen = {f: snap.model_params[f] for f in sorted(contributing) if f in snap.model_params}
+    if not seen:
+        return None, {"status": "not_applicable", "fixtures": 0}
+    missing = [
+        f for f, h in seen.items() if not (isinstance(h, str) and PARAMS_HASH_RE.fullmatch(h))
+    ]
+    if missing:
+        return None, {"status": "missing", "fixtures": len(seen), "missing": len(missing)}
+    values = sorted(set(seen.values()))
+    if len(values) > 1:
+        return None, {"status": "conflict", "fixtures": len(seen), "values": len(values)}
+    return values[0], {"status": "recorded", "fixtures": len(seen)}
 
 
 def restrict_competitions(snapshot: RoundSnapshot, allowed: Iterable[int]) -> RoundSnapshot:

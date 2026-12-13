@@ -2227,15 +2227,18 @@ details.pt-more > .pt-stats-head + .pt-goals-lead { font-weight: 400; color: var
 
 /* persistent summary + tabs */
 .lab-sticky { position: sticky; top: 0; z-index: 30; background: var(--bg); padding: 8px 0 2px; margin: 6px 0 12px; }
-.lab-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; background: var(--surface);
-  border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; }
-.sum-k { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
-.sum-v { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
-.sum-you .sum-v, .sum-you .sum-k { color: var(--accent); }
-.sum-p { margin-right: 12px; white-space: nowrap; }
-.sum-pl { font-weight: 500; color: var(--muted); font-size: 13px; }
-.sum-you .sum-pl { color: var(--accent); opacity: .85; }
-.sum-badge { margin-left: auto; }
+.lab-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; background: var(--surface);
+  border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 18px; }
+/* CP9.7 Stage 2d refinement: the sections share the ribbon's width (each keeps at least
+   its own content width and wraps when there is no room); the probabilities get more */
+.lab-summary .sum-item { flex: 1 1 0; min-width: max-content; }
+.lab-summary .sum-probs { flex-grow: 2; }
+.sum-k { font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--text); opacity: .72; }
+.sum-v { font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text); }
+.sum-probs .sum-v > span { display: flex; flex-wrap: wrap; gap: 2px 18px; }
+.sum-p { white-space: nowrap; }
+.sum-pl { font-weight: 500; color: var(--text); opacity: .78; font-size: 13px; }
+.sum-badge { margin-left: auto; flex: 0 0 auto; }
 .lab-tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
 .lab-tab { background: var(--surface); color: var(--muted); border: 1px solid var(--border); border-radius: 10px;
   padding: 8px 12px; text-align: left; cursor: pointer; font: inherit; min-height: 44px; }
@@ -2290,8 +2293,9 @@ details.pt-more > .pt-stats-head + .pt-goals-lead { font-weight: 400; color: var
   .lab-tab { padding: 8px 4px; text-align: center; }
   .lab-tab .tab-num, .lab-tab .tab-sub { display: none; }
   .lab-tab b { font-size: 13px; }
-  .lab-summary { gap: 6px 14px; padding: 8px 10px; }
+  .lab-summary { gap: 6px 16px; padding: 8px 12px; }
   .sum-v { font-size: 15px; }
+  .sum-probs .sum-v > span { gap: 2px 14px; }
   .sum-badge { margin-left: 0; }
   .adj-grid th, .adj-grid td { padding: 6px 3px; }
   .grid-label { font-size: 12.5px; }
@@ -2309,7 +2313,9 @@ details.pt-more > .pt-stats-head + .pt-goals-lead { font-weight: 400; color: var
   .sum-k { font-size: 10px; }
   .sum-v { font-size: 14px; }
   .sum-badge { display: none; }
-  .sum-p { margin-right: 8px; }
+  .lab-summary .sum-item { min-width: 0; flex-basis: auto; }
+  .lab-summary .sum-probs { flex-basis: 100%; }
+  .sum-probs .sum-v > span { gap: 2px 12px; }
 }
 /* the text box inside each stepper (dcc.Input renders a wrapper around the <input>) */
 .stepper .adj-input input, .stepper input.dash-input-element { width: 100%; box-sizing: border-box;

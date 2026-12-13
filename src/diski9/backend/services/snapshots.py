@@ -36,7 +36,12 @@ from uuid import UUID
 from sqlalchemy import Connection, func, select
 
 from diski9.challenge.config import ChallengeConfig, get_config
-from diski9.challenge.roundsheet import RoundFixture, RoundSnapshot, SnapshotKind
+from diski9.challenge.roundsheet import (
+    RoundFixture,
+    RoundSnapshot,
+    SnapshotKind,
+    edition_params_hash,
+)
 from diski9.challenge.structured import RoundOpeningReport, assess_outcome, make_outcome
 
 from ..db.schema import round_snapshots, rounds, snapshot_fixtures, snapshot_offers
@@ -136,10 +141,12 @@ def store_snapshot(
     if source not in SOURCES:
         raise ValueError(f"unknown snapshot source {source!r}")
     fixtures, offers, meta = snapshot_rows(snap, config)
+    # K-7: the parameter hash of the payloads actually used, written once at INSERT
+    params_hash, provenance = edition_params_hash(snap)
     feasibility = {
         "source": source,
         "report": report_dict(report),
-        "diagnostics": snap.diagnostics or {},
+        "diagnostics": {**(snap.diagnostics or {}), "params_hash_provenance": provenance},
         **meta,
     }
     return rounds_repo.insert_snapshot(
@@ -151,6 +158,7 @@ def store_snapshot(
         feasibility=feasibility,
         fixtures=fixtures,
         offers=offers,
+        params_hash=params_hash,
         job_run_id=job_run_id,
         edition=edition,
     )

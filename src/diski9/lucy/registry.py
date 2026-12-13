@@ -84,6 +84,19 @@ _INT = {"type": "integer"}
 _STR = {"type": "string"}
 
 
+def _array_ok(sch: dict, v: list) -> bool:
+    """A strict array of strings: every item a string from the item enum (when given),
+    within ``maxItems`` (20 by default) and without repeats."""
+    item = sch.get("items") or {}
+    if item.get("type") != "string" or len(v) > sch.get("maxItems", 20):
+        return False
+    if any(not isinstance(x, str) or len(x) > item.get("maxLength", 120) for x in v):
+        return False
+    if "enum" in item and any(x not in item["enum"] for x in v):
+        return False
+    return len(set(v)) == len(v)
+
+
 def _validate(spec: ToolSpec, args) -> dict:
     """Strict check: an object with exactly the schema's keys and the declared types."""
     if not isinstance(args, dict):
@@ -98,6 +111,9 @@ def _validate(spec: ToolSpec, args) -> dict:
             (tt == "integer" and isinstance(v, int) and not isinstance(v, bool))
             or (tt == "string" and isinstance(v, str))
             or (tt == "null" and v is None)
+            # CP9.7 Stage 2d correction: arrays of strings (``propose_your_view.areas``),
+            # each item checked against the item enum, no repeats, within maxItems
+            or (tt == "array" and isinstance(v, list) and _array_ok(sch, v))
             for tt in types
         )
         if not ok or ("enum" in sch and v not in sch["enum"]):

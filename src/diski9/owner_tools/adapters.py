@@ -68,7 +68,7 @@ def editions(conn: Connection, round_id: UUID) -> tuple[list[dict], bool]:
             "as_of": r.as_of,
             "fingerprint": r.fingerprint,
             "model_version": r.model_version,
-            "params_hash": r.params_hash,  # None: editions do not record it (CP9.5-A finding)
+            "params_hash": r.params_hash,  # K-7: recorded by editions published since Stage 2d
             "published_at": r.created_at,
         }
         for r in rows
