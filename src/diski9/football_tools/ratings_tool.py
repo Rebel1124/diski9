@@ -62,10 +62,40 @@ RECONSTRUCTED_NOTE = (
     "is not necessarily what was available at the time and may change after corrections."
 )
 CROSS_LEAGUE_NOTE = "Scores are league-relative and can't be compared between leagues."
+LEAGUE_OUTCOMES_NOTE = (
+    "League outcomes (home win, draw, away win) describe this season's completed league "
+    "matches before the cutoff, the same matches as the league goal rates. They are league "
+    "context only: never a probability for this match and never a reason to adjust it."
+)
+SEALED_OUTCOMES_NOTE = (
+    "League outcome statistics were not part of the sealed profile, so none are given for "
+    "this research: a later calculation is never mixed into an earlier research context."
+)
 
 
 def _team_view(t: dict) -> dict:
     return {k: t[k] for k in TEAM_KEYS}
+
+
+def _outcomes_view(lg: dict) -> dict:
+    """The league's home win / draw / away win figures exactly as the Match Lab shows them
+    (the service's ``outcomes``, the same matches and cutoff as ``league_rates``)."""
+    o = lg["outcomes"]
+    as_of = lg["cutoff"].isoformat() if isinstance(lg["cutoff"], datetime) else lg["cutoff"]
+    if not o["available"]:
+        return {"available": False, "reason": o["reason"], "matches": o["matches"],
+                "minimum": o["minimum"], "as_of": as_of}  # fmt: skip
+    pct, c = o["percent"], o["counts"]
+    return {
+        "available": True,
+        "matches": o["matches"],
+        "home_win": f"{pct['home']}%",
+        "draw": f"{pct['draw']}%",
+        "away_win": f"{pct['away']}%",
+        "counts": {"home_wins": c["home"], "draws": c["draw"], "away_wins": c["away"]},
+        "as_of": as_of,
+        "note": LEAGUE_OUTCOMES_NOTE,
+    }
 
 
 def _league_view(lg: dict, numbers: bool) -> dict:
@@ -85,6 +115,7 @@ def _league_view(lg: dict, numbers: bool) -> dict:
         "ratings_available": lg["ratings_available"],
         "reason": lg["ratings_reason"],
         "league_rates": lg["league_rates"],
+        "league_outcomes": _outcomes_view(lg),
         "league_early_season": lg["league_early_season"],
         "early_season_wording": lg["early_season_wording"],
         "population": lg["population"],
@@ -203,6 +234,11 @@ def _fixture(store, fixture_id, inc, now, post_match, numbers_permitted) -> env.
                   "numbers": numbers}  # fmt: skip
     if "league" in inc:
         data["league"] = _league_view(lg, numbers)
+        sealed = (profile or {}).get("identity", {}).get("calculation_digest")
+        if numbers and sealed and sealed != lg["provenance"]["calculation_digest"]:
+            # the research context's matches differ from this read: never mix two snapshots
+            data["league"]["league_outcomes"] = {"available": False,
+                                                 "reason": "ratings_inconsistent"}  # fmt: skip
     if "matchup" in inc:
         data["matchup"] = _matchup_part(state, numbers, profile, lg)
     if "history" in inc:

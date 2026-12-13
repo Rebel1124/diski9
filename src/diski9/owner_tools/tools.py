@@ -1014,7 +1014,8 @@ class OwnerTools:
                             "Only a sealed, verified research run is discussed.")  # fmt: skip
         sealed = ratings_tool.sealed_ratings(run.research_input)
         data = {"run_id": run_id, "sealed": sealed}
-        notes = ["The sealed profile is the reference: it is exactly what the research used."]
+        notes = ["The sealed profile is the reference: it is exactly what the research used.",
+                 ratings_tool.SEALED_OUTCOMES_NOTE]  # fmt: skip
         if not sealed.get("available"):
             notes.append("Ratings were not recorded at the time for this research; no current "
                          "value is substituted.")  # fmt: skip

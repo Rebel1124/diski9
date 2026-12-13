@@ -211,6 +211,8 @@ def _league(lg: dict, focus: set[int] | None, table: bool) -> dict:
          "matches": rates["matches"], "note": rates.get("note")}
         if rates.get("available") else {"available": False, "reason": rates.get("reason")}
     )  # fmt: skip
+    if "league_outcomes" in lg:  # CP9.6-A: league context, never a match probability
+        out["league_outcomes"] = lg["league_outcomes"]
     out["rated"] = f"{lg['population']['rated_n']} of {lg['population']['members_m']} teams"
     out["focus_teams"] = [_focus_team(t) for t in teams if focus and t["team_id"] in focus]
     if table:

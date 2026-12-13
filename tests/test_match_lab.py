@@ -575,28 +575,23 @@ def test_bookmaker_cards_consistent_across_markets(data):
     assert "No bookmaker odds are available" in _text(card)
 
 
-def test_form_score_two_levels(data):
+def test_recent_results_card_facts_then_match_list(data):
     r, ov, off = data.detail(EPL_FIX)
     d = render_detail(r, ov, off, "1X2", data)
-    # CP9.6-B/C: a visible Investigate card (title, then the same body as before)
+    # CP9.6-B/C: a visible Investigate card; CP9.6-D (D-1): "Recent results", facts only
     form = _find(
         L.panel(d, "investigate"), lambda c: "inv-form" in str(getattr(c, "className", ""))
     )[0]
-    assert _text(form.children[0]).startswith("Recent form")
+    assert _text(form.children[0]) == "Recent results"
     body = form.children[1:]
     primary = [c for c in body if not isinstance(c, html.Details)]
     t = _text(primary)
-    assert "out of 5" in t and "League Form Score average" in t and "Recent results" in t
-    assert "Points part" not in t and "Venue context" not in t  # formulas one level down
-    detail = [c for c in body if isinstance(c, html.Details)
-              and _text(c.children[0]) == "Calculation and detail"][0]  # fmt: skip
-    assert not getattr(detail, "open", False)
-    dt = _text(detail)
-    assert "Points part = 2.5 × points ÷ 3N" in dt and "Venue context" in dt
-    # CP9.6-B/C refinement: the matches are their own expander beside the detail, not
-    # nested inside it (collapsed by default)
-    assert not _find(detail, lambda c: isinstance(c, html.Details) and c is not detail
-                     and "acc" in str(getattr(c, "className", "")).split())  # fmt: skip
+    assert "Most recent first." in t and "league matches:" in t
+    for retired in ("out of 5", "League Form Score average", "Points part", "Venue context"):
+        assert retired not in _text(form), retired
+    assert not [c for c in body if isinstance(c, html.Details)
+                and _text(c.children[0]) == "Calculation and detail"]  # fmt: skip
+    # the matches stay their own expander (collapsed by default)
     matches = [c for c in _find(form, lambda c: isinstance(c, html.Details))
                if _text(c.children[0]) == "Matches used for recent form"]  # fmt: skip
     assert len(matches) == 1 and not getattr(matches[0], "open", False)

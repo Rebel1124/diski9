@@ -5,7 +5,8 @@
   passed no focus, so the current values were left out and only history ranks remained);
 * H - guidance version 3: the approved Power and Tempo definitions, current values versus
   history; the C3-M text is kept verbatim for its probe record;
-* I - a read-only ``recent_form`` tool quoting the Match Lab's Diski Form Score;
+* I - a read-only ``recent_form`` tool quoting the Match Lab's recent results (the Diski
+  Form Score was retired from active use on 13 Dec 2026, CP9.6 option D-1);
 * C - This Week's Matches: discussed or researched this week, once each, current marked;
 * F - safe Markdown for Lucy's replies (components only; nothing executes);
 * B/D/J - indicators, the out-of-order response guard and the chip path in a browser;
@@ -106,8 +107,8 @@ def test_guidance_v3_uses_the_approved_definitions_and_keeps_v2_verbatim():
     assert rd.DISCUSSION_GUIDANCE_V2 in c3l.INSTRUCTIONS_V2 and g not in c3l.INSTRUCTIONS_V2
 
 
-# ------------------------------------------------------------------ I: Diski Form Score
-def test_recent_form_quotes_the_match_lab_form_scores(env):
+# --------------------------------- I: recent results (CP9.6-D: Form Score retired, D-1)
+def test_recent_form_quotes_the_match_lab_recent_results(env):
     _, store = env
     with store.read() as conn:
         payload = json.loads(cached_payload(conn, D.MAIN).payload)
@@ -116,22 +117,21 @@ def test_recent_form_quotes_the_match_lab_form_scores(env):
     for side in ("home", "away"):
         form = payload["teams"][side]["form"]
         mine = res.data["teams"][side]
-        assert mine["form_score"] == f"{form['display']} out of 5"
-        assert mine["results_recent_first"] == form["sequence"]
+        assert "form_score" not in mine
+        assert mine["results_most_recent_first"] == form["sequence"]
         assert len(mine["matches"]) == len(form["matches"])
-    bench = payload["match_result"]["league_benchmark"]
-    if bench.get("available"):
-        assert res.data["league_form_score_average"]["value"] == f"{bench['display']} out of 5"
+    assert "league_form_score_average" not in res.data
+    assert "form_difference_home_minus_away" not in res.data
     notes = " ".join(res.notes)
-    assert "not an automatic additional adjustment" in notes and "counted twice" in notes
+    assert "never an automatic additional adjustment" in notes and "counted twice" in notes
     assert "can still support a Match Context adjustment" in notes  # not a blanket ban
-    assert "Form is not Power" in notes
+    assert "Recent results are not Power" in notes and "Form Score" not in notes
     # offered to Lucy, pinned to the match in context, read-only
     reg = build_registry(store, resolve_context(store, D.MAIN))
     assert "recent_form" in reg.names
     assert reg.call("recent_form", {})["data"]["fixture_id"] == D.MAIN
     assert recent_form(store, 999999).status == "not_found"
-    assert "recent_form" in LUCY.instructions and "Diski Form Score" in LUCY.instructions
+    assert "recent_form" in LUCY.instructions and "Form Score" not in LUCY.instructions
 
 
 # ------------------------------------------------------------------ C: This Week's Matches

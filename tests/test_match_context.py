@@ -423,18 +423,14 @@ def test_section_b_guidance_comes_before_inputs_like_section_c(data):
         assert ["home" in str(sides[0]), "away" in str(sides[1])] == [True, True], sides
 
 
-def test_recent_form_summary_two_columns(data):
+def test_recent_results_summary_replaces_the_form_score_grid(data):
+    """CP9.6-D (D-1): no league Form Score average beside the results; the rows wrap."""
     r, ov, off = data.detail(EPL_FIX)
     d = render_detail(r, ov, off, "1X2", data)
-    grid = _find(d, lambda c: getattr(c, "className", "") == "form-summary-grid")
-    assert len(grid) == 1
-    left, right = grid[0].children
-    assert "League Form Score average" in _text(left) and "baseline" in left.className
-    assert right.className == "recent-summary" and "Recent results" in _text(right)
-    assert (
-        ".form-summary-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr))"
-        in CSS
-    )
-    assert (
-        "@media (max-width: 760px) {\n  .form-summary-grid { grid-template-columns: 1fr; }" in CSS
-    )
+    assert not _find(d, lambda c: getattr(c, "className", "") == "form-summary-grid")
+    summary = _find(d, lambda c: getattr(c, "className", "") == "recent-summary")
+    assert len(summary) == 1
+    t = _text(summary[0])
+    assert "Most recent first." in t and "League Form Score average" not in t
+    assert ".form-summary-grid" not in CSS
+    assert ".recent-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }" in CSS

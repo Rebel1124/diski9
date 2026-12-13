@@ -503,9 +503,9 @@ def test_detail_levels_and_form_breakdown(data):
         "Your adjustments",
         "Your View",
         "Bookmaker Market Reference",
-        "Recent form (Diski Form Score)",
-        "Points part = 2.5 × points ÷ 3N",
-        "League Form Score average",
+        # CP9.6-D (D-1): "Recent results" replaces the retired Diski Form Score card
+        "Recent results",
+        "Most recent first",
         "How it's calculated",
         "Head-to-head",
         "League positions",
@@ -514,6 +514,8 @@ def test_detail_levels_and_form_breakdown(data):
         "Your view against the market",
     ):
         assert phrase in text, phrase
+    for retired in ("Form Score", "Points part", "out of 5"):
+        assert retired not in text, retired
     assert "xG" not in text.replace("not shot-based xG", "")
     # secondary sections start collapsed
     accs = _find(d, lambda c: isinstance(c, html.Details) and c.className == "acc")

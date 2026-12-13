@@ -576,6 +576,11 @@ def compute_fixture(
         forms[side] = fs
         goal_rates[side] = {"btts": btts, "over": over}
         n = len(gw)
+        # Retired from active use (13 Dec 2026, CP9.6 option D-1): the Diski Form Score
+        # fields (form.score/display/breakdown/venue_context; match_result.home_form,
+        # away_form, form_difference, league_benchmark) are no longer shown or given to
+        # Lucy. They are retained unchanged as dormant legacy data (no ENGINE_VERSION
+        # bump, no cache recomputation). The results window (sequence, matches) is active.
         teams_out[side] = {
             "team_id": team_id,
             "team": store.team_names.get(team_id, str(team_id)),

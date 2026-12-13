@@ -907,7 +907,8 @@ def _goals_section(vm: dict) -> html.Details:
             )  # fmt: skip
         )
     kids: list = [
-        html.Summary("Average goals per match"),
+        html.Summary("League Statistics"),
+        html.H4("Average goals per match", className="pt-stats-head"),
         html.P("Based on actual league results this season.", className="pt-goals-lead"),
         html.Div(rows, className="pt-env"),
     ]
@@ -928,7 +929,67 @@ def _goals_section(vm: dict) -> html.Details:
             className="muted small",
         )
     )
+    kids.append(_outcomes_block(lg))
     return html.Details(kids, className="pt-more")
+
+
+OUTCOMES_CAPTION = (
+    "Completed league matches this season before kickoff, the same matches as the goals "
+    "figures. Descriptive league context, not a probability for this match."
+)
+OUTCOME_SEGMENTS = (("home", "Home win", "pt-hda-home"), ("draw", "Draw", "pt-hda-draw"),
+                    ("away", "Away win", "pt-hda-away"))  # fmt: skip
+
+
+def _outcomes_block(lg: dict) -> html.Div:
+    """CP9.6-A: home win / draw / away win this season, from the ratings service's
+    ``outcomes`` (the same matches and cutoff as the goals figure). Whole-number
+    percentages as calculated (never rebalanced); exact counts in the accessible label."""
+    o = lg["outcomes"]
+    head = html.H4("Results this season", className="pt-stats-head")
+    if not o["available"]:
+        return html.Div(
+            [
+                head,
+                html.P(
+                    f"Not enough completed league matches yet ({o['matches']} of "
+                    + f"{o['minimum']}).",
+                    className="muted small pt-hda-none",
+                ),
+            ],
+            className="pt-hda-block",
+        )
+    pct, c, n = o["percent"], o["counts"], o["matches"]
+    label = (
+        f"{lg['competition']} results this season: {c['home']} home wins, {c['draw']} draws, "
+        f"{c['away']} away wins, from {n} matches"
+    )
+    bar = html.Div(
+        [
+            html.Span(className=f"pt-hda-seg {cls}", style={"width": f"{100 * o[k]:.2f}%"})
+            for k, _, cls in OUTCOME_SEGMENTS
+        ],
+        className="pt-hda-bar",
+        role="img",
+        **{"aria-label": label},
+    )
+    legend = html.Div(
+        [
+            *(
+                html.Span(
+                    [html.Span(className=f"pt-hda-dot {cls}"), f"{name} {pct[k]}%"],
+                    className="pt-hda-item",
+                )
+                for k, name, cls in OUTCOME_SEGMENTS
+            ),
+            html.Span(f"{n} matches", className="muted pt-hda-item"),
+        ],
+        className="pt-hda-legend",
+    )
+    return html.Div(
+        [head, bar, legend, html.P(OUTCOMES_CAPTION, className="muted small")],
+        className="pt-hda-block",
+    )
 
 
 # ---------------------------------------------------------------- the card
