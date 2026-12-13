@@ -2824,4 +2824,10 @@ The owner formally accepted the closure reconciliation and authorised **CP9.6 to
 
 ### 28.9 Temporary local working copies
 
-The three working copies used to build the package in parallel (`diski9-enh-k`, `diski9-enh-ade`, `diski9-enh-lucy`, on local branches `enh/k`, `enh/ade`, `enh/lucy`) have no uncommitted changes and no stashes, and each branch has 0 commits that are not in `feature/phase-9-lucy` (merged at `96de67c`, `bc1f34e` and `c00861b`). They hold no unique work and were never pushed. They are local to this session's container and can be removed safely; they are left in place until the owner asks.
+The three working copies used to build the package in parallel (`diski9-enh-k`, `diski9-enh-ade`, `diski9-enh-lucy`, on local branches `enh/k`, `enh/ade`, `enh/lucy`) have no uncommitted changes and no stashes, and each branch has 0 commits that are not in `feature/phase-9-lucy` (merged at `96de67c`, `bc1f34e` and `c00861b`). They held no unique work and were never pushed. **Removed (owner-authorised, 13 Dec 2026)** after a final check immediately before removal (no changes or untracked files, no stashes, 0 commits outside `origin/feature/phase-9-lucy`), with non-forced `git worktree remove`; the merged local branches were deleted with `git branch -d`. The primary Phase 9 and main working copies, data, configuration, backups and evidence were not touched.
+
+### 28.10 Owner decisions for CP9.7 planning (13 Dec 2026)
+
+- **Draft and submitted portfolios:** Lucy reviews an unsubmitted draft portfolio as well as a submitted entry; pre-submission analysis is a priority. Draft analytics reuse the existing analysis engine through a strictly read-only interface.
+- **No unvalidated risk score:** no new diversification or concentration score. Lucy discusses factual composition, potential dependencies, concentration and qualitative risk considerations, supported by existing validated calculations where available. More sophisticated portfolio risk measures are a possible future enhancement, if justified.
+- **Estimates accepted as planning estimates** (refined at each checkpoint's design review): CP9.7 32–52 h, CP9.8 22–36 h, CP9.9 22–34 h, CP9.10 18–28 h; total 94–150 h.
