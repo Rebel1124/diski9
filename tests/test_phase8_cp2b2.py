@@ -254,7 +254,9 @@ def test_state_b_from_fresh_european_prices(euro, monkeypatch):
         for s in ("Market-implied Model", "Bookmaker consensus (actual)", lab.NO_EDGE_NOTE,
                   lab.FIT_CAVEAT):  # fmt: skip
             assert s in text, (fid, s)
-        assert "Your value check" not in text  # no edge or EV from market-implied values
+        # unadjusted: no Your View value; never a model edge or EV (P9-D4-R1; the adjusted
+        # European value check is covered in test_cp97_stage2b)
+        assert "Your value check" not in text and lab.STATE_B_UNADJUSTED_NOTE in text
         assert "lab-reset" in _ids(page)  # Your View from the reliable starting point
         assert "_ctx" not in lc.r and lc.kind == "live"  # latest data only, never frozen
 
@@ -290,7 +292,8 @@ def test_stale_prices_keep_a_historical_state_b(euro, monkeypatch):
     for s in ("Market-implied Model", "Historical", "Current prices may differ.",
               "Prices behind this estimate", lab.FIT_CAVEAT, lab.NO_EDGE_NOTE):  # fmt: skip
         assert s in text, s
-    assert "Your value check" not in text  # still no edge or EV from market-implied values
+    # unadjusted: no Your View value (P9-D4-R1); never a model edge or EV
+    assert "Your value check" not in text and lab.STATE_B_UNADJUSTED_NOTE in text
     assert "lab-reset" in _ids(page)  # Your View from the historical starting point
     assert lab.model_context(lc.r).startswith(f"mi{mf.FIT_VERSION}:")
 

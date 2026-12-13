@@ -491,6 +491,15 @@ def test_state_b_live_starting_point_and_no_edge(data):  # noqa: F811
     out, compare = lab.lab_outputs(lc.r, "1X2", ov, lab.new_state())
     # CP9.6-B/C: the no-edge note sits with the market comparison (Decide)
     assert lab.NO_EDGE_NOTE in _text(compare) and "fitted" in _text(compare)
+    # CP9.7 Stage 2b (P9-D4/R1, supersedes "never an edge or EV in State B"): an
+    # unadjusted view still shows no value; an adjusted one shows Your View's difference,
+    # EV and fair odds, never a model column or Model EV
+    assert lab.STATE_B_UNADJUSTED_NOTE in _text(compare) and "Your EV" not in _text(compare)
+    adjusted = lab.new_state()
+    adjusted["cats"]["squad"]["home"] = 0.2
+    _, value = lab.lab_outputs(lc.r, "1X2", ov, adjusted)
+    assert lab.STATE_B_VALUE_NOTE in _text(value) and "Your EV" in _text(value)
+    assert "col-model" not in str(value)
     assert "market-implied" in _text(out)  # Your View starts from the market-implied estimate
     # repeated navigation: one fit, then reuse; the same stamp
     stamp = lab.model_context(lc.r)
@@ -789,6 +798,7 @@ def test_browser_match_lab_states_and_adjustments(data):  # noqa: F811
         assert "Market-implied Model" in out["bSource"]
         assert "Bookmaker consensus (actual)" in out["bCompare"]
         assert "Market-implied Model (fitted)" in out["bCompare"]
+        # unadjusted at this point: no Your View value yet (P9-D4-R1, CP9.7 Stage 2b)
         assert out["bNoEdge"] >= 1 and out["bValue"] == 0
         assert "Your View" in out["bOutput"] and "market-implied" in out["bOutput"]
         assert "Diski 9 Goal Model" in out["aSource"]

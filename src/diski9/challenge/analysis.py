@@ -85,6 +85,14 @@ def missing_models(selections) -> int:
 # probabilities (``screener.market_fit.implied_probabilities``); it is only ever used
 # here, for Your View - never for the Market or Diski 9 sources.
 PERSONAL_SOURCES = ("adjusted", "model", "implied", "market")
+# CP9.7 Stage 2b (P9-D4 portfolio label review): only the first tier holds the
+# participant's own adjustment; the others are unadjusted fallbacks, and a market-implied
+# or market consensus probability is derived from the bookmakers' own prices.
+PERSONAL_SOURCE_NOTE = (
+    'Only selections marked "your adjustment" include your own view; the others use the '
+    "unadjusted estimate. Market-implied and market consensus probabilities come from the "
+    "bookmakers' own prices, so they are not an independent edge."
+)
 PERSONAL_SOURCE_LABEL = {
     "adjusted": "your adjustment",
     "model": "Diski 9",

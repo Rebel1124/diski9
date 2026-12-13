@@ -60,6 +60,25 @@ GLOSSARY: dict[str, dict[str, str]] = {
         "(with the margin). A theoretical average return per unit staked, assuming the "
         "probability is right.",
     },
+    # CP9.7 Stage 2b (P9-D4): the State B terms, so the Match Lab and Training Ground agree
+    "market_implied": {
+        "title": "Market-implied Estimate",
+        "short": "Estimated goals and probabilities fitted to the bookmakers' own prices, "
+        "used as the starting point when Diski 9's Goal Model has no prediction. Not an "
+        "independent Diski 9 prediction.",
+        "long": "Market-implied estimate: the estimated goals that best reproduce the "
+        "bookmakers' consensus probabilities. It starts from the market, so it has no "
+        "independent Model Edge or Model EV.",
+    },
+    "probability_difference": {
+        "title": "Your View Probability Difference",
+        "short": "Your View probability minus the bookmakers' margin-adjusted probability, in "
+        "percentage points, when Your View starts from a market-implied estimate. It "
+        "reflects your subjective adjustments, not an independent Diski 9 edge.",
+        "long": "Your View Probability Difference: Your View probability minus the market "
+        "probability, in pp. Shown only when your adjustments change the estimated goals; it "
+        "splits into the fit residual and your adjustments.",
+    },
     # diski9.odds.consensus: one source per qualifying independent bookmaker group (fresh,
     # eligible, complete market), median price rounded half-up to two decimals.
     "reference_odds": {

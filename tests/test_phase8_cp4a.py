@@ -240,7 +240,8 @@ def _assert_state_b(data, fid):
     assert sp["quality"] in ("good", "approximate")
     text = _text(page)
     assert "Market-implied Model" in text and lab.NO_EDGE_NOTE in text
-    assert "Your value check" not in text  # never an edge or EV
+    # unadjusted: no Your View value (P9-D4-R1, CP9.7 Stage 2b); never a model edge or EV
+    assert "Your value check" not in text and lab.STATE_B_UNADJUSTED_NOTE in text
     assert "lab-reset" in _ids(page)  # Your View from the reliable starting point
     ctx = lab_context.service_context(lc)
     assert isinstance(ctx, yv.LiveContext) and ctx.model_context.startswith("mi")

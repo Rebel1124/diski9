@@ -1868,6 +1868,8 @@ def review(service, snap, sels, avail, state, local, personal=None) -> html.Div:
                     + ". Your View uses your Match Lab adjustments where you made them, Diski 9 "
                     "where there is no adjustment, the market-implied estimate where Diski 9 "
                     "has no prediction, and the market consensus where neither exists. "
+                    + pa.PERSONAL_SOURCE_NOTE
+                    + " "
                     if personal or implied
                     else ""
                 )
@@ -2017,7 +2019,10 @@ def rolling_review(service, snap, sels, avail, state, local, personal, rv) -> ht
             estimate_cards(estimates),
             html.P(
                 (
-                    pa.personal_summary(port.selections, personal, implied) + ". "
+                    pa.personal_summary(port.selections, personal, implied)
+                    + ". "
+                    + pa.PERSONAL_SOURCE_NOTE
+                    + " "
                     if personal or implied
                     else ""
                 )

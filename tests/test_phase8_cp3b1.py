@@ -185,7 +185,8 @@ def test_approved_wording_safeguards():
         "A positive estimated EV does not establish a genuine advantage",
         "some payout is not the same as getting everything back",
         "does not make your predictions better, guarantee a profit or remove the uncertainty",
-        "A positive edge does not automatically beat the margin",
+        # CP9.7 Stage 2b (owner refinement): "your edge" became "your probability difference"
+        "A positive probability difference does not automatically beat the margin",
         "Your probability is an estimate, not proof",
         "without risking real money",
         "Virtual credits have no monetary value",

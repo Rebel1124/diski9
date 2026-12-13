@@ -144,6 +144,45 @@ def _pp(a: float, b: float) -> float:
     return edge_pp(a, b)  # (a - b) x 100, the existing definition
 
 
+def fair_odds(probability) -> float | None:
+    """Fair (no-margin) decimal odds of a probability: 1 / probability at full precision,
+    None at 0 or when missing (the existing convention of ``scenario._markets`` and the
+    C2a reports; display to 2 decimals). Never a bookmaker price (D-B8, CP9.7-A)."""
+    if probability is None or probability <= 0:
+        return None
+    return 1.0 / probability
+
+
+def scenario_probabilities(stored: dict, start_goals: dict, final_goals: dict) -> dict:
+    """The probability part of a scenario, shared by Lucy's research scenarios and the
+    Match Lab (CP9.7 Stage 2b), so both compare markets with the same numbers.
+
+    ``start_goals`` are the starting estimated goals as the Match Lab rounds them (0.01);
+    ``final_goals`` the final ones after its rounding and 0-10 clipping. The view is
+    **unadjusted** when the final goals equal the starting goals for both teams
+    (P9-D4-R1: offsetting, rounded-away or clipped-away changes unlock nothing). Adjusted
+    probabilities are the stored ones when unadjusted, otherwise the Goal Model's Poisson
+    markets of the final goals; ``starting`` probabilities come from the rounded starting
+    goals, so their rounding is never attributed to the qualitative adjustments."""
+    unadjusted = all(final_goals[s] == start_goals[s] for s in SIDES)
+    starting = goal_model.markets(float(start_goals["home"]), float(start_goals["away"]))
+    stored = dict(stored)
+    adjusted = (
+        dict(stored)
+        if unadjusted
+        else goal_model.markets(float(final_goals["home"]), float(final_goals["away"]))
+    )
+    return {
+        "unadjusted": unadjusted,
+        "probabilities": {
+            "stored_baseline": stored,
+            "starting_from_rounded_goals": starting,
+            "adjusted": adjusted,
+        },
+        "rounding_effect_pp": {k: _pp(starting[k], stored[k]) for k in OUTCOMES},
+    }
+
+
 def scenario(baseline, values: dict) -> dict:
     """Starting and adjusted estimated goals and probabilities (pure; no market data).
 
@@ -153,8 +192,11 @@ def scenario(baseline, values: dict) -> dict:
     the starting goals is never attributed to the qualitative research."""
     pv = calculation.preview(baseline, values)
     start_goals = {s: pv.sides[s].base for s in SIDES}
-    starting = goal_model.markets(float(start_goals["home"]), float(start_goals["away"]))
-    stored = dict(pv.baseline_probabilities)
+    probs = scenario_probabilities(
+        pv.baseline_probabilities, start_goals, {s: pv.sides[s].final for s in SIDES}
+    )
+    if probs["unadjusted"] != pv.unadjusted:  # the same rule, never two definitions
+        raise AssertionError("scenario and preview disagree on an unadjusted view")
     return {
         "state": baseline.state,
         "unadjusted": pv.unadjusted,
@@ -167,19 +209,18 @@ def scenario(baseline, values: dict) -> dict:
             }
             for s in SIDES
         },
-        "probabilities": {
-            "stored_baseline": stored,
-            "starting_from_rounded_goals": starting,
-            "adjusted": dict(pv.probabilities),
-        },
-        "rounding_effect_pp": {k: _pp(starting[k], stored[k]) for k in OUTCOMES},
+        "probabilities": probs["probabilities"],
+        "rounding_effect_pp": probs["rounding_effect_pp"],
         "label": "proposed scenario (never applied)",
     }
 
 
 def _value_cells(prob: float, ov) -> dict:
+    fair = fair_odds(prob)
     return {
         "probability": prob,
+        "fair_odds": fair,
+        "fair_odds_display": None if fair is None else f"{fair:.2f}",
         "edge_pp": ov.edge,
         "edge_display": edge_text(ov.edge),
         "ev": ov.ev,
@@ -627,6 +668,8 @@ class ResearchAnalytics:
 
 
 __all__ = [
+    "fair_odds",
+    "scenario_probabilities",
     "BASES",
     "CONTEXT_KINDS",
     "PERMISSIONS",

@@ -76,7 +76,9 @@ def test_glossary_holds_the_approved_definitions():
         assert education.short(key) == wording
     assert education.GLOSSARY["model_probability"]["title"] == "Goal Model Probability (D9)"
     assert education.GLOSSARY["reference_odds"]["title"] == "Reference Odds"
-    assert set(education.GLOSSARY) == set(APPROVED)  # Checkpoint 3.1 adds only Reference Odds
+    # Checkpoint 3.1 added only Reference Odds; CP9.7 Stage 2b (P9-D4 terminology) adds the
+    # two State B terms (their wording is pinned in test_cp97_stage2b)
+    assert set(education.GLOSSARY) == set(APPROVED) | {"market_implied", "probability_difference"}
 
 
 def test_approved_guidance_wording():

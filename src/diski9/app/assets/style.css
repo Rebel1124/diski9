@@ -2280,6 +2280,9 @@ details.pt-more > .pt-stats-head + .pt-goals-lead { font-weight: 400; color: var
 .view-card .tiles { margin-top: 4px; }
 .eg-tile.adjusted .tile-value { color: var(--accent); }
 .decide-table td.strong { color: var(--accent); }
+/* CP9.7 Stage 2b: State B Your View probabilities in the ordinary foreground colour;
+   green and red stay for the signed difference and EV */
+.decide-table.sb-value td.strong { color: var(--text); }
 @media (max-width: 960px) {
   .eval-grid, .inv-grid { grid-template-columns: minmax(0, 1fr); }
 }

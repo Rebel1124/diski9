@@ -469,9 +469,10 @@ def topic_probabilities() -> list:
         html.H4("Your view against the market", className="tg-sub"),
         _p(
             "Your probability can differ from the market's. The gap is your ",
-            html.Strong("edge"),
+            html.Strong("probability difference"),
             ": how much more likely you think something is than the "
-            "market does, in percentage points (pp) - 52% against 50% is +2 pp. In the "
+            "market does, measured in percentage points (pp) - 52% against 50% is +2 pp. "
+            "In the "
             f"1.90 market from topic 2, the market says {pct(o['market'], 0)}.",
         ),  # fmt: skip
         _p(
@@ -485,7 +486,7 @@ def topic_probabilities() -> list:
                     html.Tr(
                         [
                             html.Th("Your view"),
-                            html.Th("Edge (pp)", className="num"),
+                            html.Th("Difference (pp)", className="num"),
                             html.Th("EV at 1.90", className="num"),
                         ]
                     )
@@ -508,7 +509,9 @@ def topic_probabilities() -> list:
         _p(
             f"At {pct(views[0]['view'], 0)} you are ahead of the market, yet the EV is "
             f"negative: the price only breaks even at {pct(o['break_even'])}. ",
-            html.Strong("A positive edge does not automatically beat the margin."),
+            html.Strong(
+                "A positive probability difference does not automatically beat the margin."
+            ),
         ),
         key_idea(
             "Your probability is an estimate, not proof. A positive estimated EV does "
@@ -528,6 +531,16 @@ def topic_probabilities() -> list:
             _p(
                 "Even a genuine advantage would still bring losing weeks and losing "
                 "seasons: a positive EV does not guarantee a positive result."
+            ),
+            # CP9.7 Stage 2b (P9-D4): the State B distinction, briefly
+            _p(
+                html.Strong("Market-implied starting points. "),
+                "When Diski 9's Goal Model has no prediction, the Match Lab can start from "
+                "estimated goals fitted to the bookmakers' own prices. There is no model "
+                "edge then. If you adjust them, the Match Lab shows Your View Probability "
+                "Difference, estimated EV and fair odds, but these come from your subjective "
+                "view of the market's own numbers: not an independent statistical edge. "
+                "Without a change to the estimated goals, none of them are shown.",
             ),
         ),
         link("Try your own view in the Match Lab", "/lab"),

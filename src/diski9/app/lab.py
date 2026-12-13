@@ -623,8 +623,25 @@ FIT_CAVEAT = (
     "show that they predict results better than the bookmakers."
 )
 NO_EDGE_NOTE = (
-    "Edge and EV are not shown for this match: the starting point is derived from the same "
-    "bookmaker prices, so a difference from the market is not an independent advantage."
+    "No Diski 9 Model Edge or Model EV for this match: the starting point is derived from "
+    "the bookmakers' own prices, so it is not an independent prediction."
+)
+# CP9.7 Stage 2b (P9-D4, P9-D4-R1): the State B value check is Your View only
+STATE_B_VALUE_NOTE = (
+    "Your View is based on subjective adjustments to market-implied estimated goals. These "
+    "results do not represent an independent Diski 9 statistical edge."
+)
+STATE_B_UNADJUSTED_NOTE = (
+    "Your View has not changed the estimated goals, so it is the market-implied starting "
+    "point. Any difference from the bookmakers would only be the fit residual, not your "
+    "view, so no difference, EV or fair odds are shown. Adjust in Evaluate to compare Your "
+    "View with the market."
+)
+# Owner-approved refinement: a saved Your View kept from an earlier starting point (R3)
+# is compared with the market of this context as it stands; the saved view is unchanged.
+PRESERVED_VIEW_NOTE = (
+    "Your saved view is based on an earlier starting point. The comparison uses the current "
+    "market probabilities and odds."
 )
 
 
@@ -1555,7 +1572,7 @@ def lab_outputs(
     mine = adjusted_probabilities(est)
     out = your_view(r, market, state, messages)
     if sp["source"] == "market":
-        return out, [fitted_comparison(market, sp), NO_SELECTION]
+        return out, state_b_decide(r, market, ov, state)
     return out, decide_view(market, ov, sp["probabilities"], mine)
 
 
@@ -1793,6 +1810,188 @@ def decide_view(market: str, ov: OddsView | None, base: dict, mine: dict | None)
     ]
 
 
+# ------------------------------------------- State B value check (CP9.7 Stage 2b)
+def state_b_scenario(r: dict, state: dict | None) -> dict:
+    """The State B scenario, from the Match Lab's own breakdown (rounding to 0.01, the
+    manual adjustment and the 0-10 clipping), in the shape Lucy's analytics use
+    (``football_tools.analytics.scenario_probabilities``): one definition of "unadjusted"
+    (final estimated goals equal to the rounded starting goals for both teams) and the
+    same probabilities."""
+    from diski9.football_tools.analytics import scenario_probabilities
+
+    sp = starting_point(r)
+    base = baseline_rounded(r)
+    b = breakdown(base, state or new_state())
+    return scenario_probabilities(sp["probabilities"], base, {s: b[s]["final"] for s in SIDES})
+
+
+def state_b_basis(sp: dict, dm) -> str:
+    """Which attribution label applies: ``reproduced`` when the displayed consensus is
+    exactly the one the fit used (its residual), otherwise ``current`` (the starting
+    point against the market now, for example a historical starting point)."""
+    if sp.get("freshness") == "historical" or dm is None or dm.consensus is None:
+        return "current"
+    cons = sp.get("consensus") or {}
+    mv = compare(dm.market, sp["probabilities"], dm.consensus)
+    same = all(o.market_probability is not None and cons.get(o.key) == o.market_probability
+               for o in mv.outcomes)  # fmt: skip
+    return "reproduced" if mv.outcomes and same else "current"
+
+
+def state_b_rows(r: dict, market: str, ov: OddsView | None, state: dict | None) -> dict | None:
+    """Lucy's State B market comparison (``analytics.market_rows``, P9-D4/R1) for the Match
+    Lab's Your View, or None when the market has no displayable prices. The same function,
+    probabilities and odds as Lucy: no second calculation."""
+    from diski9.football_tools.analytics import ATTRIBUTION_LABEL, market_rows
+
+    dm = displayed_market(ov, market)
+    if dm is None:
+        return None
+    sc = state_b_scenario(r, state)
+    label = ATTRIBUTION_LABEL[state_b_basis(starting_point(r), dm)]
+    out = market_rows("B", MARKET_OF[market], dm, sc, label)
+    kept = bool((state or {}).get(KEPT_KEY))
+    if kept:
+        # a preserved view is re-expressed against the new starting point, so its manual
+        # adjustment absorbs the move in the starting point: the split by subtraction
+        # cannot separate the two, so none is invented (the total difference is kept)
+        out = {**out, "outcomes": [{**o, "attribution_pp": None} for o in out["outcomes"]]}
+    return {**out, "unadjusted": sc["unadjusted"], "attribution_basis": label,
+            "attribution_withheld": "preserved_view" if kept else None}  # fmt: skip
+
+
+STATE_B_HELP = (("Starting point", "market_implied"), ("Market", "market_probability"),
+                ("Odds", "reference_odds"), ("Difference", "probability_difference"),
+                ("EV", "ev"))  # fmt: skip
+
+
+def state_b_help() -> html.P:
+    """The State B glossary popovers (no Model or Edge entry: there is no model here)."""
+    kids: list = ["What these mean: "]
+    for i, (label, key) in enumerate(STATE_B_HELP):
+        kids += ([" · "] if i else []) + [education.term(label, key)]
+    return html.P(kids, className="small decide-help")
+
+
+def state_b_decide(r: dict, market: str, ov: OddsView | None, state: dict | None) -> list:
+    """Decide for State B (CP9.7-A, P9-D4/R1): Your View against the market with no
+    model column. Shown only when Your View changes the estimated goals; then Your View
+    probability, the bookmakers' margin-adjusted probability, the difference in
+    percentage points, Your View estimated EV at the consensus reference odds and Your
+    View fair odds, with the subjective-assessment note (a preserved
+    saved view also says so). The split of the difference stays in the analytics, not on
+    the card (owner-approved simplification). The fitted-vs-actual comparison stays below."""
+    sp = starting_point(r)
+    state = state or new_state()
+    labels = dict(MARKET_KEYS[market])
+    title = html.Div(
+        [html.H3("Your view against the market", className="ml-card-title"),
+         html.Span(MARKET_TITLE[market], className="muted small")],
+        className="ml-card-head",
+    )  # fmt: skip
+    links = html.P(
+        ["Learn more in the Training Ground: ",
+         learn_link("odds and probabilities", "tg-odds"), " · ",
+         learn_link("edge and EV", "tg-probabilities")],
+        className="muted small",
+    )  # fmt: skip
+    # the fit-quality note stays beside the estimated goals it describes (Identify), not on
+    # this card, which does not show them (owner refinement, P9-CP97-2B-ACCEPT)
+    rows = state_b_rows(r, market, ov, state)
+    if rows is None or rows["status"] == "unavailable":
+        unadjusted = state_b_scenario(r, state)["unadjusted"]
+        return [title, html.P(
+            STATE_B_UNADJUSTED_NOTE if unadjusted else "Market data unavailable: no "
+            "difference, EV or fair odds for this market (no bookmaker prices to compare "
+            "with).", className="muted small sb-withheld"),
+            fitted_comparison(market, sp), NO_SELECTION, links]  # fmt: skip
+    if rows["unadjusted"]:
+        return [title, html.P(STATE_B_UNADJUSTED_NOTE, className="muted small sb-withheld"),
+                fitted_comparison(market, sp), NO_SELECTION, links]  # fmt: skip
+    body = []
+    for o in rows["outcomes"]:
+        c = o["adjusted"]
+        odds = o.get("consensus_odds")
+        body.append(html.Tr([
+            html.Td([html.Span(labels[o["outcome"]]),
+                     html.Span(f"at {odds}" if odds else "no price",
+                               className="muted small odds-at")]),
+            html.Td(pct1(c["probability"]), className="num strong"),
+            html.Td(pct1(o["market_probability"]) if o["market_probability"] is not None
+                    else "—", className="num"),
+            _signed_cell(c["total_difference_pp"], c["total_difference_display"],
+                         positive_edge),
+            _signed_cell(c["ev"], c["ev_display"], positive_ev),
+            html.Td(c["fair_odds_display"] or "—", className="num sb-fair"),
+        ]))  # fmt: skip
+    head = [
+        html.Th("Outcome · odds"),
+        html.Th("Yours", className="num", title="Your View probability"),
+        html.Th("Market", className="num", title="Bookmakers' margin-adjusted probability"),
+        html.Th(
+            "Difference",
+            className="num",
+            title="Your View Probability Difference, in percentage points",
+        ),
+        html.Th(
+            "Your EV",
+            className="num",
+            title="Your View Estimated EV at the consensus reference odds",
+        ),
+        html.Th("Fair odds", className="num", title="Your View fair odds (1 / probability)"),
+    ]
+    best = max((o for o in rows["outcomes"] if positive_ev(o["adjusted"]["ev"])),
+               key=lambda o: o["adjusted"]["ev"], default=None)  # fmt: skip
+    if best is not None:
+        verdict = html.P(
+            ["Positive estimated EV based on your view: ",
+             # the semantic positive green of the table (no outcome identity colour)
+             html.Strong(f"{labels[best['outcome']]} {best['adjusted']['ev_display']}"),
+             " at the consensus odds. This holds only if your subjective assessment is "
+             "right; it is not an independent edge, a recommendation or a guaranteed "
+             "return."],
+            className="small val-pos-text",
+        )  # fmt: skip
+    else:
+        verdict = html.P("No positive estimated EV at these odds based on your view.",
+                         className="small")  # fmt: skip
+    notes = [verdict]
+    if not rows["complete_outcome_set"]:
+        notes.append(html.P("Not every outcome is priced, so the market probability and "
+                            "difference are unavailable. EV is shown only where a price "
+                            "exists.", className="muted small"))  # fmt: skip
+    dm = displayed_market(ov, market)
+    src = (f"Consensus reference odds from {dm.consensus.sources} independent bookmaker "
+           f"group{'s' if dm.consensus.sources != 1 else ''}, not an offer from any single "
+           "bookmaker.")  # fmt: skip
+    notes.append(html.P(src, className="muted small"))
+    if dm.status == "stale":
+        notes.append(html.P("Based on stale prices that may no longer be available.",
+                            className="small stale-note"))  # fmt: skip
+    elif dm.pre_change:
+        notes.append(html.P("Based on prices observed before the fixture details last changed; "
+                            "indicative only.", className="small stale-note"))  # fmt: skip
+    return [
+        title,
+        html.P(STATE_B_VALUE_NOTE, className="ml-note sb-note"),
+        html.P(PRESERVED_VIEW_NOTE, className="small stale-note sb-preserved")
+        if state.get(KEPT_KEY)
+        else None,
+        html.Div(
+            html.Table(
+                [html.Thead(html.Tr(head)), html.Tbody(body)],
+                className="grid compact value-table decide-table sb-value adjusted",
+            ),
+            className="scroll-x",
+        ),  # fmt: skip
+        state_b_help(),
+        *notes,
+        fitted_comparison(market, sp),
+        NO_SELECTION,
+        links,
+    ]
+
+
 _MARKET_KEYS = {
     "1X2": (("home", "Home"), ("draw", "Draw"), ("away", "Away")),
     "BTTS": (("btts_yes", "BTTS Yes"), ("btts_no", "BTTS No")),
@@ -1845,8 +2044,8 @@ def fitted_comparison(market: str, sp: dict) -> html.Div:
                     "The fit did not use this market; the fitted row follows from the other "
                     "markets."
                     if not used
-                    else "The two rows differ because one pair of estimated goals cannot match "
-                    "every bookmaker price exactly."
+                    else "The two rows may differ because one pair of estimated goals cannot "
+                    "match every bookmaker price exactly."
                 ),
                 className="muted small",
             ),

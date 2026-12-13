@@ -99,7 +99,9 @@ DERIVED_GOALS_NOTE = (
 STATUS_NOTES = {
     yv.ACTIVE: "Active: saved against the current baseline of this context.",
     yv.PRESERVED: "Preserved: kept exactly as saved against its original baseline; the "
-    "baseline has since moved and nothing was rebased.",
+    "baseline has since moved and nothing was rebased. Its adjustments are relative to that "
+    "original baseline: a later move in the baseline is a market or model change, not part "
+    "of the owner's judgement.",
     yv.INCOMPATIBLE: "Incompatible: stored against a baseline that cannot be used in this "
     "context; its numbers are withheld and it is not active.",
     yv.NONE: "No saved adjustments in this context.",
