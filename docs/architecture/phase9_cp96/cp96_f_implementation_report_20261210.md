@@ -2562,7 +2562,8 @@ Authorised by the owner on 13 Dec 2026 (register P9-CP96-ENH-APPROVED; proposal 
 - **K** (Model Signal, High Risk retirement): `2ad0aea`;
 - **A/D/E** (League Statistics, Form Score retirement, streaks): `fd85d2a`;
 - **B/C/F/G/H/I/J** (Lucy workspace): `d46f50f`;
-- merges `bc1f34e`, `c00861b` and `96de67c`; post-merge refinements `89370c8`.
+- merges `bc1f34e`, `c00861b` and `96de67c`; post-merge refinements `89370c8`;
+- implementation record `f28d04a`; CI 241 test-only correction `a2fa9d4` (§27.3).
 
 Screenshots from the merged tree are in [`evidence/enh_20261213/`](evidence/enh_20261213/).
 
@@ -2679,6 +2680,15 @@ Screenshots from the merged tree are in [`evidence/enh_20261213/`](evidence/enh_
 - The failure, `test_builder_rapid_selection::test_a_lost_response_after_processing_never_reverses_a_selection`, occurred once under full-suite load. It passed 3 of 3 alone and in two whole-module runs (12/12 each). It relies on a fixed 2.6 s wait and is recorded as timing-sensitive. No change was made.
 - `ruff check .` and `ruff format --check .` are clean (924 files).
 
+**Integrated CI:**
+- **CI 241** (run `49092748048`, commit `f28d04a`): **failed**. 5,754 passed, 1 failed, 3 skipped; lint, formatting and the migration check passed.
+  - Failure: `tests/test_cp96d_lucy_ui.py::test_browser_workspace_dock_and_switching` at 390 px, `assert r["dockClosed"] and "Glenmoor" in r["dockAfterNav"]` → `assert (False)`.
+  - Assessment: pytest printed only the first operand, so `dockClosed` was false and the navigation-context half was never evaluated. The test read the dock's class on the line after clicking close; closing runs two chained clientside callbacks, and the server was still answering earlier updates. The test lines and dock callbacks were unchanged since `b6cc500` (10 Dec), and the new `diski9.js` handlers do not touch the dock. The test passed 3 of 3 locally. Classified as a test synchronisation race, not an application regression.
+  - Limitation: CI 241 did not assert the navigation half (`dockAfterNav`), although the browser script completed that step without error. CI 242 asserts both.
+- **Correction** (owner-approved, test only): `a2fa9d4` adds `waitForFunction(() => !document.querySelector('.lucy-dock.open'), null, { timeout: 5000 })` before reading `dockClosed`. This is the dock's closed state (`lucy-dock` without `open`). Assertions and the journey are unchanged. Locally: corrected test 3 of 3 (all three widths), targeted Lucy suites 93 passed, lint and formatting clean.
+- **CI 242** (run `49100470774`, commit `a2fa9d4`): **passed**. 5,755 passed, 3 skipped.
+  - Skips: `test_cp96_model_signal.py:170` (reads saved research rows that live outside the repository; passed locally, 46 of 516); `test_cp96f_worker.py:162` and `test_cp96s1_session_boundary.py:260` (the optional `livekit-api` package is not installed in CI; pre-existing).
+
 ### 27.4 Deviations from the proposal (for owner review)
 
 1. **League position in the facts line:** not shown. The League positions card shows official standings when available, so repeating a calculated position could put two different positions on the page.
@@ -2706,4 +2716,5 @@ Screenshots from the merged tree are in [`evidence/enh_20261213/`](evidence/enh_
 - The live path still sends the fixture id without the match generation (the reviewed residual in proposal §J).
 - `refresh_buttons` updates the card title but not its `aria-label`. This is pre-existing, and the signal text does not depend on selection.
 - The builder rapid-selection timing sensitivity noted in §27.3.
+- CI 241's Lucy dock race was corrected in the test only (§27.3). Other browser tests that read state immediately after a click were not audited, as that is outside the approved scope.
 - No paid calls, live calls, API-Football requests, migrations or deployments were made.
