@@ -551,6 +551,16 @@ class LucyService:
         run = self.desk.latest_sealed(owner, fixture_id)
         return self.desk.view(owner, run.id) if run is not None else None
 
+    def saved_research_teams(self, fixture_id) -> tuple[str, str] | None:
+        """The team names in the newest saved research input for ``fixture_id`` (CP9.6
+        enhancement G: a label for a match no longer in the football store). Stored data
+        only; no provider call, no charge."""
+        _, owner = self._owner()
+        run = self.desk.latest_sealed(owner, fixture_id)
+        fx = (getattr(run, "research_input", None) or {}).get("fixture") or {}
+        home, away = fx.get("home_team"), fx.get("away_team")
+        return (str(home), str(away)) if home and away else None
+
     def research_overview(self, fixture_id) -> dict:
         _, owner = self._owner()
         return self.desk.overview(owner, fixture_id)

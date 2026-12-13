@@ -28,6 +28,7 @@ from decimal import Decimal, InvalidOperation
 
 from .collaboration import OWNER_KINDS, assessment_reserved_usd
 from .research import ALL_KEYS, AREAS
+from .xg_text import signed_xg
 
 DRAFT_VERSION = "draft/1"
 MAX_POINT = 400
@@ -108,7 +109,7 @@ def _up(x) -> str:
 
 
 def _xg(v: Decimal) -> str:
-    return f"{'+' if v > 0 else '−' if v < 0 else '±'}{abs(v):.2f} xG"
+    return signed_xg(v)  # rounded first: a zero reads "0.00 xG" (CP9.6 enhancement I)
 
 
 def _parse(value) -> Decimal | None:

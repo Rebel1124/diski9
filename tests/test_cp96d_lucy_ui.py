@@ -146,7 +146,8 @@ def test_kickoff_uses_the_match_lab_time_convention(env):
         svc.set_context(None, D.MAIN)
         card = _text(_by_type(lucy_ui.page(), "lucy-match")[0])
         assert f"{data.local(r['fixture']['kickoff'])} SAST" in card and "UTC" not in card
-        assert "Open in Match Lab" in card
+        # CP9.6 enhancement C: directly under the heading, above the match picker
+        assert card.index("Talking about") < card.index("Open in Match Lab") < card.index("SAST")
 
 
 def test_allowance_status_disables_paid_messages(env):
@@ -175,7 +176,7 @@ def test_allowance_status_disables_paid_messages(env):
 
 def test_match_reference_uses_the_match_lab_sources(env):
     """Every reference figure is the Match Lab's: the Goal Model payload, the CP4R market
-    baseline, ``compare`` (margin removed) and the observed consensus odds."""
+    baseline and ``compare`` (margin removed); no odds column (CP9.6 enhancement B)."""
     from diski9.app.lab import market_value
     from diski9.app.lucy_reference import reference
 
@@ -191,10 +192,19 @@ def test_match_reference_uses_the_match_lab_sources(env):
     mv = market_value("1X2", ov, r["goal_model"]["probabilities"])
     for o in mv.outcomes:
         assert f"{o.probability * 100:.1f}%" in t and f"{o.market_probability * 100:.1f}%" in t
-        assert f"{float(o.odds):.2f}" in t
-    for words in ("Match Reference", "Estimated goals", "Probabilities and odds",
-                  "Power & Tempo", "How they compare", "margin included", "SAST"):  # fmt: skip
+    # CP9.6 enhancement B: the Lucy card is "Probabilities" with no odds column (the Match
+    # Lab and Home keep the observed odds)
+    from diski9.app.lucy_reference import probabilities_block
+
+    with _owner_app(env).server.test_request_context("/lucy"):
+        pb = _text(probabilities_block(data, r, ov, "1X2"))
+    for o in mv.outcomes:
+        assert f"{float(o.odds):.2f}" not in pb
+    assert "Odds" not in pb and "margin included" not in pb
+    for words in ("Match Reference", "Estimated goals", "Probabilities",
+                  "Power & Tempo", "How they compare", "margin removed", "SAST"):  # fmt: skip
         assert words in t, words
+    assert "Probabilities and odds" not in t
     # owner simplification: the rest stays in the Match Lab (and in Lucy's tools)
     for gone in ("Recent form", "League positions", "Last 5 meetings", "Last five matches",
                  "League Power & Tempo"):  # fmt: skip

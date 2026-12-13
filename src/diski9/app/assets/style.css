@@ -8,6 +8,7 @@
   --muted: #8b98a5;
   --accent: #2dd4bf;
   --accent-dim: rgba(45, 212, 191, 0.14);
+  --accent-line: rgba(45, 212, 191, 0.38);  /* CP9.6 enhancement C: teal borders */
   --warn: #f2b84b;
   --warn-dim: rgba(242, 184, 75, 0.14);
   /* Diski 9 brand accent (owner, R4-C refinement): the existing amber, kept separate from
@@ -2550,7 +2551,15 @@ details.pt-more > .pt-stats-head + .pt-goals-lead { font-weight: 400; color: var
 .lucy-eg span { font-size: 12.5px; color: var(--muted); }
 .lucy-eg b { font-size: 20px; }
 .lucy-probs { display: flex; gap: 12px; flex-wrap: wrap; }
-.lucy-open-lab { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; font-size: 13px; padding: 5px 12px; }
+/* CP9.6 enhancement C: Open in Match Lab, full width under the Talking About heading */
+.lucy-open-lab { display: flex; align-items: center; gap: 8px; width: 100%; box-sizing: border-box; margin: 0 0 10px;
+  padding: 9px 12px; min-height: 40px; border-radius: 8px; border: 1px solid var(--accent-line);
+  background: var(--accent-dim); color: var(--accent); font-size: 14px; font-weight: 600; text-decoration: none; }
+.lucy-open-lab-arrow { margin-left: auto; }
+.lucy-open-lab:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.lucy-open-lab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lucy-open-lab.disabled { cursor: not-allowed; opacity: .5; border-color: var(--border); background: var(--surface-2);
+  color: var(--muted); }
 .lucy-pick { margin-bottom: 6px; }
 /* CP9.6 Stage 1 (owner-approved, final): only the Talking About match selector takes
    Lucy's gold - border, a faint warm tint and the chevron; the match name stays light,
@@ -2563,11 +2572,20 @@ details.pt-more > .pt-stats-head + .pt-goals-lead { font-weight: 400; color: var
 .dash-dropdown.lucy-pick[data-state="open"] { border-color: var(--lucy-gold);
   box-shadow: 0 0 0 3px var(--lucy-gold-dim); }
 /* CP9.6 Stage 1: while a match is loading, actions wait (nothing is sent against an
-   ambiguous match); the full "Loading match data" indicator is Stage 2 */
-body[data-lucy-loading="1"] .lucy-composer, body[data-lucy-loading="1"] .lucy-chips,
+   ambiguous match); the full "Loading match data" indicator is Stage 2. Enhancement J:
+   the composer stays usable so a press of Send can explain the hold; Send itself is
+   visibly disabled (aria-disabled, set by diski9.js) and sends nothing */
+body[data-lucy-loading="1"] .lucy-chips,
 body[data-lucy-loading="1"] .lucy-research .lucy-r-actions,
 body[data-lucy-loading="1"] .lucy-findings button {
   opacity: .55; pointer-events: none; }
+body[data-lucy-loading="1"] .lucy-send, .lucy-send[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+.lucy-hold { display: flex; gap: 6px; align-items: flex-start; padding: 8px 14px 0; font-size: 13px; line-height: 1.45;
+  color: var(--lucy-gold); background: var(--surface); border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+.lucy-hold::before { content: "\25CC"; flex: none; }
+.lucy-hold:empty { display: none; }
+.lucy-hold + .lucy-composer { border-top: 0; }
+.lucy-convo.mode-talk .lucy-hold { display: none; }
 /* Analyse Match (placement only in CP9.6-D; research arrives in CP9.6-E) */
 .lucy-research .lucy-card-k { display: flex; align-items: center; gap: 8px; }
 .lucy-analyse { width: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
@@ -2652,7 +2670,16 @@ body[data-lucy-loading="1"] .lucy-findings button {
 .lucy-f-unc { margin: 0; color: var(--muted); }
 .lucy-impact-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
 .lucy-impact .strong, .ref-table .strong { font-weight: 650; }
-.ref-table .col-lucy { color: var(--lucy); }
+/* CP9.6 enhancement B: the Probabilities card - fixed, genuinely equal numeric columns
+   (colgroup: outcome 34%, the rest shared equally), centred headings and values, outcome
+   labels left, one size, weight and the standard foreground in every market and view */
+.ref-table.ref-probs { table-layout: fixed; }
+.ref-table.ref-probs th, .ref-table.ref-probs td { font-size: 13.5px; font-weight: 400; color: var(--text); }
+.ref-table.ref-probs thead th { color: var(--muted); font-size: 12px; font-weight: 600; white-space: normal;
+  overflow-wrap: anywhere; vertical-align: bottom; }
+.ref-table.ref-probs .num { text-align: center; }
+.ref-table.ref-probs th[scope=row] { text-align: left; font-weight: 400; overflow-wrap: anywhere; }
+.ref-foot { margin: 6px 0 0; }
 .role-tag.role-lucy { background: var(--lucy-dim); color: var(--lucy); border: 1px solid var(--lucy-line); }
 .lucy-revs:empty { display: none; }
 .lucy-rev { border: 1px solid var(--lucy-gold-line); background: var(--lucy-gold-dim); border-radius: 10px; padding: 10px 12px; }
@@ -2709,6 +2736,8 @@ body[data-lucy-loading="1"] .lucy-findings button {
 @media (max-width: 720px) {
   .ref-table th, .ref-table td { padding: 5px 4px; font-size: 12.5px; }
   .ref-table thead th { font-size: 11px; white-space: normal; }
+  .ref-table.ref-probs th, .ref-table.ref-probs td { font-size: 12.5px; }
+  .ref-table.ref-probs thead th { font-size: 11px; }
 }
 /* CP9.6-F: Discuss with Lucy (structured collaborative judgement) */
 .lucy-j { display: flex; flex-direction: column; gap: 10px; }
@@ -2796,6 +2825,9 @@ body[data-lucy-loading="1"] .lucy-loading-note::before { content: ""; width: 10p
 .lucy-week-now { font-size: 11px; color: var(--lucy-gold); border: 1px solid var(--lucy-gold-line); border-radius: 999px;
   padding: 0 7px; }
 .lucy-week-tags { flex-basis: 100%; font-size: 12px; color: var(--muted); }
+/* CP9.6 enhancement G: a match that has been played (muted, words not colour) */
+.lucy-week-played { font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: 999px;
+  padding: 0 7px; }
 /* Lucy's recommendation: one line per adjustment, evidence behind an expander */
 .lucy-f-head { justify-content: flex-start; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .lucy-f-team { font-weight: 700; }
@@ -2805,7 +2837,7 @@ body[data-lucy-loading="1"] .lucy-loading-note::before { content: ""; width: 10p
 .lucy-f-why-full { line-height: 1.45; }
 /* CP9.6 Stage 2 owner refinements (WP2): teal executive summary; one prominent heading per
    adjustment, coloured as a whole by direction (sign always shown); recovery notes */
-.lucy-f-summary { background: var(--accent-dim); border: 1px solid rgba(45, 212, 191, 0.38);
+.lucy-f-summary { background: var(--accent-dim); border: 1px solid var(--accent-line);
   border-left: 3px solid var(--accent); color: var(--text); }
 h4.lucy-f-head { display: block; margin: 0 0 4px; font-size: 15.5px; font-weight: 700; line-height: 1.35;
   overflow-wrap: anywhere; }
@@ -2820,6 +2852,29 @@ h4.lucy-f-head { display: block; margin: 0 0 4px; font-size: 15.5px; font-weight
 .lucy-f-rec-list li { margin: 3px 0; }
 .lucy-f-rec-list q { color: var(--text); font-style: italic; }
 @media (max-width: 560px) { h4.lucy-f-head { font-size: 15px; } .lucy-f-list { grid-template-columns: 1fr; } }
+/* CP9.6 enhancements F and H: safe links and "source" references in Lucy's prose, long
+   text that wraps instead of widening the page, and "What could change this?" as a
+   collapsed disclosure inside Lucy's recommendation (opens in place: it never covers a
+   control, scrolls inside itself and fits the viewport) */
+.lucy-text, .lucy-md, .lucy-f-summary, .lucy-f-why, .lucy-f-why-full, .lucy-f-unc,
+.lucy-f-evidence, .lucy-f-text, .lucy-wcc-pop, .lucy-notice { overflow-wrap: anywhere; }
+.lucy-body { min-width: 0; }
+.lucy-link { color: var(--accent); text-decoration: none; border-bottom: 1px dotted var(--accent); }
+.lucy-link:hover { border-bottom-style: solid; }
+.lucy-cite { display: inline-block; font-size: 11px; line-height: 1.45; padding: 0 6px; border-radius: 999px;
+  border: 1px solid var(--border); color: var(--muted); text-decoration: none; vertical-align: 1px; white-space: nowrap; }
+a.lucy-cite:hover { color: var(--accent); border-color: var(--accent-line); }
+.lucy-link:focus-visible, .lucy-cite:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.lucy-wcc { margin: 10px 0 0; }
+.lucy-wcc > summary { list-style: none; display: inline-flex; align-items: center; gap: 6px; min-height: 32px;
+  padding: 2px 6px 2px 0; border-radius: 6px; cursor: pointer; color: var(--muted); font-size: 13px; }
+.lucy-wcc > summary::-webkit-details-marker { display: none; }
+.lucy-wcc > summary:hover, .lucy-wcc[open] > summary { color: var(--text); }
+.lucy-wcc > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.lucy-wcc-pop { margin: 4px 0 0; box-sizing: border-box; max-width: min(640px, calc(100vw - 32px)); max-height: 60vh;
+  overflow-y: auto; overflow-x: hidden; padding: 10px 12px; border-radius: 8px; background: var(--surface);
+  border: 1px solid var(--border); box-shadow: 0 6px 18px rgba(0, 0, 0, .35); font-size: 13.5px; line-height: 1.5; }
+.lucy-wcc-pop .lucy-f-unc { color: var(--text); }
 
 /* CP9.6 Stage 3: inline confirmation cards in Lucy's conversation (compact, plain) */
 .lucy-cc {

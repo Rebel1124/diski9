@@ -304,6 +304,18 @@ class ResearchDesk:
                     "rationale": c.get("rationale"),
                     "evidence": [e for e in ev if e],
                 })  # fmt: skip
+        # every evidence item of this run that is still listed (recovery's exclusions
+        # never are), for presenting the ids cited in the sealed prose as source links
+        # (CP9.6 enhancement F; display only - the records are not changed)
+        rec_view = (recovery_view.view(run.record.get("recovery"), run.record.get("excluded"))
+                    if isinstance(run.record, dict) else None)  # fmt: skip
+        gone = {x["id"] for x in (rec_view or {}).get("excluded") or []}
+        listed = [e.get("id") for e in ((run.record.get("proposal") or {}).get("evidence") or [])
+                  if isinstance(e, dict)] if isinstance(run.record, dict) else []  # fmt: skip
+        listed += list(ev_index) if isinstance(ev_index, dict) else []
+        evidence_refs = {i: e for i in dict.fromkeys(listed)
+                         if isinstance(i, str) and i not in gone
+                         and (e := self._evidence(ev_index, run, i))}  # fmt: skip
         published = [w for f in factors for e in f["evidence"]
                      if (w := _when(e.get("published_at"))) is not None]  # fmt: skip
         source = cur.get("source", "original")
@@ -317,9 +329,8 @@ class ResearchDesk:
             "uncertainty": orig.get("uncertainty"),
             "factors": factors,
             # the sealed recovery record, explained (presentation only; nothing rewritten)
-            "recovery": recovery_view.view(run.record.get("recovery"), run.record.get("excluded"))
-            if isinstance(run.record, dict)
-            else None,
+            "recovery": rec_view,
+            "evidence_refs": evidence_refs,
             "nothing_material": quiet,
             "sealed_at": run.completed_at,
             # the research everything else rests on: one anchor for the findings, the
