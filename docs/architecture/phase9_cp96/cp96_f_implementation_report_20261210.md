@@ -2798,3 +2798,30 @@ All mandatory CP9.6 criteria are met, subject to the accepted limitations in §2
 ### 28.6 For owner decision
 
 - **P9-CP96-PORTFOLIO-REVIEW** (planning-only CP9.6 acceptance scenario: a read-only Lucy review of the owner's betslip and portfolio). The read-only Challenge-data tools exist and were verified on a controlled local database (CP9.6-F (F)), but the end-to-end scenario was never authorised or run. Recommendation: not a closure blocker; carry it to CP9.7, where portfolio and Your View context meet, or to CP9.9 (portfolio view), as the owner prefers.
+
+### 28.7 Formal CP9.6 closure (owner, 13 Dec 2026)
+
+The owner formally accepted the closure reconciliation and authorised **CP9.6 to be recorded as complete**: all accepted deliverables, Stages 1–3, the consolidated enhancement package A–K, Model Signal, the final CSS refinement and the documented limitations (§28.4). Deferred enhancements and future validation (§28.5) are preserved.
+
+- **Integrated acceptance baseline:** CI 242, run `49100470774`, commit `a2fa9d4` (5,755 passed, 0 failed, 3 skipped).
+- **Final accepted implementation commit:** `c352ce3` (CSS only after CI 242; targeted validation; owner-waived integrated CI).
+- Branch `feature/phase-9-lucy`; not merged to `main`; no migrations or deployments. The Master Roadmap and Chat Handover are updated separately after owner review.
+
+**Portfolio review (P9-CP96-PORTFOLIO-REVIEW) moves to CP9.7** (owner decision), separating Lucy's analytical capability from its presentation:
+- **CP9.7:** establish and validate read-only portfolio review. Lucy understands the current betslip and portfolio; discusses individual selections and their probabilities; compares the market, the original Diski 9 model and the owner's saved Your View, clearly distinguished; discusses her own research assessments without conflating them with Your View; discusses composition, diversification, risk concentration, weaknesses and recovery characteristics using existing validated calculations where available; challenges reasoning and discusses alternatives without making changes; and separates factual observations, mathematical results and qualitative judgement.
+- **Read-only:** Lucy never changes selections, stakes, betslips, submissions or portfolios. The separately approved CP9.7 Your View proposal and explicit-approval workflow is unchanged.
+- **Reuse:** the verified Challenge-data tools (`my_selections`, `my_portfolio_review`, `my_your_view`, `compare_with_research`) and the existing portfolio calculations. No separate portfolio engine and no duplicated mathematics.
+- **CP9.8:** the same capability through natural voice. **CP9.9:** portfolio analysis in Presentation Mode.
+- Detailed scope, safeguards and acceptance criteria are set at CP9.7 planning.
+
+**Planning observations (read-only, for CP9.7 planning):**
+- `my_portfolio_review` returns the draft's validated review (items, problems, readiness) and, for a confirmed submission only, the analytics recorded at submission (recovery probabilities and expected gross returns, market and model). A draft that has not been submitted has no recovery figures in the tool today; exposing them means calling the existing analysis engine read-only, not new mathematics.
+- No existing validated diversification or concentration metric was found. Unless planning identifies one, those topics would be discussed as factual composition (counts by match, market and outcome) and qualitative judgement, never as a new calculated score.
+
+### 28.8 Documentation link-check false positives (recorded, not product regressions)
+
+`tools/ci/change_scope.py --check-links` reads Markdown link syntax inside inline code as a link. Three such examples remain, intentionally, in the approved proposal [`cp96_enhancement_package_proposal_20261213.md`](cp96_enhancement_package_proposal_20261213.md), lines 112, 291 and 302, each an example of the link format (link text in square brackets followed by the URL in parentheses). The checker reports them as `broken link: …: url`. They are not product or documentation regressions, and the approved record is preserved unchanged. A docs-only CI run that touches that file will report them; the same example in this report was reworded in `404255f`.
+
+### 28.9 Temporary local working copies
+
+The three working copies used to build the package in parallel (`diski9-enh-k`, `diski9-enh-ade`, `diski9-enh-lucy`, on local branches `enh/k`, `enh/ade`, `enh/lucy`) have no uncommitted changes and no stashes, and each branch has 0 commits that are not in `feature/phase-9-lucy` (merged at `96de67c`, `bc1f34e` and `c00861b`). They hold no unique work and were never pushed. They are local to this session's container and can be removed safely; they are left in place until the owner asks.
