@@ -2535,3 +2535,8 @@ The live acceptance record (§26.12) and its financial reconciliation are unchan
 - **Updated tests:** `test_cp96s3` (replace with nothing to replace → add), `test_cp96s3_collab` (scenario) and `test_cp96f_judgement` (no "card" in the demo reply).
 
 **Further live check:** not proposed. The corrected paths are deterministic and covered end to end offline: server validation, instruction text, and the browser client against the real worker bridge. Live behaviour of the reworded instructions follows the accepted model behaviour (Lucy already used `add` correctly once told nothing could be replaced).
+
+**Verification.**
+- Local: `test_cp96s3_correct.py` 7 passed; the live-client browser tests passed; the Lucy, C2b and research suites gave 671 passed and 1 skipped; `ruff check .` and `ruff format --check .` were clean (918 files).
+- Integrated CI 240 (run `49061546964`, commit `41a88c3`, the one authorised run for this checkpoint): **success**. 5,605 passed, 0 failed, 2 skipped. Lint and format passed. The pytest run took 3,596.8 s (about 1 h). There are 5 more tests than CI 239: the 7 new tests, less the removed `no_effect_to_replace` case and the old card-wording assertion folded into the updated tests. The skips are the two explained `livekit-api` optional-package skips; the runner did not hit the hardware-dependent AVX512F skip.
+- No paid provider or live LiveKit calls, API-Football requests, migrations or deployments were made.
