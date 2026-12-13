@@ -385,6 +385,8 @@ const { chromium } = require('playwright');
     await shot('dock', false);
     // the dock closes, and survives navigation (same session)
     await p.locator('.lucy-dock-close').click();
+    // closing runs two chained clientside callbacks: wait for the closed class, then read it
+    await p.waitForFunction(() => !document.querySelector('.lucy-dock.open'), null, { timeout: 5000 });
     r.dockClosed = await p.evaluate(() => !document.querySelector('.lucy-dock.open'));
     await p.locator('.nav-link', { hasText: 'Training Ground' }).first().click();
     await p.locator('.lucy-fab').click();
