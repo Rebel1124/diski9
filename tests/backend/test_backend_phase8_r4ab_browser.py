@@ -124,7 +124,8 @@ const { chromium } = require('playwright');
       r.outcomeRow = await p.evaluate(() => {
         const g = document.querySelector('.ch-outs.n3');
         if (!g) return null;
-        const tops = [...g.children].map(e => Math.round(e.getBoundingClientRect().top));
+        // the cards themselves (CP9.6 K: a card with a Model Signal sits in a wrapper)
+        const tops = [...g.querySelectorAll('.ch-out')].map(e => Math.round(e.getBoundingClientRect().top));
         return new Set(tops).size === 1;
       });
       r.ineligibleCards = await p.locator('.ch-fx-ineligible').count();

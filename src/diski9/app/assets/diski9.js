@@ -47,9 +47,12 @@ document.addEventListener("keydown", function (e) {
    keyboard (Tab, Enter/Space) and touch working without hover. When one opens it is
    positioned in the viewport (fixed, clamped to 12 px margins) so it is never clipped
    by a scrolling table or the screen edge; only one is open at a time; Escape or a tap
-   outside closes it and returns focus to its icon. */
+   outside closes it and returns focus to its icon. CP9.6: the Model Signal pills on the
+   outcome cards (``.ch-sig``) share this behaviour. */
 (function () {
   const MARGIN = 12;
+  const SEL = "details.term-info, details.ch-sig";
+  const OPEN = "details.term-info[open], details.ch-sig[open]";
   function place(d) {
     const pop = d.querySelector(":scope > .info-pop");
     const btn = d.querySelector(":scope > summary");
@@ -69,29 +72,29 @@ document.addEventListener("keydown", function (e) {
     }
   }
   function closeAll(except) {
-    document.querySelectorAll("details.term-info[open]").forEach(function (d) {
+    document.querySelectorAll(OPEN).forEach(function (d) {
       if (d !== except) d.open = false;
     });
   }
   document.addEventListener("toggle", function (e) {
     const d = e.target;
-    if (!(d instanceof HTMLDetailsElement) || !d.classList.contains("term-info")) return;
+    if (!(d instanceof HTMLDetailsElement) || !d.matches(SEL)) return;
     if (d.open) { closeAll(d); place(d); }
   }, true);
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Escape") return;
-    const d = document.querySelector("details.term-info[open]");
+    const d = document.querySelector(OPEN);
     if (!d) return;
     d.open = false;
     const s = d.querySelector(":scope > summary");
     if (s) s.focus();
   });
   document.addEventListener("click", function (e) {
-    if (!e.target.closest || e.target.closest("details.term-info")) return;
+    if (!e.target.closest || e.target.closest(SEL)) return;
     closeAll(null);
   });
   function reflow() {
-    document.querySelectorAll("details.term-info[open]").forEach(place);
+    document.querySelectorAll(OPEN).forEach(place);
   }
   window.addEventListener("resize", reflow);
   window.addEventListener("scroll", reflow, true);

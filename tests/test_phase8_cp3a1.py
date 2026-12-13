@@ -164,10 +164,10 @@ def test_internal_links_use_the_new_routes():
     sources = "\n".join(p.read_text() for p in SRC.rglob("*.py"))
     assert 'href="/challenge"' not in sources and "next=/challenge" not in sources
     assert 'href=f"/?fixture=' not in sources and 'href=f"/lab?fixture=' not in sources
-    # CP3A-3: every Match Lab link names its context (builder card and guidance panel)
-    # (builder card, guidance panel and, R4, the not-currently-eligible card)
-    assert sources.count("CHALLENGE if round_id else RESEARCH, round_id)") == 3
-    # the rendered risk-panel links are checked in test_a3_guidance
+    # CP3A-3: every Match Lab link names its context (builder card and, R4, the
+    # not-currently-eligible card; the guidance panel's links went with the high-risk
+    # underdog warning, retired in CP9.6 K)
+    assert sources.count("CHALLENGE if round_id else RESEARCH, round_id)") == 2
 
 
 def test_learn_page_is_a_plain_page():
