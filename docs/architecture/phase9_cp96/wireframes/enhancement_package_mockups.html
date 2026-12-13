@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Enhancement package mockups</title>
+<!-- Illustrative static mockups for the consolidated CP9.6 enhancement proposal (13 Dec 2026).
+     Not application code. Colours are the application's tokens (style.css :root); the two
+     proposed new tokens are --streak-won-* (from --win), --streak-lost-* (from --loss) and
+     --signal-* (muted coral). Data shown is invented for illustration only. -->
+<style>
+:root{--bg:#0d1117;--surface:#151b23;--s2:#1b232d;--border:#2a3441;--text:#e6edf3;--muted:#8b98a5;
+--accent:#2dd4bf;--accent-dim:rgba(45,212,191,.14);--accent-line:rgba(45,212,191,.42);
+--win:#3fb950;--draw:#8b98a5;--loss:#f85149;--home:#60a5fa;--drawc:#36c9a8;--away:#e5ae52;
+--b-found:#34d399;--b-bal:#60a5fa;--b-chal:#f2b84b;--b-found-dim:rgba(52,211,153,.14);
+--lucy:#60a5fa;--gold:#f2b84b;
+/* proposed */
+--streak-won:#7ee08f;--streak-won-dim:rgba(63,185,80,.13);--streak-won-line:rgba(63,185,80,.45);
+--streak-lost:#ff9a93;--streak-lost-dim:rgba(248,81,73,.12);--streak-lost-line:rgba(248,81,73,.45);
+--signal:#f4a08a;--signal-dim:rgba(240,128,104,.14);--signal-line:rgba(240,128,104,.55)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+.page{max-width:1180px;margin:0 auto;padding:18px 16px 40px}
+h1{font-size:20px;margin:0 0 4px}.lead{color:var(--muted);font-size:13px;margin:0 0 16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px}
+.panel{background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:12px 14px;min-width:0}
+.tag{display:inline-block;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:#0d1117;background:var(--gold);padding:1px 7px;border-radius:4px;margin-bottom:8px}
+.h{font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin:0 0 8px;font-weight:600}
+.muted{color:var(--muted)}.small{font-size:12px}
+.note{font-size:12px;color:var(--muted);border-top:1px dashed var(--border);margin-top:10px;padding-top:8px}
+/* C. Talking About */
+.mlbtn{display:flex;align-items:center;gap:8px;width:100%;padding:9px 12px;border-radius:8px;border:1px solid var(--accent-line);background:var(--accent-dim);color:var(--accent);font-weight:600;font-size:14px;text-decoration:none;margin:0 0 10px}
+.mlbtn .arrow{margin-left:auto}
+.select{border:1px solid var(--border);background:var(--s2);border-radius:8px;padding:7px 10px;display:flex;justify-content:space-between;margin-bottom:6px}
+.pill{display:inline-block;border:1px solid var(--border);border-radius:999px;padding:0 8px;font-size:11.5px}
+.ok{color:var(--accent);border-color:var(--accent-line)}
+.kv{display:flex;gap:14px;margin:6px 0;font-variant-numeric:tabular-nums}
+/* B. Probabilities */
+table.prob{width:100%;border-collapse:collapse;table-layout:fixed;font-variant-numeric:tabular-nums}
+table.prob col.o{width:34%}table.prob col.n{width:22%}
+table.prob th{font-size:12px;font-weight:600;color:var(--muted);text-align:center;padding:4px 2px;border-bottom:1px solid var(--border)}
+table.prob th:first-child,table.prob td:first-child{text-align:left}
+table.prob td{padding:5px 2px;text-align:center;border-bottom:1px solid rgba(42,52,65,.5);color:var(--text)}
+.seg{display:flex;gap:4px;margin-bottom:8px}.seg span{border:1px solid var(--border);border-radius:999px;padding:1px 9px;font-size:12px;color:var(--muted)}
+.seg span.on{color:var(--text);border-color:var(--muted)}
+.viewlbl{font-size:12px;margin:0 0 6px}
+/* K. outcome cards */
+.outs{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;margin-top:10px}
+.cardwrap{position:relative}
+.out{width:100%;text-align:left;background:var(--s2);color:var(--text);border:1px solid var(--border);border-left:4px solid var(--border);border-radius:8px;padding:7px 9px;display:flex;flex-direction:column;gap:2px;min-height:64px;font:inherit}
+.out.f{border-left-color:var(--b-found)}.out.b{border-left-color:var(--b-bal)}.out.c{border-left-color:var(--b-chal)}
+.top{display:flex}.name{font-weight:600;font-size:13.5px}.odds{margin-left:auto;font-weight:650}
+.nums{display:flex;gap:8px;font-size:12px}
+.btag{font-size:11.5px;color:var(--muted)}
+.sig{position:absolute;top:-9px;right:8px;display:inline-flex;align-items:center;gap:4px;min-height:22px;padding:1px 8px;border-radius:999px;border:1px solid var(--signal-line);background:#2a1f1d;color:var(--signal);font-size:11px;font-weight:600;cursor:pointer}
+.sig svg{width:11px;height:11px}
+.pop{margin-top:8px;max-width:330px;background:var(--surface);border:1px solid var(--signal-line);border-radius:8px;padding:8px 10px;font-size:12.5px;box-shadow:0 6px 18px rgba(0,0,0,.45)}
+/* A. LOS */
+.envrow{display:flex;align-items:center;gap:8px;font-size:13px}
+.hda{display:flex;height:12px;border-radius:999px;overflow:hidden;margin:6px 0 4px}
+.hda i{display:block}
+.hda .h1{background:var(--home)}.hda .d1{background:var(--drawc)}.hda .a1{background:var(--away)}
+.hdaleg{display:flex;gap:12px;flex-wrap:wrap;font-size:12.5px;font-variant-numeric:tabular-nums}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:4px;vertical-align:middle}
+/* E. streaks */
+.rrow{display:flex;align-items:center;flex-wrap:wrap;gap:6px 8px;padding:6px 0;border-bottom:1px solid rgba(42,52,65,.6)}
+.team{font-weight:600;min-width:110px}
+.res{display:inline-flex;width:20px;height:20px;border-radius:4px;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#0d1117}
+.W{background:var(--win)}.D{background:var(--draw)}.L{background:var(--loss)}
+.streak{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:1px 9px;font-size:12px;font-weight:600}
+.streak.won{background:var(--streak-won-dim);border:1px solid var(--streak-won-line);color:var(--streak-won)}
+.streak.lost{background:var(--streak-lost-dim);border:1px solid var(--streak-lost-line);color:var(--streak-lost)}
+.facts{flex-basis:100%;font-size:12px;color:var(--muted)}
+/* F. prose */
+.before,.after{border-radius:8px;padding:8px 10px;font-size:13.5px;margin:6px 0}
+.before{background:#1d1416;border:1px solid #4a2a2e;overflow:hidden;white-space:nowrap;text-overflow:clip}
+.after{background:var(--accent-dim);border:1px solid var(--accent-line);border-left:3px solid var(--accent);overflow-wrap:anywhere}
+.src{color:var(--accent);text-decoration:none;border-bottom:1px dotted var(--accent)}
+.cite{display:inline-block;font-size:11px;border:1px solid var(--border);border-radius:999px;padding:0 6px;color:var(--muted);text-decoration:none;vertical-align:1px}
+/* J. composer */
+.composer{border:1px solid var(--border);border-radius:10px;padding:8px;background:var(--s2)}
+.composer .txt{min-height:36px;color:var(--text)}
+.composer .row{display:flex;align-items:center;gap:8px;margin-top:6px}
+.send{margin-left:auto;border-radius:8px;padding:5px 14px;border:1px solid var(--border);color:var(--muted)}
+.wait{font-size:12.5px;color:var(--gold);display:flex;gap:6px;align-items:center}
+.state{font-size:12px;margin:3px 0;color:var(--muted)}
+.state b{color:var(--text)}
+code{font-size:12px;background:var(--s2);padding:0 4px;border-radius:4px}
+</style>
+</head>
+<body>
+<div class="page">
+<h1>Consolidated enhancement package: illustrative mockups</h1>
+<p class="lead">Static illustrations for owner review (13 Dec 2026). Uses the application's colour tokens; teams and figures are invented. Not implemented.</p>
+<div class="grid">
+
+<section class="panel" id="c">
+<span class="tag">C · Talking About</span>
+<div class="h">Talking about</div>
+<a class="mlbtn" href="#c"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="m6.5 6.5 3 3"/><path d="m9.5 6.5-3 3"/><circle cx="16" cy="16" r="2"/><path d="M8 16h4"/></svg>Open in Match Lab<span class="arrow">→</span></a>
+<div class="select"><span>Hull City v Tottenham</span><span class="muted">▾</span></div>
+<div class="small muted">Premier League · Sat 13 Dec, 17:00 SAST</div>
+<div style="margin:6px 0"><span class="pill ok">Diski 9 model available</span></div>
+<div class="kv"><span>Estimated goals <b>1.21 – 1.64</b></span></div>
+<div class="kv small"><span>Home 29%</span><span>Draw 25%</span><span>Away 46%</span></div>
+<div class="small muted">From the Diski 9 Goal Model, before any research.</div>
+<div class="note">Full width, teal tint, border and text; Match Lab (tactics) icon and arrow; hover, focus and disabled states. Navigates explicitly to Lucy's current match; the navbar Match Lab link keeps its own behaviour.</div>
+</section>
+
+<section class="panel" id="b">
+<span class="tag">B · Probabilities</span>
+<div class="h">Probabilities</div>
+<div class="seg"><span class="on">Match Result</span><span>BTTS</span><span>Over/Under 2.5</span></div>
+<p class="viewlbl muted">Showing: <b style="color:var(--text)">Lucy's research</b> (original)</p>
+<table class="prob">
+<colgroup><col class="o"><col class="n"><col class="n"><col class="n"></colgroup>
+<thead><tr><th>Outcome</th><th>Diski 9 model</th><th>Lucy's research</th><th>Market</th></tr></thead>
+<tbody>
+<tr><td>Hull City</td><td>29.4%</td><td>27.8%</td><td>31.2%</td></tr>
+<tr><td>Draw</td><td>25.1%</td><td>25.0%</td><td>26.0%</td></tr>
+<tr><td>Tottenham</td><td>45.5%</td><td>47.2%</td><td>42.8%</td></tr>
+</tbody></table>
+<div class="note">Odds column removed (Lucy interface only). Equal-width, centred numeric columns; one foreground colour; outcome labels left-aligned. Footnote kept: market prices last updated 13 Dec 09:40 SAST, margin removed.</div>
+</section>
+
+<section class="panel" id="k">
+<span class="tag">K · Model Signal (Home and Match Lab cards)</span>
+<div class="h">Outcome cards</div>
+<div class="outs">
+<div class="cardwrap">
+<div class="out f"><div class="top"><span class="name">Home</span><span class="odds">1.52</span></div><div class="nums"><span>Mkt 64%</span><span class="muted">D9 61%</span></div><span class="btag">Foundation</span></div>
+</div>
+<div class="cardwrap">
+<div class="out b"><div class="top"><span class="name">Draw</span><span class="odds">3.60</span></div><div class="nums"><span>Mkt 27%</span><span class="muted">D9 25%</span></div><span class="btag">Balanced</span></div>
+</div>
+<div class="cardwrap">
+<div class="out c"><div class="top"><span class="name">Away</span><span class="odds">5.25</span></div><div class="nums"><span>Mkt 18%</span><span class="muted">D9 30%</span></div><span class="btag">Challenger</span></div>
+<span class="sig" role="button" tabindex="0" aria-expanded="false"><svg viewBox="0 0 12 12" fill="currentColor"><circle cx="6" cy="6" r="4"/></svg>Model Signal</span>
+</div>
+</div>
+<div class="small muted" style="margin-top:10px">Explanation when opened (tap, click or Enter on "Model Signal"):</div>
+<div class="pop">The Diski 9 model estimates a materially higher probability than the market for this outcome. Explore the Match Lab to understand why.</div>
+<div class="note">A separate control on the card's top-right edge, outside the selection button: tap, click or Enter opens the explanation; Escape or tapping elsewhere closes it. The odds stay where they are. Same colour and wording pattern in both directions; no arrows. Bucket colours unchanged. The High Risk tag is removed.</div>
+</section>
+
+<section class="panel" id="a">
+<span class="tag">A · League Outcome Statistics</span>
+<div class="h">Average goals per match ▾</div>
+<div class="envrow"><span>Premier League: home teams score 1.52 and away teams 1.31 goals per match on average (152 matches).</span></div>
+<div style="margin-top:10px;font-weight:600;font-size:13px">Results this season</div>
+<div class="hda" role="img" aria-label="Premier League results this season: 67 home wins, 39 draws, 46 away wins, from 152 matches"><i class="h1" style="width:44%"></i><i class="d1" style="width:26%"></i><i class="a1" style="width:30%"></i></div>
+<div class="hdaleg"><span><i class="dot" style="background:var(--home)"></i>Home win 44%</span><span><i class="dot" style="background:var(--drawc)"></i>Draw 26%</span><span><i class="dot" style="background:var(--away)"></i>Away win 30%</span><span class="muted">152 matches</span></div>
+<div class="note">Same 152 completed, eligible league matches before kickoff as the goals figure (minimum 20). Descriptive league context, not a probability for this match.</div>
+</section>
+
+<section class="panel" id="e">
+<span class="tag">D + E · Recent results (Match Lab Investigate)</span>
+<div class="h">Recent results</div>
+<div class="rrow"><span class="team">Hull City</span><span class="res L">L</span><span class="res L">L</span><span class="res L">L</span><span class="res L">L</span><span class="res W">W</span><span class="res D">D</span><span class="streak lost">Lost last 4</span><span class="facts">Last 6 league matches: W1 D1 L4 · scored 5, conceded 11 · 17th</span></div>
+<div class="rrow"><span class="team">Tottenham</span><span class="res W">W</span><span class="res W">W</span><span class="res W">W</span><span class="res D">D</span><span class="res W">W</span><span class="res L">L</span><span class="streak won">Won last 3</span><span class="facts">Last 6 league matches: W4 D1 L1 · scored 12, conceded 5 · 4th</span></div>
+<div class="small muted" style="margin-top:6px">Most recent first. Match list (date, opponent, venue, score) one click deeper, as today.</div>
+<div class="note">Replaces "Recent form (Diski Form Score)": the score tiles, league-average score, venue score and calculation table are retired from active display. No indicator for draws, unbeaten or winless runs.</div>
+</section>
+
+<section class="panel" id="f">
+<span class="tag">F + H · Prose and citations</span>
+<div class="h">Before (today)</div>
+<div class="before">Hull's injury list worsened [BBC Sport](https://www.bbc.co.uk/sport/football/articles/c9x7k2?utm_source=chatgpt.com&amp;utm_medium=referral) (E7), see fixture 1557512 …</div>
+<div class="h" style="margin-top:10px">After</div>
+<div class="after">Hull's injury list worsened, according to <a class="src" href="#f">BBC Sport</a> <a class="cite" href="#f" title="Evidence: BBC Sport, 12 Dec">source</a>.</div>
+<div class="note">Links rendered as safe components (http/https only, tracking parameters removed from the link, opened in a new tab). Evidence numbers in sealed research text become a small "source" link to the same evidence entry, so traceability stays. Long text wraps instead of widening the page.</div>
+</section>
+
+<section class="panel" id="j">
+<span class="tag">J · Sending while a match loads</span>
+<div class="composer"><div class="txt">How do Spurs set up away from home?</div>
+<div class="row"><span class="wait">◌ Waiting for Hull City v Tottenham to finish loading. Your message hasn't been sent; press Send when it's ready.</span><span class="send">Send</span></div></div>
+<div class="note">
+<div class="state"><b>Waiting:</b> held while the match loads; text kept; nothing sent.</div>
+<div class="state"><b>Processing:</b> "Thinking…" with the pending message (as today).</div>
+<div class="state"><b>Not sent:</b> message returned to the box, with the reason (as today, including the timed-out session notice).</div>
+<div class="state"><b>Failed after sending:</b> "It may have reached Lucy"; no claim about charges (as today).</div>
+</div>
+</section>
+
+<section class="panel" id="i">
+<span class="tag">I · Zero adjustments</span>
+<div class="rrow"><span class="team">Today</span><span>±0.00 xG</span><span class="muted small">and "−0.00 xG" for tiny negatives</span></div>
+<div class="rrow"><span class="team">Proposed</span><span>0.00 xG</span><span class="muted small">+0.10 xG · −0.05 xG unchanged</span></div>
+<div class="note">Rounded first, sign chosen after, so negative zero never appears. Values, validation and sealed records are unchanged.</div>
+</section>
+
+</div>
+</div>
+</body>
+</html>
