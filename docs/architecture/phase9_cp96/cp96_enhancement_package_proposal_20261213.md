@@ -690,3 +690,83 @@ There are no intermediate checkpoints unless a step finds a material problem, wh
 9. CP9.8: voice.
 
 Model Signal is no longer a separate checkpoint after CP9.6 closure.
+
+---
+
+## 9. Owner approval and clarifications (13 Dec 2026)
+
+**The owner formally approved the proposal, covering all eleven workstreams A–K including Model Signal, and authorised implementation of the essential package** (register P9-CP96-ENH-APPROVED). The 38–55 h estimate is accepted as a planning estimate.
+
+**All ten §7 decisions accepted, with these clarifications:**
+1. **D-1.** Retire the Form Score, league-average score, venue score and form differences from active presentation and from Lucy's tools and instructions. The engine payload and cached data stay as they are: no `ENGINE_VERSION` bump and no recomputation. Document the retained fields as dormant legacy data.
+2. **Blocked but eligible cards** show Model Signal. All selection restrictions and eligibility safeguards stay enforced.
+3. **The 1e-9 tolerance** applies only to the threshold comparison, never to probability validity or eligibility checks.
+4. **The coral pill** is a separate control. Opening or closing its explanation never selects or deselects the outcome.
+5. **Full-season streak window, no 8-match cap.** Season, competition, eligibility and cutoff conventions apply. Never state an exact full streak length where incomplete historical coverage prevents it from being established.
+6. **Held message:** clear feedback, no automatic dispatch after loading.
+7. **Streak labels:** "Won last N" (muted green) and "Lost last N" (muted red). No unbeaten, winless or draw indicators.
+8. **Tracking parameters:** only known tracking parameters are removed, and only from presented links. Functional query parameters are kept; stored URLs and sealed records are unchanged.
+9. **League Outcome Statistics minimum:** 20 matches. Other sample thresholds are unchanged.
+10. **Evidence references:** rendered as linked "source" references in sealed research presentation. The identifiers, associations, records and hashes are unchanged.
+
+**Design refinements:**
+- **Recent Results:**
+  - add a small "Most recent first" caption;
+  - keep the expandable match list;
+  - keep the visible results window and the full-season streak visibly distinct, so a streak can be longer than the results shown.
+- **League Statistics:**
+  - the section heading becomes "League Statistics", holding the goals-per-match description, the home/draw/away bar and the sample size;
+  - both sets of figures use the same eligible matches and cutoff;
+  - Lucy has the same read-only figures, subject to the existing state and context safeguards;
+  - on the sealed-first path, the figures must match the sealed context and cutoff, and must never mix later results into an earlier research context.
+- **Probabilities card:** three genuinely equal columns, symmetric spacing, centred headings and values, and the standard foreground colour in all three markets. View labels, scenario distinctions and freshness disclosures are kept.
+- **Open in Match Lab:** as proposed. Dedicated navigation and the independent navbar behaviour are preserved.
+- **Model Signal:**
+  - the pill never obscures the odds, the outcome label or the bucket information, especially at phone width;
+  - the explanation works by keyboard, mouse and touch without triggering selection;
+  - the wording, threshold and inputs are as approved;
+  - it is not shown in the tracker or final review;
+  - High Risk retirement is completed, with general risk education and functional safeguards preserved.
+- **Citations:**
+  - only recognised evidence references are transformed; unrelated numbers and text are untouched;
+  - rendering is safe, with defensive wrapping and the existing traceability.
+- **New in F: "What could change this?"**
+  - The standalone paragraph between Lucy's recommendation card and the Match Reference moves into an accessible click-to-open popover inside the recommendation card, placed immediately above the gold invitation. It is collapsed by default and labelled "What could change this?" with a small information icon in secondary text.
+  - **Interaction:**
+    - opens by mouse, keyboard or touch;
+    - links stay usable;
+    - stays open until dismissed (close, outside click or Escape);
+    - accessible focus handling;
+    - fits the viewport, with internal vertical scrolling and wrapping;
+    - no horizontal overflow.
+  - **Content:**
+    - the full content is preserved and rendered with the F improvements;
+    - nothing is summarised or truncated;
+    - material warnings that must stay visible remain visible.
+  - **Layout:**
+    - the standalone paragraph is removed;
+    - the sentence "The resulting estimated goals and probabilities are in the Match Reference below." is kept;
+    - the same treatment applies wherever the component appears in saved research views.
+  - Presentation only.
+- **Held message, fixture change:** if the selected match changes while a message is held, the retained message is never reinterpreted or dispatched against the new match. The text is kept, the change of context is stated, and a deliberate send against the newly selected match is required. The owner always knows which match the message goes with.
+- **G, H and I:** approved as proposed.
+
+**Not authorised:**
+- D-2 payload removal, an `ENGINE_VERSION` bump or recomputation;
+- unrelated dead-component cleanup;
+- Lucy access to Model Signal;
+- further Model Signal calibration or research infrastructure;
+- new indicators or composite form ratings;
+- paid research, live AI calls, fact-checks, API-Football requests, migrations and deployments;
+- any change to:
+  - the Goal Model, Power & Tempo, market and odds calculations;
+  - the research methodology, sealed records and hashes;
+  - eligibility and scoring, portfolio construction and Your View;
+  - configuration fingerprints, authorisation, financial safeguards and spending limits;
+- CP9.7 and CP9.8.
+
+**Process:**
+- Implement in the approved sequence without intermediate checkpoints.
+- Stop and report if a material architectural, mathematical, security or integrity issue appears.
+- One integrated CI after the targeted and regression suites. A red CI is reported with evidence before any further change or run.
+- Then a consolidated completion report, and stop for owner acceptance. CP9.6 is not closed until the owner accepts.
