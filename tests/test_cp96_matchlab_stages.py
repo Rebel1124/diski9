@@ -175,7 +175,7 @@ def test_investigate_cards_share_one_layout_and_matches_are_separate(demo):
     form = _find(inv, lambda c: "inv-form" in str(getattr(c, "className", "")).split())[0]
     titles = [_text(c.children[0]) for c in form.children if isinstance(c, html.Details)]
     # CP9.6-D: the Form Score "Calculation and detail" is retired; the match list stays
-    assert titles == ["Matches used for recent form"]
+    assert titles == ["Recent league matches"]
 
 
 def test_stage_navigation_bar(demo):

@@ -48,7 +48,7 @@ WORKSPACE_RULES = (
     "judgement rules. League outcome statistics (home win, draw, away win shares) are "
     "league context, never a probability for this match.\n"
     "- Written replies in short paragraphs. Light emphasis is fine: **bold**, *italics* and "
-    "short bulleted or numbered lists. No tables, headings, links or code.\n"
+    "short bulleted or numbered lists. No tables, headings or code (links only as below).\n"
     "- Sources: name them in words (for example, BBC Sport reported...). If a link is "
     "genuinely needed, write it only as [source name](url). Never write evidence numbers "
     "(such as E7), internal fixture ids or raw URLs.\n"

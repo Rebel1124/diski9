@@ -865,3 +865,17 @@ def test_browser_held_message_waits_says_so_and_never_sends_itself(env):
         s = svc.open()
         assert [t.text for t in s.thread(D.MAIN).turns if t.role == "owner"] == [text]
         assert [t for t in s.thread(D.OTHER).turns if t.role == "owner"] == []
+
+
+def test_shortened_reason_never_cuts_inside_a_link():
+    """The default one-line reason (about 220 characters) moves its cut before a link
+    rather than splitting it; the full text is unchanged one click away."""
+    from diski9.app.lucy_research_ui import _first_sentence
+
+    link = "[BBC Sport](https://www.bbc.co.uk/sport/football/articles/abc?utm_source=x)"
+    text = "Lineups are due later " + "x" * 180 + " per " + link + " and more after."
+    short = _first_sentence(text)
+    assert short.endswith("…") and "](" not in short and "https://" not in short
+    # a full stop inside a URL is not a sentence end
+    assert _first_sentence("See https://example.com/a.b. c then. Next.").endswith("then.")
+    assert _first_sentence("Short one. Second.") == "Short one."

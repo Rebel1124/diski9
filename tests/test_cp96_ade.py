@@ -410,7 +410,7 @@ def test_recent_results_card_replaces_the_form_score(data):
         assert "-".join(_text(c) for c in chips) == r["teams"][s]["form"]["sequence"]
         assert _text(row).startswith(r["teams"][s]["team"])
     matches = [c for c in _find(card, lambda c: isinstance(c, html.Details))
-               if _text(c.children[0]) == "Matches used for recent form"]  # fmt: skip
+               if _text(c.children[0]) == "Recent league matches"]  # fmt: skip
     assert len(matches) == 1 and not getattr(matches[0], "open", False)
     for s in ("home", "away"):
         for m in r["teams"][s]["form"]["matches"]:
@@ -425,9 +425,9 @@ def test_recent_facts_line_from_the_payload(data):
         w, dr, lo = (sum(m["result"] == x for m in rows) for x in "WDL")
         gf = sum(int(m["score"].split("-")[0]) for m in rows)
         ga = sum(int(m["score"].split("-")[1]) for m in rows)
-        pos = r["league_position"][s]["position"]
-        expect = f"Last {n} league matches: W{w} D{dr} L{lo} · scored {gf}, conceded {ga} · "
-        assert lab.recent_facts(r, s) == expect + rt._ordinal(pos)
+        expect = f"Last {n} league matches: W{w} D{dr} L{lo} · scored {gf}, conceded {ga}"
+        # no league position here: the League positions card is the single place for it
+        assert lab.recent_facts(r, s) == expect
 
 
 def test_short_and_empty_windows_and_old_payloads_render(data):

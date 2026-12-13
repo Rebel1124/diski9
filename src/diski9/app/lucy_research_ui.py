@@ -15,6 +15,8 @@ CP9.7. State C shows words only.
 
 from __future__ import annotations
 
+import re
+
 from dash import ALL, Input, Output, State, ctx, html, no_update
 from dash.exceptions import PreventUpdate
 
@@ -249,15 +251,28 @@ def _direction(f: dict, numbers: bool) -> str:
     return {"down": "neg", "up": "pos"}.get(f.get("direction"), "zero")
 
 
+_LINKISH = re.compile(r"\[[^\]]*\]\([^)]*\)|https?://\S+")
+
+
 def _first_sentence(text: str | None) -> str:
     """The research's own rationale, shortened for the default view (the full text stays
     one click away; nothing is rewritten)."""
     t = " ".join((text or "").split())
+    # never cut inside a link ([name](url) or a bare URL): a cut there moves before it
+    spans = [m.span() for m in _LINKISH.finditer(t)]
+
+    def safe(k: int) -> int:
+        return next((a for a, b in spans if a < k < b), k)
+
     for end in (". ", "; "):
         k = t.find(end)
+        while k > 0 and any(a < k < b for a, b in spans):
+            k = t.find(end, k + 1)
         if 0 < k < 220:
             return t[: k + 1].rstrip(";") + ("" if end == ". " else ".")
-    return t if len(t) <= 220 else t[:217].rstrip() + "\u2026"
+    if len(t) <= 220:
+        return t
+    return t[: safe(217)].rstrip() + "\u2026"
 
 
 def refs(v: dict, c) -> Refs:

@@ -593,7 +593,7 @@ def test_recent_results_card_facts_then_match_list(data):
                 and _text(c.children[0]) == "Calculation and detail"]  # fmt: skip
     # the matches stay their own expander (collapsed by default)
     matches = [c for c in _find(form, lambda c: isinstance(c, html.Details))
-               if _text(c.children[0]) == "Matches used for recent form"]  # fmt: skip
+               if _text(c.children[0]) == "Recent league matches"]  # fmt: skip
     assert len(matches) == 1 and not getattr(matches[0], "open", False)
 
 

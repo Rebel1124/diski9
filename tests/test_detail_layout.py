@@ -116,7 +116,7 @@ def test_recent_results_and_results_in_matches_used(data):
     matches = [
         a
         for a in _find(form, lambda c: isinstance(c, html.Details))
-        if _text(a.children[0]) == "Matches used for recent form"
+        if _text(a.children[0]) == "Recent league matches"
     ][0]
     tables = _find(matches, lambda c: isinstance(c, html.Table))
     assert len(tables) == 2

@@ -50,7 +50,6 @@ from diski9.odds.value import (
     sign_class,
 )
 from diski9.screener import goal_model as gm
-from diski9.screener import ratings as rt
 from diski9.screener import streaks as stk
 from diski9.screener.starting_point import (  # noqa: F401  (re-exported, D-A6)
     MODEL_SOURCE_LABEL,
@@ -1021,8 +1020,8 @@ STREAK_WINDOW_NOTE = (
 
 
 def recent_facts(r: dict, side: str) -> str:
-    """'Last 6 league matches: W1 D1 L4 · scored 5, conceded 11 · 17th' from the cached
-    payload's own match list and computed league position (nothing recalculated)."""
+    """'Last 6 league matches: W1 D1 L4 · scored 5, conceded 11' from the cached
+    payload's own match list (nothing recalculated)."""
     rows = r["teams"][side]["form"].get("matches") or []
     n = len(rows)
     if n == 0:
@@ -1037,9 +1036,8 @@ def recent_facts(r: dict, side: str) -> str:
         f"{head}: W{res.count('W')} D{res.count('D')} L{res.count('L')}",
         f"scored {sum(g[0] for g in goals)}, conceded {sum(g[1] for g in goals)}",
     ]
-    pos = ((r.get("league_position") or {}).get(side) or {}).get("position")
-    if pos:
-        parts.append(rt._ordinal(int(pos)))
+    # league position is not repeated here: the League positions card shows it with its
+    # source (official standings when available), so the page never shows two positions
     return " · ".join(parts)
 
 
@@ -1095,7 +1093,7 @@ def recent_results(r: dict, streaks: dict | None = None) -> html.Details:
     return accordion(
         "Recent results",
         html.Div([*rows, *notes], className="recent-summary"),
-        matches_section(r, "1X2", "Matches used for recent form"),
+        matches_section(r, "1X2", "Recent league matches"),
     )
 
 
