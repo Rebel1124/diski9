@@ -2598,7 +2598,7 @@ Screenshots from the merged tree are in [`evidence/enh_20261213/`](evidence/enh_
   - Full-width teal button directly under the "Talking about" heading, using the new `--accent-line` token and the Match Lab (`tactics`) icon with an arrow.
   - Hover, focus and disabled states. The target and the navbar behaviour are unchanged.
 - **F/H. Prose and citations.**
-  - `lucy_markdown` renders `[text](url)` and bare URLs as `html.A`, for http(s) URLs with a host only:
+  - `lucy_markdown` renders Markdown links (link text in square brackets followed by the URL in parentheses) and bare URLs as `html.A`, for http(s) URLs with a host only:
     - only known tracking parameters are removed, and functional parameters are kept;
     - links use `target=_blank` and `rel="noopener noreferrer nofollow"`;
     - the visible text is the link text or the site name, never a full URL.
