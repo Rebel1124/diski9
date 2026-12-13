@@ -6,8 +6,8 @@ Detail panel for a selected fixture (CP9.6-B/C restructure: four stages, free na
                    selected market's probabilities, labelled model / market-implied / Your View
   Identify         model estimate (estimated goals, probabilities, "How it's calculated"),
                    Power & Tempo card (``power_tempo``), statistics time basis
-  Investigate      form, the goals market's recent record, league positions, head-to-head
-                   (context only; never changes the model)
+  Investigate      recent results, the goals market's recent record, league positions,
+                   head-to-head (context only; never changes the model)
   Evaluate         the adjustment grid (match context, four categories, your estimated goals;
                    − / + steppers) and Your View (breakdown, every market, changes in pp)
   Decide           your view against the market (model, yours, market, odds, edge, EV) for
@@ -50,6 +50,8 @@ from diski9.odds.value import (
     sign_class,
 )
 from diski9.screener import goal_model as gm
+from diski9.screener import ratings as rt
+from diski9.screener import streaks as stk
 from diski9.screener.starting_point import (  # noqa: F401  (re-exported, D-A6)
     MODEL_SOURCE_LABEL,
     starting_point,
@@ -59,15 +61,10 @@ from . import education, scoreline, stages
 from .data import LEAGUE_SHORT, MARKET_KEYS, MARKET_OF, OddsView, ScreenerData, goals2, pct1
 from .icons import icon
 from .views import (
-    FORM_TOOLTIP,
     LIMITED_GOALS,
     MARKET_TITLE,
     _market_card,
     accordion,
-    benchmark_explanation,
-    form_benchmark_block,
-    form_breakdown_table,
-    form_tile,
     goals_breakdown_table,
     h2h_section,
     info,
@@ -77,7 +74,6 @@ from .views import (
     positions_section,
     record_tile,
     sequence,
-    venue_context_block,
 )
 
 OUTCOME_KEY = {
@@ -1014,57 +1010,107 @@ def model_calculation(r: dict) -> html.Details:
 
 
 # ------------------------------------------------------------ B. context
-def _recent_summary(r: dict) -> html.Div:
-    """Last results for each team, most recent first (primary Form Score view)."""
-    rows = []
+# CP9.6-D (option D-1, 13 Dec 2026): the Diski Form Score, the league-average score, the
+# venue score and the form difference are retired from active display. The card shows
+# the facts only: results, a streak (CP9.6-E) and a factual summary line.
+RECENT_RESULTS_CAPTION = "Most recent first."
+STREAK_WINDOW_NOTE = (
+    "A streak counts every league match this season, so it can be longer than the results "
+    "shown here."
+)
+
+
+def recent_facts(r: dict, side: str) -> str:
+    """'Last 6 league matches: W1 D1 L4 · scored 5, conceded 11 · 17th' from the cached
+    payload's own match list and computed league position (nothing recalculated)."""
+    rows = r["teams"][side]["form"].get("matches") or []
+    n = len(rows)
+    if n == 0:
+        return "No league matches yet"
+    res = [m.get("result") for m in rows]
+    goals = [tuple(int(x) for x in str(m.get("score", "")).split("-")) for m in rows]
+    if n >= stk.MIN_LENGTH:
+        head = f"Last {n} league matches"
+    else:
+        head = f"{n} league match{'es' if n != 1 else ''} so far"
+    parts = [
+        f"{head}: W{res.count('W')} D{res.count('D')} L{res.count('L')}",
+        f"scored {sum(g[0] for g in goals)}, conceded {sum(g[1] for g in goals)}",
+    ]
+    pos = ((r.get("league_position") or {}).get(side) or {}).get("position")
+    if pos:
+        parts.append(rt._ordinal(int(pos)))
+    return " · ".join(parts)
+
+
+def streak_pill(s: dict | None) -> html.Span | None:
+    """'Won last N' (muted green) or 'Lost last N' (muted red); nothing below three."""
+    if not s:
+        return None
+    text = stk.label(s["kind"], s["length"])
+    more = f"the {s['length']} most recent league matches this season"
+    return html.Span(
+        [text, html.Span(f": {more}", className="sr-only")],
+        className=f"streak-pill streak-{s['kind']}",
+        title=f"{text}: {more}",
+    )
+
+
+def _window(r: dict) -> int:
+    return int((r.get("config") or {}).get("form_window") or 8)
+
+
+def _recent_rows(r: dict, streaks: dict | None) -> tuple[list, bool]:
+    """Each team: name, result chips (the payload's window, most recent first), a streak
+    pill when one applies, and the factual summary line; and whether a pill is shown."""
+    rows, shown = [], False
     for s in SIDES:
         tm = r["teams"][s]
         seq = tm["form"]["sequence"]
+        st = (streaks or {}).get(s)
+        if st and not stk.consistent_with_sequence(st, seq, _window(r)):
+            st = None  # never mix a later store read with the cached results shown
+        shown = shown or st is not None
         rows.append(
             html.Div(
                 [
                     html.Span(tm["team"], className="recent-team"),
-                    sequence(seq) if seq else html.Span("No matches yet", className="muted small"),
+                    sequence(seq) if seq else None,
+                    streak_pill(st),
+                    html.Span(recent_facts(r, s), className="recent-facts muted small"),
                 ],
                 className="recent-row",
             )
         )
-    return html.Div(
-        [html.Div("Recent results (most recent first)", className="muted small"), *rows],
-        className="recent-summary",
-    )
+    return rows, shown
 
 
-def form_context(r: dict) -> html.Details:
-    """Form Score in two levels: scores, league average and recent results first; the
-    arithmetic, venue context, explanations and match lists one click deeper."""
-    t = r["teams"]
-    bench = r["match_result"].get("league_benchmark")
-    detail = html.Details(
-        [
-            html.Summary("Calculation and detail"),
-            html.Div(
-                [
-                    html.P(FORM_TOOLTIP, className="muted small"),
-                    form_breakdown_table(r),
-                    venue_context_block(r),
-                    benchmark_explanation(r),
-                ],
-                className="acc-body",
-            ),
-        ],
-        className="acc form-detail",
-    )
+def recent_results(r: dict, streaks: dict | None = None) -> html.Details:
+    """The "Recent results" card: the facts, with the match list (date, opponent, venue,
+    score) one click deeper. ``streaks`` comes from :func:`streaks_for` (None: no pills)."""
+    rows, shown = _recent_rows(r, streaks)
+    notes = [html.Div(RECENT_RESULTS_CAPTION, className="muted small recent-caption")]
+    if shown:  # the full-season streak can be longer than the results shown
+        notes.append(html.Div(STREAK_WINDOW_NOTE, className="muted small recent-caption"))
     return accordion(
-        "Recent form (Diski Form Score)",
-        html.Div([form_tile(t[s], bench) for s in SIDES], className="tiles"),
-        html.Div(
-            [form_benchmark_block(bench), _recent_summary(r)],
-            className="form-summary-grid",
-        ),
+        "Recent results",
+        html.Div([*rows, *notes], className="recent-summary"),
         matches_section(r, "1X2", "Matches used for recent form"),
-        detail,
     )
+
+
+def streaks_for(data: Any, r: dict | None) -> dict | None:
+    """Both teams' full-season streaks at the payload's cutoff, read from the football
+    store the Match Lab already uses (``data.engine``, as the Power & Tempo card does).
+    None when there is no store or it can't be read: streaks never block the Match Lab."""
+    engine = getattr(data, "engine", None)
+    if engine is None or not r:
+        return None
+    try:
+        with engine.connect() as conn:
+            return stk.fixture_streaks(conn, r)
+    except Exception:  # noqa: BLE001 - context only; never blocks the Match Lab
+        return None
 
 
 def _as_card(d: html.Details, cls: str = "") -> html.Div:
@@ -1079,12 +1125,12 @@ def _as_card(d: html.Details, cls: str = "") -> html.Div:
     )
 
 
-def investigate_panel(r: dict, market: str, official: dict) -> list:
+def investigate_panel(r: dict, market: str, official: dict, streaks: dict | None = None) -> list:
     """Investigate: research the football. Form, the selected goals market's recent
     record, league positions and head-to-head as visible cards; one double-counting
     note. Context only: none of it changes the model."""
     t = r["teams"]
-    cards = [_as_card(form_context(r), "inv-form")]
+    cards = [_as_card(recent_results(r, streaks), "inv-form")]
     if market != "1X2":
         key = "btts" if market == "BTTS" else "over_2_5"
         lb = r.get("league_baseline")
@@ -2057,7 +2103,10 @@ def render_detail(
             html.P(statistics_note(r, data), className="muted small"),
         ],
         # CP9.6-D: "Ask Lucy" (owner only) leads the Investigate stage
-        stages.INVESTIGATE: [investigate_extra, *investigate_panel(r, market, official)],
+        stages.INVESTIGATE: [
+            investigate_extra,
+            *investigate_panel(r, market, official, streaks_for(data, r)),
+        ],
         stages.EVALUATE: evaluate_panel(r, market, ov, state),
         stages.DECIDE: [html.Div(compare, id="lab-compare", className="ml-card decide-card")],
     }

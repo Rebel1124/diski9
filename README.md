@@ -40,6 +40,10 @@ Source-of-truth specifications: *DISKI 9 Product Outline (Nov 2026)* and
 * **Engine 2.4.0** — Match Result Form Score from the last eight current-season matches
   (normalised for shorter windows), current-season league average, display-only venue
   context: [`docs/form_current_season.md`](docs/form_current_season.md)
+* **Form Score retired from active use (13 Dec 2026, CP9.6 option D-1)** — the Diski Form
+  Score, the league-average score, the venue score and the form difference are no longer
+  shown in the Match Lab or given to Lucy ("Recent results" with streaks replaces them).
+  The engine still calculates them as dormant legacy data (no engine version change).
 * **Research: unified goal-distribution model** (estimated goals → 1X2, BTTS,
   Over/Under 2.5; research only, not in the app):
   [`docs/goal_distribution_research.md`](docs/goal_distribution_research.md), with

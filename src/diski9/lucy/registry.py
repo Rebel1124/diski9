@@ -325,9 +325,10 @@ def build_registry(
             ),
             ToolSpec(
                 "recent_form",
-                f"Recent form for {c.label}: both teams' Diski Form Score (0 to 5), their "
-                "recent league results and the league's average Form Score, exactly as the "
-                "Match Lab shows them. Use it whenever recent form is discussed.",
+                f"Recent results for {c.label}: both teams' league results this season "
+                "(most recent first), the match list, wins, draws and losses, goals for and "
+                "against, league position and any winning or losing streak, exactly as the "
+                "Match Lab shows them. Use it whenever recent form or results are discussed.",
                 _schema({}),
                 lambda a: _view(recent_form(store, c.fixture_id)),
             ),
@@ -344,8 +345,9 @@ def build_registry(
         if c.state in ("A", "B", "C"):
             fn = team_ratings if c.numbers_permitted else team_ratings_qualitative
             desc = (
-                f"Power and Tempo ratings for {c.label}: the league picture, the matchup and "
-                "recent movements."
+                f"Power and Tempo ratings for {c.label}: the league picture (including "
+                "the league's home win, draw and away win shares this season, as league "
+                "context), the matchup and recent movements."
                 + ("" if c.numbers_permitted else " Words only for this match (no numbers).")
             )
             specs.append(

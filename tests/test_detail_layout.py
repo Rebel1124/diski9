@@ -60,7 +60,8 @@ def test_match_lab_then_bookmaker_card_in_every_market(data, market):
     )
     # context lives in Investigate (visible cards); nothing duplicated in the odds card
     titles = [t.split(" (")[0] for t in card_titles(L.panel(d, "investigate"))]
-    assert titles[0] == "Recent form" and "Head-to-head" in titles and "League positions" in titles
+    assert titles[0] == "Recent results" and "Head-to-head" in titles  # CP9.6-D
+    assert "League positions" in titles
     if market != "1X2":
         assert any(t.startswith("Recent ") and "record" in t for t in titles)
     assert not _find(
@@ -89,11 +90,7 @@ def test_calculation_details_preserved(data):
     r, ov, official = data.detail(EPL_FIX, "overall")
     lab, _ = cards(render_detail(r, ov, official, "1X2", data))
     text = _text(lab)  # every stage panel
-    for phrase in (
-        "Won · drawn · lost",
-        "Points part = 2.5 × points ÷ 3N",
-        "Goal-difference part",
-        "Diski Form Score (0–5)",
+    for phrase in (  # CP9.6-D: the Form Score arithmetic is retired from active display
         "Only matches played before kickoff",
         "Strength (1.00 = league average)",
         "Goal tempo (1.00 = league average)",
@@ -101,22 +98,21 @@ def test_calculation_details_preserved(data):
         "Goal Model 1.1",
     ):
         assert phrase in text, phrase
-    b = r["teams"]["home"]["form"]["breakdown"]
-    assert f"2.5 × {b['points']}/{b['max_points']} = {b['points_component_display']}" in text
+    for retired in ("Won · drawn · lost", "Points part", "Goal-difference part", "Form Score"):
+        assert retired not in text, retired
     btts, _ = cards(render_detail(r, ov, official, "BTTS", data))
     t = _text(btts)
     assert "League BTTS baseline" in t and "current-season matches in this competition" in t
 
 
-def test_form_tiles_and_results_in_matches_used(data):
+def test_recent_results_and_results_in_matches_used(data):
     r, ov, official = data.detail(EPL_FIX, "overall")
     d = render_detail(r, ov, official, "1X2", data)
     form = _find(L.panel(d, "investigate"),
                  lambda c: "inv-form" in str(getattr(c, "className", "")))[0]  # fmt: skip
-    assert _text(form.children[0]).startswith("Recent form")
-    tiles = _find(form, lambda c: getattr(c, "className", "") == "tiles")[0].children
-    for tile in tiles:
-        assert "out of 5" in _text(tile) and "/ 5" not in _text(tile)
+    assert _text(form.children[0]) == "Recent results"  # CP9.6-D: no Form Score tiles
+    assert not _find(form, lambda c: getattr(c, "className", "") == "tiles")
+    assert "out of 5" not in _text(form)
     matches = [
         a
         for a in _find(form, lambda c: isinstance(c, html.Details))
@@ -210,7 +206,7 @@ def test_browser_lab_stages_and_mobile(data):
             r = out[name]
             assert r["tabs"] == ["Identify", "Investigate", "Evaluate", "Decide"]
             assert r["first"] == ["lab-p-identify"] and r["investigate"] == ["lab-p-investigate"]
-            assert r["cards"][0].startswith("Recent form") and "Head-to-head" in " ".join(
+            assert r["cards"][0].startswith("Recent results") and "Head-to-head" in " ".join(
                 r["cards"]
             )
             assert r["closedAccordions"] == 0  # context cards are visible, not collapsed

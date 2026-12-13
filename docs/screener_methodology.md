@@ -17,6 +17,10 @@ Only matches that kicked off before the calculation cutoff are used:
 
 ## Match result: Diski Form Score (0–5)
 
+> **Retired from active use (13 Dec 2026, CP9.6 option D-1).** The Form Score, the league
+> average, the venue score and the form difference are no longer displayed or given to
+> Lucy; the cached engine payload keeps them unchanged as dormant legacy data.
+
 Each team's score uses its **last five eligible matches**:
 * Venue-specific (default): the home team's last five home matches and the
   away team's last five away matches.

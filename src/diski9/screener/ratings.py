@@ -477,6 +477,40 @@ def _digest(obj) -> str:
     return hashlib.sha256(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()
 
 
+# ================================================ league outcome statistics (CP9.6-A)
+def _whole_pct(k: int, n: int) -> int:
+    """k/n as a whole-number percentage, half-up, in exact integer arithmetic."""
+    return (200 * k + n) // (2 * n)
+
+
+def league_outcomes(current: list, competition_id: int) -> dict:
+    """Home win / draw / away win over ``current``, the same eligible league matches
+    before the cutoff that produce the league goals figure, through the Goal Model's own
+    ``league_frequencies`` (one implementation, minimum ``COMPETITION_MIN``). Counts are
+    exact; whole-number percentages are rounded independently (never rebalanced, so they
+    can total 99 or 101). Descriptive league context, never a probability for a match."""
+    n = len(current)
+    out: dict = {"available": False, "reason": None, "matches": n,
+                 "minimum": gm.COMPETITION_MIN}  # fmt: skip
+    if competition_id in gm.UEFA_COMPETITIONS:
+        out["reason"] = "european_competition"
+        return out
+    freq = gm.league_frequencies(current)
+    if freq is None:
+        out["reason"] = "competition_matches_insufficient"
+        return out
+    counts = {k: round(freq[k] * n) for k in ("home", "draw", "away")}
+    out.update(
+        available=True,
+        counts=counts,
+        home=freq["home"],
+        draw=freq["draw"],
+        away=freq["away"],
+        percent={k: _whole_pct(c, n) for k, c in counts.items()},
+    )
+    return out
+
+
 # =========================================================== league ratings
 def league_ratings(snap: RatingsSnapshot, cutoff: datetime, provenance: str = "current") -> dict:
     """Ratings, scores, ranks and availability for one competition-season at ``cutoff``."""
@@ -534,6 +568,9 @@ def league_ratings(snap: RatingsSnapshot, cutoff: datetime, provenance: str = "c
     }
     league["note"] = LSE_NOTE
     out["league_rates"] = league
+    # CP9.6-A: home win / draw / away win over the SAME ``current`` list. A sibling key,
+    # never inside ``league_rates`` (its ``display`` is copied into the sealed profile).
+    out["outcomes"] = league_outcomes(current, comp)
     out["ratings_available"] = lr is not None
     out["ratings_reason"] = lr_reason
     rated: dict[int, dict] = {}

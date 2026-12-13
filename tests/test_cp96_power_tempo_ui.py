@@ -135,7 +135,7 @@ def test_technical_detail_is_not_shown_to_users_but_kept_in_the_service(vm_a):
     summaries = [text_of(d.children[0]) for d in find(card, lambda n: isinstance(n, html.Details)
                  and "pt-more" in (getattr(n, "className", "") or ""))]  # fmt: skip
     assert summaries == ["Current league table", "League table by Power and Tempo",
-                         "Average goals per match"]  # CP9.6-F: league table first  # fmt: skip
+                         "League Statistics"]  # CP9.6-F: league table first; CP9.6-A heading  # fmt: skip
     assert "Technical details" not in txt and not find(card, lambda n: getattr(n, "id", None)
                                                        == "pt-move")  # fmt: skip
     std = vm_a["league"]["standardisation"]
@@ -385,8 +385,13 @@ def test_tempo_help_is_plain_language_from_the_existing_bands(vm_a):
     assert "moderately higher-scoring" in pt.tempo_help_text(with_effect(3.2), "X")
     assert "clearly lower-scoring" in pt.tempo_help_text(with_effect(-9.0), "X")
     assert "typical scoring environment" in pt.tempo_help_text(with_effect(0.0), "X")
-    txt = text_of(pt.card(vm_a)).lower()
-    assert "%" not in txt.replace("50 = league average", "")
+    card = pt.card(vm_a)
+    txt = text_of(card).lower()
+    # CP9.6-A: the league's results shares (League Statistics) are the only percentages
+    outcomes = [text_of(b).lower() for b in find(card, lambda n: "pt-hda-block" in str(
+        getattr(n, "className", "") or ""))]  # fmt: skip
+    assert len(outcomes) == 1
+    assert "%" not in txt.replace(outcomes[0], "").replace("50 = league average", "")
     for word in ("improv", "deteriorat", "better", "worse"):
         assert word not in txt, word
 
@@ -412,9 +417,10 @@ def test_average_goals_section_is_actual_results(vm_a):
     """Owner review 2.4: actual averages from completed matches, distinguished from model
     estimates, with a labelled 2.5 reference line."""
     sec = next(d for d in find(pt.card(vm_a), lambda n: isinstance(n, html.Details))
-               if text_of(d.children[0]) == "Average goals per match")  # fmt: skip
+               if text_of(d.children[0]) == "League Statistics")  # CP9.6-A heading  # fmt: skip
     txt = text_of(sec)
     lr = vm_a["league"]["league_rates"]
+    assert "Average goals per match" in txt  # CP9.6-A: kept inside League Statistics
     assert "Based on actual league results this season." in txt
     assert "not the model's estimated goals" in txt and "2.5 goals" in txt
     assert lr["display"]["home_rate"] in txt and lr["display"]["away_rate"] in txt

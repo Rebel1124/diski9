@@ -186,7 +186,7 @@ def test_identify_card_order_and_regression(eng):
     summaries = [text_of(d.children[0]) for d in find(card, lambda n: isinstance(
         n, html.Details) and "pt-more" in (getattr(n, "className", "") or ""))]  # fmt: skip
     assert summaries[0] == "Current league table"
-    assert summaries[-1] == "Average goals per match"
+    assert summaries[-1] == "League Statistics"  # CP9.6-A
 
 
 # ---------------------------------------------------------------- browser (3 widths)
@@ -284,7 +284,7 @@ def test_league_table_in_the_browser_at_three_widths(vm_a):  # noqa: F811
     names = sorted(r["team"] for r in st["rows"])
     for w, r in out["widths"].items():
         assert r["order"] == ["Current league table", "League table by Power and Tempo",
-                              "Average goals per match"], (w, r)  # fmt: skip
+                              "League Statistics"], (w, r)  # CP9.6-A  # fmt: skip
         assert r["closed"] and r["opened"], (w, r)
         assert r["heads"] == ["Pos", "Team", "P", "W", "D", "L", "GF", "GA", "GD", "Pts"], w
         assert r["rows"] == len(st["rows"]), (w, r)
