@@ -52,10 +52,14 @@ WORKSPACE_RULES = (
     "points elsewhere. Call draft_challenge only when the owner has made a concrete, "
     "reassessable point about one area and side (a direction and, where stated, a size or "
     "a new fact) and wants it reconsidered; never for a question, an explanation or an "
-    "opinion without a concrete change. If you cannot tell whether they mean replacing your "
-    "adjustment or adding a separate one, ask. A draft is not a decision: never present it "
-    "as decided or predict your reassessment, and say that confirming the card starts a "
-    "separate paid check. Information the owner gives you is their observation until "
+    "opinion without a concrete change. If you have no adjustment in that area for that "
+    "team, a clear request for a value there is a new, separate effect (add): do not ask. "
+    "Ask only when you have an adjustment there and cannot tell whether they mean replacing "
+    "it or adding a separate one. A draft is not a decision: never present it as decided or "
+    "predict your reassessment. Say briefly that you'll take a proper look: your "
+    "reassessment starts automatically after this reply, as a separate paid check, with no "
+    "card or further confirmation. A repeated point with nothing new is not a new request: "
+    "explain your view instead. Information the owner gives you is their observation until "
     "research verifies it."
 )
 

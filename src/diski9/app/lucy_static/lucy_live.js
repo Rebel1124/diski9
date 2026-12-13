@@ -5,7 +5,12 @@
    - session, connect, join: nothing was sent and nothing was charged (the typed message
      is given back to the composer);
    - send, reply: the message may have reached Lucy, so the page never implies there was no
-     charge and never retries by itself.
+     charge and never retries by itself;
+   - expired: the worker refused the message before any turn because this connection's
+     signed handoff has lapsed (it is valid for about ten minutes) or does not name this
+     participant. Nothing was processed or charged; the connection is dropped, the message
+     goes back to the composer and the owner's next send prepares a fresh session (S3
+     correction after the R1-R6 live session: this refusal used to show nothing).
    Replies are matched to their message by a request id; a late reply with no waiting
    message is ignored here (the worker has already saved it to the week's history). */
 (function () {
@@ -32,7 +37,9 @@
       "show in your allowance, so check the conversation before sending it again.",
     reply: "Lucy hasn't replied yet. Your message was sent, so she may still answer it " +
       "and any charge will show in your allowance. Check the conversation before " +
-      "asking again."
+      "asking again.",
+    expired: "Lucy's connection had timed out, so she didn't receive your message and " +
+      "nothing was charged. Your message is back in the box: send it again to reconnect."
   };
 
   function fail(stage, text, sent) {
@@ -87,6 +94,13 @@
     });
   }
 
+  /* Forget a room whose handoff the worker no longer accepts, so the next send asks the
+     web app for a fresh session (which checks the signed-in owner again). */
+  function drop(r) {
+    if (room === r) { room = null; }
+    try { r.disconnect(); } catch (e) { /* already gone */ }
+  }
+
   function connect() {
     if (room && room.state === "connected") { return Promise.resolve(room); }
     if (connecting) { return connecting; }
@@ -120,7 +134,16 @@
           delete waiting[rid];
           reject(fail("reply", MSG.reply, true));
         }, REPLY_WAIT_MS);
-        waiting[rid] = function (msg) { clearTimeout(t); resolve(msg); };
+        waiting[rid] = function (msg) {
+          clearTimeout(t);
+          if (msg && msg.status === "refused" && msg.reason === "not_authorised") {
+            // refused before any turn: nothing was processed or charged; not retried
+            drop(r);
+            resolve({status: "failed", stage: "expired", unsent: text, text: MSG.expired});
+            return;
+          }
+          resolve(msg);
+        };
         var body = JSON.stringify({text: text, fixture_id: fixtureId || null, rid: rid});
         r.localParticipant.sendText(body, {topic: "lk.chat"}).catch(function () {
           clearTimeout(t);

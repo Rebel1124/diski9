@@ -226,7 +226,12 @@ class TextBridge:
         owner = self.owner_id()
         rid = request_id(payload)
         if owner is None or sender_identity != owner:
-            # only the participant the handoff names may talk to Lucy in this room
+            # only the participant the handoff names may talk to Lucy in this room; an
+            # expired handoff (about ten minutes) is refused the same way, before any turn
+            log.warning(
+                "lucy worker: a message was refused before any turn (the room's "
+                "handoff is expired or names another participant)"
+            )
             out = {"status": "refused", "reason": "not_authorised",
                    "text": owner_message("not_authorised"), "rid": rid}  # fmt: skip
             await self.send(json.dumps(out), REPLY_TOPIC)

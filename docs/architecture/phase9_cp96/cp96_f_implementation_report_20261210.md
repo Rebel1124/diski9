@@ -2468,3 +2468,70 @@ limit value changed.
    - The clarification turn when nothing exists to replace ("add" is then the only meaning).
    - "This week's matches" shows "Match 1557515" / "Match 1557511" for fixtures no longer upcoming.
 4. Raw Markdown citations, tracking parameters and the fixture identifier in prose (already recorded), including horizontal overflow at phone width.
+
+### 26.13 Stage 3 corrective checkpoint after the live session (13 Dec 2026, owner-authorised)
+
+The live acceptance record (§26.12) and its financial reconciliation are unchanged. The discussed-view and formal revision paths remain not exercised live (Lucy's judgement), supported by offline coverage (owner, 13 Dec 2026).
+
+**1. Outdated confirmation-card instructions (corrected).**
+- **`lucy/assistant.py` (workspace rules):** no longer tells Lucy to say "confirming the card starts a separate paid check". It now says:
+  - her reassessment starts automatically after her reply, as a separate paid check, with no card or further confirmation;
+  - a repeated point with nothing new is not a new request (explain the view instead).
+- **`lucy/registry.py` (research tool note):** "they confirm it on a card" is replaced by "it starts automatically after your reply … there is no card to confirm".
+- **Also aligned:** the offline demonstration reply (`demo_model.py`) and the `challenges.py` module docstrings.
+- **Targeted search:** no other active instruction or user-facing reassessment wording refers to a card.
+- **Cards that remain:** the agreement and formal revision cards stay. They are explicit owner approvals, outside R5.
+
+**2. Adding where the current adjustment is zero (corrected).**
+- **Root cause:** in L3, Lucy drafted `replace` for an area with no adjustment. The server refused with `no_effect_to_replace`, and its message told her to ask.
+- **Server change:**
+  - `challenges.validate` now treats `replace` with nothing to replace as `add`: a new, separate effect;
+  - the scenario tool (`owner_scenario.compute`) does the same;
+  - the direction rule for an added effect still applies.
+- **Tool and workspace instructions:** use `add` where there is no adjustment, and ask only when an adjustment exists and the owner's meaning is unclear.
+- **Unchanged:**
+  - replacing an existing adjustment;
+  - `same_value`;
+  - `ambiguous_effect` (two adjustments on the same area and side);
+  - the R5 confirmation path, ledger, locks and the independent C2b assessment.
+
+**3. Silent message-send failure (root cause established, corrected).**
+- **Evidence:**
+  - The session's `/lucy/session` was minted at 04:42:10 SAST.
+  - The worker re-verifies the job's signed handoff on every message (`TextBridge.owner_id` → `verify_metadata`), and the handoff expires `SESSION_TTL_S` = 600 s after minting, at 04:52:10.
+  - The web log shows three send attempts at 04:52:47, 04:53:14 and 04:54:19. Each has the outbox request followed about one second later by the reply redraw, with no worker turn, no reservation and no persisted message.
+  - After the page reload at 05:00, a new session was minted and the resend worked.
+- **Path:**
+  - the worker answered `refused / not_authorised` before any turn;
+  - the browser showed a note only for failures without a reason, so the refusal was silent and the pending bubble vanished on redraw.
+- **Not a charge:**
+  - the refusal happens before any turn or reservation;
+  - the ledger has no reservation between 02:48:43 and 03:00:26 UTC;
+  - `R1R6-RECONCILED` accounted for all nine lookups.
+- **Fix (no architectural change; the per-message identity check is kept):**
+  - `lucy_live.js` recognises this refusal: it drops the room, returns the message to the composer, and says "Lucy's connection had timed out, so she didn't receive your message and nothing was charged… send it again to reconnect";
+  - the next send prepares a fresh session, which re-checks the signed-in owner;
+  - nothing is retried automatically;
+  - the worker logs the pre-turn refusal, without text or identity.
+- **The three client states are now distinct:**
+  - not dispatched: session, connect, join or expired; the message is returned to the composer;
+  - processing: the pending bubble and "Thinking…";
+  - failed after dispatch: send or reply; the owner is told it may have reached Lucy, with no "no charge" claim.
+- **Remaining limitation:** while a match is still loading, the composer keeps the typed text and sends nothing, without a notice. It was not involved in this failure.
+
+**Tests.**
+- **New `tests/test_cp96s3_correct.py` (7 tests):**
+  - the instructions describe automatic reassessment and never a card;
+  - a clear add where nothing exists, with and without a value;
+  - replace unchanged;
+  - genuine ambiguity still asks;
+  - hypotheticals and bare insistence start no reassessment;
+  - a lapsed handoff is refused before any turn, with no model call, and logged without text;
+  - the client marks the lapsed handoff and never retries.
+- **Browser journey (real `lucy_live.js`, real worker bridge):**
+  - with an expired handoff, the transcript says "timed out … nothing was charged", the message is kept and the room is dropped;
+  - the next send reaches the worker through a fresh session; the refused message used no model step.
+- **Mutation check:** with the old `lucy_live.js`, the new browser step times out (the silent failure reproduced offline).
+- **Updated tests:** `test_cp96s3` (replace with nothing to replace → add), `test_cp96s3_collab` (scenario) and `test_cp96f_judgement` (no "card" in the demo reply).
+
+**Further live check:** not proposed. The corrected paths are deterministic and covered end to end offline: server validation, instruction text, and the browser client against the real worker bridge. Live behaviour of the reworded instructions follows the accepted model behaviour (Lucy already used `add` correctly once told nothing could be replaced).

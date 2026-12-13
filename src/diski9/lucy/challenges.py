@@ -3,19 +3,21 @@
 Lucy calls the read-only ``draft_challenge`` tool only when the owner has made a concrete,
 reassessable argument and wants it reconsidered. The tool records nothing: the server
 checks the draft against the research the owner is looking at and, when it is valid,
-offers a compact confirmation card under Lucy's reply. Only the owner's confirmation of
-that card starts the paid, independent reassessment (the existing C2b path, unchanged).
+starts the paid, independent reassessment automatically once Lucy's reply is saved
+(R5: no card; the confirmation path, ledger and locks are unchanged; the C2b assessment
+is unchanged).
 
 Every draft has exactly one meaning:
 
 * ``replace`` - instead of Lucy's adjustment on that area and side, the owner's value
-  (her value does not also remain; the card shows both and the net change);
+  (her value does not also remain). Where she has no adjustment there, nothing can be
+  replaced and the request is treated as ``add``;
 * ``add`` - a separate reason not already in the research, in addition to her
   adjustments (the F3 rules on incremental rationale, overlap and category limits still
   decide whether it is valid).
 
 Numbers are offered only where the research state permits them. Nothing here calculates
-an estimate; the card frames the question and never states Lucy's answer.
+an estimate; the draft frames the question and never states Lucy's answer.
 """
 
 from __future__ import annotations
@@ -69,8 +71,10 @@ DESCRIPTION = (
     "explanation, an opinion without a request to change, or a hypothetical ('what if it "
     "were -0.10?': use explore_scenario for that). semantics: 'replace' = the owner's value "
     "instead of your adjustment on that area and side; 'add' = a separate new reason in "
-    "addition to your adjustments. If you cannot tell which they mean, or whether they want "
-    "a reassessment at all, ask them instead of calling this. value: the owner's stated xG "
+    "addition to your adjustments. If you have no adjustment on that area and side, use "
+    "'add' (nothing can be replaced). If you have one there and cannot tell which they "
+    "mean, or cannot tell whether they want a reassessment at all, ask them instead of "
+    "calling this. value: the owner's stated xG "
     "value (e.g. '-0.15'), or null if they gave none. point: the owner's argument in their "
     "own words. kind: how the owner describes it, if they did, else null. If an earlier "
     "point is still waiting and the owner asks you to try again, call this again: that "
@@ -159,11 +163,13 @@ def validate(args: dict, view: dict | None, *, fixture_id: int, numbers: bool) -
         return DraftOutcome(None, "out_of_range")
     area, side, sem, direction = args["area"], args["side"], args["semantics"], args["direction"]
     current, ref, event_key = None, None, None
+    effects = [f for f in view.get("factors") or ()
+               if f.get("category") == area and f.get("side") == side]  # fmt: skip
+    if sem == "replace" and not effects:
+        # nothing to replace: a clear request for a value there is a new, separate effect
+        # (S3 correction after the R1-R6 live session; no clarification turn needed)
+        sem = "add"
     if sem == "replace":
-        effects = [f for f in view.get("factors") or ()
-                   if f.get("category") == area and f.get("side") == side]  # fmt: skip
-        if not effects:
-            return DraftOutcome(None, "no_effect_to_replace")
         if len(effects) > 1:
             return DraftOutcome(None, "ambiguous_effect")
         eff = effects[0]
@@ -201,7 +207,7 @@ def validate(args: dict, view: dict | None, *, fixture_id: int, numbers: bool) -
 @dataclass
 class DraftCollector:
     """The ``draft_challenge`` tool for one turn: validates each call and keeps the last
-    valid draft for the server to offer as a card after the reply is saved."""
+    valid draft for the server to reassess after the reply is saved."""
 
     view_for: object  # fixture id -> research view with discussion
     draft: dict | None = None

@@ -240,10 +240,16 @@ def test_scenario_uses_the_goal_model_and_the_hard_limits(env):
         ({"value": "-0.27"}, "off_step"),
         ({"value": "abc"}, "bad_value"),
         ({"value": "-2.50"}, "category_limit"),
-        ({"area": "tactics", "value": "-0.10"}, "no_effect_to_replace"),
     ):
         a = {"area": "squad", "side": "home", "semantics": "replace", **args}
         assert osc.compute(a, v, home="H", away="A").problem == why
+    # S3 correction: nothing to replace in that area means a separate extra effect
+    extra = osc.compute({"area": "tactics", "side": "home", "semantics": "replace",
+                         "value": "-0.10"}, v, home="H", away="A")  # fmt: skip
+    assert extra.problem is None
+    assert extra.record["finals"]["home"]["final"] == str(
+        Decimal(v["finals"]["home"]["final"]) - Decimal("0.10")
+    )
     c_view = {**v, "state": "C"}
     assert osc.compute({"area": "squad", "side": "home", "semantics": "replace",
                         "value": "-0.25"}, c_view, home="H", away="A").problem == "words_only"  # fmt: skip

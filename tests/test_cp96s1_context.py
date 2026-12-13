@@ -214,6 +214,7 @@ const { chromium } = require('playwright');
           .then(r => r.text()).then(t => setTimeout(() => room.h['lucy.reply']({ readAll: () => Promise.resolve(t) }), 0)) }; }
         registerTextStreamHandler(topic, f) { this.h[topic] = f; }
         on() {}
+        disconnect() { this.state = 'disconnected'; window.__lkDisconnects = (window.__lkDisconnects || 0) + 1; }
         connect(url, token) { this.state = 'connected'; return Promise.resolve(); } } };` }));
   const p = await ctx.newPage();
   const errors = []; p.on('pageerror', e => errors.push(e.message));
@@ -239,6 +240,18 @@ const { chromium } = require('playwright');
   await p.locator('.lucy-page .lucy-send').click();
   await p.waitForFunction(() => document.querySelector('.lucy-page .lucy-transcript').innerText.includes('Worker reply 1'), null, { timeout: 20000 });
   out.typed = { transcript: await transcript(), cleared: await input().inputValue() };
+  // 4. S3 correction: the room's signed handoff has lapsed (about ten minutes); the worker
+  // refuses before any turn. The owner is told, the message is kept, the room is dropped
+  await fetch(BASE + 'test/mode?m=expired');
+  await send('And the draw?');
+  await p.waitForFunction(() => document.querySelector('.lucy-page .lucy-transcript').innerText.includes('timed out'), null, { timeout: 20000 });
+  out.expired = { transcript: await transcript(), kept: await input().inputValue(),
+                  disconnects: await p.evaluate(() => window.__lkDisconnects || 0) };
+  // 5. sending again prepares a fresh session and reaches the worker (one send, no retry)
+  await fetch(BASE + 'test/mode?m=real');
+  await p.locator('.lucy-page .lucy-send').click();
+  await p.waitForFunction(() => document.querySelector('.lucy-page .lucy-transcript').innerText.includes('Worker reply 2'), null, { timeout: 20000 });
+  out.again = { transcript: await transcript(), cleared: await input().inputValue() };
   out.errors = errors;
   console.log(JSON.stringify(out)); await b.close();
 })().catch(e => { console.error(e); process.exit(1); });
@@ -302,7 +315,11 @@ def test_browser_live_client_recovers_and_reaches_the_worker(env, monkeypatch):
         async def send(text, topic):
             sent.append(text)
 
-        asyncio.run(TextBridge(handler, minted[-1], send).on_message(OWNER_TEXT, payload))
+        meta = minted[-1]
+        if mode["m"] == "expired":  # the same handoff, signed eleven minutes ago
+            m = web.verify_metadata(meta)
+            meta = web.signed_metadata(m["u"], m["s"], m["a"], now=time.time() - 660)
+        asyncio.run(TextBridge(handler, meta, send).on_message(OWNER_TEXT, payload))
         return Response(sent[-1], mimetype="application/json")
 
     srv, base = _serve(app)
@@ -317,7 +334,17 @@ def test_browser_live_client_recovers_and_reaches_the_worker(env, monkeypatch):
     assert r["html500"]["kept"] == "Who is the favourite?"  # the typed message is kept
     assert r["unavailable"]["kept"] == "Who is the favourite?"
     assert "Worker reply 1" in r["typed"]["transcript"] and r["typed"]["cleared"] == ""
-    assert len(minted) == 1  # one session, prepared once, for the signed-in UUID owner
+    e = r["expired"]
+    assert "timed out" in e["transcript"] and "nothing was charged" in e["transcript"]
+    assert e["kept"] == "And the draw?" and e["disconnects"] == 1  # kept; room dropped
+    # the next send reaches the worker through a fresh session; the refused message used
+    # no model step (the reply is the second one, not the third)
+    assert (
+        "Worker reply 2" in r["again"]["transcript"]
+        and "Worker reply 3" not in r["again"]["transcript"]
+    )
+    assert r["again"]["cleared"] == ""
+    assert len(minted) == 2  # the first session, then one fresh one after the expiry
     assert web.verify_metadata(minted[0])["u"] == OWNER_TEXT
 
 

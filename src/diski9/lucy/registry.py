@@ -217,7 +217,8 @@ def _research_view(view: dict | None, numbers: bool) -> dict:
         "selections or portfolios, and only the owner can approve a revision or record "
         "agreement. If the owner disagrees with a finding, discuss it with them here; when "
         "they make a concrete point they want reconsidered, offer a formal reassessment "
-        "with draft_challenge (they confirm it on a card; it is a separate paid check).",
+        "with draft_challenge (it starts automatically after your reply, as a separate paid "
+        "check; there is no card to confirm).",
     }  # fmt: skip
     if d:
         out["discussion"] = {

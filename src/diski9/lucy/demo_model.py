@@ -200,8 +200,9 @@ def _research_reply(r: dict, ctx: dict, *, disagree: bool = False) -> list[str]:
             f"Fair challenge. What I said rests on {based.lower()}, and I won't change it "
             "in passing.",
             "Tell me the change you have in mind (which area, and the value if you have "
-            "one): I can offer it as a formal reassessment, a small paid check you confirm "
-            "on a card. If your argument rests on the research evidence, I can propose a "
+            "one) and ask me to reconsider: that starts a formal reassessment automatically "
+            "after my reply, a small separate paid check. If your argument rests on the "
+            "research evidence, I can propose a "
             "formal revision for you to approve or decline; otherwise it stays as part of "
             "our discussion.",
         ]

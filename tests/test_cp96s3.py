@@ -128,7 +128,6 @@ def test_draft_validation_replace_add_and_refusals(env):
         "words_only": _args(),  # numbers not permitted for this match
         "same_value": _args(value="-0.15"),
         "direction_mismatch": _args(direction="up"),
-        "no_effect_to_replace": _args(side="away"),
         "empty_point": _args(point="  "),
         "out_of_range": _args(value="-2.00"),
     }
@@ -136,6 +135,15 @@ def test_draft_validation_replace_add_and_refusals(env):
         got = drafts.validate(args, v, fixture_id=D.MAIN, numbers=code != "words_only")
         assert (got.draft, got.problem) == (None, code)
     assert drafts.validate(_args(), None, fixture_id=D.MAIN, numbers=True).problem == "no_research"
+    # S3 correction: with no adjustment on that area and side there is nothing to replace,
+    # so a clear request is a new, separate effect (no clarification turn)
+    new = drafts.validate(_args(side="away"), v, fixture_id=D.MAIN, numbers=True)
+    assert new.problem is None and new.draft["semantics"] == "add"
+    assert new.draft["current"] is None and new.draft["research_ref"] is None
+    assert new.draft["value"] == "-0.25" and new.draft["direction"] == "down"
+    # ...and the direction rule for an added effect still applies
+    assert drafts.validate(_args(side="away", direction="up"), v, fixture_id=D.MAIN,
+                           numbers=True).problem == "direction_mismatch"  # fmt: skip
 
 
 def test_card_words_state_replacement_and_cost_plainly(env):

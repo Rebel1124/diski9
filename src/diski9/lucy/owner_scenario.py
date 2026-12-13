@@ -130,9 +130,9 @@ def compute(args: dict, view: dict | None, *, home: str, away: str) -> Outcome:
         return Outcome(None, "no_research")
     mine = [v for (k, s, v) in effects if k == area and s == side]
     before = values[area][side]
+    if sem == "replace" and not mine:
+        sem = "add"  # nothing to replace: the owner's value is a separate extra effect
     if sem == "replace":
-        if not mine:
-            return Outcome(None, "no_effect_to_replace")
         if len(mine) > 1:
             return Outcome(None, "ambiguous_effect")
         values[area][side] = before - mine[0] + val
