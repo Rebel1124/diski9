@@ -26,6 +26,8 @@ import re
 from dataclasses import dataclass, field
 from decimal import Decimal, InvalidOperation
 
+from diski9.match_research import effect_history as eh
+
 from .collaboration import OWNER_KINDS, assessment_reserved_usd
 from .research import ALL_KEYS, AREAS
 from .xg_text import signed_xg
@@ -35,6 +37,85 @@ MAX_POINT = 400
 MAX_SOURCE = 200
 MAX_CONDITION = 200
 MAX_ABS_VALUE = Decimal("1.00")  # a sanity bound only; the F3 limits decide validity
+MAX_REASONING = 300
+# K-9 repeat guard (CP9.7 Stage 2a, T-6): a returning argument names what is new in at
+# least this many substantive words (labels, numbers and filler words excluded). A
+# structural safeguard only: it cannot verify that the reasoning is genuinely new.
+MIN_REASON_WORDS = 3
+_FILLER = frozenset(
+    [
+        "a",
+        "an",
+        "the",
+        "and",
+        "or",
+        "but",
+        "to",
+        "of",
+        "on",
+        "in",
+        "at",
+        "for",
+        "by",
+        "with",
+        "as",
+        "is",
+        "are",
+        "be",
+        "it",
+        "this",
+        "that",
+        "i",
+        "we",
+        "you",
+        "me",
+        "us",
+        "my",
+        "our",
+        "let",
+        "lets",
+        "let's",
+        "just",
+        "please",
+        "so",
+        "then",
+        "now",
+        "again",
+        "still",
+        "really",
+        "ok",
+        "okay",
+        "agree",
+        "agreed",
+        "accept",
+        "settle",
+        "settled",
+        "settling",
+        "settlement",
+        "compromise",
+        "meet",
+        "middle",
+        "halfway",
+        "half",
+        "way",
+        "split",
+        "difference",
+        "call",
+        "it",
+        "say",
+        "go",
+        "goal",
+        "goals",
+        "xg",
+        "value",
+        "number",
+        "new",
+        "reason",
+        "point",
+        "same",
+        "instead",
+    ]
+)
 _VALUE = re.compile(r"^[+\-−]?\d(\.\d{1,2})?$")
 
 # the tool's schema (strict; see registry._validate)
@@ -51,6 +132,8 @@ PARAMETERS = {
         "kind",
         "source",
         "condition",
+        "reconsideration",
+        "new_reasoning",
     ],  # fmt: skip
     "properties": {
         "area": {"type": "string", "enum": list(ALL_KEYS)},
@@ -62,6 +145,8 @@ PARAMETERS = {
         "kind": {"type": ["string", "null"], "enum": [*OWNER_KINDS, None]},
         "source": {"type": ["string", "null"], "maxLength": MAX_SOURCE},
         "condition": {"type": ["string", "null"], "maxLength": MAX_CONDITION},
+        "reconsideration": {"type": ["string", "null"], "enum": [*eh.RECONSIDERATION_KINDS, None]},
+        "new_reasoning": {"type": ["string", "null"], "maxLength": MAX_REASONING},
     },
 }
 DESCRIPTION = (
@@ -80,7 +165,15 @@ DESCRIPTION = (
     "own words. kind: how the owner describes it, if they did, else null. If an earlier "
     "point is still waiting and the owner asks you to try again, call this again: that "
     "point is retried, never recorded twice. Your reply should say briefly and naturally "
-    "that you'll take a proper look; never state the outcome before the reassessment."
+    "that you'll take a proper look; never state the outcome before the reassessment. "
+    "reconsideration and new_reasoning: null the first time a point is raised. When the "
+    "owner returns to a point you have already reassessed (the research tool's "
+    "discussion.effects), set reconsideration to what is genuinely new (new_evidence, "
+    "new_consideration, clarification, reinterpretation, magnitude_argument, or settlement "
+    "of a point still in dispute) and new_reasoning to that new consideration in a short "
+    "sentence; a settlement also needs a value and its football reason. Repetition, "
+    "rephrasing or pressure is not new: discuss it in your reply instead. A different "
+    "reading of facts already established needs no fact-check."
 )
 
 MESSAGES = {
@@ -98,6 +191,21 @@ MESSAGES = {
     "unanswered": "An earlier point is still waiting for your reassessment. Tell the owner "
     "you'll try that one again now (it is retried, not recorded twice).",
     "frozen": "This discussion was based on research that has since been revised.",
+    # K-9 (CP9.7 Stage 2a): returning to a point already reassessed. The message is in
+    # plain football words (Lucy may say it as it stands); how to call the tool again is
+    # in GUARD_HINT, never for the owner
+    "repeat_without_new_reason": "We've already looked at this point together, so I won't "
+    "start another reassessment for the same argument. If there's something new - fresh "
+    "evidence, another consideration, or a reasoned way to settle it - tell me and I'll "
+    "take another look; otherwise I'm happy to talk through where my view stands.",
+    "settlement_without_value": "To settle it, give me the value you'd settle on.",
+    "settlement_without_rationale": "Happy to try to settle it, but tell me the football "
+    "reason behind that value, not only the number.",
+    "already_settled": "We've already settled this one. Going over it again won't change "
+    "it on its own; new evidence or a genuinely new consideration would.",
+    "settlement_already_considered": "I've just looked at a settlement on this point, so "
+    "another offer on its own won't change my view; new evidence or a genuinely new "
+    "consideration would.",
 }
 
 
@@ -124,6 +232,20 @@ def _parse(value) -> Decimal | None:
         raise ValueError("bad_value") from None
 
 
+# For Lucy only (the tool result), never shown to the owner: how a returning point
+# qualifies for another reassessment.
+GUARD_HINT = (
+    "No reassessment was started and nothing was charged. Reply conversationally in your "
+    "own words, without tool or field names. Another reassessment of this effect needs "
+    "reconsideration (new_evidence, new_consideration, clarification, reinterpretation, "
+    "magnitude_argument, or settlement of a point still in dispute, with a value) and "
+    "new_reasoning naming the new consideration in a short sentence."
+)
+GUARD_REASONS = ("repeat_without_new_reason", "settlement_without_value",
+                 "settlement_without_rationale", "already_settled",
+                 "settlement_already_considered")  # fmt: skip
+
+
 @dataclass
 class DraftOutcome:
     draft: dict | None
@@ -133,7 +255,10 @@ class DraftOutcome:
     def model_view(self) -> dict:
         if self.draft is None:
             msg = MESSAGES.get(self.problem, "The draft could not be offered.")
-            return {"status": "refused", "reason": self.problem, "message": msg}
+            out = {"status": "refused", "reason": self.problem, "message": msg}
+            if self.problem in GUARD_REASONS:
+                out["for_lucy"] = GUARD_HINT
+            return out
         return {"status": "ok", "reassessment": "starts after your reply",
                 "message": "Your reassessment starts automatically once your reply is saved "
                 "(a separate bounded check). Say briefly that you'll take a proper look; do "
@@ -183,6 +308,12 @@ def validate(args: dict, view: dict | None, *, fixture_id: int, numbers: bool) -
                 return DraftOutcome(None, "direction_mismatch")
     elif value is not None and value != 0 and (value > 0) != (direction == "up"):
         return DraftOutcome(None, "direction_mismatch")
+    reconsideration = args.get("reconsideration") or None
+    reasoning = (args.get("new_reasoning") or "").strip() or None
+    key = (area, side, event_key if sem == "replace" else None)
+    problem = repeat_guard(_history(d, key), reconsideration, reasoning, value)
+    if problem:
+        return DraftOutcome(None, problem)
     anchor = view.get("anchor") or {}
     draft = {
         "v": DRAFT_VERSION,
@@ -201,8 +332,56 @@ def validate(args: dict, view: dict | None, *, fixture_id: int, numbers: bool) -
         "kind": args.get("kind"),
         "source": ((args.get("source") or "").strip() or None),
         "condition": ((args.get("condition") or "").strip() or None),
+        "reconsideration": reconsideration,
+        "new_reasoning": None if reasoning is None else reasoning[:MAX_REASONING],
     }
     return DraftOutcome(draft)
+
+
+def _history(discussion: dict, key: tuple) -> dict | None:
+    """The recorded history of this effect on the active thread (``discussion.effects``
+    from ``JudgementDesk.view``), or None when it has never been argued."""
+    for h in (discussion or {}).get("effects") or ():
+        e = h.get("effect") or {}
+        if (e.get("category"), e.get("side"), e.get("event_key") or None) == key:
+            return h
+    return None
+
+
+def substantive_words(text: str | None) -> int:
+    """Words in ``text`` that are not numbers, labels or filler (structural, not semantic)."""
+    words = re.findall(r"[a-z][a-z'-]*", (text or "").lower())
+    return sum(1 for w in words if w not in _FILLER and len(w) > 2)
+
+
+def repeat_guard(history: dict | None, reconsideration: str | None, reasoning: str | None,
+                 value) -> str | None:  # fmt: skip
+    """K-9 repeated-argument guard (CP9.7 Stage 2a, owner decision T-6). Deterministic and
+    proportionate; returns a refusal reason or None. Nothing here judges whether the
+    stated reasoning is genuinely new: it requires the reason to be stated, keeps a
+    settlement from reopening a settled effect or repeating itself, and records the reason
+    in the owner's argument. The validators, bands and limits decide every number.
+
+    * first substantive round on an effect: no requirement (never blocked);
+    * any later round: a reconsideration kind and a short reason in substantive words;
+    * a settlement: only while the effect is unresolved, with a value and a reason, and
+      not straight after a settlement Lucy already assessed without moving."""
+    rounds = (history or {}).get("substantive_rounds") or 0
+    if rounds == 0:
+        return None  # a first substantive argument on an effect is never blocked
+    if reconsideration is None or substantive_words(reasoning) < MIN_REASON_WORDS:
+        if reconsideration == "settlement" and reasoning:
+            return "settlement_without_rationale"
+        return "repeat_without_new_reason"
+    if reconsideration == "settlement":
+        if history.get("status") == "resolved":
+            return "already_settled"
+        if value is None:
+            return "settlement_without_value"
+        if history.get("last_reconsideration") == "settlement" and not history.get(
+                "last_settlement_accepted"):  # fmt: skip
+            return "settlement_already_considered"
+    return None
 
 
 @dataclass
@@ -292,6 +471,10 @@ def argument_from(draft: dict, *, home: str, away: str, number: int) -> tuple[di
                  + "), in addition to Lucy's existing adjustments.")  # fmt: skip
     if draft.get("condition"):
         frame += f" Only if: {draft['condition']}."
+    if draft.get("reconsideration") and draft.get("new_reasoning"):
+        # K-9: the owner's stated reason for returning to this effect, recorded first in
+        # the hash-chained argument (effect_history reads the label back)
+        frame = eh.label(draft["reconsideration"], draft["new_reasoning"]) + " " + frame
     target = {"category": draft["area"], "side": draft["side"]}
     if draft["semantics"] == "replace" and draft.get("event_key"):
         target["event_key"] = draft["event_key"]
@@ -315,5 +498,7 @@ def argument_from(draft: dict, *, home: str, away: str, number: int) -> tuple[di
     return arg, target
 
 
-__all__ = ["DESCRIPTION", "DRAFT_VERSION", "PARAMETERS", "DraftCollector", "DraftOutcome",
-           "argument_from", "card_lines", "validate"]  # fmt: skip
+__all__ = ["DESCRIPTION", "DRAFT_VERSION", "GUARD_HINT", "GUARD_REASONS", "PARAMETERS",
+           "DraftCollector", "DraftOutcome",
+           "argument_from", "card_lines", "repeat_guard", "substantive_words",
+           "validate"]  # fmt: skip

@@ -35,7 +35,12 @@ from decimal import Decimal
 
 from diski9.match_research import calculation
 from diski9.match_research.framework import CATEGORY_KEYS, CONTEXT_KEY
-from diski9.match_research.lifecycle import LifecycleError, ResearchService, RevisionRejected
+from diski9.match_research.lifecycle import (
+    LifecycleError,
+    ResearchService,
+    RevisionRejected,
+    methodology_version,
+)
 from diski9.research_providers import pricing
 from diski9.research_providers.workers import CancelToken
 from diski9.research_service import reuse
@@ -106,6 +111,16 @@ MESSAGES = {
 }
 
 
+# CP9.7 Stage 2a (T-4): the research instructions changed (methodology version), so earlier
+# runs are not reusable as fresh research under the existing reuse contract. They stay
+# sealed, viewable and discussable; nothing starts new paid research automatically.
+EARLIER_INSTRUCTIONS_NOTE = (
+    "This research was prepared under Lucy's earlier research instructions, so it can't be "
+    "reused as a fresh investigation. It is still here to view and discuss at no cost, and "
+    "it is unchanged. New research runs only if you start it."
+)
+
+
 def reserved_usd() -> Decimal:
     return pricing.reservation_amounts(pricing.INVESTIGATION_RESERVATION)[1]
 
@@ -170,10 +185,13 @@ class ResearchDesk:
         job = self._jobs.get((owner.user_id, fid))
         running = job is not None and not job.done
         latest = self.latest_sealed(owner, fid)
-        cand = None
+        cand, why = None, []
         if not running:
             try:
-                cand = reuse.reuse_candidate(self.rt, owner=owner, fixture_id=fid).candidate
+                res = reuse.reuse_candidate(self.rt, owner=owner, fixture_id=fid)
+                cand = res.candidate
+                if latest is not None:
+                    why = dict(res.ineligible).get(latest.id) or []
             except Exception:  # noqa: BLE001 - reuse is an option, never blocking
                 cand = None
         return {
@@ -185,6 +203,9 @@ class ResearchDesk:
                 latest and latest.outcome is not None and latest.outcome.kind.endswith("accepted")
             ),  # fmt: skip
             "reuse": cand,
+            # T-4 transparency: why the saved research is not reusable as fresh research
+            # when the reason is the changed instructions (display only; nothing starts)
+            "reuse_note": EARLIER_INSTRUCTIONS_NOTE if "methodology_changed" in why else None,
             "reserved_usd": reserved_usd(),
         }
 
@@ -357,6 +378,13 @@ class ResearchDesk:
                 for r in s.get("revisions") or []
             ],  # fmt: skip
         }
+        # T-4: whether this sealed run was prepared under the current research
+        # instructions (methodology version); earlier runs stay valid to view and discuss
+        try:
+            current = run.methodology_version == methodology_version(run.context.baseline.state)
+        except Exception:  # noqa: BLE001 - presentation only
+            current = True
+        out["research_instructions"] = "current" if current else "earlier"
         if state in ("A", "B") and cur.get("finals"):
             out["finals"] = cur["finals"]
             out["probabilities"] = self._probabilities(run, cur)

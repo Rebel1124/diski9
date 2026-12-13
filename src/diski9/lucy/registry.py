@@ -165,6 +165,8 @@ def _research_view(view: dict | None, numbers: bool) -> dict:
     def when(v):
         return v.isoformat() if hasattr(v, "isoformat") else v
 
+    from diski9.match_research import effect_history as eh
+
     pending = [r for r in view.get("revisions", []) if not r.get("decision")]
     d = view.get("discussion") or None
     # refinement F (Stage 3): only validated research reaches the conversation. Recovery
@@ -208,6 +210,12 @@ def _research_view(view: dict | None, numbers: bool) -> dict:
             "conditional_scenarios": len((d or {}).get("conditional") or []),
         },
         "owner_agreed": view.get("agreed", False),
+        **({"research_instructions": "This research was prepared under your earlier research "
+            "instructions. It is valid sealed research to discuss and challenge as it stands, "
+            "but it can't be reused as a fresh investigation. If the owner wants new "
+            "research, only they can start it from the research panel (a separate paid "
+            "investigation); never suggest that discussing this research needs it."}
+           if view.get("research_instructions") == "earlier" else {}),
         **({"validation": "An automatic check excluded some evidence from this research and "
             "withdrew the reasoning that relied on it. Only what is listed here is validated "
             "research: never cite withdrawn reasoning or excluded evidence, and where a factor "
@@ -241,8 +249,15 @@ def _research_view(view: dict | None, numbers: bool) -> dict:
                 | ({"estimated_goals": cs.get("finals")} if numbers else {})
                 for cs in d.get("conditional") or []
             ],
+            # K-9 (CP9.7 Stage 2a): the earlier rounds on each discussed effect
+            "effects": [
+                eh.summary_for_model(h, numbers=numbers) for h in d.get("effects") or []
+            ],  # fmt: skip
             "note": "Discussion changes are not research and are not applied anywhere; "
-            "conditional scenarios apply only if their conditions hold.",
+            "conditional scenarios apply only if their conditions hold. effects lists the "
+            "earlier rounds on each point discussed: from about the third round on one "
+            "point, aim for a natural resolution (never a limit). A settled point is "
+            "reopened only by new evidence or a genuinely new consideration.",
         }
     if numbers and view.get("finals"):
         out["estimated_goals"] = {

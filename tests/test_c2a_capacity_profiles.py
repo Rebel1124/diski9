@@ -37,8 +37,11 @@ METHODOLOGY_SHA256 = {
     # P9-C2A-R8-UNITS: optional, qualitative weather; wind units
     # P9-C2A-WEATHER: optional, materiality-driven weather within Match Conditions
     # CP9.5-C3-C: State A Power & Tempo guidance (B and C unchanged)
-    "A": "d7abb83b62f9cfb039ba6a4109d97a80a21c35e5e45be5b6d20de805f4be81f9",
-    "B": "193b52a02f0d242be3ba53cc68546aad99ea2670bf06b48f106e9b345247d978",
+    # CP9.7 Stage 2a (owner decision T-4): the shared sizing principle and the research
+    # balancing sentence in State A and B (C, qualitative, unchanged). Was A d7abb83b...,
+    # B 193b52a0...
+    "A": "8dff271e0eff24908fadc9c7f111c6e3f2953e12a3a02bcada80f5d07347a65f",
+    "B": "20a7c78d9037e0e16ca13096a773305da3ce708a68dbc661520ff0b583220c7e",
     "C": "8c4818f96f98018edb15b84b5e7f10ca89e18772f9794851466a27513e240312",
 }
 # measured in the capacity assessment (strict-schema shape, compact JSON)

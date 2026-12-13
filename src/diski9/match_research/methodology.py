@@ -571,6 +571,28 @@ B_PRECEDENCE_NOTE = (
     "because it is absent from historical results."
 )
 
+# CP9.7 Stage 2a (P9-LUCY-COLLAB-FLEX, analytical conviction): one authoritative sizing
+# principle, used verbatim in the State A and B research methodology, the C2b
+# collaborative assessment (harness/7) and Lucy's conversation instructions. State C is
+# qualitative and never carries it. The shared Match Lab text (framework.py) is unchanged.
+SIZING_PRINCIPLE = (
+    "Choose the size that reflects your genuine assessment of the expected football "
+    "impact, within the evidence requirements and limits. The 0.05 step sets precision, "
+    "not the largest adjustment or the largest move in one round: when the evidence and "
+    "your judgement support a material adjustment, propose it directly and explain the "
+    "reasoning and uncertainty. Do not default to the smallest non-zero value to appear "
+    "cautious, and do not exaggerate to appear decisive. Confidence and impact are "
+    "different: a minor effect can be highly certain, and a material effect can be "
+    "uncertain. The limits are ceilings, not targets."
+)
+
+# Research only, after the zero rule: the counterweight the CP9.7 Stage 1 review found
+# missing (the existing guidance warned against over-adjusting only).
+SIZING_BALANCE_NOTE = (
+    "Equally, when the evidence is clear, an adjustment that is too small is as much an "
+    "error as one that is too large."
+)
+
 NUMERIC_KEY_PLAYERS_NOTE = (
     "A key player's established contribution is normally already reflected in the "
     "baseline: a profile never by itself justifies an adjustment."
@@ -655,7 +677,7 @@ def _categories(state: str) -> list[str]:
         "Five categories, home and away separately. Values are multiples of 0.05. "
         "Limits are boundaries, not recommended sizes. 0.00 is valid, common and "
         "preferred whenever evidence is insufficient, already reflected, immaterial or "
-        "too uncertain to quantify; give a zero reason."
+        "too uncertain to quantify; give a zero reason. " + SIZING_BALANCE_NOTE
     )
     note = CONTEXT_ADJUST_NOTE if state == "A" else B_CONTEXT_NOTE
     lines.append(
@@ -709,6 +731,7 @@ def methodology_text(state: str) -> str:
             "Separate fact confidence (is it true?) from impact confidence (how much does "
             "it change estimated goals?). A confirmed fact does not establish a large "
             "impact.",
+            SIZING_PRINCIPLE,
             "Baseline incorporation: state reflected, not_reflected, partially_reflected or "
             "uncertain, with a basis. partially_reflected: the event is in the baseline but a "
             "stated aspect is not; the basis names both and only the incremental aspect may "

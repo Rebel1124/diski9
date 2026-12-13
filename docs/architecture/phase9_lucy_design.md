@@ -439,6 +439,8 @@ All calculations reuse `odds.value` and `goal_model.markets`. The existing basel
 - **Prerequisite:** Phase 8 closed and reconciled into this branch by the approved ordinary merge. It touches `lab.py` and Phase 8 test files, so implementing it earlier would risk merge conflicts and would disturb the open CP2B.2 acceptance.
 - The detailed scope is presented for approval at the start of CP9.7.
 
+> **CP9.7 status (13 Dec 2026).** Stage 1 (investigation and design) formally accepted and closed (P9-CP97-S1-ACCEPT): [`cp97_stage1_investigation_and_design.md`](phase9_cp97/cp97_stage1_investigation_and_design.md) and [`cp97_stage1_addendum.md`](phase9_cp97/cp97_stage1_addendum.md); decisions K-1 to K-12 and T-1 to T-7 in the register. CP9.7-A (the State B D-4 rule in Match Lab) is Stage 2b. Stage 2a (collaborative flexibility, analytical conviction, revised K-9; P9-LUCY-COLLAB-FLEX) formally accepted for implementation and offline validation (P9-CP97-2A-ACCEPT; live behavioural acceptance outstanding): [`cp97_stage2a_record.md`](phase9_cp97/cp97_stage2a_record.md). Stages 2b–4 are not authorised.
+
 ## 10. Usage safeguards and cost controls (D-7)
 
 ### 10.1 Initial design settings

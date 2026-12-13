@@ -45,6 +45,7 @@ from diski9.backend.services.collaboration import (
     InMemoryJudgementStore,
     OwnerCollaboration,
 )
+from diski9.match_research import effect_history
 from diski9.match_research import scenario as sc
 from diski9.match_research.lifecycle import ResearchService, RevisionRejected
 from diski9.research_eval import c2b
@@ -645,6 +646,9 @@ class JudgementDesk:
                 "round_hash": waiting["round_hash"],
             },  # fmt: skip
             "rounds": rounds,
+            # K-9 (CP9.7 Stage 2a): each discussed effect's earlier rounds, read from the
+            # thread itself (no new storage)
+            "effects": list(effect_history.histories(thread).values()),
             "active": [
                 {
                     k: a.get(k)

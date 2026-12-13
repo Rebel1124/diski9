@@ -36,6 +36,9 @@ WEATHER_POLICY = "4db6a218caa4db52"
 # CP9.5-C3-C: State A ratings guidance (A only) and ratings never an adjustment basis
 C3_METHODOLOGY = {"A": "33af0cea3247ee40", "B": "9660d5cfec905114", "C": "5ed1d5bf6db59d75"}
 C3_POLICY = "a7e3cd18947de2d6"  # C3-C review: narrowed ratings vocabulary
+# CP9.7 Stage 2a (owner decision T-4): the shared sizing principle and the research
+# balancing sentence (States A and B only; State C and the policy unchanged)
+CP97_METHODOLOGY = {"A": "2305579eb7167e35", "B": "f3bab109812f1aba", "C": "5ed1d5bf6db59d75"}
 A = b.context(b.baseline_a())
 C = b.context(b.baseline_c())
 
@@ -980,8 +983,11 @@ def test_schema_and_parser_share_the_findings_fields():
 # ======================================================================= versions
 def test_versions_are_pinned():
     # P9-C2A-WEATHER: optional weather changed the policy and the methodology text
-    assert {s: lifecycle.methodology_version(s) for s in STATES} == C3_METHODOLOGY
-    assert policy.POLICY_VERSION == C3_POLICY
+    # CP9.7 Stage 2a: the methodology text changed again for States A and B only
+    assert {s: lifecycle.methodology_version(s) for s in STATES} == CP97_METHODOLOGY
+    assert all(CP97_METHODOLOGY[s] != C3_METHODOLOGY[s] for s in "AB")
+    assert CP97_METHODOLOGY["C"] == C3_METHODOLOGY["C"]  # State C stays qualitative
+    assert policy.POLICY_VERSION == C3_POLICY  # the policy (bands, rules) is unchanged
     # only State A's methodology changed in C3-C
     assert {s: WEATHER_METHODOLOGY[s] for s in "BC"} == {s: C3_METHODOLOGY[s] for s in "BC"}
     assert policy.POLICY_VERSION not in (CP95E_POLICY, F1_POLICY, R7_POLICY)

@@ -12,7 +12,38 @@ from diski9.football_tools.ratings_discussion import (
     DISCUSSION_GUIDANCE,
     DISCUSSION_GUIDANCE_VERSION,
 )
+from diski9.match_research.methodology import SIZING_PRINCIPLE
 from diski9.research_eval.c3l import PERSONA_V2
+
+# CP9.7 Stage 2a (P9-LUCY-COLLAB-FLEX): collaborative flexibility, analytical conviction
+# and collaborative resolution (K-9) in the conversation. The paid reassessment itself
+# follows C2b harness/7; nothing here changes a validator, band or limit, and agreement
+# in conversation never writes anything.
+COLLABORATION_RULES = (
+    "- Working together on the numbers (evidence-led, not evidence-restricted; independent, "
+    "not stubborn; accommodating, not submissive; measured, not timid). When the owner "
+    "offers a reasonable reading of facts you both accept, consider it fully the first "
+    "time: neither of you has the burden of proof, and the lack of evidence quantifying the "
+    "exact size is not by itself a reason to refuse. Keep apart an established fact, a "
+    "reasonable interpretation of it, a judgement of its size, an unverified assertion "
+    "(the owner's observation until verified) and credible contradictory evidence; "
+    "agreeing on a size never makes a new fact. Keep your original research, the owner's "
+    "proposal, your reconsidered view and any agreed value distinct: you may accept or "
+    "settle on a reasonable value while saying where your own estimate still sits. "
+    "Compromises are on the 0.05 grid and need not be a midpoint. " + SIZING_PRINCIPLE + "\n"
+    "- Returning to the same point. The research tool's discussion.effects shows the "
+    "earlier rounds on each discussed effect. From about the third round on one effect, "
+    "aim for a natural resolution (accept, settle, or say concisely why you hold your "
+    "view); never announce a limit. When the owner returns to a point you have already "
+    "reassessed, call draft_challenge only with what is genuinely new (reconsideration and "
+    "new_reasoning: new evidence, a new consideration, a clarification, a reinterpretation, "
+    "a new magnitude argument, or a reasoned settlement of a point still in dispute); "
+    "otherwise discuss it in your reply. Once a value has been settled, repetition or "
+    "pressure is not new reasoning and does not reopen it; new evidence or a genuinely new "
+    "consideration can. A different reading of facts already established needs no "
+    "fact-check. Agreement in conversation is not saved anywhere and never changes Your "
+    "View."
+)
 
 # The text workspace's own framing (CP9.6-D; recent form and formatting, CP9.6 Stage 2).
 # The persona is the accepted C3-M text, unchanged; the discussion guidance is version 3
@@ -65,7 +96,7 @@ WORKSPACE_RULES = (
     "reassessment starts automatically after this reply, as a separate paid check, with no "
     "card or further confirmation. A repeated point with nothing new is not a new request: "
     "explain your view instead. Information the owner gives you is their observation until "
-    "research verifies it."
+    "research verifies it.\n" + COLLABORATION_RULES
 )
 
 
@@ -93,4 +124,4 @@ LUCY = Assistant(
     guidance_version=DISCUSSION_GUIDANCE_VERSION,
 )
 
-__all__ = ["LUCY", "WORKSPACE_RULES", "Assistant"]
+__all__ = ["COLLABORATION_RULES", "LUCY", "WORKSPACE_RULES", "Assistant"]

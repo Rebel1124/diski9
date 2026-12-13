@@ -207,6 +207,8 @@ def research_card(svc, c, *, mode: str | None = None, message: str | None = None
         ]
         if cand:
             kids.append(html.P(cand["freshness_note"], className="muted small"))
+        if ov.get("reuse_note"):  # CP9.7 Stage 2a (T-4): earlier research instructions
+            kids.append(html.P(ov["reuse_note"], className="muted small lucy-r-reuse-note"))
     else:
         kids += [
             html.Button(

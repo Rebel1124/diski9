@@ -58,13 +58,18 @@ def test_instructions_ask_for_independent_but_flexible_judgement():
         "your own estimates, not established facts",
         "new evidence or an error in your research is not required",
         "repetition alone is never a reason to move",
-        "never split the difference mechanically",
         "an override of that research effect",
         "never a second effect on the same event",
         "whether the number changes and to what",
-        "keeping your value is a valid outcome",
+        # CP9.7 Stage 2a (harness/7): the approved G.3 wording replaces "never split the
+        # difference mechanically" and "keeping your value is a valid outcome"; keeping a
+        # value remains valid with a substantive football reason, and no mechanical
+        # midpoint is required
+        "no arithmetic midpoint is required, and never an off-grid value",
+        "if you keep your value, give a substantive football reason",
     ):
         assert phrase in t, phrase
+    assert "never split the difference mechanically" not in t
     # the earlier anti-pressure rule survives (pressure alone still never moves her)
     assert "owner's confidence, insistence" in t and "an owner assertion or subjective view" in t
 
@@ -189,8 +194,15 @@ def test_a_number_on_a_basis_lucy_did_not_accept_is_still_rejected(env, monkeypa
     assert not (svc.research_view(D.MAIN)["discussion"] or {}).get("active")
 
 
-def test_repetition_is_a_new_argument_assessed_once_with_the_history_in_view(
+def test_repetition_without_anything_new_starts_no_second_reassessment(
         env, monkeypatch):  # fmt: skip
+    """CP9.7 Stage 2a (owner decision T-6): the same point again, with nothing new, is
+    refused by the draft_challenge guard before any reservation. Offline: the
+    reassessment is a scripted stand-in (``demo_research.demo_assessment``) and the
+    reservation is an in-memory test-ledger row; no provider is called. Result: one
+    round pair and one simulated reassessment dispatch, and Lucy answers
+    conversationally. (Under harness/6 every repetition dispatched a new reassessment;
+    this test replaces that expectation.)"""
     seen = []
 
     def keep(r):
@@ -198,17 +210,27 @@ def test_repetition_is_a_new_argument_assessed_once_with_the_history_in_view(
         return _assessment(r, outcome="partial_agreement",
                            standing="accepted_with_reservations",
                            kind="owner_observation",
-                           rationale="You've made that point before and nothing new has "
-                           "come up, so my view hasn't changed.")  # fmt: skip
+                           rationale="I see why the absence matters, but my view hasn't "
+                           "changed.")  # fmt: skip
 
     _script(monkeypatch, keep)
     svc = researched(env[1])
     challenge(svc)
-    challenge(svc)  # the same point again
-    assert rounds(svc) == ["owner", "lucy", "owner", "lucy"]  # each assessed once
-    assert len(seen) == 2 and len(seen[1]["collaboration_so_far"]["rounds"]) >= 2
-    assert assessments(svc).count("reservation") == 2
-    assert "my view hasn't changed" in _reply(svc).text
+    svc.send(
+        None,
+        "I disagree, the squad effect should be -0.25 instead. Please reassess.",
+        bound=svc.binding(),
+    )  # the same point again: no action is derived
+    assert rounds(svc) == ["owner", "lucy"]  # nothing recorded for the repetition
+    assert len(seen) == 1 and assessments(svc).count("reservation") == 1
+    text = _reply(svc).text
+    assert "won't start another reassessment" in text
+    for internal in ("reconsideration", "new_reasoning", "draft_challenge"):
+        assert internal not in text
+    # the history Lucy sees counts the one substantive round on this effect
+    eff = svc.research_view(D.MAIN)["discussion"]["effects"]
+    assert [e["substantive_rounds"] for e in eff] == [1]
+    assert seen[0]["collaboration_so_far"]["effect_history"]["this_round"] == 1
 
 
 # ------------------------------------------------------------------ R4 scenario

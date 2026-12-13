@@ -37,7 +37,8 @@ DESCRIPTION = (
     "about US$0.16), at most one per reply; never for odds, prices or betting value, and "
     "never routinely. Report what it found as an outside report with its sources and dates: "
     "it is not part of your sealed research and never changes an adjustment by itself. If "
-    "it could not be verified, say so plainly."
+    "it could not be verified, say so plainly. A different reading of facts already "
+    "established needs no fact-check."
 )
 WHY = {
     "one_per_turn": "Only one fact-check per reply; answer with what you have.",

@@ -344,6 +344,8 @@ def _draft_args(text: str, research: dict) -> dict | None:
         "kind": None,
         "source": None,
         "condition": None,
+        "reconsideration": None,
+        "new_reasoning": None,
     }
 
 
@@ -420,6 +422,8 @@ def demo_policy(instructions: str, items: list[dict], tools: list[dict]) -> Mode
                      "research; I'll come back to you in a moment.")  # fmt: skip
         elif drafted.get("reason") == "unanswered":
             reply = "That earlier point is still waiting, so I'll try it again now."
+        elif drafted.get("for_lucy"):  # K-9 guard: the plain words, said as they are
+            reply = drafted.get("message")
         else:
             reply = f"Before I can reassess that: {drafted.get('message')}"
     return ModelStep(text=reply, usage=_usage(items, reply))
