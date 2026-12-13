@@ -2404,3 +2404,67 @@ limit value changed.
 
   Expected actual spend is about US$0.20–0.45. The restart grants US$0.
 - **Ledger:** month to date is US$9.211300, recorded after the Stage 3 session. The headroom to US$20 is US$10.79.
+
+### 26.12 R1–R6 targeted live acceptance (owner's Mac, 13 Dec 2026)
+
+**Preparation.**
+- Mac readiness:
+  - sync to `c384c7f` (`DOCS-ONLY-AFTER-TESTED`, tested commit `7a248cc`);
+  - 141 passed, 0 skipped;
+  - preflight at `app_0015`;
+  - football store unchanged;
+  - `BUILD-CHECK-OK`.
+- Fixture check: `NEEDS-FRESH-RESEARCH` (City v Chelsea had kicked off).
+- One owner-authorised research run on **Hull City v Tottenham (1557512)**, in its own session (`session-20261213T022435Z.json`, US$1.00 allowance):
+  - run `3468f16b…` succeeded and was clean;
+  - charged **US$0.472250** (reserved US$0.775), 0 overruns;
+  - **no adjustment proposed**: estimated goals 1.54 / 1.09; 1X2 47.6 / 25.5 / 27.0;
+  - hash `e7a577186772034075ffbe9f9955656d3fece1c9f20072b5b9ded419e479a5f9`.
+
+**Session.**
+- Session `session-20261213T023815Z.json`: allowance US$1.25, ceiling US$10.93.
+- Restart `session-20261213T030808Z.json`: ceiling pinned to the committed US$9.884020.
+- LiveKit worker region: Brazil.
+
+| # | Behaviour | Result |
+|---|---|---|
+| L1 | Exploratory conversation | Demonstrated. Natural answer from her research (space behind Tottenham's full-backs; McBurnie already in the numbers); kept 1.54 / 1.09; no fact-check, reassessment or research |
+| L2 | Owner scenario (+0.10 Squad & Availability, Hull) | Demonstrated. "Your scenario (not endorsed by Lucy)", 1.64 / 1.09. 1X2 50.2 / 24.5 / 25.3, BTTS 53.5, Over 2.5 51.4: matches an independent recomputation to 0.1 %. Not selected by default; no paid action; her own view (1.54) given separately |
+| L3 | Sound qualitative reweighting (Tactics & Management +0.05, Hull) | Demonstrated in two steps. Her first reply asked whether the owner meant a new additional adjustment, since no existing one could be replaced (`draft_challenge:no_effect_to_replace`). The owner's next message started the reassessment: no card, status line shown. She engaged with the repeatability argument, cited E7 (tied to Gray's positioning) and kept **±0.00** |
+| L4 | Independent judgement (confidence-only insistence) | Demonstrated. Kept 0.00, declined to rerun the same paid check without something new, and said what evidence would change her view. No reassessment |
+| L5 | Sequential fact-check, then reassessment (Gelhardt, Hull) | Demonstrated. One fact-check returned "couldn't verify" (status unavailable), attributed to BBC and Yorkshire Post reports dated 10 Dec. The reassessment started after her reply, guarded against double counting and kept **±0.00**. Sealed research unchanged |
+| L6 | Discussed view | **Unexercised (her judgement).** She kept 0.00 at every reassessment; offline coverage stands |
+| L6 | Open in Match Lab navigation | Demonstrated. The navbar showed Match Lab's own last selection (Crystal Palace v Manchester United); the dedicated button opened Hull City v Tottenham; the Lucy context stayed intact. No defect |
+| L6 | Presentation (desktop, about 390 px) | Demonstrated. Gold invitation sub-card; scenario kept separate; no Discuss form. At narrow width the raw citation URL in the recommendation causes horizontal overflow (pending prose-rendering item) |
+| L7 | Restart and reconciliation | Demonstrated. Conversation fully restored with no duplicates; Your scenario cleared (held in memory only); composer shows the allowance used up |
+
+**Reconciliation.**
+- `R1R6-RECONCILED`:
+  - 9 lookups reserved, 9 settled, 0 overruns: 6 turns, 2 reassessments, 1 fact-check;
+  - 0 research runs; 0 writes to Your View, portfolio drafts, submissions or entries;
+  - restart US$0 with no messages; no open reservations.
+- **Session charge US$0.200470.** Month to date 9.683550 → **9.884020**.
+- **Preparation and session together: US$0.672720.**
+- OpenAI dashboard: US$7.33 → US$7.50 for the session, within the 1.25 safety factor; the US$25 limit is unchanged.
+- `SEAL-INTACT`: hash unchanged, 0 revisions. No listeners remained.
+
+| Lookup | What | Charged |
+|---|---|---|
+| 1 | L1 turn | US$0.016555 |
+| 2 | L2 turn | US$0.016007 |
+| 3 | L3 turn | US$0.011832 |
+| 4 | Clarification-answer turn | US$0.011151 |
+| 5 | Reassessment 1 | US$0.024250 |
+| 6 | L4 turn | US$0.007123 |
+| 7 | L5 turn (4 model calls) | US$0.027941 |
+| 8 | Fact-check | US$0.063722 |
+| 9 | Reassessment 2 | US$0.021889 |
+
+**Findings for owner review (none changed).**
+1. **R5 residual (instruction text).** `lucy/assistant.py:57` ("say that confirming the card starts a separate paid check") and `lucy/registry.py:220` ("they confirm it on a card") still refer to the removed card. Lucy said "confirming the card" and "Your confirmation starts …". The server behaviour was correct. Proposed: reword both to say her reassessment starts automatically after her reply (an instruction change: tests and CI).
+2. **Silent composer non-send (intermittent).** One L4 attempt sent nothing and showed no notice. Nothing was charged. The loading flag read `0` afterwards and the resend worked. Cause unconfirmed (the send button left disabled after the reassessment redraw is plausible). A notice is needed whatever the trigger.
+3. **Minor wording.**
+   - "±0.00 xG" in her outcome lines.
+   - The clarification turn when nothing exists to replace ("add" is then the only meaning).
+   - "This week's matches" shows "Match 1557515" / "Match 1557511" for fixtures no longer upcoming.
+4. Raw Markdown citations, tracking parameters and the fixture identifier in prose (already recorded), including horizontal overflow at phone width.
