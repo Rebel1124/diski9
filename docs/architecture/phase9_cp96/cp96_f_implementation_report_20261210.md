@@ -2718,3 +2718,17 @@ Screenshots from the merged tree are in [`evidence/enh_20261213/`](evidence/enh_
 - The builder rapid-selection timing sensitivity noted in §27.3.
 - CI 241's Lucy dock race was corrected in the test only (§27.3). Other browser tests that read state immediately after a click were not audited, as that is outside the approved scope.
 - No paid calls, live calls, API-Football requests, migrations or deployments were made.
+
+### 27.6 Post-acceptance refinement and Model Signal clarification (13 Dec 2026)
+
+Owner review of CP9.6 after CI 242 asked for one presentation refinement and one clarification.
+
+**"What could change this?" panel width** (commit `c352ce3`, CSS only):
+- The expanded panel had `max-width: min(640px, calc(100vw - 32px))`, so on desktop it filled about half the card. It now uses `width: 100%; max-width: 100%` of the recommendation card's content box, so its left and right edges align with the teal summary and the gold invitation.
+- Padding, border, typography, colours, in-place expansion, collapsed default, the 60vh internal scroll, wrapping, links, source chips and all interactions are unchanged. No Python, callback or research change.
+- The browser test now asserts that the open panel's edges match the summary, the invitation and the card's content box (within 1 px) and that the card has no horizontal overflow. With the old CSS this assertion fails (768 px: panel right edge 677 against 731).
+- Targeted validation: the popover browser test passed 3 of 3 runs, each at 390, 768 and 1280 px (collapsed state, open, outside-click and summary dismissal, keyboard open and Escape with focus return, tap, link attributes, no requests). Targeted suites (`test_cp96_enh_lucy`, `test_cp96d_lucy_ui`, `test_cp96_model_signal`, `test_cp96_ade` including the golden sealed-input hash test, `test_cp96s1_context`, `test_cp96s2r`): 196 passed. Lint and formatting clean.
+- The owner waived another integrated CI run for this CSS-only change. **CI 242 (run `49100470774`, `a2fa9d4`) remains the integrated acceptance baseline.**
+- Updated screenshots: `evidence/enh_20261213/recommendation_{closed,open}_{1280,390}.png` and `recommendation_open_768.png`.
+
+**Model Signal threshold:** the implementation is the approved AND condition, unchanged. `challenge/signal.py` rejects an outcome when `abs(model − market) < max(0.10, 0.20 × market) − 1e-9`, so a signal requires both an absolute gap of at least 10 percentage points and a gap of at least 20% of the market probability. The eligibility and probability-validity checks (eligible outcome, market in (0,1], model in [0,1], finite numbers) are unchanged. The completion report's chat summary ("10-point or 20% relative difference") was a wording error; the repository documentation already stated the exact formula.
