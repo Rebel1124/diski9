@@ -2555,3 +2555,155 @@ The live acceptance record (§26.12) and its financial reconciliation are unchan
 **No further paid live calibration is required for Stage 3.**
 
 **Next:** read-only dependency review and one consolidated proposal for the post-Stage 3 enhancement package. The owner has incorporated the Model Signal enhancement into this package (register P9-CP96-ENH-PLAN). Implementation is not authorised.
+
+## 27. Consolidated enhancement package A–K: implementation (13 Dec 2026)
+
+Authorised by the owner on 13 Dec 2026 (register P9-CP96-ENH-APPROVED; proposal [`cp96_enhancement_package_proposal_20261213.md`](cp96_enhancement_package_proposal_20261213.md), §9). Built in three isolated streams and merged into `feature/phase-9-lucy`:
+- **K** (Model Signal, High Risk retirement): `2ad0aea`;
+- **A/D/E** (League Statistics, Form Score retirement, streaks): `fd85d2a`;
+- **B/C/F/G/H/I/J** (Lucy workspace): `d46f50f`;
+- merges `bc1f34e`, `c00861b` and `96de67c`; post-merge refinements `89370c8`.
+
+Screenshots from the merged tree are in [`evidence/enh_20261213/`](evidence/enh_20261213/).
+
+### 27.1 What was implemented
+
+- **A. League Statistics.**
+  - `screener/ratings.league_outcomes` computes home/draw/away counts and whole-number percentages through `goal_model.league_frequencies`, over the **same `current` match list and cutoff** as the goals figure. The minimum is 20; percentages are rounded half-up with exact integer arithmetic and never rebalanced.
+  - Stored as the sibling key `league_ratings(...)["outcomes"]`. `league_rates` and its `display` block (which feeds the sealed profile) are unchanged.
+  - Match Lab: the expander is renamed **"League Statistics"**. It holds the average-goals description, then "Results this season" with a three-colour bar, a legend with the sample size, an accessible label with exact counts, and a caption saying this is descriptive league context.
+  - Lucy: `team_ratings` returns `league_outcomes`, passed through `ratings_discussion.conversation_view`. In fixture mode the cutoff is the research context's profile cutoff; if the profile's calculation digest differs from the current read, it reports `ratings_inconsistent`. For existing sealed runs (owner tool) the outcomes are omitted, never back-filled, with a note.
+- **D. Form Score retired (D-1).**
+  - Match Lab Investigate: "Recent form (Diski Form Score)" becomes **"Recent results"**. Each team row shows its result chips, a streak pill when applicable, and a factual line (e.g. "Last 8 league matches: W1 D2 L5 · scored 4, conceded 8").
+  - A "Most recent first." caption is always shown. When a streak pill appears, a note says the streak counts every league match this season and can be longer than the results shown.
+  - The match list stays expandable and is renamed "Recent league matches".
+  - Lucy's `recent_form` returns facts only (results most recent first, match list, W/D/L, goals, league position, streak). The score, league-average score, form difference and their notes are gone.
+  - Workspace rule and tool descriptions rewritten. No "Form Score" text remains on any active path.
+  - The engine payload, cache, DB columns, `calc.py`, `sanity.py` and research modules are unchanged. A comment in `screener/engine.py` records the fields as dormant legacy data; `ENGINE_VERSION` stays `3.1.0`.
+  - The `views.py` form helpers remain, because the dead `analysis_card` still references them; that cleanup is not authorised.
+  - Short retirement notes were added to `README.md` and `docs/screener_methodology.md`.
+- **E. Streaks.**
+  - New module `screener/streaks.py`: `streak()` returns a run of 3 or more wins or losses; a draw or the start of the season window ends it.
+  - `team_streak()` reads the full season through the same `store.team_window` call that the ratings use, at the payload's own cutoff, so there is no 8-match cap and the same eligibility applies.
+  - `consistent_with_sequence()` drops a streak that disagrees with the cached sequence.
+  - Pills read "Won last N" (muted green) and "Lost last N" (muted red), with accessible text. There are no draw, unbeaten or winless indicators.
+  - The window is the current season only: no cross-season carry, and no length claimed beyond what that season establishes. The store has no completeness signal, which is documented in the module.
+  - Lucy's `recent_form` returns `streak {kind, length, matches_considered, as_of, label}` or null.
+- **B. Probabilities card.**
+  - Retitled "Probabilities"; the Odds column and its note are removed.
+  - A colgroup sets the outcome column to 34% and the three numeric columns to 22% each, centred, in one font treatment and the standard foreground (no blue).
+  - View labels, the State B caveat, the "a proposal only" line and the market freshness line are kept, within at most two footnote lines.
+- **C. Open in Match Lab.**
+  - Full-width teal button directly under the "Talking about" heading, using the new `--accent-line` token and the Match Lab (`tactics`) icon with an arrow.
+  - Hover, focus and disabled states. The target and the navbar behaviour are unchanged.
+- **F/H. Prose and citations.**
+  - `lucy_markdown` renders `[text](url)` and bare URLs as `html.A`, for http(s) URLs with a host only:
+    - only known tracking parameters are removed, and functional parameters are kept;
+    - links use `target=_blank` and `rel="noopener noreferrer nofollow"`;
+    - the visible text is the link text or the site name, never a full URL.
+  - Research text now uses the same rendering:
+    - recognised evidence ids from that run become small "source" chips;
+    - unknown ids and unrelated numbers are left as written;
+    - "fixture/match <id>" becomes the match name for the current fixture only.
+  - Wrapping rules prevent horizontal overflow.
+  - One sources rule was added to Lucy's workspace rules, and the replies rule was reconciled with it.
+- **F popover, "What could change this?".**
+  - A native `<details>` inside the recommendation card, immediately above the gold invitation, collapsed by default.
+  - It opens in place, scrolls internally (at most 60vh), wraps, and closes on its summary, an outside click or Escape (focus returns to the summary).
+  - It has no id and no Dash callback; zero requests were observed on open and close.
+  - The full text is preserved, and the standalone paragraph is removed. "The resulting estimated goals and probabilities are in the Match Reference below." is kept.
+  - The old paragraph held only the research's uncertainty text. Stale, partial and withdrawn notices and state caveats remain visible outside the popover.
+- **G. This week's matches.** Names come from upcoming fixtures, then the local football store by id (any status), then the saved research input. Only if all three fail does it show "Match no longer listed (ref <id>)". Finished matches get a muted "played" tag. No network call.
+- **I. Zero format.** The shared helper `lucy/xg_text.signed_xg` rounds first, shows "0.00 xG" for zero and never shows −0.00. It is used in all four formatters.
+- **J. Held message.**
+  - While a match loads, Send is `aria-disabled`, and pressing Send or Enter shows "Waiting for <match> to finish loading. Your message hasn't been sent; press Send when it's ready." Once loaded, it shows "<match> is ready. Press Send."
+  - If the match changes during the hold, the notice names the new match and a deliberate Send is required.
+  - Nothing is sent automatically. `lucy_live.js` is unchanged, so the expiry correction, duplicate prevention, identity checks and the context-changed refusal are untouched.
+- **K. Model Signal and High Risk retirement.**
+  - `challenge/signal.py` (outside the config fingerprint) flags an outcome when it is eligible, the market probability is in (0,1], the model probability is in [0,1], and `abs(model − market) >= max(0.10, 0.20·market) − 1e-9`. The tolerance applies to that comparison only.
+  - It uses the unadjusted D9 and margin-adjusted market probabilities only; Your View is never read.
+  - On Home and Match Lab cards a qualifying card is wrapped together with a separate `<details class="ch-sig">` coral pill. Its explanation uses the owner's two direction-aware sentences.
+  - The card title gains the signal text, so `refresh_buttons` stays consistent.
+  - The signal is also shown on eligible but blocked cards, where every selection restriction still applies.
+  - High Risk is removed completely: card tag and tooltip, tracker panel, both final-review panels, `education.UNDERDOG_*` and `underdog_panel`, `challenge/guidance.py` (nothing else imported it), CSS and the Training Ground comment. The CP3B-0 research constant, opponent personalities and leakage pattern are untouched.
+
+### 27.2 Acceptance results
+
+- **Integrity:**
+  - Golden test: research input /1 and /2 hashes and fingerprints (FIX_A, FIX_B, FIX_C), the statistical profile hash, `rating_id` and `calculation_digest` all equal the values recorded from unchanged HEAD.
+  - `ENGINE_VERSION` guard: `3.1.0`. A3 (`91dba48a002a`) and BROAD60 fingerprints unchanged.
+  - Rendering a sealed record leaves it byte-identical.
+  - `evidence_refs` is display-only and is not passed to Lucy's tools, which select keys explicitly.
+  - **Not changed:** Goal Model, Power & Tempo, market and odds calculations, methodology, backend, migrations, budget, ledger, authorisation and limits.
+- **Model Signal research reproduction** (`msig/outcomes.json`): 46 of 516 eligible outcomes, in 25 fixtures and 27 markets, 23 higher and 23 lower. This matches P9-MSIG-DESIGN. The test skips when the file is absent, as it is in CI.
+- **Model Signal boundaries:** exact 10 pp at markets 0.30 and 0.50; 9.99 pp; 14 pp at 0.70 and 18 pp at 0.90 just above and below; only-absolute and only-relative cases; both directions; full precision against rounded display; zero market, zero model, None, NaN, infinity, out of range, ineligible.
+- **Model Signal behaviour:**
+  - a price-edition update turns the signal off and on;
+  - a Your View change never alters it;
+  - Home and Match Lab agree;
+  - the tracker and final reviews show neither signal nor High Risk;
+  - a grep test finds no active High Risk text.
+- **Model Signal in the browser** (1280, 768, 390): no overlap with name, odds, numbers or bucket (bounding boxes); the pill stays in the viewport with a 24 px touch target; mouse, Enter, Space and touch open it and Escape, click and tap close it, with card state and portfolio unchanged.
+- **League Statistics and streaks:**
+  - frequencies equal counts over the identical match list, with every exclusion applied and the cutoff respected;
+  - streaks are correct for 2, 3 and 9+ matches, with draws, alternation, short windows, season start, cutoff and postponed matches;
+  - Match Lab and Lucy agree on both;
+  - no overflow at three widths.
+- **Lucy workspace:**
+  - equal computed column widths and centring in all three markets at three widths;
+  - the popover opens and closes by mouse, keyboard and tap with no requests;
+  - no overflow with a long URL, a long unbroken token or a long source name;
+  - the adversarial URL set (`javascript:`, mixed case, encoded, `data:`, `vbscript:`, protocol-relative, nested brackets, HTML in link text) renders as text;
+  - held-message journey: nothing dispatched while loading, no automatic send, exactly one deliberate dispatch to the match on screen;
+  - existing expired, refused, failed, context-changed and switching journeys pass;
+  - the shortened reason never cuts inside a link.
+
+### 27.3 Tests
+
+**New test modules:**
+- `tests/test_cp96_model_signal.py`: 64.
+- `tests/test_cp96_ade.py`: 39.
+- `tests/test_cp96_enh_lucy.py`: 62.
+- New browser tests in `tests/test_a3_guidance_browser.py`.
+
+**Existing tests updated deliberately:**
+- `test_a3_guidance` (High Risk tests removed; glossary, term and fingerprint tests kept) and `test_a3_guidance_browser`.
+- `backend/test_backend_phase8_r4ab_browser` (measures `.ch-out` cards).
+- `test_phase8_cp3a1` (context links 3 → 2, because the underdog panel is gone).
+- `test_app`, `test_detail_layout`, `test_match_lab`, `test_match_context`, `test_cp96s2`, `test_cp96_power_tempo_ui`, `test_cp96f_league_table`, `test_cp96_matchlab_stages`.
+- `test_cp96d_lucy_ui`, `test_cp96s2r` (±0.00 → 0.00), `test_cp96s1_context` (composer usable while loading; Send `aria-disabled`).
+
+**Merged-tree results:**
+- Targeted suites: 215 passed.
+- Full local suite: **4,567 passed, 1,190 skipped (PostgreSQL not available locally; covered in CI), 1 failed.**
+- The failure, `test_builder_rapid_selection::test_a_lost_response_after_processing_never_reverses_a_selection`, occurred once under full-suite load. It passed 3 of 3 alone and in two whole-module runs (12/12 each). It relies on a fixed 2.6 s wait and is recorded as timing-sensitive. No change was made.
+- `ruff check .` and `ruff format --check .` are clean (924 files).
+
+### 27.4 Deviations from the proposal (for owner review)
+
+1. **League position in the facts line:** not shown. The League positions card shows official standings when available, so repeating a calculated position could put two different positions on the page.
+2. **Match list expander:** renamed "Recent league matches" (was "Matches used for recent form").
+3. **Evidence chips:** link to the evidence's source URL, the same target as the entry's own source link, not an in-page anchor. The id is kept in the title and a data attribute. An in-page jump would be a small follow-up.
+4. **Popover:** opens in place rather than as a floating overlay, so it never covers controls.
+5. **Probabilities card:**
+   - the State B caveat and the "a proposal only" line are merged, so there are never more than two footnote lines;
+   - with no research view, the two numeric columns split the space equally.
+6. **xG rounding:** half-up on the decimal value, so a float 0.015 shows +0.02, previously +0.01. Float and Decimal now agree. Values are unchanged.
+7. **Model Signal layout:**
+   - a match with any signal gets 17 px more room above its outcome rows, applied to all its markets so they stay aligned, so that the pill never covers text;
+   - the visible pill is 18 px tall, with a 24 px touch target;
+   - the pill's accessible name is "Model Signal"; the direction is in its explanation and in the card's title and accessible name.
+8. **"Not enough completed league matches yet (n of 20)":** implemented, but rarely reachable, because the card already hides below the same 20-match minimum.
+9. **Small additions outside the UI files:**
+   - `evidence_refs` in the research view (display only);
+   - `lucy/context.stored_fixtures`;
+   - `LucyService.saved_research_teams`;
+   - `SEALED_OUTCOMES_NOTE` in `owner_tools/tools.py`.
+
+### 27.5 Limitations and follow-ups
+
+- Lucy's adherence to the new prose, streak and Form Score wording is model behaviour. Rendering is the safety net, and the first CP9.7 live session can observe it.
+- The live path still sends the fixture id without the match generation (the reviewed residual in proposal §J).
+- `refresh_buttons` updates the card title but not its `aria-label`. This is pre-existing, and the signal text does not depend on selection.
+- The builder rapid-selection timing sensitivity noted in §27.3.
+- No paid calls, live calls, API-Football requests, migrations or deployments were made.
