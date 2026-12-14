@@ -692,20 +692,38 @@ def cmd_round(args) -> int:
                     fixtures=args.fixtures or 20,
                     config=config,
                 )
-            v = svc.create_round(
-                engine,
-                p,
-                code=code,
-                window_start=snap.window[0],
-                window_end=snap.window[1],
-                development=True,
-                expected_schedule_id=sched.id,
-            )
-            show(svc.publish_round(engine, p, v.id, snap, source="development"))
+            if args.existing_draft:
+                # CP9.7 4B: publish into an existing, never-published development draft of
+                # this code (its creation and any refused publication stay in its history)
+                if not args.code:
+                    raise ServiceError("--existing-draft needs --code", code="usage")
+                v = svc.get_round(engine, svc.round_id_for_code(engine, code))
+                if not v.is_development or v.status != "draft" or v.fingerprint is not None:
+                    raise ServiceError(
+                        f"{code} is not an unpublished development draft; nothing was changed",
+                        code="usage",
+                    )
+            else:
+                v = svc.create_round(
+                    engine,
+                    p,
+                    code=code,
+                    window_start=snap.window[0],
+                    window_end=snap.window[1],
+                    development=True,
+                    expected_schedule_id=sched.id,
+                )
+            show(svc.publish_round(engine, p, v.id, snap, source="development",
+                                   development_two_leagues=args.allow_two_leagues))  # fmt: skip
             print(
                 "Development round: synthetic odds"
                 + (" on real upcoming fixtures." if args.mirror_upcoming else " and fixtures.")
             )
+            if (
+                args.allow_two_leagues
+                and not snap.opening_report(config).checks["min_eligible_leagues"]
+            ):  # published only because the recorded exception applied
+                print("Opening exception: " + svc.DEVELOPMENT_TWO_LEAGUE_EXCEPTION + ".")
             return 0
         if args.action == "lock":
             rid = svc.round_id_for_code(engine, args.code)
@@ -999,6 +1017,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="dev-open: number of fixtures (synthetic default 20); with --mirror-upcoming the "
         "earliest kickoffs first (0 = every upcoming fixture within seven days of the first "
         "allowed kickoff)",
+    )
+    s.add_argument(
+        "--allow-two-leagues",
+        action="store_true",
+        help="dev-open only (evaluation; refused in production): let a development round "
+        "open with two eligible leagues instead of the ordinary minimum; every other opening "
+        "check still applies and the exception is recorded on the round",
+    )
+    s.add_argument(
+        "--existing-draft",
+        action="store_true",
+        help="dev-open: publish into the existing unpublished development draft named by "
+        "--code instead of creating a new round",
     )
     s.add_argument(
         "--spacing-minutes",

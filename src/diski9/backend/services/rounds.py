@@ -551,6 +551,7 @@ def publish_round(
     source: str,
     snapshot_age_limit: timedelta | None = None,
     expected_fingerprint: str | None = None,
+    development_two_leagues: bool = False,
 ) -> RoundView:
     """Validate the opening conditions and freeze the snapshot (needs
     ``round.publish``). Either everything is written - snapshot rows, deadline,
@@ -567,14 +568,18 @@ def publish_round(
         ).one()
         now = db_now(conn)
         age_limit = snapshot_age_limit or max_snapshot_age()
-        check = _evaluate_publication(r, sched, snapshot, source, now, age_limit)
+        check = _evaluate_publication(r, sched, snapshot, source, now, age_limit,
+                                      development_two_leagues=development_two_leagues)  # fmt: skip
         problem, details = check.problem, check.details
         config, report, deadline = check.config, check.report, check.deadline
+        exception = check.exception
         if expected_fingerprint is not None and snapshot.fingerprint != expected_fingerprint:
             problem = "The snapshot differs from the one approved; nothing was published."
             details = {"approved": expected_fingerprint, "snapshot": snapshot.fingerprint}
         if problem is None:
-            run = ops.start_job(conn, "publish", r.code, {"source": source})
+            run = ops.start_job(conn, "publish", r.code,
+                                {"source": source, **({"opening_exception": exception}
+                                                      if exception else {})})  # fmt: skip
             snapshots.store_snapshot(
                 conn,
                 round_id,
@@ -590,7 +595,9 @@ def publish_round(
                 conn,
                 round_id,
                 "open",
-                reason=f"published ({source})",
+                reason=f"published ({source}; {exception})"
+                if exception
+                else f"published ({source})",
                 actor=principal.user_id,
                 job_run_id=run,
                 published_at=now,
@@ -614,6 +621,15 @@ def publish_round(
                     "settle_cutoff_at": cutoff.isoformat(),
                     "source": source,
                     "eligible_fixtures": report.eligible_fixtures,
+                    **(
+                        {
+                            "opening_exception": exception,
+                            "eligible_leagues": report.eligible_leagues,
+                            "ordinary_min_eligible_leagues": config.opening.min_eligible_leagues,
+                        }
+                        if exception
+                        else {}
+                    ),
                 },
             )
             ops.finish_job(conn, run, "succeeded")
@@ -645,9 +661,42 @@ class _PublicationCheck:
     config: Any = None
     report: Any = None  # RoundOpeningReport once the basic checks pass
     deadline: datetime | None = None
+    exception: str | None = None  # the development two-league exception, when it applied
 
 
-def _evaluate_publication(r, sched, snap: RoundSnapshot, source, now, max_age) -> _PublicationCheck:
+DEVELOPMENT_MIN_LEAGUES = 2
+DEVELOPMENT_TWO_LEAGUE_EXCEPTION = (
+    "development two-league exception: evaluation only; the ordinary three-league "
+    "opening requirement is not met"
+)
+
+
+def _two_league_exception(r, source, report, config, requested: bool) -> tuple[bool, str | None]:
+    """CP9.7 Stage 4B (owner, 14 Dec 2026): an explicitly requested, development-only
+    exception that lets a development round open with two eligible leagues instead of
+    the configuration's minimum. Only the league check is waived; every other opening
+    check (fixtures, feasibility, odds eligibility, deadline, window) still applies, and
+    the configuration and its fingerprint are unchanged. Returns ``(applies, refusal)``."""
+    if not requested:
+        return False, None
+    if source != "development" or not r.is_development:
+        return False, "The two-league exception is only for development rounds."
+    from ..db import BackendDatabaseSettings
+
+    if BackendDatabaseSettings().environment == "production":
+        return False, "The two-league exception is refused in production."
+    checks = report.checks
+    if checks.get("min_eligible_leagues"):
+        return False, None  # the ordinary rule is met; no exception is needed or recorded
+    others = {k: v for k, v in checks.items() if k != "min_eligible_leagues"}
+    if all(others.values()) and report.eligible_leagues >= DEVELOPMENT_MIN_LEAGUES:
+        return True, None
+    return False, None
+
+
+def _evaluate_publication(
+    r, sched, snap: RoundSnapshot, source, now, max_age, *, development_two_leagues=False
+) -> _PublicationCheck:
     """Every publication check, in order, shared by :func:`publish_round` (inside its
     write transaction) and :func:`publication_readiness` (read-only), so the
     readiness preview can never disagree with publication itself."""
@@ -656,7 +705,11 @@ def _evaluate_publication(r, sched, snap: RoundSnapshot, source, now, max_age) -
         return _PublicationCheck(problem, details)
     config = get_config(sched.config_version)
     report = snap.opening_report(config)
-    if not report.opens:
+    waived, refusal = _two_league_exception(r, source, report, config, development_two_leagues)
+    if refusal is not None:
+        return _PublicationCheck(refusal, {"source": source}, config, report)
+    exception = DEVELOPMENT_TWO_LEAGUE_EXCEPTION if waived else None
+    if not report.opens and not waived:
         availability = assess_round(snap, snap.snapshot_at, config)
         return _PublicationCheck(
             f"{availability.title}: {availability.message}",
@@ -698,7 +751,7 @@ def _evaluate_publication(r, sched, snap: RoundSnapshot, source, now, max_age) -
             report,
             deadline,
         )
-    return _PublicationCheck(None, {}, config, report, deadline)
+    return _PublicationCheck(None, {}, config, report, deadline, exception)
 
 
 @dataclass(frozen=True)

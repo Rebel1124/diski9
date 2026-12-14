@@ -651,6 +651,53 @@ Mutation (cap restored): killed.
 
 **Effort.** Option B about 1 h; picker about 0.5 h; shared regression and docs about 0.25 h.
 
+### 20.3 Development-only two-league exception for the S3 evaluation round (owner, 14 Dec 2026)
+
+**Why.**
+- The first `dev-open` for `dev-w51-synthetic-odds` was refused at publication with "16 eligible fixtures in 2 leagues; a round needs at least 15 fixtures in 3 leagues" (`min_eligible_leagues: false`, `portfolio_feasible: true`, 111 eligible outcomes).
+- A read-only check of the frozen 12 Dec copy showed model estimates for only the EPL and PSL over the next 30 days, so no date range could reach three leagues.
+- The owner preferred real fixtures and real model probabilities across two leagues to a fully synthetic round, and approved Option A.
+
+**What.**
+- `publish_round(..., development_two_leagues=False)` and `dev-open --allow-two-leagues`.
+- When explicitly requested, a **development** round published with **development** data may open with two eligible leagues instead of the ordinary minimum.
+- Every other opening check still applies: at least 15 eligible fixtures, strict 4-3-2 portfolio feasibility, odds eligibility, window, deadline, snapshot age and competitions.
+- The request is refused for any ordinary round or real data, and refused in production. It is off by default everywhere.
+- Publication readiness and price editions never pass it on.
+
+**Not changed.**
+- The A3 configuration (`a3-432-v1`): `min_eligible_leagues` stays 3, `min_eligible_fixtures` stays 15, and the pinned fingerprint is unchanged.
+- No migration, no football-store change, no API-Football request and no provider call.
+
+**Transparency.**
+- The round's status history records `published (development; development two-league exception: evaluation only; the ordinary three-league opening requirement is not met)`.
+- The `round.publish` audit entry and its job record carry `opening_exception`, `eligible_leagues: 2` and `ordinary_min_eligible_leagues: 3`.
+- The stored opening report keeps `min_eligible_leagues: false` and `opens: false`, so the round is never represented as meeting the ordinary rule.
+- `dev-open` prints the exception.
+- Accepted evaluation limitation: the S3 portfolio round spans two leagues (EPL and PSL) and uses synthetic odds.
+
+**Existing draft.**
+- The refused first attempt left `dev-w51-synthetic-odds` as an unpublished development draft. Its creation and the refused publication are in its history.
+- `dev-open --existing-draft --code dev-w51-synthetic-odds` publishes a new snapshot into that same draft instead of creating another round. It is accepted only for an unpublished development draft.
+- Publication from draft is the ordinary lifecycle. Nothing is overwritten or deleted, and history and audit only grow, which the test asserts. A published round still never accepts a second publication.
+
+**Tests.**
+- Offline: 10 tests in `tests/test_cp97_stage4b_two_leagues.py`.
+- PostgreSQL: 7 tests in `tests/backend/test_backend_cp97_stage4b_two_leagues.py`. They cover:
+  - the exception opening a two-league round, and being recorded;
+  - the default of three leagues;
+  - one league refused;
+  - fewer than 15 fixtures refused even with the exception;
+  - refusal in production;
+  - configuration and fingerprint unchanged;
+  - existing-draft publication keeping its history.
+- Ordinary rounds and real data are refused (offline guard tests). The exception is not recorded when the ordinary rule is already met.
+- Four deliberate breakages, all caught: development check removed, waiver always on, production refusal removed, other checks ignored.
+
+**Targeted regression.** 24 suites: round publication, A3 configuration, rolling rounds and editions, readiness, schedules, prepare, refresh, owner tools, portfolios, mirror rounds and the Stage 4A/4B suites. Result: 463 passed and 29 skipped; every skip needs a live Supabase Auth server or the owner's Mac football copy. Ruff clean.
+
+**Effort.** About 45 minutes plus targeted regression.
+
 ## 21. Stage 4C backlog recorded during Stage 4B (not implemented now)
 
 ### 21.1 Mandatory refinement R-4C-1: individual-selection value communication (owner, 14 Dec 2026)
