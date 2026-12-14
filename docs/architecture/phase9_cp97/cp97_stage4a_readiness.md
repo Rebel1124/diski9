@@ -1109,3 +1109,50 @@ Throughout, the owner watches the message and Thinking indicator (R-4C-6). Recon
 - **Updated tests.** S3 retry tests now require an explicit retry request after a recorded rejection (and show the repeat starts nothing); the notice and incomplete wording; the relocated "Probability and price" pins (checked in the full instructions, verbatim).
 - **Deliberate breakages: 13 of 13 caught.** Final-call flag, tool_choice, final-call tool guard, suffix rule, same-match argument check, retry gate, diagnostic marks, rejection classification, duplicate request id, duplicate in-flight, rejected-notice wording, remount guard (browser), in-flight browser guard (browser).
 - **Regression.** Lucy-related offline suites 3,040 passed (2 skipped, both environment-only) before the final pin fixes; harnesses including the rigid, timid, drifter and sycophantic negative controls 480 passed after them; PostgreSQL and browser suites for Lucy, Your View, owner tools, portfolio and Stage 4B/4C 211 passed (23 files). Ruff check and format clean.
+
+## 24. Stage 4C accepted; final live acceptance session authorised (owner, 14 Dec 2026)
+
+### 24.1 Owner decisions
+
+- **Stage 4C implementation and offline validation at `d4556ad` accepted.**
+- **Consolidation.** The achieved 5.8% prefix reduction is accepted in place of the 15% target; the headroom gain (4,027 → 5,566 tokens before the fourth call) and the three-call comparison path are the meaningful outcomes. **Not authorised:** further consolidation, dynamic instruction loading, retirement of `my_selections` / `my_portfolio_review`, or changes to the accepted Power and Tempo guidance. Limits stay at four model calls, six tool calls and 64,000 input tokens.
+- **One live session of up to eight owner messages authorised** (sequence §23.5), US$3 session cap unchanged, estimated US$0.45–0.55, maximum planned reservation exposure US$1.78. No automatic paid retry, no fresh research run, no allowance increase, no API-Football request, no football-store change, no migration, no further paid call outside the session.
+- **Programme maxima amended for this session only:** 8 further owner messages beyond the original 24 (all used by S3b), up to 3 reassessments within the session (the S2 retry, the new point, one follow-up), and a **second Your View application** (collaborative source) in addition to the S3b research application. The programme monetary maximum (US$5.5675) is unchanged: S3b total US$1.338948 + worst case US$1.78 = US$3.12.
+- **S2 retry authorised once.** If rejected again: capture the new diagnostic codes (`reconcile` → `reassessment_diagnostics`), stop all further reassessment, report the reason and safe options. The unresolved-point safeguard and the judgement contract are not bypassed or weakened.
+- **Collaborative acceptance must show:** genuine reconsideration; a valid settled collaborative assessment; the original sealed research unchanged; a deterministic preview; nothing saved without explicit owner approval; only the agreed slot changed.
+- **Prerequisites before the paid session:** the S3b read-only database verification (§24.2), then preflight and ledger reconfirmation (unsettled reservations, programme and monthly headroom) reviewed by Claude.
+- **Not authorised:** integrated CI, CP9.7 formal closure, deployment, CP9.8.
+
+### 24.2 Review of the S3b verification script (corrections before owner execution)
+
+The script supplied with the Stage 4C report was reviewed and corrected before execution. It was then run against the disposable PostgreSQL copy at the same schema (app_0016), including negative cases.
+
+| Finding | Correction |
+|---|---|
+| Process count `pgrep … \| wc -l` aborts under `set -euo pipefail` when nothing matches (pgrep exits 1) | `{ pgrep … \|\| true; } \| wc -l`; pattern also covers the web process (`bin/diski9 serve`) |
+| An SQL error stopped the script silently | `set -E` so the error trap fires inside functions; explicit `S3BV-FAILED` line |
+| No guard that the connection is the evaluation database, read-only, one owner, one development round | Fail-closed guards for each, before any query |
+| Queries not scoped to the owner | Every query scoped to the single owner account (same rule as the launcher) |
+| Draft/submission compared as an unordered set (`EXCEPT`) | Position-by-position comparison. **The submission does not keep the draft's order:** `validate_portfolio` groups selections by bucket (A, B, C) and keeps the draft's order within each bucket. Each draft selection therefore has one expected position; the check requires that position, the submitted bucket equal to the snapshot's bucket for the submission's snapshot, eligibility, 9 selections on 9 matches, positions 0–8 and the pattern AAAABBBCC. A naive positional comparison against draft order reported a false mismatch on test data; the corrected rule passed, and a deliberately altered bucket was caught |
+| Saved values shown but not checked | Explicit check: squad away = 0.10 and every other adjustment (all categories, manual, context) = 0; saved version equals the application's `version_after` (positive and two negative cases tested) |
+| Not covered | Sealed run `record_hash` for 1557519 recorded as the baseline for the post-session "unchanged" check; judgement-round kinds (no content); all-time unsettled lookup reservations and running research runs; month-to-date and since-S3b ledger totals |
+
+A matching read-only post-session check (S4V) was prepared and tested the same way: one application with source `judgement`, thread on the sealed run, 1 → 2; saved version; Your View rows changed; proposals; sealed run unchanged and no research or revision; judgement rounds added; duplicate owner messages (hashes only); portfolio untouched; audit; ledger.
+
+### 24.3 Future usability enhancement recorded (not authorised)
+
+**P9-UX-WITHDRAW-POINT: withdraw or abandon an unanswered collaborative point.** The judgement contract has no round kind for withdrawing an owner argument that Lucy has not answered. While such a point waits, the discussed source is refused and any new reassessment request retries the waiting point (§23.4). A future enhancement could let the owner withdraw the point explicitly, recorded as its own round so the history stays complete. It would change the judgement contract and probably need a migration. **No implementation or migration is authorised.**
+
+### 24.4 Remaining Phase 9 estimate (reconciled)
+
+The "about 40–60 hours" given in the Stage 4C report for the remaining Phase 9 work was **incomplete**: it did not add up the agreed checkpoints. The agreed scope is unchanged and nothing has been removed, combined or deferred:
+
+| Checkpoint | Scope (unchanged) | Estimate |
+|---|---|---|
+| CP9.7 remainder | S3b database verification, final live session, fixes it shows, one integrated CI, owner closure | 6–10 h plus owner testing |
+| CP9.8 | Voice integration, including research and portfolio discussions | 22–36 h |
+| CP9.9 | Presenter and YouTube experience, including portfolio presentation | 22–34 h |
+| CP9.10 | Security, resilience, integrated evaluation and final assurance | 18–28 h |
+| **Total remaining** | | **68–108 h** (62–98 h after CP9.7) |
+
+Excludes hosting and the external Beta (Phase 6 gates, unchanged). Estimates are refreshed after CP9.7 acceptance and at each checkpoint's design review.
