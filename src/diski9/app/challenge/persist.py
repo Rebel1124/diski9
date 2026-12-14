@@ -50,6 +50,7 @@ class Backend:
         self.schedule_ttl = 30.0  # maximum staleness after a schedule change commits
         self._extras: dict = {}  # round id -> (cutoff minutes, edition-1 snapshot)
         self._views: dict = {}  # round code -> last round record read
+        self._exceptions: dict = {}  # round id -> recorded opening exception (or None)
 
     def schedule_config(self, code: str = "weekend"):
         """The configuration of the ``code`` schedule row valid now (database clock):
@@ -145,6 +146,44 @@ class Backend:
             self._extras[view.id] = hit
         return hit
 
+    def opening_exception(self, view):
+        """The development two-league exception recorded at this round's publication, or
+        None (CP9.7 Stage 4B C1). Immutable once published, so cached per round; a read
+        error counts as no exception (the ordinary rule applies)."""
+        with self._lock:
+            if view.id in self._exceptions:
+                return self._exceptions[view.id]
+        from diski9.backend.services import rounds as rsvc
+
+        try:
+            found = rsvc.development_opening_exception(self.engine, view.id)
+        except Exception:  # noqa: BLE001 - fail closed: the ordinary three-league rule
+            return None
+        with self._lock:
+            self._exceptions[view.id] = found
+        return found
+
+    def _with_exception(self, view, snap, now, avail):
+        """A published development round that opened under the recorded two-league
+        exception keeps that exception here: only the league count is waived (every other
+        opening check is re-run); the stored opening report, which says the ordinary rule
+        is not met, is kept as it is."""
+        from dataclasses import replace
+
+        from diski9.backend.services import rounds as rsvc
+
+        if (avail.status is not RoundStatus.INSUFFICIENT or view.status != "open"
+                or not getattr(view, "is_development", False)
+                or not rsvc.waives_league_minimum(avail.report)
+                or not self.opening_exception(view)):  # fmt: skip
+            return avail
+        cfg = snap.config
+        relaxed = replace(
+            cfg, opening=replace(cfg.opening, min_eligible_leagues=rsvc.DEVELOPMENT_MIN_LEAGUES)
+        )
+        again = assess_round(snap, now, relaxed)
+        return RoundAvailability(again.status, again.title, again.message, avail.report)
+
     def refresh(self) -> None:
         with self._lock:
             self._at = 0.0
@@ -188,6 +227,7 @@ class Backend:
                 RoundStatus.OPEN, "Open", "Build your portfolio before the deadline.", report
             )
         avail = assess_round(snap, now)  # the published snapshot's own configuration
+        avail = self._with_exception(view, snap, now, avail)  # CP9.7 4B C1 (development)
         if view.status != "open":
             return RoundAvailability(
                 RoundStatus.LOCKED,

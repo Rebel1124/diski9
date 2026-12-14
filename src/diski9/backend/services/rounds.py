@@ -694,6 +694,46 @@ def _two_league_exception(r, source, report, config, requested: bool) -> tuple[b
     return False, None
 
 
+def development_opening_exception(engine: Engine, round_id: UUID) -> str | None:
+    """The development two-league exception recorded when this round was published, or
+    ``None`` (CP9.7 Stage 4B C1). Read from the round's own ``round.publish`` audit entry,
+    so a published round needs no republication. Always ``None`` for a non-development
+    round, a round published without the exception, and in production."""
+    from ..db import BackendDatabaseSettings
+    from ..db.schema import audit_log
+
+    if BackendDatabaseSettings().environment == "production":
+        return None
+    with read_only(engine) as conn:
+        dev = conn.execute(
+            select(rounds.c.is_development).where(rounds.c.id == round_id)
+        ).scalar_one_or_none()
+        if not dev:
+            return None
+        after = conn.execute(
+            select(audit_log.c.after)
+            .where(audit_log.c.action == "round.publish",
+                   audit_log.c.target_type == "round",
+                   audit_log.c.target_id == str(round_id))
+            .order_by(audit_log.c.id.desc())
+            .limit(1)
+        ).scalar_one_or_none()  # fmt: skip
+    value = (after or {}).get("opening_exception") if isinstance(after, dict) else None
+    return value if value == DEVELOPMENT_TWO_LEAGUE_EXCEPTION else None
+
+
+def waives_league_minimum(report) -> bool:
+    """True when the development exception is what keeps this report from opening: only
+    the league check fails, with at least two eligible leagues (C1)."""
+    if report is None:
+        return False
+    checks = dict(report.checks)
+    if checks.get("min_eligible_leagues", True):
+        return False
+    checks.pop("min_eligible_leagues")
+    return all(checks.values()) and report.eligible_leagues >= DEVELOPMENT_MIN_LEAGUES
+
+
 def _evaluate_publication(
     r, sched, snap: RoundSnapshot, source, now, max_age, *, development_two_leagues=False
 ) -> _PublicationCheck:
