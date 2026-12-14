@@ -136,12 +136,35 @@ def demo_ribbon(snap: RoundSnapshot | None) -> html.Div | None:
     return html.Div(
         [
             html.Strong("Demonstration round. "),
+            "Practice only. ",
             "Historical fixtures and reference odds from a frozen snapshot "
-            f"({snap.snapshot_at:%d %b %Y, %H:%M} UTC). Practice only: not a live competition.",
+            f"({snap.snapshot_at:%d %b %Y, %H:%M} UTC). Picks made here are never saved to "
+            "your account and are not a challenge entry; leave the demonstration to build "
+            "your portfolio for the current round.",
         ],
-        className="ch-ribbon",
+        className="ch-ribbon warn ch-demo-ribbon",
         role="note",
     )
+
+
+DEVELOPMENT_NOTE = (
+    "Development round: synthetic odds, evaluation only. Real upcoming fixtures and real "
+    "model probabilities; the prices, market probabilities and value figures are synthetic "
+    "and are not real market information."
+)
+
+
+def development_ribbon(snap: RoundSnapshot | None, rv) -> html.Div | None:
+    """CP9.7 Stage 4B C4: an unmistakable note on every builder and review page of a
+    development round (driven by the round record, never shown for ordinary rounds)."""
+    if snap is None or snap.is_demo or rv is None or not getattr(rv, "is_development", False):
+        return None
+    return html.Div(
+        [html.Strong("Development round: synthetic odds, evaluation only. "),
+         DEVELOPMENT_NOTE.split(". ", 1)[1]],
+        className="ch-ribbon warn ch-dev-ribbon",
+        role="note",
+    )  # fmt: skip
 
 
 # ------------------------------------------------------------- status

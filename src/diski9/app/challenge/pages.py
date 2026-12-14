@@ -607,6 +607,7 @@ def builder(service, snap, sels, avail, prefs, local, personal=None, state=None)
     return html.Div(
         [
             c.demo_ribbon(snap),
+            c.development_ribbon(snap, service.round_view()),
             rolling_strip(rolling_view, avail, local)
             if rolling_view is not None
             else status_strip(snap, avail, local, service.round_view()),
@@ -1846,6 +1847,7 @@ def review(service, snap, sels, avail, state, local, personal=None) -> html.Div:
     return html.Div(
         [
             c.demo_ribbon(snap),
+            c.development_ribbon(snap, service.round_view()),
             html.Div(
                 [
                     html.H2("Review & Submit", className="ch-h2"),
@@ -2275,7 +2277,10 @@ def round_facts(state, snap, avail, sels, sub, label, local, rv=None) -> list[tu
     if snap is None or not (avail.playable or locked(avail)):
         facts = [("Status", label)]
         if snap is not None:
-            facts.insert(0, ("Round", snap.round_id))
+            code = snap.round_id
+            if rv is not None and getattr(rv, "is_development", False):  # CP9.7 4B C4
+                code = "Development · synthetic odds, evaluation only · " + code
+            facts.insert(0, ("Round", code))
         # the same under every configuration (validated invariant)
         return facts + [("Credits", f"{TOTAL_CREDITS} virtual credits per entry")]
     from . import rolling_ui

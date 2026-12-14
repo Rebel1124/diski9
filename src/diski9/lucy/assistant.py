@@ -138,6 +138,13 @@ DEVELOPMENT_ROUND_RULE = (
     "present a synthetic value as a real market opportunity."
 )
 
+# CP9.7 Stage 4B C3: how portfolios are kept, so Lucy never invents a save step
+PORTFOLIO_SAVING_RULE = (
+    "- Saving: picks in an open round save automatically (no Save Draft button exists); "
+    "demonstration picks are never saved; confirming is the owner's separate step. If you "
+    "find no saved picks, name the round you read."
+)
+
 WHAT_IF_RULES = (
     "- Hypothetical comparisons (portfolio_what_if). "
     + WHAT_IF_PRINCIPLE
@@ -253,6 +260,8 @@ WORKSPACE_RULES = (
     + WHAT_IF_RULES
     + "\n"
     + DEVELOPMENT_ROUND_RULE
+    + "\n"
+    + PORTFOLIO_SAVING_RULE
 )
 
 
@@ -282,4 +291,5 @@ LUCY = Assistant(
 
 __all__ = ["COLLABORATION_RULES", "LUCY", "PORTFOLIO_PRINCIPLE", "PORTFOLIO_REVIEW_RULES",
            "WHAT_IF_PRINCIPLE", "WHAT_IF_RULES", "WORKSPACE_RULES", "DEVELOPMENT_ROUND_RULE",
+           "PORTFOLIO_SAVING_RULE",
            "Assistant"]  # fmt: skip
