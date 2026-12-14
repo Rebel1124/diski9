@@ -3,7 +3,8 @@
 Typed, bounded, personality-neutral tools for the trusted principal's **own** data:
 ``challenge_overview``, ``edition_fixtures``, ``my_selections``,
 ``my_portfolio_review``, ``my_your_view`` and ``compare_with_research`` (CP9.4-C), and
-``research_summary`` (CP9.5-F2: the read-only ``research.summary/1`` of a sealed run).
+``research_summary`` (CP9.5-F2: the read-only ``research.summary/1`` of a sealed run) and
+``portfolio_snapshot`` (CP9.7 Stage 3a: one coherent read-only portfolio snapshot).
 They return the CP9.4-A :class:`~diski9.football_tools.envelope.ToolResult` envelope.
 
 Security (D-C1-D-C3, CP9.4-B ``ExecutionContext``):
@@ -45,7 +46,7 @@ from diski9.backend.auth.permissions import (
     authorize,
     require_feature,
 )
-from diski9.backend.db import read_only
+from diski9.backend.db import db_now, read_only, read_only_snapshot
 from diski9.backend.repositories.match_research import PostgresResearchRepository
 from diski9.backend.services import drafts as drafts_svc
 from diski9.backend.services import entries as entries_svc
@@ -54,6 +55,7 @@ from diski9.backend.services import rolling, snapshots
 from diski9.backend.services import rounds as rounds_svc
 from diski9.backend.services import your_view as yv
 from diski9.backend.services.common import NotFound, SnapshotIntegrityError, ValidationFailed
+from diski9.challenge.config import get_config
 from diski9.football_tools import envelope as env
 from diski9.football_tools import ratings_tool
 from diski9.football_tools.analytics import ExecutionContext, ResearchAnalytics
@@ -61,7 +63,7 @@ from diski9.football_tools.research_input import research_context
 from diski9.match_research.lifecycle import LifecycleError, ResearchService
 from diski9.screener import goal_model as gm
 
-from . import adapters
+from . import adapters, portfolio
 from .compare import compare, owner_adjustments, research_adjustments
 
 FEATURE = "lucy.research"
@@ -71,6 +73,7 @@ OPERATIONS = (
     "edition_fixtures",
     "my_selections",
     "my_portfolio_review",
+    "portfolio_snapshot",
     "my_your_view",
     "compare_with_research",
     "research_summary",
@@ -725,6 +728,222 @@ class OwnerTools:
         if entry.state == "withdrawn":
             notes.append("The entry is withdrawn: there is no active confirmed submission.")
         return env.ok(data, notes=tuple(notes), provenance={"round_id": str(rv.id)})
+
+    # ============================================================ portfolio_snapshot
+    def portfolio_snapshot(self, round_code: str | None = None) -> env.ToolResult:
+        """CP9.7 Stage 3a: one coherent, read-only snapshot of the owner's saved draft
+        (against the current edition) and current confirmed submission (frozen), with the
+        existing engine's analytics per probability perspective, stable per-position rows
+        and per-selection research coverage. Nothing is written, no research or provider
+        is started, and no approval token is minted."""
+        refused = self._check()
+        if refused:
+            return refused
+        try:
+            code = self._code(round_code)
+        except ValueError:
+            return _bad("invalid_request", "round_code must be a round code.")
+        uid = self._principal.user_id
+        try:
+            found, err = self._round(code)
+            if err:
+                return err
+            rid = found.id
+            # one REPEATABLE READ, read-only transaction (addendum D.1): every
+            # application-table read below sees the same committed state
+            with read_only_snapshot(self._engine) as conn:
+                rv = rounds_svc._view(conn, rid)  # in-snapshot round state
+                r = adapters.round_rules(conn, rid)
+                eds, _ = adapters.editions(conn, rid)
+                sid, edition, snap = snapshots.CACHE.current(conn, rid)
+                draft = adapters.saved_draft(conn, uid, rid)
+                now = db_now(conn)  # the snapshot's own time (transaction start)
+                raw = list(draft.selections) if draft is not None else []
+                fids = []
+                for x in raw:
+                    try:
+                        fids.append(int(x["fixture_id"]))
+                    except (TypeError, KeyError, ValueError):
+                        continue
+                views = review_svc.personal_views(conn, uid, rid, fids, sid)
+                entry = entries_svc._entry_view(conn, rid, uid)
+                sub = adapters.current_submission(conn, uid, rid) if entry.active else None
+                sub_views, states, sub_snap = {}, None, None
+                if sub is not None:
+                    sub_views = adapters.submission_views(conn, uid, rid)
+                    states = adapters.submission_states(conn, uid, rid)
+                    try:
+                        sub_snap = snapshots.CACHE.by_id(conn, rid, sub["snapshot_id"])
+                    except SnapshotIntegrityError:
+                        sub_snap = None
+        except (NotFound, NoResultFound):
+            return env.fail(env.NOT_FOUND, "round_not_found", "No such published round.")
+        except SnapshotIntegrityError:
+            return env.fail(env.UNAVAILABLE, "edition_integrity",
+                            "The stored edition does not verify; nothing is returned.")  # fmt: skip
+        config = get_config(r.config_version)
+        mv = r.model_version or ""
+        competitive = rolling.is_rolling(r.rules_version)
+        # the existing review, unchanged (same inputs as review_portfolio, same fingerprint)
+        review = review_svc.evaluate(rid, sid, edition, snap, config, mv, raw, now, r.buffer,
+                                     competitive, views if competitive else None)  # fmt: skip
+        try:
+            parsed, parse_issues = drafts_svc.parse_selections(raw), []
+        except ValidationFailed as exc:
+            parsed, parse_issues = [], list(exc.issues)
+        fits: dict = {}
+        yv_by_key = {}
+        for s in parsed:
+            o = snap.outcome((s["fixture_id"], s["market"], s["outcome"]))
+            if o is None:
+                continue
+            k = f"{s['fixture_id']}|{s['market']}|{s['outcome']}"
+            yv_by_key[k] = {
+                "record": review_svc.view_record(views.get(int(o.fixture_id)), o, mv, snap,
+                                                 fits)["record"],
+                "baseline_source": review_svc.baseline_parts(o, mv, snap, fits)[0],
+            }  # fmt: skip
+        latest = eds[-1]["edition"] if eds else None
+        ed = self._pick(eds, edition) or {
+            "edition": edition, "snapshot_id": sid, "as_of": snap.snapshot_at,
+            "fingerprint": None}  # fmt: skip
+        saved_against = None
+        if draft is not None:
+            fp = draft.snapshot_fingerprint
+            saved_against = next((e["edition"] for e in eds if e["fingerprint"] == fp), None)
+        draft_meta = {
+            "draft_version": draft.version if draft is not None else 0,
+            "saved_at": draft.updated_at if draft is not None else None,
+            "editable": drafts_svc._editable(rv, now),
+            "saved_against_edition": saved_against,
+            "reviewed_against": _edition_ref(ed, EDITION_CONTEXT["latest"], latest),
+        }
+        draft_part = portfolio.draft_section(review=review, snap=snap, config=config,
+                                             parsed=parsed, parse_issues=parse_issues,
+                                             views=yv_by_key, draft_meta=draft_meta)  # fmt: skip
+        sub_part = None
+        if sub is not None:
+            names = {}
+            if sub_snap is not None:
+                names = {int(f.fixture_id): f"{f.home} v {f.away}" for f in sub_snap.fixtures}
+            sub_ed = self._pick(eds, sub["edition"]) or {
+                "edition": sub["edition"], "snapshot_id": sub["snapshot_id"],
+                "as_of": sub["edition_as_of"],
+                "fingerprint": sub["edition_fingerprint"]}  # fmt: skip
+            sub_part = portfolio.submission_section(
+                sub=sub, entry_current=entry.current, views=sub_views, states=states, names=names,
+                meta={
+                    "submission_version": sub["version"],
+                    "submitted_at": sub["submitted_at"],
+                    "edition": _edition_ref(sub_ed, EDITION_CONTEXT["submission"], latest),
+                    "newer_edition_available": latest is not None and latest > sub["edition"],
+                    "locked": entry.locked,
+                    "versions": {"config": sub["config_version"],
+                                 "calculation": sub["calc_version"],
+                                 "model": sub["model_version"], "rules": sub["rules_version"]},
+                },
+            )  # fmt: skip
+        coverage = self._research_coverage(
+            {int(x["fixture_id"]) for x in draft_part["rows"] if "fixture_id" in x}
+            | ({int(x["fixture_id"]) for x in sub_part["rows"]} if sub_part else set()),
+            snap, mv,
+        )  # fmt: skip
+        for part in (draft_part, sub_part):
+            for row in (part or {}).get("rows", []):
+                if "fixture_id" in row:
+                    row["research"] = coverage.get(int(row["fixture_id"]))
+        ident = portfolio.fingerprint({
+            "round": str(rid), "edition_snapshot": sid,
+            "draft_version": draft_meta["draft_version"],
+            "review": review.fingerprint,
+            "submission": None if sub is None else [str(sub["id"]), sub["version"]],
+            "config": config.version, "engine": portfolio.ENGINE_VERSION,
+        })  # fmt: skip
+        data = {
+            "snapshot": {
+                "version": portfolio.SNAPSHOT_VERSION,
+                "fingerprint": ident,
+                "as_of": now,
+                "consistency": "application data read in one REPEATABLE READ, read-only "
+                "transaction; research coverage read separately just after",
+                "calculation_version": portfolio.ENGINE_VERSION,
+            },
+            "round": _round_info(rv),
+            "configuration": portfolio.config_info(config),
+            "perspectives": portfolio.PERSPECTIVES,
+            "assumptions": list(portfolio.ASSUMPTIONS),
+            "draft": draft_part,
+            "entry_state": entry.state,
+            "submission": sub_part,
+        }
+        notes = [portfolio.SAVED_ONLY, portfolio.OUTCOMES_DISTINCT,
+                 "Read only: nothing here changes selections, stakes, drafts, submissions, "
+                 "Your View or research, and no research is started."]  # fmt: skip
+        if entry.state == "withdrawn":
+            notes.append("The entry is withdrawn: there is no active confirmed submission.")
+        return env.ok(data, notes=tuple(notes), provenance={"round_id": str(rid)})
+
+    def _research_coverage(self, fixture_ids, snap, model_version: str) -> dict[int, dict]:
+        """Per fixture: the owner's newest sealed research, approved and pending revisions,
+        collaborative assessments, methodology currency and baseline compatibility with
+        the current edition. Read-only (the research repositories on this read-only
+        engine); no research, fact-check or provider call; no elapsed-time threshold."""
+        from diski9.backend.repositories.judgement import WEB_ROLE, PostgresJudgementRepository
+        from diski9.backend.services.collaboration import ASSISTANT
+        from diski9.match_research.lifecycle import methodology_version
+
+        repo = PostgresResearchRepository(self._engine, user_id=self._principal.user_id,
+                                          db_role=self._research_db_role)  # fmt: skip
+        role = self._research_db_role if self._research_db_role == WEB_ROLE else None
+        threads = PostgresJudgementRepository(
+            self._engine, user_id=self._principal.user_id, actor="owner", db_role=role
+        )
+        out: dict[int, dict] = {}
+        for fid in sorted(fixture_ids):
+            try:
+                runs = [r for r in repo.runs_for_fixture(self._principal.user_id, ASSISTANT, fid)
+                        if r.sealed and str(r.user_id) == str(self._principal.user_id)]  # fmt: skip
+            except LifecycleError:
+                out[fid] = {"status": "unavailable", "reason": "research_store_unavailable"}
+                continue
+            if not runs:
+                out[fid] = {"status": "none", "note": "No research for this match. Only the "
+                            "owner can start it, from the research panel (a paid "
+                            "investigation)."}  # fmt: skip
+                continue
+            run = max(runs, key=lambda x: x.completed_at or x.requested_at)
+            b = run.context.baseline
+            approved = [v for v in run.revisions if v.decision == "approved"]
+            pending = [v for v in run.revisions if not v.decision]
+            try:
+                n_threads = len(threads.threads_for_run(run.id))
+            except Exception:  # noqa: BLE001 - coverage is informative, never blocking
+                n_threads = None
+            try:
+                frozen = yv.frozen_context(snap, fid, model_version)
+            except (KeyError, ValueError):
+                frozen = None
+            out[fid] = {
+                "status": "available",
+                "run_id": run.id,
+                "research_state": b.state,
+                "sealed_at": run.completed_at,
+                "sealed_runs": len(runs),
+                "outcome": run.outcome.kind if run.outcome else None,
+                "numerical_proposal": run.actionable,
+                "anchor": "approved revision" if approved else "original sealed research",
+                "approved_revisions": len(approved),
+                "pending_revisions": len(pending),
+                "collaborative_threads": n_threads,
+                "methodology": ("current" if run.methodology_version
+                                == methodology_version(b.state) else "earlier"),  # fmt: skip
+                "baseline_matches_current_edition": (
+                    None if frozen is None or b.stamp is None else b.stamp == frozen),
+                "matchup_relation": matchup_relation(b, frozen)["relation"],
+                "note": "Selection-level research only; it never forms a portfolio perspective. "
+                "Research age is reported, never judged against a freshness threshold.",
+            }  # fmt: skip
+        return out
 
     # ============================================================ my_your_view
     def _live_stamp(self, fixture_id: int):

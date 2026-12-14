@@ -52,12 +52,41 @@ CHECKED = {
     "challenge_overview": "the Weekly Challenge",
     "my_selections": "your selections",
     "my_portfolio_review": "your portfolio",
+    "portfolio_snapshot": "your portfolio",
     "my_your_view": "your Your View",
     "draft_challenge": "your point",
     "explore_scenario": "your scenario",
     "propose_your_view": "a Your View proposal",
     "fact_check": "an outside source",
 }
+
+
+PORTFOLIO_SNAPSHOT_DESCRIPTION = (
+    "A read-only snapshot of the owner's saved Weekly Challenge portfolio (the current round "
+    "by default): the saved draft against the current edition and any confirmed submission "
+    "(frozen), one row per original position, the configuration, the existing engine's "
+    "figures per probability perspective (market, Diski 9 when all nine have one, Your View "
+    "with its composition) with both headline figures - all nine winning and recovering the "
+    "allocation - selection-level probabilities, reference odds, differences and estimated "
+    "EV, and research coverage. part: overview (start here: headline figures and compact "
+    "rows), draft_detail or submission_detail (every figure of one portfolio). Use it for "
+    "any portfolio review and again after the owner says something changed. It changes "
+    "nothing and starts no research."
+)
+
+
+PORTFOLIO_PARTS = ("overview", "draft_detail", "submission_detail")
+
+
+def _portfolio_view(result: env.ToolResult, part: str) -> dict:
+    """The snapshot as the conversation receives it: the same read-only result, projected
+    to one part so it fits the turn engine's per-result budget whole (CP9.7 Stage 3a)."""
+    from diski9.owner_tools.portfolio import model_view
+
+    out = result.model_view()
+    if out.get("status") == env.OK and isinstance(out.get("data"), dict):
+        out["data"] = model_view(out["data"], part)
+    return out
 
 
 @dataclass(frozen=True)
@@ -473,6 +502,18 @@ def build_registry(
                 _schema({"round_code": code}),
                 lambda a: _view(owner_tools.my_portfolio_review(a["round_code"])),
             ),
+            # CP9.7 Stage 3a: the portfolio-review tool (read-only; round only, the owner
+            # comes from the server-authenticated principal)
+            ToolSpec(
+                "portfolio_snapshot",
+                PORTFOLIO_SNAPSHOT_DESCRIPTION,
+                _schema(
+                    {"round_code": code, "part": {"type": "string", "enum": list(PORTFOLIO_PARTS)}}
+                ),
+                lambda a: _portfolio_view(
+                    owner_tools.portfolio_snapshot(a["round_code"]), a["part"]
+                ),
+            ),  # fmt: skip
         ]
         if context is not None:
             fid = context.fixture_id
@@ -487,4 +528,4 @@ def build_registry(
     return Registry(specs, context)
 
 
-__all__ = ["CHECKED", "Registry", "ToolSpec", "build_registry"]
+__all__ = ["CHECKED", "PORTFOLIO_SNAPSHOT_DESCRIPTION", "Registry", "ToolSpec", "build_registry"]

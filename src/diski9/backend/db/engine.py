@@ -97,6 +97,18 @@ def read_only(engine: Engine) -> Iterator[Connection]:
         yield conn
 
 
+@contextmanager
+def read_only_snapshot(engine: Engine) -> Iterator[Connection]:
+    """A read-only REPEATABLE READ transaction (CP9.7 Stage 3a, addendum D.1): PostgreSQL
+    takes one snapshot at the first statement, so every read sees the same committed
+    state. It never blocks writers and is not subject to serialisation failures."""
+    with engine.connect() as conn:
+        conn = conn.execution_options(isolation_level="REPEATABLE READ")
+        with conn.begin():
+            conn.execute(text("SET TRANSACTION READ ONLY"))
+            yield conn
+
+
 def db_now(conn: Connection) -> datetime:
     """The database clock for this transaction (used for deadlines, never the
     application clock)."""

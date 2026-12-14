@@ -25,6 +25,8 @@ from sqlalchemy import Connection, and_, select
 
 from diski9.backend.db.schema import (
     entries,
+    portfolio_drafts,
+    round_schedules,
     round_snapshots,
     rounds,
     submissions,
@@ -183,10 +185,48 @@ def submission_views(conn: Connection, user_id: UUID, round_id: UUID) -> dict[in
     return out
 
 
+def round_rules(conn: Connection, round_id: UUID):
+    """CP9.7 Stage 3a: the round's versions and the deadline buffer of its own bound
+    schedule (public data), as ``review.review_portfolio`` reads them."""
+    return conn.execute(
+        select(rounds.c.config_version, rounds.c.model_version, rounds.c.rules_version,
+               round_schedules.c.deadline_buffer_minutes.label("buffer"))
+        .select_from(rounds.join(round_schedules, round_schedules.c.id == rounds.c.schedule_id))
+        .where(rounds.c.id == round_id)
+    ).one()  # fmt: skip
+
+
+def saved_draft(conn: Connection, user_id: UUID, round_id: UUID):
+    """CP9.7 Stage 3a: the owner's saved draft row for the round (selections, version,
+    saved time, the edition fingerprint it was saved against), or None."""
+    return conn.execute(
+        select(portfolio_drafts.c.selections, portfolio_drafts.c.version,
+               portfolio_drafts.c.updated_at, portfolio_drafts.c.snapshot_fingerprint)
+        .where(portfolio_drafts.c.user_id == user_id, portfolio_drafts.c.round_id == round_id)
+    ).one_or_none()  # fmt: skip
+
+
+def submission_states(conn: Connection, user_id: UUID, round_id: UUID) -> dict | None:
+    """CP9.7 Stage 3a: the joint states recorded with the owner's current submission
+    (derived through the owner's entry, as :func:`current_submission`)."""
+    return conn.execute(
+        select(submissions.c.states)
+        .select_from(_owned_submission())
+        .where(
+            entries.c.user_id == user_id,
+            entries.c.round_id == round_id,
+            entries.c.state == "confirmed",
+            entries.c.current_submission_id == submissions.c.id,
+            submissions.c.user_id == user_id,
+        )
+    ).scalar_one_or_none()
+
+
 def _pair(home, away) -> dict | None:
     if home is None or away is None:
         return None
     return {"home": home, "away": away}
 
 
-__all__ = ["MAX_EDITIONS", "current_submission", "editions", "round_by_code", "submission_views"]
+__all__ = ["MAX_EDITIONS", "current_submission", "editions", "round_by_code", "round_rules",
+           "saved_draft", "submission_states", "submission_views"]  # fmt: skip
