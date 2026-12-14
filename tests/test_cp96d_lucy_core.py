@@ -169,10 +169,10 @@ def test_allowance_status_distinguishes_exhausted_from_insufficient(store):
     from diski9.lucy.service import ALLOWANCE_EXHAUSTED
 
     ok = service(store, ScriptedModel([reply()]))
-    assert ok.allowance()["state"] == "ok" and ok.allowance()["needed_usd"] == Decimal("0.09")
+    assert ok.allowance()["state"] == "ok" and ok.allowance()["needed_usd"] == Decimal("0.19")
     low = service(store, ScriptedModel([]), config={"monthly_ceiling_usd": Decimal("0.05")})
     a = low.allowance()
-    assert a["state"] == "insufficient" and "US$0.05" in a["message"] and "US$0.09" in a["message"]
+    assert a["state"] == "insufficient" and "US$0.05" in a["message"] and "US$0.19" in a["message"]
     s = low.open()
     for _ in range(3):
         _, res = low.send(s.session_id, "Hello")

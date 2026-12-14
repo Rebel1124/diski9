@@ -85,10 +85,11 @@ def test_one_full_journey_reserves_and_settles_everything_once(store):
     settled = {r["units"]["lookup_id"]: r for r in lookups if r["units"]["kind"] == "settlement"}
     assert set(reserved) == set(settled) and len(reserved) == 2  # conversation + assessment
     # the assessment is a conversation-activity lookup (accepted C3-M design); the two are
-    # told apart by their reservations: a turn (US$0.09) and an assessment (US$0.085)
+    # told apart by their reservations: a turn (US$0.19 since the CP9.7 Stage 4A
+    # correction) and an assessment (US$0.085)
     assert {r["units"].get("activity") for r in reserved.values()} == {"conversation"}
     amounts = sorted(r["units"]["reserved_usd"] for r in reserved.values())
-    assert amounts == ["0.085000", "0.090000"], amounts
+    assert amounts == ["0.085000", "0.190000"], amounts
     for lid, st in settled.items():
         assert st["units"]["exceeded_reservation"] is False, lid
     research = [r for r in rows if r["operation"] == "research"]
@@ -105,7 +106,7 @@ def test_allowance_is_checked_before_anything_is_dispatched(store):
     repo = svc.runtime.repo_for(owner())
     assert repo.running_for(owner().user_id, "lucy", D.MAIN) is None
     assert [r for r in ledger(svc) if r["operation"] == "research"] == []
-    tight = journey(store, ceiling="0.05")  # less than one turn (US$0.09)
+    tight = journey(store, ceiling="0.05")  # less than one turn (US$0.19)
     s, _ = tight.set_context(None, D.MAIN)
     _, res = tight.send(s.session_id, "Hello")
     assert res.status == "refused" and res.reason == "budget"

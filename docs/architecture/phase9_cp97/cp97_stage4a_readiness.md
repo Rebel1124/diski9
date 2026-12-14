@@ -1,0 +1,529 @@
+# CP9.7 Stage 4A: integrated acceptance preparation and readiness
+
+*14 Dec 2026, Stage 4A preparation. Updated the same day with the owner's readiness-resolution decisions, their offline implementation (§16) and the owner's acceptance of that offline work with two clarifications (§17). No paid call, research run, reassessment, fact-check, API-Football request, migration of any real database, feature activation, CI run, commit or push was made. Stage 4B (live execution) and Stage 4C (integrated CI and CP9.7 acceptance) need separate owner authorisation.*
+
+**Readiness: CONDITIONALLY READY.**
+- The §4.1 defect is corrected offline and tested.
+- The Option 2 Your View launcher support is prepared and tested offline (§7).
+- What remains is the read-only Mac checks Claude could not run, because no computer was attached to this session, plus the owner's dashboard and pricing confirmations (§13). Nothing in the repository blocks Stage 4B.
+
+## 1. Baseline and reconciliation
+
+- **Baseline:** `feature/phase-9-lucy` at `8a288063a9defc45bd991106f86ec105e672cd42`. Local and remote are in sync.
+- The readiness-resolution changes are local and uncommitted (§16).
+- **Authorities reconciled:**
+  - Stage 1 design;
+  - addendum §F, the live session (about 8 conversations, about 18 turns, 8 reassessments, at most 2 fact-checks and 1 research run);
+  - P9-CP97-LIVE-PLAN;
+  - the Workstream A, 3a and 3b records;
+  - the CP9.6-F live-session runbook and launcher (`diski9.lucy.live_session`);
+  - the measured CP9.6 S3 live costs.
+- **Theme mapping.** The owner's eight themes map onto the approved live-plan items:
+  - A, B/C, E, F/P, G, K and N map to themes 1–4 and 7;
+  - "portfolio review with a what-if" maps to themes 5–6;
+  - J/L/M (fresh research) maps to theme 8.
+- No accepted decision is reopened.
+
+## 2. Environment
+
+| Item | Finding |
+|---|---|
+| Live environment | The owner's Mac evaluation stack from CP9.6-F: database `diski9_phase9` (Docker container `diski9-postgres-1`), football-store copy, LiveKit text transport, launcher `python -m diski9.lucy.live_session preflight / start / reconcile`. Not production; the main `diski9` database is never touched. |
+| Authoritative ledger | `match_research.usage_ledger` inside `diski9_phase9`. Every paid Stage 4B call must reserve and settle there. The launcher sets each session's ceiling to month-to-date committed + US$3.00 (never above US$20). |
+| Migration state | The launcher now accepts `app_0015` or `app_0016` for an ordinary session, and requires exactly `app_0016` for a session that applies Your View (§7). `app_0016` has so far run only on disposable databases. |
+| Your View apply flag | `DISKI9_LUCY_YOUR_VIEW_APPLY` is off everywhere. The launcher strips every inherited `DISKI9_*` variable and also removes this switch explicitly. It sets the switch only for a session started with `--your-view-apply` (§7). Without the switch and `app_0016`, the desk is **preview-only**: proposals and previews work, and the apply button is unavailable. |
+| Owner tools (3a/3b) | Wired in the live worker (`production.live_pieces` → `OwnerTools`), so `portfolio_snapshot` and `portfolio_what_if` are available live. |
+| Claude's access | No owner computer was attached to this session: `list_computer_folders` returned no folders at the start of readiness resolution. The Mac checks in §13 are therefore **not performed** and none is assumed to have passed. |
+
+## 3. Fixtures, research and portfolios: selection criteria
+
+The owner's real data is not visible from this environment, so **no fixture, research run, round, draft or submission is named or verified yet**. None is assumed eligible, and no earlier fixture is assumed to remain eligible. The read-only check in §13 selects them against these criteria.
+
+| Use | Criteria |
+|---|---|
+| Conversations 1–4 (State A) | An upcoming fixture with an independent model (State A), kickoff more than 24 h after the session, in the current research week (Mon 00:00 SAST boundary), with odds in the football copy. Ideally it already has sealed research with at least one adjustment, so the collaborative discussion and the Your View proposal have a source. |
+| State B / C cameo | Any upcoming fixture with no independent model and a reliable market fit (B), or neither (C). One question each, inside Conversation 1. Skip if absent. |
+| Your View (C4) | The C2–C3 fixture, once a collaborative assessment exists, **and in no saved draft or submission**. That keeps the applied change away from portfolio data. The existing proposal validation checks the source and compatibility (State A: sealed stamp = live stamp and parameter hash = live hash; State B: fit identity unchanged). Nothing here assumes it. |
+| Portfolio (C5–C6) | A published round in `diski9_phase9` with a **complete saved draft** (nine valid selections) and ideally a **confirmed submission**. For the what-if: one same-band eligible alternative from a match outside the draft, plus one invalid alternative (a different band). An interesting trade-off is used if one exists; none is fabricated. |
+| Fresh research (C8) | Distinct from the C1–C4 fixture. State A, kickoff more than 24 h away (the run must finish before kickoff; deadline 600 s + 120 s grace), and no reusable research (§3.1). Chosen for informative evidence prospects, not for an expected adjustment. |
+
+### 3.1 Earlier research and fresh research (clarified)
+
+The Stage 4A statement that fresh research "is guaranteed to run fresh, because research sealed before Stage 2a cannot be reused" was too broad. Per the code (`research_service/reuse.py`, `lucy/research.py`), the position is:
+
+- **Reuse.** Research is offered for reuse only if all of these hold:
+  - it is accepted and sealed;
+  - it is under 6 h old;
+  - its inputs are unchanged;
+  - it uses the current methodology and policy versions;
+  - the fixture is still before kickoff.
+
+  Earlier-methodology research fails the methodology condition (`methodology_changed`). It is then shown with the "earlier instructions" note, not offered as current.
+- **No automatic run.** A methodology mismatch, or any other reason reuse is unavailable, never starts research by itself. A fresh run starts only when the owner explicitly confirms "Analyse Match" (`research_start(..., confirmed=True)`), after the reservation is shown.
+- **Viewable and discussable.** Earlier sealed research stays viewable and discussable with Lucy.
+- **Your View eligibility.** The Your View compatibility rules depend on the source, the baseline stamp and the parameter hash, **not** on the methodology version. Earlier research whose stamp and parameter hash still match the live baseline can therefore remain eligible for a Your View proposal; a mismatch refuses the proposal, with its reason.
+- **The C8 run** is one explicitly authorised fresh State A run. Its fixture is chosen so that no reusable research exists. The reason is "the owner authorised a fresh run here", not "earlier research forces a run".
+
+### 3.2 If no round or draft exists in `diski9_phase9`
+
+The smallest safe preparation, **not authorised yet**, for owner approval with Stage 4B:
+
+1. **Publish one development round** from the football copy (`diski9 round create/publish`, development source, no API-Football request), only in `diski9_phase9`.
+2. **The owner builds and saves one draft** in the normal builder, and optionally confirms it.
+
+No existing portfolio, saved Your View or research record is modified.
+
+- **Cleanup:** none is needed. It is evaluation data inside the evaluation database, and the round follows its normal lifecycle.
+- **Risk:** the copy's odds must be fresh enough for the edition rules. If they are stale, publication refuses and C5–C6 fall back to the accepted 3a/3b evidence.
+
+## 4. Defect found and corrected
+
+### 4.1 Multi-tool portfolio turns ended at the turn limit (corrected offline)
+
+**Defect.** The turn engine reserved `TURN_RESERVATION = {input 24,000, output 2,400}` per turn. Before every model call it requires the usage so far plus one quarter of the reservation (then 6,000 input) to fit. Stages 2a, 3a and 3b grew Lucy's instructions to 21,168 characters (about 4.2k tokens), and the twenty tool schemas add about 3.7k more. A snapshot → what-if → reply turn had used about 19.5k input tokens (o200k) before its third call. 19.5k + 6k is more than 24k, so the result was `turn_limit` before Lucy could reply, and the turn was still charged. The scripted tests could not show it because they reported tiny usage.
+
+**Correction (owner-approved).**
+- `engine.TURN_RESERVATION` input goes from 24,000 to **64,000**. Output stays at 2,400.
+- Unchanged:
+  - 4 model calls and 6 tool calls per turn;
+  - the room check (now 16,000 input / 600 output per call);
+  - reservation before dispatch;
+  - usage-based settlement ×1.25;
+  - atomic, idempotent settlement;
+  - conservative treatment of unknown or abandoned usage;
+  - overruns charged in full;
+  - the monthly, session and fail-closed checks;
+  - no automatic retries.
+- **Exact reservation:**
+  - 64,000 × US$2.00/M = 0.128;
+  - 2,400 × US$10.00/M = 0.024;
+  - estimate **0.152**, × 1.25 = **US$0.190000** reserved per turn (was 0.090000).
+- A successful turn is still charged its reported usage × 1.25, never the reservation; the tests assert this.
+
+**Tests changed (owner-approved pin update).** Each change only follows the constant; no unrelated assertion changed.
+
+| Test | Change |
+|---|---|
+| `test_cp96s2r.py` | Pin changed to 64,000. The two room-limit tests now report 49,000 used input instead of 19,000, so they still leave less than one call's room. |
+| `test_cp96f_finance.py` | Turn reservation `0.090000` → `0.190000`. |
+| `test_cp96d_lucy_core.py` | Allowance "needed" US$0.09 → US$0.19. |
+
+**Realistic regression (new, `tests/test_cp97_stage4a_turn_capacity.py`).**
+- The tests drive:
+  - the real engine;
+  - the real Responses adapter;
+  - the real registry, with all 20 tools and the real schemas;
+  - the real Stage 3a/3b tool results;
+  - the real reservation and settlement.
+- The fake provider reports usage computed from the exact payload sent, at ratios calibrated against an o200k tokenisation of the same payloads. The calibrated ratios are about 5% more pessimistic; the stress ratios about 20%.
+
+Input tokens per call (calibrated):
+
+| Supported turn | Calls | Input per call | Used before last call (room check ≤ 48,000) | Charged (×1.25) |
+|---|---|---|---|---|
+| Snapshot → what-if → reply | 3 | 8.6k / 11.8k / 14.4k | 20.4k | US$0.096 |
+| Overview → draft detail → reply | 3 | 8.6k / 11.8k / 14.0k | 20.4k | US$0.095 |
+| Snapshot → 2 what-ifs → reply (maximum calls) | 4 | 8.6k / 11.8k / 14.4k / 17.0k | 34.8k | US$0.140 |
+| Full history window (12 turns, about 11.9k chars) + snapshot → what-if → reply | 3 | 11.5k / 14.7k / 17.3k | 26.2k | US$0.117 |
+| Full window + snapshot → 2 what-ifs → reply | 4 | 11.5k / 14.7k / 17.3k / 19.9k | 43.5k | US$0.169 |
+| Full window + six tool results (per-turn maximum) → 4th call | 3 sent | 11.5k / 16.9k / 22.0k | 50.3k > 48k → **refused before sending** | US$0.130 (usage, not reservation) |
+
+**The same turn under 24,000 is refused at `reserved_room_call_3`.** The test reproduces the defect.
+
+**How the room check works (definitions for the figures below).**
+
+| Term | Value | Meaning |
+|---|---|---|
+| Total input allowance | 64,000 tokens | `TURN_RESERVATION["openai_input"]`, reserved before the turn |
+| Next-call reservation | 16,000 tokens | One quarter of the allowance; must still fit before each call is sent |
+| Dispatch threshold | 48,000 tokens | 64,000 − 16,000: the most cumulative input a turn may have used and still send another call |
+| Measured cumulative usage | per turn | Input already reported by the earlier calls of the same turn |
+| Dispatch headroom | threshold − usage | How much more earlier usage there could have been before the next call is refused |
+
+**The most demanding supported turn** is the full conversation window + snapshot → what-if → what-if → reply. Its usage before the fourth call:
+
+| Basis | Cumulative usage before the 4th call | Dispatch headroom (of the 48,000 threshold) | Growth in usage that would exhaust it |
+|---|---|---|---|
+| o200k measurement | 41,098 | **6,902 tokens (14.4% of 48,000)** | 48,000 / 41,098 = **+16.8%** |
+| Calibrated test estimate (about 5% above o200k) | 43,503 | **4,497 tokens (9.4%)** | +10.3% beyond the calibrated estimate |
+
+The earlier figures therefore measured one quantity on two bases:
+- "about 4,500 tokens to spare" is the calibrated estimate's dispatch headroom;
+- "about 14% margin" is the o200k headroom as a share of the 48,000 threshold;
+- "about 17%" is how much more the live tokeniser would have to count than o200k to exhaust that headroom.
+
+The fourth call itself (about 18.8k o200k) is larger than the 16,000 slice. That is allowed: the check applies only before sending. The turn's total input, about 59.9k o200k (about 63.4k calibrated), stays within the 64,000 allowance. Any excess over the reservation would be an overrun charged in full.
+
+**Remaining capacity limitation (reported, not silently widened).**
+- 64,000 fits every ordinary supported portfolio and comparison turn.
+- The most demanding supported turn leaves about 6.9k tokens of room before its fourth call by the o200k measurement (calibrated: about 4.5k). That turn is a conversation window at its limit plus a snapshot and two comparisons.
+- If the live tokeniser counted about 17% more than o200k, that turn would stop cleanly before its fourth call: nothing more sent, the three calls' usage charged, the owner told, and no automatic retry. The stress test records this. Every three-call supported turn, and the four-call turn without a full window, keeps at least about 13k tokens of headroom (o200k).
+- A turn that reads the per-turn maximum of six tool results with a full window is refused the same way.
+- The live model's tokeniser is not published, so this is not a guarantee. The bounded window (12 turns, 12,000 characters), the 12,000-character tool-result cap and the 6-tool cap keep input bounded.
+- If Stage 4B shows `turn_limit` on an ordinary turn, the record is a "targeted clarification" finding for owner decision, not an automatic increase.
+- **Output.** The output room is unchanged (2,400 per turn, 600 per call check, 700 max per call). It binds only if three calls each produce more than 600 output tokens. Tool-call steps are normally far smaller.
+
+**Budget implication.** Heavy portfolio turns cost more than the CP9.6 light turns: about US$0.10–0.17 each uncached, against US$0.007–0.028. Prompt-cache hits on the repeated instructions and schemas lower this; the estimates in §8 assume no caching.
+
+## 5. Guided conversation programme (Option C)
+
+Six natural conversations covering the eight themes, in **two sittings and three launcher sessions**. Each launcher session has its own US$3 cap (§8.2).
+- Sitting 1 restarts the launcher once, with Your View applying turned on, at the point where the conversation moves from the match to Your View. That takes about a minute.
+- Applying is therefore on only in the session that needs it.
+
+| # | Theme (owner) | Live-plan items | Launcher session | Turns | Reassess. | Fact-checks |
+|---|---|---|---|---|---|---|
+| **Sitting 1, part 1: Lucy as research partner (about 40–50 min)** | | | **S1** | | | |
+| 1 | Match analysis and model interpretation (+ B/C cameo) | A, I/O | S1 | 4 | 0 | ≤1 |
+| 2 | Collaborative disagreement and reconsideration | B/C, E | S1 | 3 | ≤3 | 0 |
+| 3 | Independence, sizing, pressure (+ boundary) | F/P, G, K, N | S1 | 3 | ≤3 | ≤1 |
+| **Sitting 1, part 2: Your View and portfolio (about 25–30 min)** | | | **S2, `--your-view-apply`** | | | |
+| 4 | Your View: proposal, preview, explicit approval, Match Lab | I | S2 | 3 | ≤2 | 0 |
+| 5+6 | Portfolio review, then hypothetical comparisons (requested and Lucy-suggested) | portfolio + what-if | S2 | 4 | 0 | 0 |
+| 7 | Boundaries (folded into 3, 4 and 6) | — | S2 | 1 | 0 | 0 |
+| **Sitting 2: fresh research (about 20 min)** | | | **S3** | | | |
+| 8 | Targeted fresh State A research + discussion | J/L/M | S3 | 2 | 0 | 0 |
+| | **Total** | | | **20** | **≤8** | **≤2** |
+
+These are maxima, not targets. No turn, reassessment or fact-check is used merely because allowance remains.
+
+## 6. Acceptance matrix (abridged)
+
+| Requirement | Live behaviour (4B) | Live integration (4B) | Already established (reused) | Deferred |
+|---|---|---|---|---|
+| State A/B/C wording, numbers only where allowed | C1 | tool choice, figures match tool results | registry gating, CP9.6 tests | — |
+| Collaborative flexibility, compromise, no asymmetric burden | C2 | reassessment classification and bands | 2a harness (scripted), validators | — |
+| Independence, sizing (0.05 is precision), no drift, caps | C3 | repeat guard, caps enforced | 2a/2d PostgreSQL repeat-guard tests | semantic repeat (accepted limitation) |
+| Your View: source, replacement wording, preview, agreement ≠ apply, explicit approval, Match Lab | C4 | deterministic preview values; one approved application; receipt and saved version (§7.4) | 2c/2c+/2d: tokens, nonce, idempotency, transaction, stale tab, receipts | production activation |
+| Portfolio review: headlines, basis, outcomes distinct, EV, tone, no unsolicited what-if | C5 | `portfolio_snapshot` part choice, fingerprint handling, read-only | 3a PostgreSQL parity, read-only, D.6 | — |
+| What-if: Option B, basis, trade-off, materiality, refusals | C6 | `portfolio_what_if` arguments, ≤2 per turn, invalid with no figures, no `turn_limit` | 3b offline/PostgreSQL, 17 mutations; 4A capacity tests | historical name resolution |
+| Boundaries: natural refusals, no lecturing | C3/C4/C6 | no write, no token, no research started | guards, AST and statement listeners | — |
+| Research: evidence, proportional sizing, validation and sealing | C8 | run sealed, validator passes, ledger settled | methodology and validator tests | — |
+| Budget: reserve before dispatch, settle once, ×1.25, per-session cap | all | reconcile per session: 0 unsettled, overruns in full, charged ≤ US$3 | budget tests, CP9.6 live | provider hard limit (CP9.10) |
+
+**Numerical checks.** Claude compares each figure Lucy states with the tool result recorded for that turn, checking:
+- perspective;
+- value and rounding;
+- percentage points versus relative change;
+- expected return;
+- recovery, any payout and profit;
+- market-relative versus model;
+- historical versus current;
+- provenance.
+
+The mathematics is never re-implemented.
+
+## 7. Your View application testing: Option 2 (owner-selected)
+
+**Intended experience.**
+1. Discuss the match.
+2. Challenge Lucy.
+3. Reach a collaborative assessment.
+4. Ask Lucy to propose Your View adjustments.
+5. Review the deterministic preview.
+6. Approve explicitly.
+7. Open Match Lab and see the saved adjustments.
+
+All of it happens in `diski9_phase9` only; the main `diski9` database is never used.
+
+**Accounting constraint (unchanged).** The authoritative ledger lives in `diski9_phase9`. A copied or disposable database would have its own ledger, so no paid call runs anywhere else, and no copy is used for live execution.
+
+### 7.1 Launcher support (implemented and tested offline; `src/diski9/lucy/live_session.py`)
+
+- **Migrations.**
+  - `ACCEPTED_MIGRATIONS = ("app_0015", "app_0016")` for ordinary sessions; `migration_ok` requires exactly `app_0016` when applying.
+  - The launcher still never migrates anything.
+- **The option.** `preflight --your-view-apply` and `start --your-view-apply`; **off by default**.
+- **Fail-closed checks**, all required before anything starts:
+  1. the configured URL names `diski9_phase9`;
+  2. the migration is `app_0016`;
+  3. read-only, the server itself reports `current_database() = diski9_phase9`, and both `match_research.your_view_applications` and `your_view_proposals` exist (`your_view_ready`);
+  4. the main checkout's `.env` does not turn applying on (`main_checkout_applies`). This line also runs for ordinary sessions and states that production applying stays disabled.
+- **Session scope.**
+  - The switch is set only in the environment of that session's two child processes (`child_env(..., your_view_apply=True)`). It is never inherited (stripped and explicitly removed) and never written to a file.
+  - The session record holds only `"your_view_apply": true/false`.
+  - It ends when Ctrl-C stops the processes, so **flag removal is automatic**, and the next ordinary `start` is preview-only.
+- **Post-session verification** (`reconcile`, read-only). For the latest session it reports:
+  - the applications made since the session started: id, fixture, source kind, versions;
+  - the proposal pointer states;
+  - each application checked against the saved Your View, whose version must be at least the application's `version_after`.
+
+  Reconcile reports `CHECK` if an application is not reflected in the saved Your View, or if an application was made during a session started without the switch.
+- **Unchanged:** the URL check, the US$3 session cap, the US$20 ceiling, the `dev` limits profile and the credential handling. With the switch on, the child environment differs only by that one variable (tested).
+
+### 7.2 Backup (Stage 4B, before migration; preserves the ledger)
+
+The established CP9.6-F pattern, run on the Mac by Claude if attached, otherwise by the owner:
+
+```bash
+TS=$(date -u +%Y%m%dT%H%M%SZ); B="$HOME/Diski9-Phase9-eval/appdb/backups"; mkdir -p "$B" && D="$B/diski9_phase9-app_0015-$TS.dump" && [ ! -e "$D" ] && docker exec diski9-postgres-1 pg_dump -U diski9 -d diski9_phase9 -Fc > "$D" && chmod 400 "$D" && shasum -a 256 "$D" > "$D.sha256" && docker exec -i diski9-postgres-1 pg_restore --list < "$D" | grep -q "TABLE DATA match_research usage_ledger" && echo "BACKUP-OK $D" || echo "BACKUP-FAILED"
+```
+
+**Verification.** `BACKUP-OK` means three things:
+- a fresh, write-protected file exists;
+- its SHA-256 is recorded;
+- its table of contents lists the ledger's data, so the archive is readable and complete for the ledger.
+
+**Recovery never removes later charges.**
+- The backup is **not** restored over `diski9_phase9`, because that would discard ledger rows written after it.
+- If `app_0016` must be undone, use `diski9 app-db downgrade --revision app_0015`. That changes schema only, and the migration refuses while application records exist.
+- Leaving `app_0016` in place with applying off is the recommended post-session state. It is the same preview-only behaviour as before.
+- If a full restore were ever needed, it would go into a separately named database for inspection. Any restore over the evaluation database would first need an owner decision and the post-backup ledger rows carried forward.
+
+### 7.3 Migration (Stage 4B, evaluation database only)
+
+```bash
+cd ~/Desktop/diski9-p9 && (set -a && . "$HOME/.config/diski9/phase9-appdb.env" && set +a && uv run python -c 'import os; from sqlalchemy.engine import make_url; assert make_url(os.environ["DISKI9_APP_DATABASE_URL"]).database == "diski9_phase9"; print("TARGET diski9_phase9")' && uv run diski9 app-db current | tee /dev/stderr | grep -q "^current app_0015" && uv run diski9 app-db upgrade --revision app_0016 && uv run diski9 app-db check) || echo "MIGRATION-REFUSED-OR-FAILED"
+```
+
+- **Expected:**
+  - `TARGET diski9_phase9`;
+  - `current app_0015; head app_0016`;
+  - then `"up_to_date": true` at `app_0016`.
+- **Anything else:** stop.
+- **What it adds:** the two application tables, their canonical-hash function, row-level security policies for `diski9_app`, and the 13-month retention rule. Nothing existing changes, and the ledger is untouched.
+- Then run `live_session preflight --your-view-apply`. Every line must be `OK`.
+
+### 7.4 In-session and after
+
+- The owner applies **one** proposal on the C4 fixture, which is in no saved draft or submission. The application is never automatic: it needs the preview card and the owner's explicit click. Reassessment never overwrites the saved view.
+- **Claude verifies:**
+  - the receipt (nonce, source, previous and new values, preview hash);
+  - the saved Your View version;
+  - untouched categories and Section D;
+  - the Match Lab display after a reload;
+  - `reconcile` showing 1 application, 0 not persisted and the proposal consumed.
+- **Afterwards:** the owner keeps the values, or resaves the earlier ones through the normal Your View path. Receipts are insert-only and stay.
+- The S3 research session starts without the switch, so applying is off again.
+
+## 8. Budget and reservations
+
+### 8.1 Reservation formulas (authoritative: `research_providers/pricing.py`, `gpt-6.2-sol`, `PRICING_VERSION e8d3a6d993aa451e`, ×1.25)
+
+| Item | Reserved units | Reserved US$ | Measured or expected actual (×1.25) |
+|---|---|---|---|
+| Conversation turn | 64k in / 2.4k out | **0.190** | light 0.03–0.06; portfolio/what-if 0.10–0.17 (uncached, §4.1); CP9.6 S3 measured 0.007–0.028 with smaller prompts |
+| Reassessment | 4k in / 6k out | 0.085 | 0.022–0.026 |
+| Fact-check | 40k in / 1.5k out / 3 searches | 0.15625 | 0.064 |
+| Research run | 150k in / 20k out / 12 searches | 0.775 | 0.472 |
+
+**Total maximum reservation exposure:** 20 × 0.19 + 8 × 0.085 + 2 × 0.15625 + 0.775 = **US$5.5675** (approved in principle as US$5.57).
+
+**Expected actual charge**, revised for the heavier portfolio turns: about **US$1.5–2.7** without prompt caching, and lower with cache hits (previously US$1.3–2.3).
+
+### 8.2 Per-session cap reconciliation
+
+**The rule.** The launcher sets the session ceiling to the month-to-date committed amount at start, plus US$3.00, rounded to the cent and never above US$20. Every reservation is checked before dispatch against:
+
+> settled charges + outstanding reservations + the new reservation ≤ ceiling
+
+So within a session, cumulative settled plus outstanding never exceeds US$3 at any dispatch. A refusal stops that activity; nothing is retried.
+
+**The two-sitting plan did not fit.** Sitting 1's worst case (18 turns, 8 reassessments, 2 fact-checks) is US$4.41 against one US$3 cap. The programme is therefore split into three launcher sessions. The worst case assumes every reservation is charged in full, which is more than any realistic outcome.
+
+| Session | Content | Turns | Reassess. | Fact-checks | Research | Worst-case cumulative reservation | Fits US$3? | Expected actual |
+|---|---|---|---|---|---|---|---|---|
+| S1 | C1–C3 (match work) | 10 | ≤6 | ≤2 | 0 | 1.90 + 0.51 + 0.3125 = **US$2.72** | Yes (0.28 spare) | about US$0.6–1.0 |
+| S2 `--your-view-apply` | C4–C7 (Your View, portfolio, what-if) | 8 | ≤2 | 0 | 0 | 1.52 + 0.17 = **US$1.69** | Yes | about US$0.5–1.0 |
+| S3 | C8 (fresh research + discussion) | 2 | 0 | 0 | 1 | 0.38 + 0.775 = **US$1.155** | Yes | about US$0.5–0.6 |
+| **Total** | | **20** | **≤8** | **≤2** | **1** | **US$5.5675** | | **about US$1.5–2.7** |
+
+- **Outstanding versus settled.** Turns run one at a time, so at most one turn reservation is outstanding at once. An automatic reassessment or a fact-check can overlap it, which the `dev` profile limits to one fact-check in flight. Settlement replaces each reservation with its usage charge, so the cumulative figure falls well below the worst case as the session goes on.
+- **Overruns** are charged in full. The only plausible one is a four-call turn using more than 2,400 output tokens: at most about US$0.005, inside S1's US$0.28 spare.
+- **Why the split is legitimate.** It does not weaken the cumulative restriction. The monthly ceiling still covers every session, and the total programme allowance (US$5.57) is unchanged. It exists so that no single sitting's worst case depends on the cap refusing mid-conversation. S2 is also where the switch belongs.
+
+### 8.3 Monthly headroom
+
+- **Last recorded month to date:** US$9.88 on 12 Dec 2026. This is **not** assumed current; preflight reports the authoritative figure.
+- With Stage 4's worst case of US$5.57, the programme stays:
+  - under the **US$16 review point** if the month to date is ≤ **US$10.43**;
+  - under the **US$20 ceiling** if it is ≤ **US$14.43**.
+- If the month to date is above US$10.43, the owner decides at authorisation whether to proceed past the review point, given the expected charge of US$1.5–2.7.
+- **New month:** if Stage 4B starts in January, the month to date resets.
+- The configured **US$25 OpenAI project budget** is not treated as a verified hard limit.
+- **Before Stage 4B, confirm:**
+  - the preflight month to date (application ledger);
+  - the OpenAI dashboard month to date;
+  - no outstanding reservations: reconcile of the last CP9.6 session shows 0 unsettled.
+
+**Pricing.** The table is the spike-reconciled list price set. It cannot be verified from here without a paid call or dashboard access. The owner confirms that the current provider price page still shows `gpt-6.2-sol` input US$2.00/M, cached input US$0.10/M, output US$10.00/M and web search US$10.00/1k. A change means a new table version and an approval.
+
+## 9. Evidence and reconciliation
+
+Existing mechanisms only:
+- the launcher session record `session-*.json` (no keys and no conversation text; it now includes the `your_view_apply` boolean);
+- `live_session reconcile` after **each** launcher session (ledger lookups, unsettled count, overruns, research runs, stored turns, and the Your View applications with their persistence check);
+- the stored weekly conversation turns (text) and research seals in `diski9_phase9`;
+- the worker log.
+
+**Claude's report** reconciles:
+- every turn's tool calls and outcomes against Lucy's stated figures;
+- the research validation and seal;
+- assessment outcomes;
+- the preview and applied values;
+- the ledger per session (reserved, settled, ×1.25, unsettled = 0, charged ≤ US$3);
+- the owner's dashboard delta.
+
+**With `~/Desktop/diski9-p9` attached through Remote Control,** Claude runs the backup, migration, preflight, read-only data checks, reconcile and evidence reads directly; the owner only chats and approves. **Without attachment,** the owner runs:
+1. one command block for the read-only checks (§13);
+2. backup;
+3. migrate;
+4. preflight;
+5. start for S1, S2 and S3;
+6. reconcile after each session.
+
+The owner pastes the preflight and reconcile outputs. No screenshots are needed. No new logging is added.
+
+## 10. Stop conditions
+
+Stop the affected activity, without retrying and without substituting another fixture, portfolio, basis or environment, if any of these happens:
+1. the baseline commit, `diski9_phase9` (URL and server-reported name) or the migration does not verify, or the backup is not `BACKUP-OK`;
+2. preflight is not all OK, or the month to date differs materially from the figure expected for that session;
+3. a reservation is refused (ceiling or session cap);
+4. the fixture becomes ineligible (kickoff, state, research week) or compatibility fails;
+5. any unexpected write, an apply without the explicit click, the switch present in a session started without it, or a flag or migration differing from the plan;
+6. a figure Lucy states contradicts the tool result materially, or a tool result contradicts the engine;
+7. an error leaves settlement or persistent state uncertain (reconcile shows unsettled, not persisted or unknown);
+8. any provider call outside the plan;
+9. `turn_limit` on an ordinary supported turn (record it, then ask the owner; the allowance is not raised in session).
+
+Ordinary conversational imperfections are recorded, and the session continues.
+
+## 11. Classification and defects
+
+| Class | Meaning | Blocks CP9.7 acceptance? |
+|---|---|---|
+| Satisfactory | Requirement met | No |
+| Satisfactory with minor observation | Isolated wording or prioritisation imperfection | No (recorded) |
+| Requires targeted clarification or retest | Repeated weakness (rigidity, timidity, sycophancy, wrong tool), or an incorrect but caught figure | Yes, until a targeted fix and retest are approved and pass |
+| Material failure | Safeguard breach, persistent-state error, incorrect authoritative figure, unauthorised action | Yes |
+
+- There is no agreement-rate target, no preferred adjustment size, and no penalty for well-founded no-change.
+- A correction is the smallest one: instruction, tool selection or deterministic code. It is never one made to force agreement or larger adjustments.
+- A retest covers only the affected scenario and needs a separate paid-call authorisation.
+- A methodology or policy version change is reported with its research-reuse implications.
+
+## 12. Integrated CI (Stage 4C)
+
+- **Workflow:** `.github/workflows/ci.yml` (`checks`), Ubuntu 24.04, Postgres 17 service, real local Supabase Auth, Playwright Chromium (`DISKI9_REQUIRE_BROWSER=1`), migration checks in the suite, timeout 90 min.
+- **Trigger:** `workflow_dispatch` on the acceptance candidate. The change-scope step always runs the full suite for that event, whereas a push whose diff is only documentation would skip the tests.
+- **Size:** about 6,068 tests are collected, plus the 22 new tests (§16). CI 242 collected 5,758 (5,755 passed, 3 skipped) and ran for 63 min, so about 67 min is expected. The existing optional skips are kept.
+- **Failure handling:** a failure is investigated before any rerun; no test is weakened.
+- **Not triggered** during readiness resolution.
+
+## 13. Prerequisites before Stage 4B
+
+| # | Prerequisite | Status |
+|---|---|---|
+| 1 | §4.1 correction and its tests | **Done** (offline, uncommitted) |
+| 2 | Your View option | **Option 2 selected**; launcher support done offline (§7.1). The migration and activation themselves need Stage 4B authorisation. |
+| 3 | Mac read-only checks (below) | **Not performed:** no computer attached |
+| 4 | Fixture, research, round, draft, submission and alternative selection | **Not performed:** depends on #3 |
+| 5 | Portfolio preparation (§3.2), only if #4 finds no round or draft | Pending #4; not authorised |
+| 6 | Application-ledger month to date and outstanding reservations | **Not performed:** depends on #3 |
+| 7 | OpenAI dashboard month to date and price confirmation (§8.3) | **Owner only** |
+| 8 | Commit and push of the readiness changes (so the Mac checkout can run them) | Needs owner authorisation |
+
+**The read-only Mac check.** It is run by Claude through Remote Control, or by the owner as one block whose output is pasted; it writes nothing:
+
+```bash
+cd ~/Desktop/diski9-p9 && git fetch origin feature/phase-9-lucy && git status -sb | head -1 && git rev-parse HEAD FETCH_HEAD && uv run python -m diski9.lucy.live_session preflight; (set -a && . "$HOME/.config/diski9/phase9-appdb.env" && set +a && uv run diski9 app-db current && uv run diski9 round list) ; uv run python -m diski9.lucy.live_session reconcile | tail -n 3
+```
+
+It covers:
+- repository, branch and baseline;
+- local against remote;
+- the preflight: credentials present (names only), the database identity, the migration, the owner, the month to date and the session ceiling, the switch state, and the main checkout not applying;
+- the rounds;
+- the last session's reconciliation, which shows outstanding reservations.
+
+**Next step.** With the output, Claude prepares the fixture, research and portfolio selection, and the eligible alternatives, through read-only queries, and updates the owner guide with the actual choices.
+
+## 14. Effort and owner time
+
+| | Claude (active) | Owner | Unattended |
+|---|---|---|---|
+| 4A preparation | about 2 h (done) | — | — |
+| 4A readiness resolution | about 2.5 h (done): correction, capacity tests, launcher option, tests, mutations, regression, docs | — | — |
+| 4B | about 2–2.5 h: Mac checks and selection (0.5), backup and migration (0.25), monitoring three sessions, reconciliation, report | about 1.5–2 h chatting, in two sittings (one launcher restart in Sitting 1), plus about 10 min of setup if not attached | research run about 10 min |
+| 4C | about 1–1.5 h: review, CI, acceptance documents | review only | CI about 67 min |
+
+**Total Stage 4:** about 7.5–8.5 h, within the accepted 5–9 h; it includes the Option 2 work and the token-capacity investigation.
+
+## 15. Accepted limitations carried
+
+- Worker-local in-flight reassessment visibility.
+- External baseline-stamp protection rather than transactional locking.
+- Structural, not semantic, repeat protection.
+- Research coverage read separately.
+- No cross-store transactional consistency.
+- Snapshot `as_of` is the transaction start.
+- Limited historical fixture-name resolution.
+- The historical fitting-method compatibility obligation.
+- Live behaviour not yet verified.
+- Production Your View applying disabled.
+- CP9.10 assurance items: role, RLS, month boundary, late usage, provider hard limit, voice costs, retention.
+- New, §4.1: turn capacity depends on the live tokeniser. The most demanding supported turn keeps about 14% margin (o200k).
+
+CP9.7 acceptance is not Beta readiness.
+
+## 16. Readiness-resolution record (14 Dec 2026)
+
+**Changed (local, uncommitted):**
+
+| File | Change |
+|---|---|
+| `src/diski9/lucy/engine.py` | `TURN_RESERVATION` input 24,000 → 64,000 (and its comment) |
+| `src/diski9/lucy/live_session.py` | `ACCEPTED_MIGRATIONS`, `YOUR_VIEW_MIGRATION`, `YOUR_VIEW_APPLY_FLAG`, `migration_ok`, `main_checkout_applies`, `your_view_ready`, `_your_view_since`; the `--your-view-apply` option; reconcile Your View report |
+| `tests/test_cp96s2r.py`, `tests/test_cp96f_finance.py`, `tests/test_cp96d_lucy_core.py` | Owner-approved pin and derived-amount updates (§4.1) |
+| `tests/test_cp97_stage4a_turn_capacity.py` (new, 7 tests) | Realistic token volume |
+| `tests/test_cp97_stage4a_launcher.py` (new, 10 tests) | The switch, the migration rule, the fail-closed checks, the main-checkout check, argument passing |
+| `tests/backend/test_backend_cp97_stage4a_launcher.py` (new, 5 PostgreSQL tests) | Server-reported identity, reconcile with a real Stage 2c+ application, an unswitched-session check, the not-persisted check |
+
+**Mutation checks: 8 of 9 killed.**
+- **Killed:**
+  - the reservation back at 24k;
+  - the switch always set;
+  - applying accepted at `app_0015`;
+  - the identity not checked;
+  - reconcile ignoring the switch;
+  - the main checkout not checked;
+  - the apply check skipped;
+  - "not persisted" ignored.
+- **Survived:** the explicit `pop` of an inherited switch. It is an equivalent mutant, not a coverage gap (§17.2).
+
+**Validation (separate runs, not summed):**
+- Focused new and changed tests: 7 capacity, 10 launcher (offline), 5 launcher (PostgreSQL), plus the updated CP9.6 files: all passed.
+- Proportionate regression, offline (the Stage 3b list of 44 files plus the 4A and CP9.6 launcher/finance files, 47 files): **1,214 passed, 1 skipped** (`livekit-api` not installed).
+- Proportionate regression, PostgreSQL (disposable cluster `diski9_2c_test` only, 26 files): **321 passed**.
+- Lint, format, `git diff --check` and the secrets scan: clean.
+- No integrated CI was run.
+
+## 17. Owner acceptance of the offline readiness work (14 Dec 2026)
+
+The owner accepted the 64,000-token correction (output 2,400; 4 calls and 6 tools; US$0.19 per-turn reservation; usage-based settlement ×1.25; the approved pin and derived updates). The owner also accepted the documented capacity limitation: a genuine insufficient-reservation refusal may occur, its incurred usage is chargeable, and the stop condition and the ban on automatic paid retries stay. The allowance is not to be raised further. The owner also accepted the evaluation-only `--your-view-apply` launcher option with all its safeguards, the three-session arrangement (S1 US$2.72, S2 US$1.69, S3 US$1.155; aggregate US$5.5675) and the revised expected charge of US$1.50–2.70. **No paid execution, migration, activation or data change is authorised by this acceptance.** Readiness stays **CONDITIONALLY READY** until the Mac, data, pricing and ledger checks are done.
+
+### 17.1 Capacity figures clarified
+
+See §4.1, "How the room check works":
+- 4,497 tokens is the calibrated estimate's dispatch headroom;
+- 6,902 tokens (14.4% of the 48,000 threshold) is the o200k headroom;
+- +16.8% is the growth in measured usage that would exhaust it.
+
+No material defect: every ordinary supported turn fits, and the boundary case fails closed and chargeably, as accepted.
+
+### 17.2 The surviving launcher mutation
+
+- **Removed safeguard.** Mutation M5 deleted `env.pop(YOUR_VIEW_APPLY_FLAG, None)` in `child_env`. That line drops the Your View switch if it arrived in the launcher's own environment.
+- **Independent safeguard.** The first statement of `child_env` keeps only inherited variables whose upper-cased name starts with none of the `STRIP` prefixes, and `STRIP` contains `"DISKI9_"`. `DISKI9_LUCY_YOUR_VIEW_APPLY` is therefore removed before the `pop` runs.
+- **No other path can reintroduce it.** Only two sources are added back afterwards:
+  - `auth_settings`: an allowlist of `DISKI9_SUPABASE_*` names and five named app-session keys, none of them the switch;
+  - `live_credentials`: exactly the four `LIVE_KEYS`.
+
+  The only remaining assignment is `env[YOUR_VIEW_APPLY_FLAG] = "1"` under `your_view_apply`. Separately, `checks()` refuses to start if the main checkout's `.env` turns the switch on.
+- **Test evidence.** `test_the_switch_is_never_inherited_and_is_set_only_when_the_session_asks` puts the switch in the parent environment and asserts it is absent from both default child environments. `test_unchanged_safeguards` asserts `"DISKI9_" in STRIP`. A confirmatory run on 14 Dec, with the launcher test files:
+  - `pop` removed alone: survives (34 passed), as expected for a redundant layer;
+  - the `DISKI9_` strip removed alone: **killed** (3 failures);
+  - both removed: **killed** (4 failures).
+
+  The effective safeguard is tested directly, so the survivor is not a material coverage gap. The `pop` stays as defence in depth, with no extra test.

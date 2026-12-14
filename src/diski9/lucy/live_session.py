@@ -1,7 +1,7 @@
 """Owner-side launcher for the controlled live Lucy session (CP9.6-F acceptance).
 
-    uv run python -m diski9.lucy.live_session preflight
-    uv run python -m diski9.lucy.live_session start
+    uv run python -m diski9.lucy.live_session preflight [--your-view-apply]
+    uv run python -m diski9.lucy.live_session start [--your-view-apply]
     uv run python -m diski9.lucy.live_session reconcile
 
 ``preflight`` checks everything that can be checked without a provider call or a LiveKit
@@ -18,8 +18,16 @@ Safeguards:
   ``LIVEKIT_API_SECRET``. Voice keys (Deepgram, Cartesia) and any football-data key are
   never passed to either process. Nothing prints a value; checks report present/absent.
 * The application database is the isolated evaluation database only (``diski9_phase9``,
-  from ``~/.config/diski9/phase9-appdb.env``), and it must already be at ``app_0015``
-  (this launcher never migrates anything).
+  from ``~/.config/diski9/phase9-appdb.env``), and it must already be at ``app_0015`` or
+  ``app_0016`` (this launcher never migrates anything).
+* Your View applying (CP9.7 Stage 4, owner-approved Option 2) is off unless
+  ``--your-view-apply`` is given. Then, and only then, the switch is set in the two child
+  processes' environment for this session: the database must be at ``app_0016`` with the
+  application tables present, the connected database must report itself as
+  ``diski9_phase9``, and the main checkout's ``.env`` must not turn applying on. It is
+  never written to any file; it ends when the session's processes stop. ``reconcile``
+  reports the applications made since the session started and checks each against the
+  saved Your View.
 * The session ceiling is enforced by the existing monthly ceiling: it is set to the
   month-to-date committed amount plus the session cap (US$3.00), never above the
   authorised US$20 (``require_authorised_ceiling``).
@@ -50,7 +58,11 @@ MAIN_ENV = HOME / "Desktop" / "diski9" / ".env"
 EVAL = HOME / "Diski9-Phase9-eval" / "lucy-live"
 STORE = EVAL / "football.sqlite"
 EVAL_DATABASE = "diski9_phase9"
-REQUIRED_MIGRATION = "app_0015"
+ACCEPTED_MIGRATIONS = ("app_0015", "app_0016")
+YOUR_VIEW_MIGRATION = "app_0016"  # the Your View application tables (Stage 2c+)
+# the activation switch (``diski9.app.lucy_your_view.APPLY_FLAG``; not imported here so the
+# launcher stays free of the Dash app; a test keeps the two equal)
+YOUR_VIEW_APPLY_FLAG = "DISKI9_LUCY_YOUR_VIEW_APPLY"
 SESSION_CAP_USD = Decimal("3.00")
 # The controlled acceptance session runs the default, most conservative activity limits
 # (historical counting, one fact-check in flight). It does not decide the hosted private
@@ -111,6 +123,18 @@ def session_ceiling(committed_usd: Decimal, cap: Decimal = SESSION_CAP_USD) -> D
     return min(APPLICATION_CEILING_USD, (committed_usd + cap).quantize(Decimal("0.01")))
 
 
+def migration_ok(current: str | None, your_view_apply: bool) -> bool:
+    """``app_0015`` or ``app_0016`` for an ordinary session; exactly ``app_0016`` when the
+    session applies Your View. Never anything else (this launcher never migrates)."""
+    return current in ((YOUR_VIEW_MIGRATION,) if your_view_apply else ACCEPTED_MIGRATIONS)
+
+
+def main_checkout_applies(values: Mapping[str, str]) -> bool:
+    """Whether the main checkout's settings turn Your View applying on (they must not:
+    production applying stays disabled; this launcher only reads that file)."""
+    return values.get(YOUR_VIEW_APPLY_FLAG, "").strip() == "1"
+
+
 def child_env(
     base: Mapping[str, str],
     *,
@@ -120,9 +144,11 @@ def child_env(
     store_url: str,
     secret: str,
     ceiling: Decimal,
+    your_view_apply: bool = False,
 ) -> dict[str, str]:
     """The environment for the web app and the worker: the shell's environment without any
-    provider, database or Lucy setting, then exactly the session's settings."""
+    provider, database or Lucy setting, then exactly the session's settings. The Your View
+    switch is present only when this session asked for it (never inherited)."""
     env = {k: v for k, v in base.items() if not any(k.upper().startswith(s) for s in STRIP)}
     env.update(auth)
     env.update(creds)
@@ -138,6 +164,9 @@ def child_env(
         "LUCY_MONTHLY_BUDGET_USD": str(ceiling),
         "DISKI9_JOBS_ENABLED": "0",
     })  # fmt: skip
+    env.pop(YOUR_VIEW_APPLY_FLAG, None)  # already stripped (DISKI9_); never inherited
+    if your_view_apply:
+        env[YOUR_VIEW_APPLY_FLAG] = "1"
     return env
 
 
@@ -173,7 +202,7 @@ def _engine(url: str):
     return make_app_engine(BackendDatabaseSettings(environment="development"), url=url)
 
 
-def checks() -> dict | None:
+def checks(your_view_apply: bool = False) -> dict | None:
     """Every check that needs no provider call; None when anything fails."""
     ok = True
     for f in (CREDENTIALS, APPDB_ENV, MAIN_ENV):
@@ -186,8 +215,11 @@ def checks() -> dict | None:
     for p in problems:
         ok &= _say(False, p)
     _say(True, "live keys present: " + ", ".join(sorted(creds)) + " (voice keys never passed)")
-    auth = auth_settings(read_env_file(MAIN_ENV))
+    main_values = read_env_file(MAIN_ENV)
+    auth = auth_settings(main_values)
     ok &= _say(any(k.startswith(AUTH_PREFIX) for k in auth), "sign-in settings found")
+    ok &= _say(not main_checkout_applies(main_values),
+               "Your View applying is not turned on in the main checkout's settings")  # fmt: skip
     appdb_url = read_env_file(APPDB_ENV).get("DISKI9_APP_DATABASE_URL", "")
     from sqlalchemy.engine import make_url
 
@@ -205,8 +237,13 @@ def checks() -> dict | None:
     from diski9.backend.db import migrate
 
     current = migrate.current(appdb_url)
-    ok &= _say(current == REQUIRED_MIGRATION, f"database migration is {current} "
-               f"(needs {REQUIRED_MIGRATION})")  # fmt: skip
+    needed = (YOUR_VIEW_MIGRATION,) if your_view_apply else ACCEPTED_MIGRATIONS
+    ok &= _say(migration_ok(current, your_view_apply), f"database migration is {current} "
+               f"(needs {' or '.join(needed)})")  # fmt: skip
+    if ok and your_view_apply:
+        ok &= _say(your_view_ready(appdb_url),
+                   f"connected database reports itself as {EVAL_DATABASE} and has the Your "
+                   "View application tables")  # fmt: skip
     owner, committed = _owner_and_month(appdb_url)
     ok &= _say(owner is not None, "one owner account with Lucy research access")
     if not ok:
@@ -214,8 +251,32 @@ def checks() -> dict | None:
     ceiling = session_ceiling(committed)
     _say(True, f"month to date US${committed:.2f}; session ceiling US${ceiling:.2f} "
                f"(cap US${SESSION_CAP_USD:.2f}, never above US$20)")  # fmt: skip
+    _say(True, "Your View applying: ON for this session only, in " + EVAL_DATABASE
+         if your_view_apply else "Your View applying: off (proposals preview only)")  # fmt: skip
     return {"creds": creds, "auth": auth, "appdb_url": appdb_url, "owner": owner,
-            "committed": committed, "ceiling": ceiling}  # fmt: skip
+            "committed": committed, "ceiling": ceiling,
+            "your_view_apply": your_view_apply}  # fmt: skip
+
+
+def your_view_ready(appdb_url: str) -> bool:
+    """Fail closed: the server itself names the evaluation database, and both Your View
+    application tables exist. Read-only; anything unexpected is not ready."""
+    from sqlalchemy import text
+
+    eng = _engine(appdb_url)
+    try:
+        with eng.connect() as conn:
+            conn.execute(text("SET TRANSACTION READ ONLY"))
+            name = conn.execute(text("SELECT current_database()")).scalar()
+            tables = conn.execute(text(
+                "SELECT to_regclass('match_research.your_view_applications') IS NOT NULL "
+                "AND to_regclass('match_research.your_view_proposals') IS NOT NULL"
+            )).scalar()  # fmt: skip
+        return name == EVAL_DATABASE and bool(tables)
+    except Exception:  # noqa: BLE001 - unknown means not ready
+        return False
+    finally:
+        eng.dispose()
 
 
 def _owner_and_month(appdb_url: str):
@@ -242,9 +303,9 @@ def _owner_and_month(appdb_url: str):
 
 
 # ------------------------------------------------------------------ commands
-def cmd_preflight(_args) -> int:
+def cmd_preflight(args) -> int:
     print("Preflight: no provider call, no LiveKit connection, nothing written.")
-    return 0 if checks() is not None else 1
+    return 0 if checks(getattr(args, "your_view_apply", False)) is not None else 1
 
 
 def _update_record(path: Path, **fields) -> None:
@@ -471,7 +532,7 @@ def cmd_buildcheck(_args) -> int:
 
 
 def cmd_start(args) -> int:
-    c = checks()
+    c = checks(getattr(args, "your_view_apply", False))
     if c is None:
         print("REFUSED: fix the problems above; nothing was started.")
         return 1
@@ -485,11 +546,12 @@ def cmd_start(args) -> int:
     marker.write_text(json.dumps({"started_at": started.isoformat(), "owner": c["owner"],
                                   "ceiling_usd": str(c["ceiling"]),
                                   "committed_before_usd": str(c["committed"]),
+                                  "your_view_apply": c["your_view_apply"],
                                   "status": "starting"}))  # fmt: skip
     secret = secrets.token_urlsafe(48)
     env = child_env(os.environ, creds=c["creds"], auth=c["auth"], appdb_url=c["appdb_url"],
                     store_url=f"sqlite:///{STORE}", secret=secret,
-                    ceiling=c["ceiling"])  # fmt: skip
+                    ceiling=c["ceiling"], your_view_apply=c["your_view_apply"])  # fmt: skip
     check_env = {**env, "PGOPTIONS": "-c default_transaction_read_only=on"}
     rc = subprocess.run([sys.executable, "-m", "diski9.lucy.live_session", "buildcheck"],
                         env=check_env, timeout=180).returncode  # fmt: skip
@@ -517,6 +579,8 @@ def cmd_start(args) -> int:
 
     def ready():
         print(f"READY. Open {web}/lucy and sign in. Ctrl-C stops both services.")
+        if c["your_view_apply"]:
+            print("Your View applying is ON for this session only; Ctrl-C ends it.")
 
     return supervise(
         [("web", [diski9, "serve", "--port", str(args.port)], False),
@@ -551,23 +615,66 @@ def cmd_reconcile(_args) -> int:
                 "SELECT count(*) FROM match_research.conversation_turns WHERE user_id = :u "
                 "AND created_at >= :t"),
                 {"u": m["owner"], "t": m["started_at"]}).scalar()  # fmt: skip
+            yv = _your_view_since(conn, m["owner"], m["started_at"])
     finally:
         eng.dispose()
     s = summarise(rows)
     print(json.dumps({**s, "research_runs": {k: v for k, v in runs},
-                      "conversation_turns": turns, "session_cap_usd": str(SESSION_CAP_USD)},
-                     indent=2))  # fmt: skip
+                      "conversation_turns": turns, "session_cap_usd": str(SESSION_CAP_USD),
+                      "your_view_apply": bool(m.get("your_view_apply")),
+                      "your_view": yv}, indent=2, default=str))  # fmt: skip
     ok = not s["unsettled_lookups"] and Decimal(s["charged_usd"]) <= SESSION_CAP_USD
-    print("RECONCILED" if ok else "CHECK: unsettled lookups or the session cap was passed")
+    ok &= yv is None or (
+        not yv["not_persisted"] and (yv["applications"] == 0 or bool(m.get("your_view_apply")))
+    )
+    print("RECONCILED" if ok else "CHECK: unsettled lookups, the session cap was passed, or a "
+          "Your View application is not reflected in the saved Your View or was made without "
+          "this session's switch")  # fmt: skip
     return 0 if ok else 1
+
+
+def _your_view_since(conn, owner: str, started_at: str) -> dict | None:
+    """The Your View applications made since the session started, each checked against
+    the saved Your View (its version is at least the application's ``version_after``).
+    ``None`` before ``app_0016``. Read-only."""
+    from sqlalchemy import text
+
+    if not conn.execute(text(
+            "SELECT to_regclass('match_research.your_view_applications')")).scalar():  # fmt: skip
+        return None
+    apps = [dict(r) for r in conn.execute(text(
+        "SELECT a.id, a.fixture_id, a.source_kind, a.version_before, a.version_after, "
+        "a.created_at, v.version AS saved_version FROM match_research.your_view_applications a "
+        "LEFT JOIN app.your_view_adjustments v ON v.user_id = a.user_id "
+        "AND v.fixture_id = a.fixture_id AND v.context_kind = a.context_kind "
+        "WHERE a.user_id = :u AND a.created_at >= :t ORDER BY a.id"),
+        {"u": owner, "t": started_at}).mappings()]  # fmt: skip
+    proposals = {k: v for k, v in conn.execute(text(
+        "SELECT status, count(*) FROM match_research.your_view_proposals WHERE user_id = :u "
+        "AND updated_at >= :t GROUP BY status"), {"u": owner, "t": started_at}).all()}  # fmt: skip
+    return {
+        "applications": len(apps),
+        "proposals": proposals,
+        "rows": apps,
+        "not_persisted": [
+            a["id"]
+            for a in apps
+            if a["saved_version"] is None or a["saved_version"] < a["version_after"]
+        ],  # fmt: skip
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m diski9.lucy.live_session")
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("preflight").set_defaults(func=cmd_preflight)
+    yv_help = ("CP9.7 Stage 4 (owner-authorised sessions only): turn Your View applying on "
+               "for this session, in diski9_phase9 at app_0016")  # fmt: skip
+    pf = sub.add_parser("preflight")
+    pf.add_argument("--your-view-apply", action="store_true", help=yv_help)
+    pf.set_defaults(func=cmd_preflight)
     s = sub.add_parser("start")
     s.add_argument("--port", type=int, default=8050)
+    s.add_argument("--your-view-apply", action="store_true", help=yv_help)
     s.set_defaults(func=cmd_start)
     sub.add_parser("reconcile").set_defaults(func=cmd_reconcile)
     sub.add_parser("buildcheck").set_defaults(func=cmd_buildcheck)  # run by start

@@ -57,8 +57,11 @@ MAX_MODEL_CALLS = 4  # model calls per turn (tool rounds + the final reply)
 MAX_TOOL_CALLS = 6  # tool executions per turn
 TURN_DEADLINE_S = 60.0
 # the turn's reservation: four calls' worth of input (the window, the tool results) and
-# output. 0.072 estimated, 0.09 reserved; settled on reported usage under usage_v2.
-TURN_RESERVATION = {"openai_input": 24_000, "openai_output": 2_400}
+# output. 0.152 estimated, 0.19 reserved; settled on reported usage under usage_v2 (the
+# reservation is a ceiling, never the charge). Input raised from 24,000 by the owner's
+# CP9.7 Stage 4A decision: the instructions, the twenty tool schemas and a portfolio
+# snapshot alone fill most of 24,000 by a third call (see the Stage 4A readiness record).
+TURN_RESERVATION = {"openai_input": 64_000, "openai_output": 2_400}
 TOOL_RESULT_CHARS = 12_000  # one tool result in the model's input
 DROP_FIRST = (
     "history",

@@ -131,7 +131,8 @@ def test_cached_input_counted_once_and_settled_at_its_own_price(store):
     units = {"openai_input": 1500, "openai_cached_input": 3584, "openai_output": 30}
     assert eng._budget_units(units) == {"openai_input": 5084, "openai_output": 30}
     assert units["openai_cached_input"] == 3584  # the settlement usage is not altered
-    assert eng.TURN_RESERVATION == {"openai_input": 24_000, "openai_output": 2_400}
+    # input 24,000 -> 64,000: owner-approved CP9.7 Stage 4A correction (output unchanged)
+    assert eng.TURN_RESERVATION == {"openai_input": 64_000, "openai_output": 2_400}
     assert (eng.MAX_MODEL_CALLS, eng.MAX_TOOL_CALLS) == (4, 6)
     repo = InMemoryRepository()
     svc = service(store, FakeClient(tool_call("team_ratings", inp=1500, cached=3584),
@@ -176,8 +177,9 @@ def test_a_first_call_without_cache_hit_succeeded_before_and_after(store, monkey
 
 def test_the_reserved_room_still_limits_a_turn(store):
     """The correction does not widen the turn: input beyond the reservation still stops
-    the next call before it is sent."""
-    svc = service(store, FakeClient(tool_call("team_ratings", inp=9000, cached=10_000),
+    the next call before it is sent. (Stage 4A: scaled with the owner-approved 64,000-token
+    input reservation; 49,000 used leaves less than one call's 16,000.)"""
+    svc = service(store, FakeClient(tool_call("team_ratings", inp=29_000, cached=20_000),
                                     ranks_from_tool))  # fmt: skip
     s = svc.open()
     svc.set_context(s.session_id, D.MAIN)
@@ -187,7 +189,7 @@ def test_the_reserved_room_still_limits_a_turn(store):
 
 
 def test_failure_wording_and_charge_note(store):
-    svc = service(store, FakeClient(tool_call("team_ratings", inp=9000, cached=10_000)))
+    svc = service(store, FakeClient(tool_call("team_ratings", inp=29_000, cached=20_000)))
     s = svc.open()
     svc.set_context(s.session_id, D.MAIN)
     _, res = svc.send(s.session_id, QUESTION)
@@ -201,7 +203,7 @@ def test_failure_wording_and_charge_note(store):
 
 
 def test_diagnostics_are_structured_and_content_free(store, caplog):
-    svc = service(store, FakeClient(tool_call("team_ratings", inp=9000, cached=10_000)))
+    svc = service(store, FakeClient(tool_call("team_ratings", inp=29_000, cached=20_000)))
     s = svc.open()
     svc.set_context(s.session_id, D.MAIN)
     with caplog.at_level(logging.INFO, logger="diski9.lucy.engine"):
@@ -212,7 +214,7 @@ def test_diagnostics_are_structured_and_content_free(store, caplog):
     assert "detail=turn_limit:reserved_room_call_2" in line and res.lookup_id in line
     diag = json.loads(line.split(" ", 5)[-1])
     assert diag["calls"] == 1 and diag["tools"][0].startswith("team_ratings:")
-    assert diag["usage"]["openai_cached_input"] == 10_000 and diag["fixture"] == D.MAIN
+    assert diag["usage"]["openai_cached_input"] == 20_000 and diag["fixture"] == D.MAIN
     assert QUESTION not in line and "Brookvale" not in line  # no message or tool content
     assert set(diag) == {"lookup", "fixture", "history", "calls", "tools", "usage", "basis",
                          "ms"}  # fmt: skip
