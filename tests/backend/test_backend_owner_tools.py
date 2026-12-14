@@ -271,9 +271,16 @@ def test_construction_needs_a_trusted_context_and_entitlement(engine, store):
 
 def test_no_method_accepts_identity_context_or_sql(engine):
     allowed = {"round_code", "edition", "fixture_id", "view_context", "run_id", "edition_basis"}
+    # CP9.7 Stage 3b (P9-CP97-3B-IMPL): portfolio_what_if's scenario arguments - the
+    # portfolio kind, the basis, the explicit replacements and the snapshot fingerprint
+    # being discussed; none is an identity, a context or SQL
+    allowed |= {"portfolio_kind", "basis", "replacements", "based_on"}
     for name in OPERATIONS:
         params = set(inspect.signature(getattr(OwnerTools, name)).parameters) - {"self"}
         assert params <= allowed, (name, params)
+        for p in params:
+            assert not any(w in p for w in ("user", "owner", "principal", "sql", "context",
+                                             "query", "uid")) or p == "view_context", p  # fmt: skip
 
 
 def test_context_and_entitlement_are_rechecked_on_every_call(engine, store):

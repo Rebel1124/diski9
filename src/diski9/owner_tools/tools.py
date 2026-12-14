@@ -74,6 +74,7 @@ OPERATIONS = (
     "my_selections",
     "my_portfolio_review",
     "portfolio_snapshot",
+    "portfolio_what_if",
     "my_your_view",
     "compare_with_research",
     "research_summary",
@@ -739,6 +740,55 @@ class OwnerTools:
         refused = self._check()
         if refused:
             return refused
+        st = self._portfolio_state(round_code)
+        if isinstance(st, env.ToolResult):
+            return st
+        data, notes = st["data"], st["notes"]
+        return env.ok(data, notes=tuple(notes), provenance={"round_id": st["round_id"]})
+
+    def portfolio_what_if(
+        self,
+        round_code: str | None,
+        *,
+        portfolio_kind: str,
+        basis: str,
+        replacements,
+        based_on: str | None = None,
+    ) -> env.ToolResult:
+        """CP9.7 Stage 3b: one temporary, read-only hypothetical comparison. The saved
+        draft (current edition) or the confirmed submission (its own frozen edition) is
+        read in the same coherent snapshot as :meth:`portfolio_snapshot` (same
+        fingerprint); at most two explicitly named replacements are applied together to an
+        in-memory copy, validated with the existing eligibility and portfolio rules, and
+        both portfolios are evaluated by the existing engine on the same basis. Nothing is
+        written or saved, no research or provider is started, and no approval token is
+        minted. ``replacements``: ``[(position, fixture_id, market, outcome), ...]``."""
+        from . import what_if
+
+        refused = self._check()
+        if refused:
+            return refused
+        try:
+            reps = what_if.parse_replacements(replacements)
+        except ValueError as exc:
+            return _bad("invalid_request", str(exc))
+        if portfolio_kind not in what_if.KINDS or basis not in what_if.BASES:
+            return _bad("invalid_request", "portfolio must be draft or submission; basis "
+                        "market, model or your_view.")  # fmt: skip
+        st = self._portfolio_state(round_code, alt_fids={r.fixture_id for r in reps},
+                                   coverage=False)  # fmt: skip
+        if isinstance(st, env.ToolResult):
+            return st
+        out = what_if.compare(st, kind=portfolio_kind, basis=basis, replacements=reps,
+                              based_on=based_on)  # fmt: skip
+        notes = (what_if.READ_ONLY_NOTE, portfolio.OUTCOMES_DISTINCT)
+        return env.ok(out, notes=notes, provenance={"round_id": st["round_id"]})
+
+    def _portfolio_state(self, round_code, *, alt_fids=(), coverage: bool = True):
+        """The Stage 3a snapshot and the in-snapshot inputs behind it, read in one
+        REPEATABLE READ, read-only transaction (addendum D.1). ``alt_fids``: fixtures of
+        hypothetical replacements whose saved Your View is read in the same transaction
+        (Stage 3b). Returns an error ``ToolResult`` or the state dict."""
         try:
             code = self._code(round_code)
         except ValueError:
@@ -766,6 +816,10 @@ class OwnerTools:
                     except (TypeError, KeyError, ValueError):
                         continue
                 views = review_svc.personal_views(conn, uid, rid, fids, sid)
+                # Stage 3b: replacements' saved views, read separately so the review
+                # inputs (and so the fingerprint) are exactly the Stage 3a ones
+                alt_views = (review_svc.personal_views(conn, uid, rid, sorted(alt_fids), sid)
+                             if alt_fids else {})  # fmt: skip
                 entry = entries_svc._entry_view(conn, rid, uid)
                 sub = adapters.current_submission(conn, uid, rid) if entry.active else None
                 sub_views, states, sub_snap = {}, None, None
@@ -843,15 +897,16 @@ class OwnerTools:
                                  "model": sub["model_version"], "rules": sub["rules_version"]},
                 },
             )  # fmt: skip
-        coverage = self._research_coverage(
-            {int(x["fixture_id"]) for x in draft_part["rows"] if "fixture_id" in x}
-            | ({int(x["fixture_id"]) for x in sub_part["rows"]} if sub_part else set()),
-            snap, mv,
-        )  # fmt: skip
-        for part in (draft_part, sub_part):
-            for row in (part or {}).get("rows", []):
-                if "fixture_id" in row:
-                    row["research"] = coverage.get(int(row["fixture_id"]))
+        if coverage:
+            cov = self._research_coverage(
+                {int(x["fixture_id"]) for x in draft_part["rows"] if "fixture_id" in x}
+                | ({int(x["fixture_id"]) for x in sub_part["rows"]} if sub_part else set()),
+                snap, mv,
+            )  # fmt: skip
+            for part in (draft_part, sub_part):
+                for row in (part or {}).get("rows", []):
+                    if "fixture_id" in row:
+                        row["research"] = cov.get(int(row["fixture_id"]))
         ident = portfolio.fingerprint({
             "round": str(rid), "edition_snapshot": sid,
             "draft_version": draft_meta["draft_version"],
@@ -881,7 +936,14 @@ class OwnerTools:
                  "Your View or research, and no research is started."]  # fmt: skip
         if entry.state == "withdrawn":
             notes.append("The entry is withdrawn: there is no active confirmed submission.")
-        return env.ok(data, notes=tuple(notes), provenance={"round_id": str(rid)})
+        return {
+            "data": data, "notes": notes, "round_id": str(rid), "round": rv,
+            "snap": snap, "config": config, "model_version": mv, "parsed": parsed,
+            "parse_issues": parse_issues, "views_by_key": yv_by_key,
+            "alt_views": alt_views, "fits": fits, "sub": sub,
+            "sub_selections": list(entry.current.selections) if sub is not None else [],
+            "sub_views": sub_views, "sub_snap": sub_snap,
+        }  # fmt: skip
 
     def _research_coverage(self, fixture_ids, snap, model_version: str) -> dict[int, dict]:
         """Per fixture: the owner's newest sealed research, approved and pending revisions,

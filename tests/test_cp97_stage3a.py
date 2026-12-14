@@ -133,7 +133,9 @@ def test_the_registry_holds_no_portfolio_or_selection_writer(world):
     reg = registry.build_registry(None, None, owner_tools=_Stub(world[1]))
     for name in reg.names:
         assert not any(w in name for w in ("save", "submit", "apply", "replace", "edit",
-                                           "write", "set_", "what_if", "optimis"))  # fmt: skip
+                                           "write", "set_", "optimis"))  # fmt: skip
+    # Stage 3b (authorised): the one hypothetical tool is the read-only portfolio_what_if
+    assert [n for n in reg.names if "what_if" in n] == ["portfolio_what_if"]
 
 
 # ===================================================================== pure builder

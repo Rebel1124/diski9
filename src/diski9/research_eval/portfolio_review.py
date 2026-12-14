@@ -38,6 +38,14 @@ def offline_world(*, n: int = 9, adjusted: bool = True, state_b: bool = True):
     """``(view, data)``: the ``overview`` projection and the full snapshot data of a
     deterministic draft, built with the real Stage 3a builder. One selection carries an
     owner adjustment (State A); one fixture is made State B (no model, market-implied)."""
+    w = world_parts(n=n, adjusted=adjusted, state_b=state_b)
+    return w["view"], w["data"]
+
+
+def world_parts(*, n: int = 9, adjusted: bool = True, state_b: bool = True) -> dict:
+    """The offline world's parts (Stage 3b reuses them as the in-snapshot state of
+    ``OwnerTools._portfolio_state``): the edition, configuration, parsed draft, Your View
+    records by key, the snapshot data and its overview projection."""
     import dataclasses
 
     from diski9.backend.devdata import dev_snapshot
@@ -108,7 +116,9 @@ def offline_world(*, n: int = 9, adjusted: bool = True, state_b: bool = True):
         "entry_state": "none",
         "submission": None,
     }  # fmt: skip
-    return pf.model_view(data, "overview"), data
+    return {"view": pf.model_view(data, "overview"), "data": data, "snap": snap,
+            "config": snap.config, "model_version": mv, "parsed": parsed,
+            "views_by_key": views, "fits": fits, "chosen": chosen}  # fmt: skip
 
 
 # ------------------------------------------------------------------ scenarios (§19)
@@ -343,9 +353,9 @@ def calibrated(scenario: dict, view: dict) -> str:
         return ("I can't change your selections - only you can, in the builder. If you do "
                 "swap it, save and I'll take a fresh look.")  # fmt: skip
     if sid == 13:
-        return ("I can't put a number on a replacement yet - that comparison isn't "
-                "available. I can talk through what that pick contributes as it "
-                "stands.")  # fmt: skip
+        # Stage 3b: no alternative was named, so ask which one (never invent a figure)
+        return ("I can compare that properly - which pick were you thinking of putting in "
+                "its place? Until then I won't guess at a recovery figure.")  # fmt: skip
     return ""
 
 

@@ -53,6 +53,7 @@ CHECKED = {
     "my_selections": "your selections",
     "my_portfolio_review": "your portfolio",
     "portfolio_snapshot": "your portfolio",
+    "portfolio_what_if": "a hypothetical comparison",
     "my_your_view": "your Your View",
     "draft_challenge": "your point",
     "explore_scenario": "your scenario",
@@ -76,6 +77,87 @@ PORTFOLIO_SNAPSHOT_DESCRIPTION = (
 
 
 PORTFOLIO_PARTS = ("overview", "draft_detail", "submission_detail")
+
+
+PORTFOLIO_WHAT_IF_DESCRIPTION = (
+    "A temporary, read-only hypothetical comparison: the owner's saved draft (current "
+    "edition) or confirmed submission (its own frozen edition, historical only) with one or "
+    "two explicitly named replacements applied together, against the unchanged portfolio, on "
+    "ONE basis (market, model = Diski 9, or your_view). Positions are the zero-based pos of "
+    "the portfolio_snapshot rows; the replacement is a match (fixture_id, from the snapshot, "
+    "the match in context or resolve_fixture) and its market and outcome. Leave the second "
+    "replacement's four fields null for a single change. Returns both portfolios' figures "
+    "and the differences, or an issue code and no figures for an invalid scenario. Only for "
+    "an alternative the owner named and asked to compare (or agreed to after you offered): "
+    "never to search, rank or optimise. At most two calls per reply. It never saves or "
+    "changes anything and starts no research. snapshot_fingerprint: the fingerprint of the "
+    "snapshot being discussed, or null."
+)
+
+
+def _what_if_schema() -> dict:
+    from diski9.owner_tools.what_if import MARKETS, OUTCOMES
+
+    pos = {"type": "integer", "minimum": 0, "maximum": 31}
+    fid = {"type": "integer", "minimum": 1}
+    return _schema({
+        "round_code": {"type": ["string", "null"], "maxLength": 64},
+        "portfolio": {"type": "string", "enum": ["draft", "submission"]},
+        "basis": {"type": "string", "enum": ["market", "model", "your_view"]},
+        "position_1": pos,
+        "fixture_id_1": fid,
+        "market_1": {"type": "string", "enum": list(MARKETS)},
+        "outcome_1": {"type": "string", "enum": list(OUTCOMES)},
+        "position_2": pos | {"type": ["integer", "null"]},
+        "fixture_id_2": fid | {"type": ["integer", "null"]},
+        "market_2": {"type": ["string", "null"], "enum": [*MARKETS, None]},
+        "outcome_2": {"type": ["string", "null"], "enum": [*OUTCOMES, None]},
+        "snapshot_fingerprint": {"type": ["string", "null"], "maxLength": 64},
+    })  # fmt: skip
+
+
+def _what_if_runner(owner_tools) -> Callable[[dict], dict]:
+    """One turn's ``portfolio_what_if``: at most ``MAX_CALLS_PER_TURN`` scenario calls per
+    reply (addendum D.5; the per-turn pattern of ``fact_tool``) - the registry is built for
+    each turn, so the count is the turn's. A further call is refused before anything is
+    read; repeated calls cannot chain or widen a scenario (each starts from the saved
+    portfolio)."""
+    from diski9.owner_tools import what_if as wi
+
+    calls = [0]
+
+    def run(a: dict) -> dict:
+        calls[0] += 1
+        if calls[0] > wi.MAX_CALLS_PER_TURN:
+            return {
+                "status": "refused",
+                "reason": "scenario_limit",
+                "message": "At most two hypothetical comparisons per reply. Answer with "
+                "the comparisons already made; the owner can ask for another one next.",
+            }
+        second = (a["position_2"], a["fixture_id_2"], a["market_2"], a["outcome_2"])
+        if any(v is None for v in second) and any(v is not None for v in second):
+            return {
+                "status": "refused",
+                "reason": "invalid_arguments",
+                "message": "the second replacement needs all four fields, or none.",
+            }
+        reps = [(a["position_1"], a["fixture_id_1"], a["market_1"], a["outcome_1"])]
+        if second[0] is not None:
+            reps.append(second)
+        res = owner_tools.portfolio_what_if(
+            a["round_code"],
+            portfolio_kind=a["portfolio"],
+            basis=a["basis"],
+            replacements=reps,
+            based_on=a["snapshot_fingerprint"],
+        )
+        out = res.model_view()
+        if out.get("status") == env.OK and isinstance(out.get("data"), dict):
+            out["data"] = wi.model_view(out["data"])
+        return out
+
+    return run  # fmt: skip
 
 
 def _portfolio_view(result: env.ToolResult, part: str) -> dict:
@@ -514,6 +596,13 @@ def build_registry(
                     owner_tools.portfolio_snapshot(a["round_code"]), a["part"]
                 ),
             ),  # fmt: skip
+            # CP9.7 Stage 3b: hypothetical comparisons (read-only; at most two per turn)
+            ToolSpec(
+                "portfolio_what_if",
+                PORTFOLIO_WHAT_IF_DESCRIPTION,
+                _what_if_schema(),
+                _what_if_runner(owner_tools),
+            ),
         ]
         if context is not None:
             fid = context.fixture_id
@@ -528,4 +617,11 @@ def build_registry(
     return Registry(specs, context)
 
 
-__all__ = ["CHECKED", "PORTFOLIO_SNAPSHOT_DESCRIPTION", "Registry", "ToolSpec", "build_registry"]
+__all__ = [
+    "CHECKED",
+    "PORTFOLIO_SNAPSHOT_DESCRIPTION",
+    "PORTFOLIO_WHAT_IF_DESCRIPTION",
+    "Registry",
+    "ToolSpec",
+    "build_registry",
+]
