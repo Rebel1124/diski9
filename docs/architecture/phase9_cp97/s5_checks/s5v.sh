@@ -82,10 +82,13 @@ echo "=== 5. judgement rounds added in this session (expect an assessment answer
 Q -c "SELECT j.seq, j.kind, j.actor, j.created_at FROM match_research.judgement_rounds j
         JOIN match_research.judgement_threads t ON t.id = j.thread_id
        WHERE t.$W AND j.created_at >= '$T1' ORDER BY j.created_at, j.seq;"
-V "SELECT CASE WHEN count(*) >= 1 THEN 'PASS  the S2 point (A1) now has an assessment'
-               ELSE 'CHECK no assessment answers A1' END
+# Stage 4F: scoped to this match, its sealed run and this session (was a false PASS in S5)
+V "SELECT CASE WHEN count(*) >= 1 THEN 'PASS  the S2 point (A1) was answered in this session'
+               ELSE 'NONE  no assessment answered A1 in this session' END
      FROM match_research.judgement_rounds j JOIN match_research.judgement_threads t ON t.id = j.thread_id
-    WHERE t.$W AND j.kind = 'assessment' AND j.content->>'argument_id' = 'A1';"
+     JOIN match_research.runs r ON r.id = t.run_id
+    WHERE t.$W AND r.fixture_id = $FIX AND r.record_hash = '2c17383b1d0c0a1bf9ad5dfc5d699800415e0812e0d6793ed02cf42574c67249'
+      AND j.kind = 'assessment' AND j.content->>'argument_id' = 'A1' AND j.created_at >= '$T1';"
 
 echo "=== 6. no duplicate dispatch (identical owner messages, shown as hashes only) ==="
 Q -c "SELECT role, count(*) FROM match_research.conversation_turns
