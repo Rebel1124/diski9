@@ -698,6 +698,68 @@ Mutation (cap restored): killed.
 
 **Effort.** About 45 minutes plus targeted regression.
 
+### 20.4 S3 findings and corrections C1-C4 (owner, 14 Dec 2026)
+
+**S3 (paused after 4 messages; US$0.124728).**
+- **Issue 1:** My Challenge showed `dev-w51-synthetic-odds` as UNAVAILABLE. The builder held nine demonstration-round picks, and Lucy correctly found 0 saved picks.
+- **Issue 2:** Lucy said a Your View preview was ready and told the owner to press Apply, but the card refused with `discussion_waiting`.
+
+**Root causes (established).**
+1. **The exception stopped at publication (§20.3 defect).**
+   - The development round was published under the non-rolling rules.
+   - For such rounds the app re-checks the opening rules each time it shows the round (`persist.Backend.availability` → `assess_round`). The three-league check therefore marked the open round INSUFFICIENT, so the builder and confirmation were blocked.
+   - No other step enforces the rule separately. Draft, confirmation and Lucy services do not re-check opening rules, and rolling editions do not gate on them.
+2. **Demonstration mode is only entered by pressing "Try the demonstration round".**
+   - That button is offered as the primary action on the unavailable Weekly Challenge page, or via Home's demonstration action.
+   - The demonstration picks (pool `docs/research/weekly_challenge_risk/pool_weekend.json`) are never saved (`persist.py`, demo mode returns before saving).
+   - Lucy's tool read the open development round, which had no draft. Her reply was correct; her "save the draft" advice was not, because selections save automatically and there is no Save Draft button.
+3. **Worker/web split for Your View.**
+   - Lucy's worker tool only checked that a discussed view existed and returned `prepared`.
+   - The app's authoritative check then refused, because the rejected S2 reassessment left the owner's argument unanswered.
+   - The refusal was correct. The defect was Lucy claiming a ready preview the worker could not know about.
+   - Applying "remove the +0.10" would have been a no-op: Your View was at the model and Lucy never endorsed 0.00.
+
+**Corrections.**
+- **C1 (availability).** `rounds.development_opening_exception` reads the exception from the round's own `round.publish` audit entry. It returns None for non-development rounds, rounds without the record, and in production. `rounds.waives_league_minimum` is true only when the league count is the sole failing check and at least two leagues are eligible. `persist.Backend._with_exception` (cached per round) re-assesses only an open development round with the recorded exception, waiving just the league count. Every other check is re-run, and the stored report (league check false) is kept. The same round and edition then flow through availability, builder, automatic draft save, Lucy's draft snapshot, what-if, confirmation and Lucy's submitted review. No republication is needed: the existing Mac round already carries its audit record.
+- **C2 (Your View communication).** `view_proposal.discussion_problem` refuses `discussion_waiting`, `discussion_out_of_date`, `discussion_conditional` and `no_discussion` in the worker, mirroring `judgement_source`. A passing request now returns `requested` (not `prepared`). Its message and the tool description distinguish three states: requested, validated preview with Apply (only the app's card), and applied and saved (only the owner's press). Lucy must never say a preview is ready or tell the owner to press Apply. The app's final checks, approval card, concurrency and refusal conditions are unchanged. This principle carries forward to CP9.8 voice.
+- **C3 (portfolio guidance).** `assistant.PORTFOLIO_SAVING_RULE` covers:
+  - automatic saving in an open round, with no Save Draft button;
+  - demonstration picks never being saved;
+  - confirmation as a separate owner step;
+  - naming the round read when no picks are found.
+
+  The synthetic-odds disclosure is restated as provenance-driven only.
+- **C4 (labelling).**
+  - A development ribbon ("Development round: synthetic odds, evaluation only") on builder and review pages, driven by the round record and never shown for ordinary or demonstration rounds.
+  - The My Challenge round line is labelled even when unavailable.
+  - The demonstration ribbon is strengthened: "Demonstration round. Practice only. … Picks made here are never saved to your account and are not a challenge entry".
+
+**Not changed.**
+- A3 configuration, its three-league minimum and fingerprint, production refusal, the recorded-exception requirement and every other opening and portfolio safeguard.
+- Portfolio calculations and read-only owner tools.
+- No migration, football-store change, API request or paid call.
+
+**Turn-capacity margin (finding for Stage 4C).**
+- The pinned capacity test (`test_cp97_stage4a_turn_capacity`) requires more than 4,000 tokens of room before the fourth model call of the fullest supported turn.
+- That room was about 6,900 at Stage 4A, 4,234 after the Option B development rule, and is **4,027** after C2/C3.
+- The C2/C3 wording was compressed to stay above the limit (a first draft took the room to 3,625, which the test caught).
+- R-4C-1 to R-4C-4 will add instruction text, so Stage 4C must either compress existing instructions or revisit the 64k turn reservation, with the owner's approval. This is recorded, not changed now.
+
+**Separate recommendation (not implemented; needs approval).** When the live round reads as unavailable, the Weekly Challenge offers "Try the demonstration round" as its primary button. With C1 a valid development round is no longer unavailable, and the demonstration ribbon now states that picks are not saved. Making that button secondary for signed-in users, or adding a confirmation, would be a broader UX change.
+
+**S3b Your View test.** It uses Lucy's original sealed Brentford v Newcastle research (source "research": Newcastle Squad & Availability +0.10, 0.97 → 1.07, Brentford 1.92 unchanged). It still goes through the full eligibility checks, the deterministic preview and explicit owner approval. This tests application from original sealed research, **not** application of a collaboratively revised assessment. The stalled S2 discussion is left as it is, and nothing is manufactured or modified.
+
+**Evidence.**
+- Offline: `tests/test_cp97_stage4b_s3b.py`, 12 tests.
+- PostgreSQL: `tests/backend/test_backend_cp97_stage4b_s3b.py`, 11 tests. They cover the end-to-end workflow on one round and edition, plus negatives: missing exception record, a three-league round with no exception, ordinary rounds, production, other checks still closing, locked round, Lucy read-only with other owners seeing nothing, and non-development records.
+- Browser: `tests/backend/test_backend_cp97_stage4b_s3b_browser.py`. Real sign-in on a 16-fixture EPL/PSL development round. It checks the development ribbon, "Round open", "16 in 2 leagues", no demonstration ribbon, nine clicked picks saved automatically (database), Lucy's tool reading exactly those picks for the same round and edition, the owner's confirmation, Lucy reading the submission, and the My Challenge label.
+- Six deliberate breakages, all caught: production check removed, development check removed, other-check guard removed, recorded-exception requirement removed, worker waiting-check removed, availability not wired.
+- Targeted regression on the final code, covering the Stage 4A/4B lists plus challenge, app persistence, rolling-round and browser suites:
+  - offline: 1,503 passed, 2 skipped;
+  - PostgreSQL and browser: 686 passed, 30 skipped.
+
+  Every skip needs a live Supabase Auth server or the owner's Mac football copy. The first offline run caught 16 failures from this change: existing tests waiting for the exact text "Demonstration round.", and the turn-capacity margin. Both were fixed before the final run. Ruff clean.
+
 ## 21. Stage 4C backlog recorded during Stage 4B (not implemented now)
 
 ### 21.1 Mandatory refinement R-4C-1: individual-selection value communication (owner, 14 Dec 2026)
