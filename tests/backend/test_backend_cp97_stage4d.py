@@ -154,3 +154,62 @@ def test_missing_malformed_ambiguous_and_absent_portfolio_are_refused(engine, st
     assert res.status != "ok" and res.reason == "ambiguous_selection"
     assert drafts.get_draft(engine, p, rv.id).version == d.version
     assert es.get_entry(engine, p, rv.id).current is None  # nothing confirmed or written
+
+
+# ------------------------------------------------------------------ single-selection value
+def test_selection_value_uses_the_existing_analytics_and_the_quoted_price(engine, store, op):
+    from test_backend_owner_tools import S
+
+    from diski9.odds.value import expected_value
+    from diski9.owner_tools import portfolio as pf
+    from diski9.owner_tools import what_if as wi
+
+    p, rv, _, keys, d = _world(engine, op, 7465)
+    t = tools(engine, p, store)
+    whole = t.selection_value(
+        S.FIX_A, round_code=rv.code
+    )  # the match with a saved Your View (squad -0.10)
+    assert whole.status == "ok", (whole.reason, whole.message)
+    rows = {r["key"]: r for r in whole.data["outcomes"]}
+    st = t._portfolio_state(rv.code, alt_fids={S.FIX_A}, coverage=False)
+    for o in [x for x in st["snap"].outcomes if x.fixture_id == S.FIX_A]:
+        a = pf.selection_analytics(o, st["config"], wi._alt_view(st, o))
+        r = rows[pf._key(o)]
+        assert r["reference_odds"] == a["reference_odds"]  # the same calculations
+        assert r["market_p"] == a["market"]["probability"]
+        assert r["market_fair_odds"] == 1 / a["market"]["probability"]
+        if a["model"]["available"]:
+            assert (r["model_p"], r["model_ev"]) == (a["model"]["probability"],
+                                                     a["model"]["estimated_ev"])  # fmt: skip
+            assert r["model_fair_odds"] == a["model"]["fair_odds"]
+    assert any(r.get("yv") == "adjusted" for r in rows.values())  # the owner's own view
+    assert whole.data["price_note"].startswith("Reference odds are this")
+    assert "not a live bookmaker price" in whole.data["price_note"] or \
+        "not a real or live bookmaker price" in whole.data["price_note"]  # fmt: skip
+    # one selection with a quoted price
+    o = next(x for x in st["snap"].outcomes if x.fixture_id == S.FIX_A)
+    ref = float(o.reference_odds)
+    near, far = f"{ref * 1.05:.2f}", f"{ref * 1.6:.2f}"
+    one = t.selection_value(S.FIX_A, str(o.market), str(o.outcome), near, rv.code)
+    q = one.data["outcomes"][0]["quoted"]
+    assert len(one.data["outcomes"]) == 1 and q["materially_different"] is False
+    assert q["at_quoted_price"]["market"]["estimated_ev"] == expected_value(
+        o.market_probability, float(near))  # fmt: skip
+    q2 = t.selection_value(S.FIX_A, str(o.market), str(o.outcome), far, rv.code).data["outcomes"][0]
+    assert q2["quoted"]["materially_different"] is True and q2["quoted"]["vs_reference_pct"] > 50
+    assert drafts.get_draft(engine, p, rv.id).version == d.version  # nothing written
+
+
+def test_selection_value_refuses_bad_input_safely(engine, store, op):
+    from test_backend_owner_tools import S
+
+    p, rv, _, _, _ = _world(engine, op, 7466)
+    t = tools(engine, p, store)
+    for args, reason in (((S.FIX_A, "1X2", None, None), "invalid_request"),
+                         ((S.FIX_A, None, None, "2.10"), "invalid_request"),
+                         ((S.FIX_A, "1X2", "HOME", "1.00"), "invalid_request"),
+                         ((S.FIX_A, "1X2", "HOME", "abc"), "invalid_request"),
+                         ((S.FIX_A, "1X2", "CORNERS", None), "not_offered"),
+                         ((99_999_999, None, None, None), "not_in_edition")):  # fmt: skip
+        res = t.selection_value(*args, rv.code)
+        assert res.status != "ok" and res.reason == reason, args

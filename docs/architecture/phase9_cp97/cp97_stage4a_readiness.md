@@ -1208,3 +1208,71 @@ Chat persistence: messages and Thinking stayed visible; no duplicate (confirmed 
 ### 25.4 Status
 
 Collaborative Your View is still **not demonstrated**. Per the owner's instruction, no further reassessment was attempted. Correction options are reported for the owner's decision; nothing is implemented. Integrated CI, CP9.7 closure, deployment and CP9.8 remain unauthorised.
+
+## 26. Stage 4D: offline correction package (owner-approved Option 1, 14 Dec 2026)
+
+**Owner decisions recorded first.** Option 1 approved (estimate 4–7 h). The R-4C-6 chat correction is **accepted live**: the Thinking indicator displayed correctly in S4 and the post-session reconciliation showed no duplicate dispatch. Not authorised: paid calls, live retries, research, allowance increases, API-Football, football-store changes, unrelated migrations, integrated CI, checkpoint closure, CP9.8.
+
+### 26.1 Collaborative reassessment: root cause (confirmed versus inferred)
+
+**Confirmed (offline reproduction through the real pipeline, `tests/test_cp97_stage4d.py`):**
+- `unknown_basis_element` is raised when an adjustment's `basis` names an id that is neither an owner argument element (`A1.e1`) nor one of Lucy's own elements (`S1.e1`).
+- The live S4 code set was exactly `{unknown_basis_element}`, *without* `basis_not_accepted`. Offline, that exact set is produced only when the basis holds **at least one accepted element plus at least one unknown id of valid id syntax**. Other shapes give different sets: an evidence id alone or the argument id `A1` alone add `basis_not_accepted`; a research effect reference (`categories.squad.effects[0]`) gives `invalid_id`.
+- The same legitimate subjective judgement written with the permitted support (`basis: ["A1.e1"]`, owner element accepted as `subjective_judgement`) passes the **unchanged** validators and moves the number within the Small band (the S4 shape: a reduction of an existing research effect). Lucy's own `subjective_judgement` element is also a permitted basis; sealed research evidence enters through Lucy's own `verified_fact` element citing it.
+- The instructions and the answer schema told Lucy how to write premises and evidence ids, but **gave no rule at all for `basis`**; one instruction even lists `E7 or A1.e1` side by side as examples of what a note may cite.
+- The instructions are not part of the collaborative policy fingerprint (`COLLAB_POLICY_VERSION` digests the validator rules only), so correcting them does not affect the waiting S2 thread's replay.
+
+**Inferred (the offending id was not stored before this stage):** the unknown id was most likely a sealed research evidence id (for example `E7`) placed beside `A1.e1`, consistent with the side-by-side example; an undefined own element id would produce the same code set. S2 (same argument, same instructions) very likely failed the same way.
+
+### 26.2 Targeted review of other validator rules versus Lucy's instructions (reported, not implemented)
+
+| Rule (validator code) | What the validator requires | Instructions today | Materiality |
+|---|---|---|---|
+| `magnitude_basis_missing` | A collaborative change above Small must state `magnitude_basis` | Not mentioned | **Material** for any Moderate or larger collaborative change; a Small change (≤0.25) is unaffected |
+| `credible_observation_without_source` | A `credible_observation` names a source (`external_reference` or evidence) | Kind listed, requirement not stated | Moderate: an owner point without a source classified as credible would be rejected |
+| `partial_agreement_inconsistent` / `full_agreement_inconsistent` / `disagreement_inconsistent` | Outcome must match standings, conditions, values and countering elements | Partly (outcomes named; countering element mentioned) | Moderate |
+| `ratings_as_adjustment_basis` | Magnitude basis / incremental rationale must not cite Power and Tempo ratings | Not mentioned in the reassessment instructions | Low–moderate |
+| `override_relation_required` | An override uses relation `overrides_research_effect` | Schema enum only | Low |
+
+None of these is implemented in Stage 4D (scope kept to the S4 failure); the first is recommended for decision before relying on larger collaborative changes.
+
+### 26.3 Implementation
+
+| Part | Change | Files |
+|---|---|---|
+| 1 Reassessment | `BASIS_RULE` stated in the C2b instructions and the answer schema's `basis` description (element ids only, each accepted; evidence ids never; the overridden effect goes in `research_ref`; evidence enters through Lucy's own cited `verified_fact`; an accepted subjective judgement of size is on its own a valid basis for a Small change, with no proof of exact size required). Harness `c2b.harness/8`. Validators, bands, policy and replay unchanged. | `research_eval/c2b.py` |
+| 1 Diagnostics | Rejections now also record the offending ids only (`diagnostic:ref:<code>=<id>`, judgement id syntax, at most 8; never free text); the log line carries them. | `lucy/collaboration.py` |
+| 2 Selection identity | Every snapshot row carries its `key` (`fixture|market|outcome`, the same in the draft and the submission). `portfolio_what_if` takes `replaced_N` (the key) instead of a position; the service locates it in the compared portfolio and reports `replaced_key` with each request and issue. Missing (`selection_not_found`), malformed (`invalid_request`), ambiguous (`ambiguous_selection`) and absent portfolios (`no_portfolio`) are refused; nothing is guessed. Results equal the existing position path (submission and draft; alternative fixture, same-match outcome, two selections). | `owner_tools/portfolio.py`, `owner_tools/tools.py`, `lucy/registry.py`, `lucy/assistant.py` |
+| 3 Value | New read-only `selection_value`: one round match's outcomes from the current edition with reference odds and the market, Diski 9 and Your View probability, fair odds, estimated EV and direction, from the existing `selection_analytics`; with a named outcome and `quoted_odds`, the EV at the quoted price per perspective and the quote's distance from the reference price (`materially_different` at ≥15%). The price note distinguishes the round's frozen edition price, and a development round's synthetic price, from any live bookmaker price. Guidance: use it for one selection, say which probability is used, query a materially different quote constructively without assuming the owner is mistaken. | `owner_tools/tools.py`, `lucy/registry.py`, `lucy/assistant.py` |
+
+**S4 comparison mechanism (confirmed in code and reproduced on PostgreSQL):** the snapshot overview lists only the draft's rows (building order) with the submission as headline figures; the submission stores the same picks grouped by bucket. A draft row number used against the submission named a different pick. Reproduced: the old position path names a different match; the identity path finds the intended selection at its own submission position.
+
+### 26.4 Validation
+
+- **Offline:** `test_cp97_stage4d.py` 14 (reproduction and code sets, permitted support passes, own judgement, own cited fact, unaccepted basis still rejected, instructions/schema, id-only diagnostics, ref extraction, comparison and value guidance, compact-row identity); updated pins (harness/8 ×4; what-if schema in Stage 3b, 4C and the capacity tests; tool count 21).
+- **PostgreSQL:** `test_backend_cp97_stage4d.py` 6 (S4 reproduction and correction on the submission; identity equals position on the submission; draft alternative fixture, same-match outcome and two selections; missing/malformed/ambiguous/absent refused; value analytics equal the existing calculations, quoted-price EV, material flag, development price note; bad value input refused). Stage 3b registry tests updated to identities.
+- **Offline regression** (Lucy, collaboration, C2b/C3 harnesses including the rigid, timid, sycophantic and drifter negative controls, owner tools, portfolio, Stages 2a–4D; 82 files): **1,527 passed, 2 skipped** (environment-only).
+- **PostgreSQL and browser regression** (Lucy, Your View, owner tools, portfolio, Stages 2c–4D; 24 files): **217 passed**.
+- **Deliberate breakages: 13 of 13 caught** (basis rule, schema description, diagnostic refs, free-text refs, row key, wrong position, ambiguity guessed, missing portfolio, identity echo, quoted EV, material flag, value guidance, schema back to positions).
+- **Headroom** (calibrated, busiest supported turn, room before the fourth call): 5,566 (Stage 4C) → 5,208 after the row keys → **4,399** with `selection_value` (schema slimmed: no enum lists). Above the pinned 4,000; the stress profile still stops cleanly at the room gate.
+
+### 26.5 Proposed final live acceptance session (S5; needs owner authorisation)
+
+One session on Brentford v Newcastle with the development round, owner messages in order:
+
+| # | Message (owner's own words) | Expected |
+|---|---|---|
+| 1 | The Bournemouth comparison (BTTS Yes → Bournemouth to win) on the confirmed portfolio | The intended selection is identified (key), then either figures or a clear eligibility refusal naming it (a win pick may sit in another bucket) |
+| 2 | An eligible replacement on a match outside the portfolio | Figures; the replaced selection named correctly |
+| 3 | A price for one selection, materially different from the round price (for example 3.50 on Newcastle) | `selection_value` with the quote: positive/negative/fair first, EV %, probability and which perspective, fair odds, the round's synthetic reference price named as such, a constructive query of the gap |
+| 4 | "Please try the point you couldn't finish last time again." | One paid reassessment of A1 under harness/8 |
+| 5 | If 4 changed the number: agree to settle. If 4 kept the number: the Fernández-Pardo argument (a reduction, Small band) | Settled discussed view, or one more paid reassessment |
+| 6 | Only if needed: agree to settle | Settled collaborative assessment |
+| 7 | "Apply the view we agreed to my Your View" | Card from source `discussed`; deterministic preview; nothing saved until Apply |
+| 8 | After Apply: "Confirm what was saved" | Only the agreed slot changed; sealed research unchanged |
+
+**Stop rules:** any reassessment rejection (the new diagnostics now name the offending ids) stops reassessment for the session; the cap or a repeated failure stops the session; nothing is applied without the owner's Apply.
+
+**Spend.** Up to 8 conversation turns (about US$0.04–0.05 each) and at most 2 reassessments (US$0.02–0.04 each): **estimated US$0.40–0.55**. Worst case at full reservations: 8 × US$0.19 + 2 × US$0.085 = **US$1.69** (US$3 session cap unchanged). Programme after S4 US$1.603782 of US$5.5675 → at worst US$3.29. Month to date US$11.487802 → at worst about US$13.18 (review point US$16, ceiling US$20).
+
+Afterwards: `reconcile` and the S4V read-only check (unchanged; section 2 then expects one judgement application, version 1 → 2).

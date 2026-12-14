@@ -122,6 +122,19 @@ class OwnerToolsRefused(PermissionError):
     """The owner tools cannot be constructed for this context or principal."""
 
 
+# CP9.7 Stage 4D (R-4C-1): single-selection value. A quoted price at least this far from
+# the round's reference price (relative odds) is flagged for a constructive query.
+QUOTE_MATERIAL = 0.15
+PRICE_NOTE = ("Reference odds are this round's current edition price (frozen for the round), "
+              "not a live bookmaker price.")  # fmt: skip
+PRICE_NOTE_DEV = ("Reference odds are this development round's synthetic edition price, for "
+                  "evaluation only: not a real or live bookmaker price.")  # fmt: skip
+VALUE_NOTE = (
+    "Estimated EV = probability x odds - 1 per perspective, at full precision; use "
+    "the *_ev_dir classifications to describe value. Fair odds = 1 / probability."
+)
+
+
 def _bad(reason: str, message: str) -> env.ToolResult:
     return env.fail(env.REFUSED, reason, message)
 
@@ -1147,6 +1160,90 @@ class OwnerTools:
             **view_dict(view),
         }
         return env.ok(data, notes=(DERIVED_GOALS_NOTE,), provenance={"round_id": str(rv.id)})
+
+    # ============================================================ selection_value
+    def selection_value(self, fixture_id: int, market: str | None = None,
+                        outcome: str | None = None, quoted_odds: str | None = None,
+                        round_code: str | None = None) -> env.ToolResult:  # fmt: skip
+        """CP9.7 Stage 4D (R-4C-1): one match's outcomes in the round's current edition,
+        each with its reference price and the existing selection-level perspectives
+        (market, Diski 9, Your View: probability, fair odds, estimated EV and its
+        direction), from ``portfolio.selection_analytics`` - the same calculations as the
+        portfolio and comparison tools. With one named outcome and ``quoted_odds``, the
+        estimated EV at the quoted price per perspective and how far the quote is from the
+        reference price. Read-only; nothing is saved or started."""
+        from decimal import Decimal
+
+        from diski9.odds.value import expected_value
+
+        from . import what_if
+
+        refused = self._check()
+        if refused:
+            return refused
+        try:
+            fid = self._fixture_id(fixture_id)
+            if (market is None) != (outcome is None):
+                raise ValueError("market and outcome (both or neither)")
+            quote = None
+            if quoted_odds is not None:
+                if market is None:
+                    raise ValueError("quoted_odds (it needs a market and outcome)")
+                quote = float(Decimal(str(quoted_odds)))
+                if not 1.0 < quote <= 1000.0:
+                    raise ValueError("quoted_odds")
+        except (ValueError, ArithmeticError) as exc:
+            return _bad("invalid_request", f"Invalid {exc}.")
+        st = self._portfolio_state(round_code, alt_fids={fid}, coverage=False)
+        if isinstance(st, env.ToolResult):
+            return st
+        snap, config = st["snap"], st["config"]
+        offers = [o for o in snap.outcomes if int(o.fixture_id) == fid]
+        if market is not None:
+            offers = [o for o in offers if (str(o.market), str(o.outcome)) == (market, outcome)]
+        if not offers:
+            return env.fail(env.NOT_FOUND, "not_offered" if market else "not_in_edition",
+                            "That outcome has no price in this round's current edition."
+                            if market else "That match has no prices in this round's current "
+                            "edition.")  # fmt: skip
+        rv = st["round"]
+        rows = []
+        for o in offers:
+            a = portfolio.selection_analytics(o, config, what_if._alt_view(st, o))
+            m, y = a["model"], a["your_view"]
+            row = {"key": portfolio._key(o), "pick": f"{o.market} {o.outcome}",
+                   "reference_odds": a["reference_odds"],
+                   "market_p": a["market"]["probability"],
+                   "market_fair_odds": portfolio.fair_odds(a["market"]["probability"])}  # fmt: skip
+            if m.get("available"):
+                row |= {"model_p": m["probability"], "model_fair_odds": m["fair_odds"],
+                        "model_ev": m["estimated_ev"],
+                        "model_ev_dir": m["ev_direction"]}  # fmt: skip
+            if y.get("available"):
+                row |= {"yv": y["tier"], "yv_p": y["probability"],
+                        "yv_fair_odds": portfolio.fair_odds(y["probability"])}  # fmt: skip
+                if "estimated_ev" in y:
+                    row |= {"yv_ev": y["estimated_ev"], "yv_ev_dir": y["ev_direction"]}
+            if quote is not None:
+                at = {}
+                for name, prob in (("market", row["market_p"]), ("model", row.get("model_p")),
+                                   ("your_view", row.get("yv_p"))):  # fmt: skip
+                    if prob is not None:
+                        ev = expected_value(prob, quote)
+                        at[name] = {"estimated_ev": ev,
+                                    "ev_direction": portfolio._ev_direction(ev)}  # fmt: skip
+                ref = float(a["reference_odds"])
+                diff = quote / ref - 1.0
+                row["quoted"] = {
+                    "odds": quote, "at_quoted_price": at,
+                    "vs_reference_pct": diff * 100,
+                    "materially_different": abs(diff) >= QUOTE_MATERIAL,
+                }  # fmt: skip
+            rows.append(row)
+        data = {"round": _round_info(rv), "edition_snapshot": st["data"].get("snapshot"),
+                "fixture_id": fid, "outcomes": rows,
+                "price_note": PRICE_NOTE_DEV if rv.is_development else PRICE_NOTE}  # fmt: skip
+        return env.ok(data, notes=(VALUE_NOTE,), provenance={"round_id": str(rv.id)})
 
     # ============================================================ compare_with_research
     def compare_with_research(self, run_id: str, round_code: str | None = None,

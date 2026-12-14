@@ -209,7 +209,8 @@ def test_snapshot_then_what_if_then_reply_completes_and_failed_at_24k(store, wor
     p = Provider([snapshot()], [what_if(world, 1)], "Here is the comparison.")
     res, rows = turn(store, world, p, question="What if I swapped my second pick?")
     assert res.status == "completed", (res.reason, res.detail)
-    assert res.model_calls == 3 and p.seen[0]["tools"] == 20
+    # 21 tools: Stage 4D adds the read-only selection_value
+    assert res.model_calls == 3 and p.seen[0]["tools"] == 21
     assert 30_000 < res.usage["openai_input"] < 40_000  # the three calls together
     _check_settlement(res, rows)
     # the defect, reproduced: the same turn under the old 24,000 reservation

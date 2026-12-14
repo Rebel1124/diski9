@@ -55,6 +55,7 @@ CHECKED = {
     "portfolio_snapshot": "your portfolio",
     "portfolio_what_if": "a hypothetical comparison",
     "my_your_view": "your Your View",
+    "selection_value": "the price and value",
     "draft_challenge": "your point",
     "explore_scenario": "your scenario",
     "propose_your_view": "a Your View proposal",
@@ -71,6 +72,14 @@ PORTFOLIO_SNAPSHOT_DESCRIPTION = (
     "differences, estimated EV and research coverage. part: overview (start here), "
     "draft_detail or submission_detail (every figure of one portfolio). It changes nothing "
     "and starts no research."
+)
+
+
+SELECTION_VALUE_DESCRIPTION = (
+    "Read-only value of one round match's outcomes (current edition): reference odds and "
+    "the market, Diski 9 and Your View probability, fair odds and EV. For one selection "
+    "give market and outcome as in portfolio keys; quoted_odds: the owner's quoted decimal "
+    "price for it."
 )
 
 
@@ -606,6 +615,30 @@ def build_registry(
                 _what_if_runner(owner_tools),
             ),
         ]
+        specs.append(
+            ToolSpec(
+                "selection_value",
+                SELECTION_VALUE_DESCRIPTION,
+                _schema(
+                    {
+                        "round_code": code,
+                        "fixture_id": {"type": "integer", "minimum": 1},
+                        "market": {"type": ["string", "null"], "maxLength": 16},
+                        "outcome": {"type": ["string", "null"], "maxLength": 16},
+                        "quoted_odds": {"type": ["string", "null"], "maxLength": 10},
+                    }
+                ),  # fmt: skip
+                lambda a: _view(
+                    owner_tools.selection_value(
+                        a["fixture_id"],
+                        a["market"],
+                        a["outcome"],
+                        a["quoted_odds"],
+                        a["round_code"],
+                    )
+                ),  # fmt: skip
+            )
+        )
         if context is not None:
             fid = context.fixture_id
             specs.append(

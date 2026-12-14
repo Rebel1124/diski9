@@ -194,3 +194,40 @@ def test_ref_extraction_ignores_free_text_and_caps():
                              "unknown_evidence=E9"]  # fmt: skip
     assert len(r["refs"]) == collab.MAX_DIAG_REFS
     assert not any("not" in x or "every" in x for x in r["refs"])
+
+
+# ------------------------------------------------------------------ Part 2 and 3 guidance
+def test_comparison_and_value_guidance_and_schemas():
+    from diski9.lucy import assistant, registry
+
+    flat = " ".join(assistant.WORKSPACE_RULES.split())
+    full = " ".join(assistant.WHAT_IF_RULES.split())
+    assert "the replaced selection's key" in full
+    d = " ".join(registry.PORTFOLIO_WHAT_IF_DESCRIPTION.split())
+    assert "replaced_N: the key of the portfolio_snapshot row" in d
+    assert "its place in the compared portfolio is found for you" in d
+    props = registry._what_if_schema()["properties"]
+    assert props["replaced_1"]["type"] == "string" and "position_1" not in props
+    for phrase in (
+        "For one selection use selection_value",
+        "a price the owner quotes goes in quoted_odds",
+        "say which probability you use",
+        "synthetic in a development round), never a current bookmaker price",
+        "without assuming they are mistaken",
+        "A higher probability than the market is not value by itself",
+    ):
+        assert phrase in flat, phrase
+    assert "quoted_odds" in registry.SELECTION_VALUE_DESCRIPTION
+    assert registry.CHECKED["selection_value"] == "the price and value"
+
+
+def test_every_compact_snapshot_row_carries_the_selection_identity():
+    from diski9.owner_tools import portfolio as pf
+
+    short = pf._compact_row({"position": 3, "selection_key": "7|BTTS|BTTS_YES"})
+    assert short == {"pos": 3, "key": "7|BTTS|BTTS_YES", "status": "frozen"}
+    full = {"position": 2, "selection_key": "7|1X2|HOME", "fixture_id": 7, "match": "A v B",
+            "pick": "1X2 HOME", "bucket_name": "Foundation", "reference_odds": "1.80",
+            "market": {"probability": 0.5}, "model": {"available": False},
+            "your_view": {"available": False}}  # fmt: skip
+    assert pf._compact_row(full)["key"] == "7|1X2|HOME"
