@@ -1156,3 +1156,7 @@ The "about 40–60 hours" given in the Stage 4C report for the remaining Phase 9
 | **Total remaining** | | **68–108 h** (62–98 h after CP9.7) |
 
 Excludes hosting and the external Beta (Phase 6 gates, unchanged). Estimates are refreshed after CP9.7 acceptance and at each checkpoint's design review.
+
+### 24.5 S3b duplicate turn: cause confirmed (owner, 14 Dec 2026)
+
+The owner confirmed that in S3b the "confirm what we've saved" message disappeared while Lucy was answering, and the owner sent it again while waiting. This confirms the R-4C-6 cause recorded in §21.1f and closes the open point in §23.6: the duplicate paid turn was an owner resend after the pending message vanished (the Your View card callback redrawing the chat), not a system retry. Both Stage 4C protections address it: the message and Thinking indicator now stay visible, Send and Enter are blocked while a reply is pending, and the worker refuses identical text that is still in flight. The final live session observes this directly (S4V section 6).
