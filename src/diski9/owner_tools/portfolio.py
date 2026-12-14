@@ -728,6 +728,12 @@ def _size(x) -> int:
     return len(json.dumps(x, default=str))
 
 
+SYNTHETIC_PRICES = (
+    "synthetic: a development round for evaluation only; its market prices, market "
+    "probabilities and value figures are not real market information"
+)
+
+
 def model_view(data: Mapping, part: str = "overview") -> dict:
     """What the conversation receives, within the turn engine's per-result budget: the
     same snapshot, projected. ``overview``: the draft's figures per perspective (with its
@@ -748,6 +754,8 @@ def model_view(data: Mapping, part: str = "overview") -> dict:
         "round": {k: data["round"].get(k) for k in ("code", "status", "deadline_at",
                                                      "rolling_entry")},
     }  # fmt: skip
+    if data["round"].get("development"):  # CP9.7 Stage 4B: evaluation rounds only
+        base["round"]["market_prices"] = SYNTHETIC_PRICES
     d, s = data["draft"], data.get("submission")
     if part == "overview":
         cfg = data["configuration"]

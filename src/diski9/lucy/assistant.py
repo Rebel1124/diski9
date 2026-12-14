@@ -129,6 +129,15 @@ PORTFOLIO_REVIEW_RULES = (
 # CP9.7 Stage 3b: hypothetical comparisons. Standing owner principle and Option B
 # (conversationally proactive, but a Lucy-suggested scenario waits for the owner's yes).
 WHAT_IF_PRINCIPLE = "Explore alternatives. Explain trade-offs. Leave the decision with the owner."
+# CP9.7 Stage 4B: evaluation-only development rounds carry synthetic market prices
+DEVELOPMENT_ROUND_RULE = (
+    "- If portfolio_snapshot shows round.market_prices as synthetic, that round is an "
+    "evaluation round: its market prices, market probabilities and anything derived from them "
+    "(market basis, edge, estimated value or return) are synthetic. Say so the first time you "
+    "use them, keep them distinct from the model and Your View probabilities, and never "
+    "present a synthetic value as a real market opportunity."
+)
+
 WHAT_IF_RULES = (
     "- Hypothetical comparisons (portfolio_what_if). "
     + WHAT_IF_PRINCIPLE
@@ -242,6 +251,8 @@ WORKSPACE_RULES = (
     + PORTFOLIO_REVIEW_RULES
     + "\n"
     + WHAT_IF_RULES
+    + "\n"
+    + DEVELOPMENT_ROUND_RULE
 )
 
 
@@ -270,4 +281,5 @@ LUCY = Assistant(
 )
 
 __all__ = ["COLLABORATION_RULES", "LUCY", "PORTFOLIO_PRINCIPLE", "PORTFOLIO_REVIEW_RULES",
-           "WHAT_IF_PRINCIPLE", "WHAT_IF_RULES", "WORKSPACE_RULES", "Assistant"]  # fmt: skip
+           "WHAT_IF_PRINCIPLE", "WHAT_IF_RULES", "WORKSPACE_RULES", "DEVELOPMENT_ROUND_RULE",
+           "Assistant"]  # fmt: skip

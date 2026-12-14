@@ -1849,7 +1849,15 @@ def review(service, snap, sels, avail, state, local, personal=None) -> html.Div:
             html.Div(
                 [
                     html.H2("Review & Submit", className="ch-h2"),
-                    html.Span(f"Round {snap.round_id}", className="muted small"),
+                    html.Span(
+                        f"Round {snap.round_id}"
+                        + (
+                            " · synthetic odds, evaluation only"
+                            if snap.round_id.startswith("dev-")
+                            else ""
+                        ),
+                        className="muted small",
+                    ),  # fmt: skip
                 ],
                 className="ch-row-between",
             ),
@@ -2280,6 +2288,8 @@ def round_facts(state, snap, avail, sels, sub, label, local, rv=None) -> list[tu
         if rolling  # no technical code
         else ("Demonstration · " if snap.is_demo else "Live · ") + snap.round_id
     )
+    if rv is not None and getattr(rv, "is_development", False):  # CP9.7 Stage 4B
+        round_label = "Development · synthetic odds, evaluation only · " + round_label
     facts = [("Round", round_label), ("Status", label)]
     if sub:
         n = len(sub.get("selections") or [])

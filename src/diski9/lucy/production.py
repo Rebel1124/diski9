@@ -74,12 +74,17 @@ def live_pieces(*, engine=None, store=None, client=None) -> LivePieces:
     """Build the live pieces (fails closed; see the module docstring)."""
     require_enabled()
     from diski9.backend.db import make_app_engine
+    from diski9.backend.dev_visibility import development_rounds_visible
     from diski9.backend.repositories.conversations import PostgresConversationStore
     from diski9.backend.repositories.judgement import PostgresJudgementRepository
     from diski9.backend.repositories.match_research import PostgresResearchRepository
     from diski9.football_tools import FootballStore
     from diski9.football_tools.analytics import ExecutionContext
     from diski9.owner_tools.tools import OwnerTools
+
+    # CP9.7 Stage 4B: the same session switch as the Weekly Challenge pages; read once
+    # at start-up so a production refusal fails the start, never a single turn
+    show_dev = development_rounds_visible()
     from diski9.research_providers.openai_responses import (
         ASSESSMENT,
         OpenAIResponsesProvider,
@@ -117,7 +122,11 @@ def live_pieces(*, engine=None, store=None, client=None) -> LivePieces:
         sessions=SessionStore(rt.clock, history=PostgresConversationStore(engine)),
         principal_for=principal_loader(engine),
         owner_tools_factory=lambda p: OwnerTools(
-            engine, p, context=ExecutionContext("conversation"), store=store
+            engine,
+            p,
+            context=ExecutionContext("conversation"),
+            store=store,
+            include_development=show_dev,
         ),
     )
 

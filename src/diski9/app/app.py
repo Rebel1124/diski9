@@ -241,13 +241,12 @@ def competition_backend(auth):
         return None
     import os
 
-    from diski9.backend.db.settings import BackendDatabaseSettings
+    from diski9.backend.dev_visibility import development_rounds_visible
 
     from .challenge.persist import Backend
 
-    show_dev = os.environ.get("DISKI9_SHOW_DEVELOPMENT_ROUNDS") == "1"
-    if show_dev and BackendDatabaseSettings().environment == "production":
-        raise RuntimeError("DISKI9_SHOW_DEVELOPMENT_ROUNDS is refused in production")
+    # one switch shared with Lucy's portfolio tools (refused in production)
+    show_dev = development_rounds_visible(os.environ)
     return Backend(auth.engine, show_development=show_dev)
 
 

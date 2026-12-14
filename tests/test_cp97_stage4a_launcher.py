@@ -131,7 +131,8 @@ def test_checks_refuse_when_the_main_checkout_turns_applying_on(tmp_path, monkey
 
 def test_the_option_reaches_the_checks_and_is_off_by_default(monkeypatch):
     got = []
-    monkeypatch.setattr(L, "checks", lambda your_view_apply=False: got.append(your_view_apply))
+    monkeypatch.setattr(L, "checks", lambda your_view_apply=False, development_rounds=False:
+                        got.append(your_view_apply))  # fmt: skip
     assert L.main(["preflight"]) == 1 and L.main(["start"]) == 1
     assert L.main(["preflight", "--your-view-apply"]) == 1
     assert L.main(["start", "--your-view-apply", "--port", "8052"]) == 1

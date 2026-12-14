@@ -1,7 +1,7 @@
 """Owner-side launcher for the controlled live Lucy session (CP9.6-F acceptance).
 
     uv run python -m diski9.lucy.live_session preflight [--your-view-apply]
-    uv run python -m diski9.lucy.live_session start [--your-view-apply]
+    uv run python -m diski9.lucy.live_session start [--your-view-apply] [--development-rounds]
     uv run python -m diski9.lucy.live_session reconcile
 
 ``preflight`` checks everything that can be checked without a provider call or a LiveKit
@@ -28,6 +28,11 @@ Safeguards:
   never written to any file; it ends when the session's processes stop. ``reconcile``
   reports the applications made since the session started and checks each against the
   saved Your View.
+* Development rounds (CP9.7 Stage 4B, owner-approved Option B) are hidden unless
+  ``--development-rounds`` is given: then ``DISKI9_SHOW_DEVELOPMENT_ROUNDS=1`` is set in the
+  two child processes only, so the Weekly Challenge pages and Lucy's portfolio tools see the
+  same evaluation round (synthetic market prices). Never inherited, never written to a file,
+  refused in production by the app and the worker.
 * The session ceiling is enforced by the existing monthly ceiling: it is set to the
   month-to-date committed amount plus the session cap (US$3.00), never above the
   authorised US$20 (``require_authorised_ceiling``).
@@ -63,6 +68,8 @@ YOUR_VIEW_MIGRATION = "app_0016"  # the Your View application tables (Stage 2c+)
 # the activation switch (``diski9.app.lucy_your_view.APPLY_FLAG``; not imported here so the
 # launcher stays free of the Dash app; a test keeps the two equal)
 YOUR_VIEW_APPLY_FLAG = "DISKI9_LUCY_YOUR_VIEW_APPLY"
+# development-round visibility (``diski9.backend.dev_visibility.FLAG``; a test keeps them equal)
+DEV_ROUNDS_FLAG = "DISKI9_SHOW_DEVELOPMENT_ROUNDS"
 SESSION_CAP_USD = Decimal("3.00")
 # The controlled acceptance session runs the default, most conservative activity limits
 # (historical counting, one fact-check in flight). It does not decide the hosted private
@@ -145,6 +152,7 @@ def child_env(
     secret: str,
     ceiling: Decimal,
     your_view_apply: bool = False,
+    development_rounds: bool = False,
 ) -> dict[str, str]:
     """The environment for the web app and the worker: the shell's environment without any
     provider, database or Lucy setting, then exactly the session's settings. The Your View
@@ -165,8 +173,11 @@ def child_env(
         "DISKI9_JOBS_ENABLED": "0",
     })  # fmt: skip
     env.pop(YOUR_VIEW_APPLY_FLAG, None)  # already stripped (DISKI9_); never inherited
+    env.pop(DEV_ROUNDS_FLAG, None)
     if your_view_apply:
         env[YOUR_VIEW_APPLY_FLAG] = "1"
+    if development_rounds:
+        env[DEV_ROUNDS_FLAG] = "1"
     return env
 
 
@@ -202,7 +213,7 @@ def _engine(url: str):
     return make_app_engine(BackendDatabaseSettings(environment="development"), url=url)
 
 
-def checks(your_view_apply: bool = False) -> dict | None:
+def checks(your_view_apply: bool = False, development_rounds: bool = False) -> dict | None:
     """Every check that needs no provider call; None when anything fails."""
     ok = True
     for f in (CREDENTIALS, APPDB_ENV, MAIN_ENV):
@@ -218,6 +229,8 @@ def checks(your_view_apply: bool = False) -> dict | None:
     main_values = read_env_file(MAIN_ENV)
     auth = auth_settings(main_values)
     ok &= _say(any(k.startswith(AUTH_PREFIX) for k in auth), "sign-in settings found")
+    ok &= _say(main_values.get(DEV_ROUNDS_FLAG, "").strip() != "1",
+               "development rounds are not turned on in the main checkout's settings")  # fmt: skip
     ok &= _say(not main_checkout_applies(main_values),
                "Your View applying is not turned on in the main checkout's settings")  # fmt: skip
     appdb_url = read_env_file(APPDB_ENV).get("DISKI9_APP_DATABASE_URL", "")
@@ -253,9 +266,12 @@ def checks(your_view_apply: bool = False) -> dict | None:
                f"(cap US${SESSION_CAP_USD:.2f}, never above US$20)")  # fmt: skip
     _say(True, "Your View applying: ON for this session only, in " + EVAL_DATABASE
          if your_view_apply else "Your View applying: off (proposals preview only)")  # fmt: skip
+    _say(True, "Development rounds: VISIBLE for this session only (synthetic odds, "
+         "evaluation only)" if development_rounds else "Development rounds: hidden")  # fmt: skip
     return {"creds": creds, "auth": auth, "appdb_url": appdb_url, "owner": owner,
             "committed": committed, "ceiling": ceiling,
-            "your_view_apply": your_view_apply}  # fmt: skip
+            "your_view_apply": your_view_apply,
+            "development_rounds": development_rounds}  # fmt: skip
 
 
 def your_view_ready(appdb_url: str) -> bool:
@@ -305,7 +321,9 @@ def _owner_and_month(appdb_url: str):
 # ------------------------------------------------------------------ commands
 def cmd_preflight(args) -> int:
     print("Preflight: no provider call, no LiveKit connection, nothing written.")
-    return 0 if checks(getattr(args, "your_view_apply", False)) is not None else 1
+    c = checks(getattr(args, "your_view_apply", False),
+               getattr(args, "development_rounds", False))  # fmt: skip
+    return 0 if c is not None else 1
 
 
 def _update_record(path: Path, **fields) -> None:
@@ -532,7 +550,8 @@ def cmd_buildcheck(_args) -> int:
 
 
 def cmd_start(args) -> int:
-    c = checks(getattr(args, "your_view_apply", False))
+    c = checks(getattr(args, "your_view_apply", False),
+               getattr(args, "development_rounds", False))  # fmt: skip
     if c is None:
         print("REFUSED: fix the problems above; nothing was started.")
         return 1
@@ -547,11 +566,13 @@ def cmd_start(args) -> int:
                                   "ceiling_usd": str(c["ceiling"]),
                                   "committed_before_usd": str(c["committed"]),
                                   "your_view_apply": c["your_view_apply"],
+                                  "development_rounds": c["development_rounds"],
                                   "status": "starting"}))  # fmt: skip
     secret = secrets.token_urlsafe(48)
     env = child_env(os.environ, creds=c["creds"], auth=c["auth"], appdb_url=c["appdb_url"],
                     store_url=f"sqlite:///{STORE}", secret=secret,
-                    ceiling=c["ceiling"], your_view_apply=c["your_view_apply"])  # fmt: skip
+                    ceiling=c["ceiling"], your_view_apply=c["your_view_apply"],
+                    development_rounds=c["development_rounds"])  # fmt: skip
     check_env = {**env, "PGOPTIONS": "-c default_transaction_read_only=on"}
     rc = subprocess.run([sys.executable, "-m", "diski9.lucy.live_session", "buildcheck"],
                         env=check_env, timeout=180).returncode  # fmt: skip
@@ -581,6 +602,8 @@ def cmd_start(args) -> int:
         print(f"READY. Open {web}/lucy and sign in. Ctrl-C stops both services.")
         if c["your_view_apply"]:
             print("Your View applying is ON for this session only; Ctrl-C ends it.")
+        if c["development_rounds"]:
+            print("Development rounds are VISIBLE for this session only (synthetic odds).")
 
     return supervise(
         [("web", [diski9, "serve", "--port", str(args.port)], False),
@@ -622,6 +645,7 @@ def cmd_reconcile(_args) -> int:
     print(json.dumps({**s, "research_runs": {k: v for k, v in runs},
                       "conversation_turns": turns, "session_cap_usd": str(SESSION_CAP_USD),
                       "your_view_apply": bool(m.get("your_view_apply")),
+                      "development_rounds": bool(m.get("development_rounds")),
                       "your_view": yv}, indent=2, default=str))  # fmt: skip
     ok = not s["unsettled_lookups"] and Decimal(s["charged_usd"]) <= SESSION_CAP_USD
     ok &= yv is None or (
@@ -669,12 +693,17 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     yv_help = ("CP9.7 Stage 4 (owner-authorised sessions only): turn Your View applying on "
                "for this session, in diski9_phase9 at app_0016")  # fmt: skip
+    dev_help = ("CP9.7 Stage 4 (owner-authorised sessions only): show development rounds "
+                "(synthetic odds) to the pages and Lucy's portfolio tools for this "
+                "session")  # fmt: skip
     pf = sub.add_parser("preflight")
     pf.add_argument("--your-view-apply", action="store_true", help=yv_help)
+    pf.add_argument("--development-rounds", action="store_true", help=dev_help)
     pf.set_defaults(func=cmd_preflight)
     s = sub.add_parser("start")
     s.add_argument("--port", type=int, default=8050)
     s.add_argument("--your-view-apply", action="store_true", help=yv_help)
+    s.add_argument("--development-rounds", action="store_true", help=dev_help)
     s.set_defaults(func=cmd_start)
     sub.add_parser("reconcile").set_defaults(func=cmd_reconcile)
     sub.add_parser("buildcheck").set_defaults(func=cmd_buildcheck)  # run by start
