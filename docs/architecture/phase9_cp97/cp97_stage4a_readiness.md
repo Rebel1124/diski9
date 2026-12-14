@@ -1160,3 +1160,18 @@ Excludes hosting and the external Beta (Phase 6 gates, unchanged). Estimates are
 ### 24.5 S3b duplicate turn: cause confirmed (owner, 14 Dec 2026)
 
 The owner confirmed that in S3b the "confirm what we've saved" message disappeared while Lucy was answering, and the owner sent it again while waiting. This confirms the R-4C-6 cause recorded in §21.1f and closes the open point in §23.6: the duplicate paid turn was an owner resend after the pending message vanished (the Your View card callback redrawing the chat), not a system retry. Both Stage 4C protections address it: the message and Thinking indicator now stay visible, Send and Enter are blocked while a reply is pending, and the worker refuses identical text that is still in flight. The final live session observes this directly (S4V section 6).
+
+### 24.6 S3b database verification results (owner's Mac, read-only, 14 Dec 2026)
+
+Run at `ac7a90d` after a fast-forward update (no dependency or migration change since `02c1386`). Every check passed:
+
+- **Session switches:** never persisted (0 switch lines in the main `.env` and `phase9-appdb.env`; the worktree has no `.env`); no launcher, web or worker process running.
+- **Application:** exactly one since S3b started (id 1, fixture 1557519, `live`, source `research`, run present, no revision, no thread, both acknowledgements false, version 0 → 1, State A, `applied`, nonce/preview/record hashes well-formed). Slots: squad away 0.00 → 0.10 only; section D unchanged (0.0/0.0).
+- **Saved Your View:** version 1; squad away 0.10, every other category, manual and context value 0; equals the application's `version_after`. Only 1557519 changed since S3b; no other owner's rows changed.
+- **Proposals:** one, consumed.
+- **Audit log:** no rows since S3b started. Expected: Your View application, draft saving and confirmation do not write `app.audit_log`; the durable, hash-protected record of the application is `match_research.your_view_applications`.
+- **Sealed research (baseline for the final session):** run `13e6d415-…`, `succeeded`, `proposal_accepted`, record hash `2c17383b1d0c0a1bf9ad5dfc5d699800415e0812e0d6793ed02cf42574c67249`, no revisions, market never revealed.
+- **Judgement thread:** one round, the owner's S2 `argument` (08:34 UTC), still unanswered, which confirms the §23.4 blocker.
+- **Portfolio:** confirmed submission version 1 (snapshot 8); 9 selections on 9 matches, every one at its expected position (buckets A, B, C, draft order kept within each), buckets equal to the snapshot's, all eligible; 4/3/2.
+- **Ledger:** no unsettled lookup reservations, no running research; month to date US$11.222968; since S3b started US$0.315226 (equal to the reconciled S3b charge, so the programme total is still US$1.338948).
+- **Preflight:** all OK at app_0016; session ceiling US$14.22 (month to date plus the US$3 cap).
