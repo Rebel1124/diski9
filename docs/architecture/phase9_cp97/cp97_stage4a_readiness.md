@@ -760,6 +760,52 @@ Mutation (cap restored): killed.
 
   Every skip needs a live Supabase Auth server or the owner's Mac football copy. The first offline run caught 16 failures from this change: existing tests waiting for the exact text "Demonstration round.", and the turn-capacity margin. Both were fixed before the final run. Ruff clean.
 
+### 20.5 S3b live evidence (owner session, 14 Dec 2026, 10:37-10:51 UTC)
+
+**Preparation (read-only).**
+- Worktree at `02c1386`.
+- `dev-w51-synthetic-odds`: open, development, deadline 19 Dec 13:15 UTC.
+- One publication record with the two-league exception.
+
+**Reconcile.**
+- 7 lookups reserved, 7 settled, none unsettled, no overruns, no research runs.
+- Charged US$0.315226, within the US$3 cap. 14 conversation turns.
+- One Your View application: fixture 1557519, source `research`, version 0 → 1, saved version 1, proposal consumed, none unpersisted.
+- RECONCILED.
+
+**Budget.**
+- Programme to date: US$1.338948 of US$5.5675 (S1 0.636575, S2 0.262419, S3 0.124728, S3b 0.315226).
+- Remaining programme allowance: US$4.228552.
+- Month to date: about US$11.23 (launcher reported US$10.91 before S3b), below the US$16 review point.
+- Messages: 7 lookups for S3b's 7, so the programme's 24 are used.
+
+**Accepted live behaviour (owner).**
+- **Your View from original sealed research.**
+  - Lucy said only that she had requested a preview, the app was checking it, and nothing was saved (C2 wording).
+  - The card showed Newcastle Squad & Availability 0.00 → +0.10, Newcastle 0.97 → 1.07, Brentford unchanged at 1.92.
+  - The owner pressed Apply. Match Lab showed 1.92-1.07 with only Newcastle Squad +0.10.
+  - Lucy's confirmation was accurate: all other adjustments 0.00, BTTS 52.8 → 56.1%, Over 2.5 55.1 → 57.5%.
+  - This is testing application from the original sealed research, not a collaboratively revised assessment. Collaborative application remains outstanding after the S2 reassessment failure.
+- **Portfolio.**
+  - Nine picks saved automatically ("Saved to your account"). Lucy read the complete saved draft.
+  - She identified material weaknesses (the Foundation is not a safety net; repeated outcome types within groups, distinguished from statistical dependence) and prioritised further research, including Hull's route to a goal.
+  - She treated the synthetic prices as a limitation, not as market opportunities.
+  - The owner confirmed manually. My Challenge shows "Development · synthetic odds, evaluation only", 9 of 9, Market 38.7% / Diski 9 37.2%.
+  - Lucy's submitted review used the recorded Diski 9 figures (37.2% recovery, 0.24% all nine).
+  - The owner asked that this natural, constructive analytical style be preserved.
+
+**Not accepted.**
+- The hypothetical comparison (R-4C-5, §21.1e).
+- The message persistence and Thinking indicator (R-4C-6, §21.1f).
+
+**Database verification beyond the launcher's reconcile.** A read-only owner script checks:
+- the application's provenance, acknowledgements, hashes and nonce;
+- the saved state of fixture 1557519 and that no other Your View row changed;
+- audit records;
+- draft and submission identity.
+
+Results are to be recorded here when returned.
+
 ## 21. Stage 4C backlog recorded during Stage 4B (not implemented now)
 
 ### 21.1 Mandatory refinement R-4C-1: individual-selection value communication (owner, 14 Dec 2026)
@@ -847,9 +893,110 @@ Mutation (cap restored): killed.
 
 **Status:** recorded for Stage 4C; not implemented.
 
+### 21.1e Mandatory refinement R-4C-5: hypothetical comparison did not complete (owner, 14 Dec 2026, from S3b)
+
+**Live evidence (lookup `565f23bb`, S3b, 10:47:42-10:47:54 UTC).** Owner: "For the Bournemouth vs. Coventry City match I was considering taking Bournemouth to win instead of BTTS: Yes. How would that affect my overall portfolio?" The turn failed with `turn_limit` detail `model_calls_4`.
+
+| Measure | Value (from the worker's turn log and the settled lookup) |
+|---|---|
+| Model calls | 4 of `MAX_MODEL_CALLS = 4` |
+| Tool calls | 4 of `MAX_TOOL_CALLS = 6`: `portfolio_snapshot` ok (8,443 chars), `resolve_fixture` `team_not_found` (205), `resolve_fixture` ok (209), `portfolio_what_if` ok (6,615) |
+| Input tokens | 44,699 in total: 22,072 uncached + 22,627 cached (the cached share is the repeated instructions/schemas prefix) |
+| Output tokens | 186 |
+| Conversation history | 12 earlier turns (the window maximum; ≤ 12,000 characters). The portfolio questions were asked in the Brentford v Newcastle thread, so that thread's research discussion was in the window. |
+| Fixed prefix per call (measured offline from the payload the adapter builds) | instructions 21,780 characters + 20 tool schemas 14,991 characters. From the live two-call portfolio review (20,120 input tokens including one 8,443-character snapshot), the whole per-call base including history is about 8,500 tokens. |
+| Turn reservation | 64,000 input / 2,400 output. Before a fifth call the room gate would have passed (44,699 + 16,000 = 60,699 ≤ 64,000). |
+| Exact limit | **The model-call count**, not the input allowance. The fourth call requested `portfolio_what_if`; the tool ran; the loop had no call left for the reply. |
+| Did the comparison run? | Yes, `portfolio_what_if` returned ok. |
+| Was the replacement eligible? | Very likely yes: the result was 6,615 characters, the size of a full comparison (an invalid scenario returns issue codes and no figures, a fraction of that size). The log records only the envelope status, not `data.status`, so this is an inference; R-4C-2 diagnostics should record it. |
+
+**Cause.** Two avoidable calls, not token room.
+- The replaced selection and the alternative are on the same match, and `portfolio_snapshot` already gives that row's `fixture_id`. Lucy nevertheless called `resolve_fixture`, and the first query found no team (the query text is not logged; the owner wrote "Coventry City", the round lists "Coventry", so a name variant is the likely reason but is unconfirmed).
+- The instructions and the tool description offer "a snapshot row or resolve_fixture" as equal routes, with no order of preference.
+- The minimum path is three calls (snapshot, comparison, reply). The live path needed five.
+- Every turn re-reads the snapshot, because tool results are not kept in the conversation window. This is correct (the draft may have changed) but it costs a call.
+
+**The failure notice** says "Please send it again". Here the same question would very likely take the same path and fail again at a charge. This contradicts R-4C-4's principle.
+
+**Status:** recorded; investigation complete; not implemented. Plan in §22.
+
+### 21.1f Mandatory refinement R-4C-6: the sent message disappears and Thinking is not shown (owner, 14 Dec 2026, from S3b)
+
+**Reproduced offline** (disposable PG, the real page, local transport with a 4-second reply delay; probe kept outside the repository):
+
+| Transcript state | Your View card in the transcript | No card |
+|---|---|---|
+| 0.15 s after Send | message and Thinking shown | message and Thinking shown |
+| 0.4 s to 4 s | **message and Thinking gone** | both shown throughout |
+| reply arrives | message reappears with the reply | reply replaces Thinking |
+
+**Root cause.**
+1. Send rewrites the transcript's children in the browser (the pending message plus Thinking).
+2. That remounts the Your View card's checklists.
+3. Dash re-fires `lucy_yv_select` for the remounted `lucy-yv-rows` value; `prevent_initial_call` does not stop this for remounted components.
+4. `lucy_yv_select` has no "value unchanged" guard. It re-renders the whole transcript from the saved history, which does not yet contain the pending message.
+
+The request log confirms this: `changedPropIds = lucy-yv-rows.value` about 140 ms after Send, in both the before-apply and after-apply cases. The same callback fires again after the reply.
+
+In S3b the card was in the transcript from the first message onward, which is why every later send showed the behaviour.
+
+`lucy_card` already guards against the same remount ("rendered, not clicked"); `lucy_yv_select` does not.
+
+**Related: a duplicate paid turn.**
+- The owner's "confirm what we've saved" question was answered twice: lookups `b4e0d156` and `16ae7c66`, 9 s apart, identical tools, about US$0.04.
+- The composer's Send button is disabled while a turn is in flight, but Enter in the text box is not.
+- Whether the owner re-sent after the message vanished, or something else happened, is not established from the logs. It is to be confirmed with the owner.
+- This makes the in-flight guard part of R-4C-6.
+
+**Status:** recorded; cause established; not implemented. Plan in §22.
+
 ### 21.2 Other items carried to Stage 4C
 
 - **S1 observation:** Lucy accepted an owner-supplied price (Newcastle 1.91) that conflicts sharply with the last market price (about 4.0) without querying it. Now covered by R-4C-1 point 6.
 - **40-fixture picker cap:** fixed in Stage 4B (§20.2); re-verified in 4C CI.
 - **Option B development-round visibility (§20.1):** re-verified in 4C CI.
 - Further behavioural observations from S2 and S3 will be added here.
+- **S3b (§20.5):** "Adjusted by you" in Match Lab after a Lucy-research application is accurate (the owner applied it) but does not name the source; whether to show "from Lucy's research" is an owner decision (optional).
+- **Demonstration button prominence (§20.4):** optional, owner decision.
+
+## 22. Stage 4C investigation and implementation plan (proposed 14 Dec 2026; awaiting owner approval)
+
+Nothing below is implemented. No paid call, limit change, integrated CI, migration, football-store change, API-Football request, deployment or CP9.8 work is part of this proposal unless the owner approves it.
+
+### 22.1 Work packages
+
+| WP | Items | What changes | Estimate |
+|---|---|---|---|
+| A | R-4C-5 comparison path | (1) Guidance and the `portfolio_what_if` description give an order: a match already in the snapshot or in context is identified from there; `resolve_fixture` is only for a match in neither. (2) A same-match alternative needs no fixture lookup: the replacement may name the replaced row's own match. The tool resolves it from the snapshot it already reads, with eligibility checks unchanged. (3) Check `resolve_fixture` against club-name variants on the development round's names (e.g. "Coventry City" vs "Coventry"), using existing aliases only, with no football-store change. Target: the S3b question completes in 3 model calls. | 2.5 h |
+| B | R-4C-5 reply guarantee | When the next call would be the last permitted one, it is sent **without tools**, so Lucy answers from what she has. This means a reply, or a plain statement that she could not finish the comparison, instead of a turn-limit failure. No limit raised. Option (owner decision, not proposed by default): a fifth, tools-free call. With the measured usage it fits the 64k reservation (gate at 60,699). | 1.5 h |
+| C | Context efficiency | (1) Instructions (21,780 characters) and the twenty tool descriptions (14,991) repeat several rules: the comparison rules, read-only statements and "never saves or changes anything". Each rule should live once, in the place the model reads when it needs it. A traceability table maps every removed sentence to where its rule still lives. Target ≥ 15% off the fixed prefix (about 1,300 tokens a call). (2) The pinned turn-capacity margin is re-recorded (now 4,027). (3) The per-call usage is added to the turn's diagnostic log line (no content). Nothing behavioural is removed. Full-precision calculation rules and all safeguards stay word-for-word where they matter. The 64k allowance is not raised. | 3 h |
+| D | R-4C-5/R-4C-3 failure notice | `turn_limit` no longer says "send it again". By cause: a structural limit says what Lucy could not finish and suggests a narrower question (for example one comparison at a time), and says whether a tool result was produced. A room limit says the same without inviting a retry. The charged note is kept. First-person/third-person wording follows R-4C-3. | 1 h |
+| E | R-4C-6 message persistence | (1) `lucy_yv_select` acts only when the selection or acknowledgements actually differ from the proposal's current ones, so a remount is a no-op (the same guard `lucy_card` has). (2) An in-flight guard: while a turn is pending, Enter in the composer is ignored as Send already is; it is re-enabled on reply or failure. (3) A browser regression drives the reproduced case (card present, delayed reply): the message and Thinking stay visible until the reply or failure notice, no extra send happens on Enter, and a failure returns the message to the box as now. Authoritative history, cancellation and failure handling, session isolation and safeguards are unchanged. No artificial delay. | 2.5 h |
+| F | R-4C-1 value communication | As recorded in §21.1 (individual-selection value, synthetic-price framing, conflicting owner-supplied prices). | 2.5 h |
+| G | R-4C-2 diagnostics | As §21.1b. Also record `data.status` (valid/invalid/withheld) for comparison tools, never content. | 1.5 h |
+| H | R-4C-3 graceful fallback | As §21.1c, with D. | 1 h |
+| I | R-4C-4 repeated paid reassessments | As §21.1d. | 3 h |
+| J | Regression and records | Focused offline, PostgreSQL and browser suites for A-I plus the Stage 4A/4B lists. Mutation checks on each guard. Docs and register. One commit, `[skip ci]`. | 2.5 h |
+| K | Integrated CI | One integrated run, only on the owner's separate go-ahead after J. | 1 h (mostly waiting) |
+
+**Total about 22 h** (A-J), plus K. A, B, D and E are the minimum to accept the comparison and the chat behaviour. C is recommended before raising any allowance.
+
+### 22.2 Behavioural validation (offline, before any live test)
+
+- **Scripted engine replays of the S3b turn** (snapshot, failed resolve, resolve, comparison), using the real registry, schemas, instructions and calibrated token volume. The turn completes, or ends with the tools-free reply. It never ends in `turn_limit` without an answer.
+- **Calibrated and stress token tests** for the fullest supported turn after C. The new margin is recorded.
+- **Existing behavioural harness probes** stay green: portfolio review, comparison wording, full-precision directions, read-only, no optimisation, the C2 three-state wording, and the saving and provenance rules.
+- **A traceability check for C:** every rule removed from one place is asserted present in the other.
+- **The R-4C-6 browser regression above**, plus the existing live-transport journey.
+
+### 22.3 Minimum additional live testing (needs a new owner authorisation)
+
+**One session of 4 messages**, estimated US$0.20-0.30, within the US$4.23 remaining programme allowance and the US$3 session cap:
+1. The same Bournemouth win comparison (R-4C-5 acceptance).
+2. A comparison whose alternative is on a match not in the portfolio (the `resolve_fixture` path).
+3. One R-4C-1 value question.
+4. One ordinary follow-up to observe R-4C-6 with a card in the transcript.
+
+The owner watches the message and Thinking throughout.
+
+**Optional, owner decision:** collaborative Your View application after a discussion. This is outstanding since S2, and its cost depends on whether a formal reassessment runs (R-4C-4).
