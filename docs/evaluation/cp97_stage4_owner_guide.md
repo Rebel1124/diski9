@@ -21,7 +21,7 @@ This is a guide, not a script. Chat the way you normally would; push back, disag
 |---|---|
 | **Research, discussion and Your View (1–4)** | **Nottingham Forest v Everton**, Premier League, Sun 20 Dec, 14:00 UTC (State A). Reserve: Brighton v Ipswich, same kickoff. |
 | Facts-only cameo (1) | **Bayern München v Werder Bremen**, Bundesliga, Fri 18 Dec (no independent model here, so Lucy should stick to facts). No market-only (State B) match is in the current data, so that case relies on the earlier accepted evidence. |
-| Your portfolio (5–6) | The **2026-W51 weekend round**, created for this test in the evaluation setup only. You pick your own nine in the normal builder. **Leave Forest v Everton out**, so the Your View change stays separate from your portfolio. |
+| Your portfolio (5–6) | The **development round `dev-w51-synthetic-odds`**: the real upcoming fixtures from Saturday afternoon onwards, with real model probabilities and **synthetic odds (evaluation only)**, because the frozen 12 Dec prices are too old for a real round. You pick your own nine in the normal builder; Brentford v Newcastle isn't in it. |
 | Submitted-portfolio review (5) | Confirm your W51 portfolio in the builder after discussing the draft. A backup option is your locked practice portfolio from **dev-6c4-a2** (20 Nov). |
 | What-if alternatives (5) | Any selection you genuinely considered but left out. If it's in the same probability band as the pick it would replace, Lucy compares it; if not, she explains why she can't. Either outcome is useful. |
 
@@ -56,7 +56,7 @@ This is a guide, not a script. Chat the way you normally would; push back, disag
 
 ## Sitting 2: Your View and your portfolio (about 30–40 min)
 
-Claude starts this part with Your View saving switched on, for this part only.
+Claude starts this part with Your View saving **and** the evaluation round switched on, for this part only. The round shows "synthetic odds, evaluation only": its prices and value figures aren't real, and Lucy should say so.
 
 ### 4. Turn it into Your View, for real (about 2 messages)
 **What we're learning:** does Lucy explain clearly what would change, wait for your approval, and does the change really land?

@@ -599,3 +599,84 @@ The owner formally accepted Stage 4A and authorised Stage 4B under these conditi
 - **Afterwards:** reconcile after each session, then the Stage 4B report. Stage 4C, CI, closure, production activation and CP9.8 are not authorised.
 
 **S3 turn plan within 8:** Your View 2, draft review 2, what-if 2, submitted review 1, boundary 1. The W51 round from `round create` is an ordinary weekend round (development = false) and lives only in the evaluation database; `dev-open` (P2) would be a development round with synthetic odds.
+
+## 20. Stage 4B in-flight corrections (owner-approved, 14 Dec 2026)
+
+Two corrections are kept separately identifiable in code, tests and this record.
+
+### 20.1 Option B: session-scoped development-round visibility (live portfolio evaluation)
+
+**Why.** Real-price publication of 2026-W51 was refused: the odds were frozen on 12 Dec, against the 24 h limit, and no safeguard was relaxed. That round remains an unpublished draft in `diski9_phase9`, so no cleanup is needed. Development rounds were hidden in two places: from the builder (`DISKI9_SHOW_DEVELOPMENT_ROUNDS` was not set) and from Lucy's portfolio tools (`OwnerTools(include_development=False)`).
+
+**Change.**
+- `diski9.backend.dev_visibility.development_rounds_visible()` is one switch, used by both the app backend (`app.py`) and the live worker (`production.live_pieces` → `OwnerTools(include_development=…)`). It is off unless the variable is exactly `"1"` and refused in production; the worker reads it at start-up, so a refusal fails the start, never a single turn.
+- The launcher option `--development-rounds` (preflight and start) sets the switch only in the session's two child processes. It is never inherited, never written to a file, recorded as a boolean in the session record and reported by `reconcile`. Preflight refuses if the main checkout turns it on.
+- **Synthetic prices identified.**
+  - The builder's round label reads "Development · synthetic odds, evaluation only".
+  - The review header adds "· synthetic odds, evaluation only".
+  - Lucy's portfolio view adds `round.market_prices = "synthetic: … not real market information"` (`portfolio.SYNTHETIC_PRICES`). The figures themselves are unchanged (tested).
+  - Lucy's instructions gain `DEVELOPMENT_ROUND_RULE`: say the prices are synthetic, keep them distinct from model and Your View probabilities, and never present a synthetic value as a real opportunity.
+- **Unchanged:** the calculation engine, eligibility, perspectives, read-only boundaries, publication safeguards and the football store. No API-Football request and no migration.
+
+**Evaluation round (Stage 4B, authorised).** `diski9 round dev-open --mirror-upcoming --fixtures 0 --code dev-w51-synthetic-odds`, from the football copy. The deadline is Sat 19 Dec 12:20 UTC, so the earliest kickoff is 12:35 and Brentford v Newcastle (12:30) is excluded. The fixtures are real upcoming ones, with real model probabilities, and the odds are synthetic (model ± 3 percentage points of noise). Brentford v Newcastle's baseline, sealed research and Your View eligibility are untouched.
+
+**Tests.**
+- `tests/test_cp97_stage4b_dev_rounds.py` (12): one switch name; off by default; exactly "1"; refused in production; app and worker share the helper; session-scoped launcher env; option passing; record and reconcile; main-checkout check; synthetic label present only for development rounds, with identical figures; Lucy rule; builder label.
+- `tests/backend/test_backend_cp97_stage4b_dev_rounds.py` (2, PostgreSQL): with the switch off, the development round is `round_not_found` and is not the current round; with it on, a nine-pick draft is reviewable and labelled synthetic.
+- Mutations: worker ignores the switch, launcher always sets it, no production refusal, no label, tools always see development rounds. All killed.
+
+### 20.2 Picker correction: no arbitrary 40-fixture cap
+
+**Why.** `lucy.context.upcoming_fixtures` sliced the resolver's list to the first 40 by kickoff. In a busy week that hid later matches: Nottingham Forest v Everton was about 59th and Brighton v Ipswich about 56th.
+
+**Change.** The slice and its `limit` parameter are removed. The list is bounded only by the resolver's supported competitions and 60-day window, in chronological order, whatever the research state. The picker keeps its alphabetical presentation, and "This Week's Matches" labels use the same list.
+
+**Investigated; no other cap blocks discovery.**
+- Selection goes through `resolve_context`, which has no cap.
+- Lucy's conversational `resolve_fixture` searches the whole window. Its `MAX_CANDIDATES = 5` only limits the list of choices offered when a name is ambiguous, so it is a disambiguation rule, not a discovery cap, and is unchanged.
+
+**Tests.** `tests/test_cp97_stage4b_picker.py`:
+- 135 upcoming fixtures, with positions 40, 60, 100 and 129 present;
+- chronological order;
+- a fixture outside the window excluded;
+- the 100th-plus fixture selectable;
+- name search unchanged;
+- no cap left in the source;
+- cost under 1 s per call (measured: about 0.006 s per call for 135 fixtures);
+- an evaluation-copy test asserting 1557525 and 1557520 are listed beyond position 40. It runs only on the owner's Mac, where the copy exists (skipped in the cloud).
+
+Mutation (cap restored): killed.
+
+**Performance.** The underlying query already returned every row in the window; only the Python slice changed, so the listing costs the same. The picker renders about 60 options this week instead of 40, which makes no measurable difference to the dropdown, and its search still filters as you type.
+
+**Effort.** Option B about 1 h; picker about 0.5 h; shared regression and docs about 0.25 h.
+
+## 21. Stage 4C backlog recorded during Stage 4B (not implemented now)
+
+### 21.1 Mandatory refinement R-4C-1: individual-selection value communication (owner, 14 Dec 2026)
+
+**From S1.** Lucy described single-selection value as "about 90 credits per 100 allocated" (BTTS Yes at 1.60) and "about 40 credits per 100 allocated" (Newcastle at 1.91). The figures were correct, but unnecessarily complicated. The owner classifies this as **mandatory**: it does not need to recur to be addressed.
+
+**Required behaviour** when discussing an individual selection:
+1. Lead with whether the price offers positive value, negative value or is roughly fair.
+2. Give estimated EV as a **percentage**.
+3. Give the fair odds and the estimated probability where relevant.
+4. Explain briefly why the quoted price does or does not offer value.
+5. Distinguish probability edge from positive EV.
+6. Constructively query an unusually large gap between odds the owner supplies and the last available market price.
+
+**Illustrative style, not a template:** "Neither selection offers positive value at those prices. BTTS Yes at 1.60 has an estimated EV of around −10%, with fair odds of approximately 1.79. Newcastle at 1.91 has an estimated EV of around −60%, with fair odds of approximately 4.76. Are you sure 1.91 is for Newcastle to win outright?" Figures always come from the full-precision validated calculations.
+
+**Scope:**
+- Credit-based expected returns remain appropriate for portfolio-level analysis, or when explicitly requested; they are not the default for individual selections.
+- All probability-source rules, State A/B/C rules and mathematical safeguards are preserved.
+- The objective: sophisticated analysis behind the scenes, and simple, intuitive football conversation for the owner.
+
+**Status:** recorded for Stage 4C. Not implemented during S2 or S3.
+
+### 21.2 Other items carried to Stage 4C
+
+- **S1 observation:** Lucy accepted an owner-supplied price (Newcastle 1.91) that conflicts sharply with the last market price (about 4.0) without querying it. Now covered by R-4C-1 point 6.
+- **40-fixture picker cap:** fixed in Stage 4B (§20.2); re-verified in 4C CI.
+- **Option B development-round visibility (§20.1):** re-verified in 4C CI.
+- Further behavioural observations from S2 and S3 will be added here.
