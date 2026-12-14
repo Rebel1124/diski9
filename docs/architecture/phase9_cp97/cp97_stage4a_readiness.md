@@ -527,3 +527,75 @@ No material defect: every ordinary supported turn fits, and the boundary case fa
   - both removed: **killed** (4 failures).
 
   The effective safeguard is tested directly, so the survivor is not a material coverage gap. The `pop` stays as defence in depth, with no extra test.
+
+## 18. Mac readiness results and selection (14 Dec 2026, read-only)
+
+**Verified on the owner's Mac.** Two read-only check blocks were run. Both used `default_transaction_read_only`, `uv run --no-sync` and stop-at-first-failure.
+- **Repository:** `~/Desktop/diski9-p9` at `e237590`, clean.
+- **Databases:**
+  - The evaluation database is `diski9_phase9`, by URL and as reported by the server. The main checkout points at `diski9`, so they are isolated.
+  - Migration is `app_0015` (head `app_0016`).
+- **Your View applying:** off, and not set in the main checkout.
+- **Preflight:** every line OK.
+- **Ledger:**
+  - month to date **US$9.88**;
+  - **0** unsettled lookups and **0** running research runs;
+  - the last session record reconciles.
+- **OpenAI dashboard:**
+  - Diski9-Lucy month to date **US$7.50** (Dec 8–14: US$4.57);
+  - project limit US$25, shown as "limit enforced", which is recorded as stated and not tested;
+  - the ledger is above dashboard × 1.25 (9.375), the safe direction.
+- **Pricing:** Dec 8–14 usage (1,210,237 input tokens, 150,920 output, 71 web searches) priced at the table gives at most US$4.64 with no caching, against US$4.57 on the dashboard. That is consistent with the table; the price page itself was not read.
+- **Headroom:**
+  - Stage 4 worst case: ledger US$15.45 (under US$16 and US$20); provider US$11.95 against the US$25 limit.
+  - Each session's ceiling is the month to date at its start + US$3.
+
+**Data findings.**
+- **Football copy.** Dated 12 Dec 05:10. The main checkout's store is older (19 Nov), so no fresher source exists without an API-Football refresh, and none is authorised. Odds and ratings are therefore as of 12 Dec; Hull v Tottenham (14 Dec) is not included.
+- **Upcoming State A fixtures.** PSL (15–20 Dec) and Premier League (19–20 Dec). No State B fixture exists; matches without a model show as unavailable.
+- **Research.** The only sealed run is 1557512 (Hull v Tottenham). It kicks off tonight and uses an earlier methodology (`33af0cea…`, against the current `2305579e…`), so it is not used.
+- **Rounds.** Only past development and test rounds (deadlines 20 Nov), with no current round. The owner has nine-pick drafts and confirmed entries in `dev-6c4-d2`, `dev-6c4-a2` (both locked), `dev-6c4-a` and `dev-accept-2`.
+
+**Selection (owner-approved R1: the single fresh research run opens the programme and is the source for C1–C4).**
+- **Research and Your View fixture:** **1557525 Nottingham Forest v Everton** (Premier League, Sun 20 Dec 14:00 UTC, State A). It is the latest Premier League kickoff in the research week, which gives the widest window; neither team plays again before it in the data. Reserve: **1557520 Brighton v Ipswich** (same kickoff). Fixture 1557512 is not used.
+- **Facts-only cameo:** 1575257 Bayern München v Werder Bremen. A State B cameo is not available, so the accepted Stage 2b evidence stands.
+- **Portfolio:** a new round for 2026-W51 (see the preparation below). The owner builds nine picks excluding the Your View fixture, saves the draft (saved-draft review), then confirms it (submitted review). Backup historical submitted review: `dev-6c4-a2`.
+- **What-if alternatives:** chosen from the published edition once the draft exists. One is a same-band eligible outcome outside the nine; the other is from a different band, to show the refusal.
+
+**Revised sessions (R1).**
+
+| Session | Content | Turns | Reassessments | Fact-checks | Research | Worst case |
+|---|---|---|---|---|---|---|
+| S1 | Research + C8/C1 discussion | 6 | 0 | ≤1 | 1 | US$2.07 |
+| S2 | C2–C3 | 6 | ≤6 | ≤1 | 0 | US$1.81 |
+| S3 (`--your-view-apply`) | C4–C7 | 8 | ≤2 | 0 | 0 | US$1.69 |
+| **Total** | | **20** | **≤8** | **≤2** | **1** | **US$5.5675** |
+
+**Timing.**
+- The research run must start more than 24 h before kickoff, so by Sat 19 Dec 14:00 UTC.
+- The portfolio must be built and confirmed before the W51 round deadline, which falls before its first fixture (expected Fri 18 Dec). Run Stage 4B on Tue 15 – Thu 17 Dec.
+
+**Portfolio preparation (needs the Stage 4B authorisation). Evaluation database only.**
+- **P1, preferred (real prices):**
+  - `diski9 round create --week 2026-W51`, then `diski9 round readiness --code 2026-W51-weekend`, then `diski9 round publish --code 2026-W51-weekend`;
+  - reading the football copy through the top-level option (`diski9 --database-url sqlite:///…/lucy-live/football.sqlite round …`), with the owner as `--operator`, under the evaluation `DISKI9_APP_DATABASE_URL`;
+  - the round is created as a non-development weekend round, inside `diski9_phase9` only.
+- **If readiness or publication refuses** (for example odds too old for the edition rules): stop, and the owner chooses between:
+  - **P2:** `diski9 round dev-open --mirror-upcoming`. A development round on the real upcoming fixtures with **synthetic odds**. It always publishes; the portfolio, review and what-if mechanics are fully exercised, but value and market figures are synthetic and Lucy's value commentary must be read that way.
+  - **P3:** historical review only, on `dev-6c4-a2` (a locked submission, so a historical what-if), plus the accepted 3a/3b offline evidence.
+- **Cleanup:** none. The round follows its normal lifecycle in the evaluation database; it is never touched in `diski9`.
+
+## 19. Stage 4A accepted; Stage 4B authorised (owner, 14 Dec 2026)
+
+The owner formally accepted Stage 4A and authorised Stage 4B under these conditions:
+- **Database:** verified backup of `diski9_phase9`, then `app_0016` there only. The ledger and all research and application records are preserved, and there is no restore over the evaluation database.
+- **Research:** primary 1557525 Nottingham Forest v Everton; reserve 1557520 only if the primary becomes ineligible before dispatch. At most one research run, with no retry.
+- **Frozen data:** the football copy is frozen at 12 Dec for this evaluation only. Lucy must keep frozen model and market data separate from newer research findings and never imply a refresh (an observation item).
+- **State B:** the facts-only cameo stands, and State B rests on the accepted Stage 2b evidence (a live-evaluation limitation).
+- **Portfolio round:** one W51 weekend round in `diski9_phase9` from the football copy, with all safeguards unchanged. If publication refuses, report it and propose P2 (`dev-open --mirror-upcoming`, explicitly synthetic odds) for approval first. Synthetic values are evaluation-only.
+- **Portfolio sequence:** the owner builds and saves a draft → draft review → what-if → the owner decides and amends by hand → confirms in the builder → submitted review. Lucy is read-only throughout.
+- **Maxima:** 20 turns, 8 reassessments, 2 fact-checks, 1 research run, US$5.5675 in reservations, US$3 per session, 1 Your View application.
+- **Switch:** applying is on in S3 only, then confirmed off and not persisted in either checkout.
+- **Afterwards:** reconcile after each session, then the Stage 4B report. Stage 4C, CI, closure, production activation and CP9.8 are not authorised.
+
+**S3 turn plan within 8:** Your View 2, draft review 2, what-if 2, submitted review 1, boundary 1. The W51 round from `round create` is an ordinary weekend round (development = false) and lives only in the evaluation database; `dev-open` (P2) would be a development round with synthetic odds.
