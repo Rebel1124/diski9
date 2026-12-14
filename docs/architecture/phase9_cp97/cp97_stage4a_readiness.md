@@ -674,6 +674,70 @@ Mutation (cap restored): killed.
 
 **Status:** recorded for Stage 4C. Not implemented during S2 or S3.
 
+### 21.1a S2 evidence behind R-4C-2 to R-4C-4 (14 Dec 2026)
+
+**S2 reconciliation.**
+- 8 lookups reserved and settled (6 conversational turns, 1 fact-check, 1 reassessment); 0 unsettled; 0 overruns.
+- Charged US$0.262419; month to date US$10.78. No research, no Your View applications, applying off.
+- S2 used 6 messages against 5 planned; the owner approved reducing S3 from 8 to 7, keeping the programme at 20.
+
+**The rejected reassessment.**
+- The owner said a reputable source reported a fresh injury to Fernández-Pardo and that their decision was to remove the +0.10. Lucy started a formal reassessment, which the validator rejected (outcome `rejected`, notice "her reply didn't pass the research checks"). Nothing changed, the attempt was charged, and Lucy gave no reasoned answer in that turn.
+- `collaboration.py` (`_assess`) catches `JudgementRejected` / `CollaborationError` and returns only `{"outcome": "rejected"}`. The rejection codes (`JudgementRejected.reasons`) are neither logged nor stored, so **the cause of this rejection cannot be established from the session**. One hypothesis is a change resting on the unverified injury claim. It is unconfirmed and must not be treated as fact.
+
+**Fact-check.** The worker log shows `fact_check:unavailable`. In `fact_tool.model_view` this means that the check ran but could not verify the claim from the sources it consulted. It does not mean that the service was missing. Lucy's "I couldn't verify a fresh injury", citing the Shields Gazette reports from 13 and 14 Dec, was accurate.
+
+**Positive S2 behaviour (owner: "encouraged").**
+- Separated the Fernández-Pardo lift from the Livramento absence already in the baseline.
+- Distinguished a fitness test from a starting place.
+- Kept the lift provisional after the unverified claim and asked for the source.
+- Accepted the owner's decision.
+- Explained how to set the Squad adjustment in Your View without pretending to edit it.
+- Correctly attributed a goalkeeper absence to Brentford's scoring.
+
+### 21.1b Mandatory refinement R-4C-2: reassessment diagnostics (owner, 14 Dec 2026)
+
+- Persist the actual validator rejection codes, plus enough diagnostic information to investigate a failed reassessment.
+- Distinguish three outcomes: a legitimate safeguard rejection, an invalid generated response, and an implementation defect.
+- Preserve existing privacy, retention and security requirements. Store no secrets, and nothing beyond what an investigation needs.
+- The hypothesised cause of the S2 rejection is not established fact (§21.1a).
+
+**Status:** recorded for Stage 4C; not implemented.
+
+### 21.1c Mandatory refinement R-4C-3: graceful conversational fallback (owner, 14 Dec 2026)
+
+**When a formal reassessment is rejected,** Lucy gives a useful, natural conversational response, based on established facts, existing research and clearly identified uncertainty.
+
+**She must not:**
+- pretend the reassessment succeeded;
+- endorse an unvalidated quantitative adjustment;
+- bypass any safeguard.
+
+**Where appropriate, she may:**
+- express conditional agreement (for example: "if the injury is confirmed, I'd remove it");
+- say what information would change her assessment;
+- acknowledge the owner's alternative interpretation.
+
+**Wording:** correct the failure notice's mix of first person ("my reassessment") and third person ("her reply").
+
+**Status:** recorded for Stage 4C; not implemented.
+
+### 21.1d Mandatory refinement R-4C-4: avoid unnecessary or repeated paid reassessments (owner, 14 Dec 2026)
+
+**Investigation.** Establish whether Lucy starts formal paid reassessments when an ordinary conversational answer or a conditional discussion would be enough. Not every disagreement needs a formal quantitative reassessment.
+
+**Four levels to distinguish:**
+1. conversational discussion;
+2. conditional agreement;
+3. formal reassessment;
+4. persistent Your View authorisation.
+
+**Retries.** Prevent repeated paid attempts after a rejection unless material new evidence or substantive new reasoning has been introduced.
+
+**Constraints.** Preserve the collaborative flexibility requirements. Lucy must not become more rigid, more reluctant to reconsider or unnecessarily restrictive. The objective remains natural, constructive football conversation supported by rigorous quantitative analysis.
+
+**Status:** recorded for Stage 4C; not implemented.
+
 ### 21.2 Other items carried to Stage 4C
 
 - **S1 observation:** Lucy accepted an owner-supplied price (Newcastle 1.91) that conflicts sharply with the last market price (about 4.0) without querying it. Now covered by R-4C-1 point 6.
