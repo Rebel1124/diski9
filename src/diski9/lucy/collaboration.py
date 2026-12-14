@@ -33,6 +33,8 @@ only path is this desk, behind the owner's explicit actions.
 from __future__ import annotations
 
 import copy
+import logging
+import re
 import threading
 import uuid
 from dataclasses import dataclass, field
@@ -78,9 +80,48 @@ MESSAGES = {
     "frozen": "This discussion was based on research that has since been revised. Start a "
     "new discussion on the current view.",
     "refused": "Lucy couldn't reassess just now. Nothing was changed.",
-    "rejected": "Lucy's reply didn't pass the research checks, so nothing was changed. You "
-    "can try putting your point another way.",
+    "rejected": "Lucy's reassessment didn't pass the research checks, so nothing was "
+    "changed. You can still discuss the point with her; a new formal reassessment is only "
+    "worthwhile with new evidence or reasoning.",
 }
+# CP9.7 Stage 4C (R-4C-2): why a reassessment was not accepted, as codes only (never the
+# conversation, the argument or the generated text). ``safeguard``: the validator's
+# numerical or evidential policy refused a well-formed assessment; ``invalid_response``:
+# the generated assessment was malformed (references, ids, grid, structure);
+# ``conflict``: the discussion changed while it ran; ``defect``: an unexpected error in
+# our own code. Stored with the notice that reports it and logged with the lookup id.
+SAFEGUARD_CODES = frozenset({
+    "aggregate_exceptional", "aggregate_substantial", "category_limit_exceeded",
+    "inference_without_premises",
+})  # fmt: skip
+_DIAG_CODE = re.compile(r"[a-z][a-z0-9_]{0,47}")
+log = logging.getLogger(__name__)
+
+
+def rejection(exc: BaseException) -> dict:
+    """``{"class": ..., "codes": [...]}`` for a reassessment that was not accepted."""
+    if isinstance(exc, sc.JudgementRejected):
+        codes = sorted(c for c in exc.codes() if _DIAG_CODE.fullmatch(str(c)))[:8]
+        kind = "safeguard" if codes and set(codes) <= SAFEGUARD_CODES else "invalid_response"
+        return {"class": kind, "codes": codes or ["unclassified"]}
+    if isinstance(exc, CollaborationError):
+        return {"class": "conflict", "codes": ["discussion_changed"]}
+    name = re.sub(r"(?<!^)(?=[A-Z])", "_", type(exc).__name__).lower()
+    return {"class": "defect", "codes": [name if _DIAG_CODE.fullmatch(name) else "error"]}
+
+
+def diagnostic_marks(result: dict) -> tuple[str, ...]:
+    """The durable, owner-invisible marks for a notice turn: the rejection class, its
+    codes and the argument they belong to (so a repeat can be recognised later)."""
+    r = result.get("rejection") or {}
+    if not r:
+        return ()
+    marks = [f"diagnostic:{r.get('class')}:{c}" for c in r.get("codes") or ()]
+    if result.get("argument_id"):
+        marks.append(f"diagnostic:argument:{result['argument_id']}")
+    return tuple(marks)
+
+
 MAX_ARGUMENT_CHARS = 1500
 MAX_SOURCE_CHARS = 200  # judgement/1 external_reference limit
 # How the owner may describe their point (judgement/1 suggested kinds). A suggestion
@@ -276,8 +317,12 @@ class JudgementDesk:
                     idempotency_key=str(uuid.uuid4()),
                     expected_parent=t["last_hash"],
                 )
-            except (sc.JudgementRejected, CollaborationError):
-                return {"outcome": "rejected", "thread_id": t["thread_id"]}
+            except (sc.JudgementRejected, CollaborationError) as exc:
+                return {
+                    "outcome": "rejected",
+                    "thread_id": t["thread_id"],
+                    "rejection": rejection(exc),
+                }
             revision = self._offer_revision(svc, run, own.repo.load(t["thread_id"]).thread, content)
             return {
                 "outcome": "assessed",
@@ -535,13 +580,19 @@ class JudgementDesk:
                     return {"outcome": "refused" if call.status == "refused" else "failed",
                             "reason": call.reason, "charged_usd": call.cap_relevant_usd,
                             **base}  # fmt: skip
-                content, _notes = c2b.normalise(call.output, f"S{n}", arg["id"])
-                before = _target_value(sc.current_snapshot(st), arg)
                 try:
+                    content, _notes = c2b.normalise(call.output, f"S{n}", arg["id"])
+                    before = _target_value(sc.current_snapshot(st), arg)
                     t = asst.assess(thread_id, content, idempotency_key=f"assess:{lookup_id}",
                                     expected_parent=t["last_hash"])  # fmt: skip
-                except (sc.JudgementRejected, CollaborationError):
-                    return {"outcome": "rejected", "charged_usd": call.cap_relevant_usd, **base}
+                except Exception as exc:  # noqa: BLE001 - classified, never raised further
+                    if isinstance(exc, CollaborationError) and "superseded" in str(exc):
+                        raise
+                    why = rejection(exc)
+                    log.warning("lucy: reassessment not accepted lookup=%s class=%s codes=%s",
+                                lookup_id, why["class"], ",".join(why["codes"]))  # fmt: skip
+                    return {"outcome": "rejected", "charged_usd": call.cap_relevant_usd,
+                            "rejection": why, **base}  # fmt: skip
                 changes: list = []
                 thread_now = own.repo.load(thread_id).thread
                 revision = self._offer_revision(svc, run, thread_now, content,
@@ -695,6 +746,9 @@ def open_conditions(thread_view: dict, snap: dict) -> dict:
 
 
 __all__ = [
+    "SAFEGUARD_CODES",
+    "diagnostic_marks",
+    "rejection",
     "MESSAGES",
     "OWNER_KINDS",
     "open_conditions",

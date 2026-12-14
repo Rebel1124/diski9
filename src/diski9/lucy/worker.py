@@ -29,6 +29,7 @@ import json
 import logging
 import os
 import re
+from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -36,7 +37,7 @@ from diski9.research_service.settings import TrustedOwner
 
 from . import cards
 from .assistant import LUCY, Assistant
-from .challenges import DraftCollector
+from .challenges import DraftCollector, rejected_in
 from .engine import TurnResult, owner_message, run_turn
 from .owner_scenario import ScenarioCollector
 from .sessions import SessionStore, Turn
@@ -132,7 +133,7 @@ class TextHandler:
         fid = session.active
         before = len(session.thread(fid).turns)
         research = self._research(owner, principal)
-        drafts = DraftCollector(research) \
+        drafts = DraftCollector(research, rejected=rejected_in(session)) \
             if research is not None and self.judge is not None \
             and self.sessions.history is not None else None  # fmt: skip
         scenarios = ScenarioCollector(research, self._names) if research is not None else None
@@ -226,6 +227,13 @@ class TextBridge:
     metadata: str
     send: Callable[[str, str], object]  # async (text, topic) -> None
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    # CP9.7 Stage 4C (R-4C-6): duplicate dispatch protection on the server, independent of
+    # the browser. A request id already received is never answered twice, and the same
+    # text for the same match arriving while that message is still being answered is an
+    # accidental repeat (refused before any turn: nothing is charged). The same question
+    # asked again after the answer is a legitimate new question and runs normally.
+    _seen: deque = field(default_factory=lambda: deque(maxlen=256))
+    _in_flight: list = field(default_factory=list)
 
     def owner_id(self) -> str | None:
         meta = self.handler.verify(self.metadata)
@@ -246,9 +254,22 @@ class TextBridge:
             await self.send(json.dumps(out), REPLY_TOPIC)
             return out
         text, fid = parse_message(payload)
-        async with self._lock:  # one turn at a time in a room
-            res = await asyncio.to_thread(self.handler.on_text, self.metadata, text,
-                                          fixture_id=fid)  # fmt: skip
+        same = (" ".join(text.split()).casefold(), fid)
+        if (rid is not None and rid in self._seen) or same in self._in_flight:
+            log.warning("lucy worker: a repeated message was not run again (no turn)")
+            out = {"status": "refused", "reason": "duplicate", "fixture_id": fid,
+                   "text": owner_message("duplicate"), "rid": rid}  # fmt: skip
+            await self.send(json.dumps(out), REPLY_TOPIC)
+            return out
+        if rid is not None:
+            self._seen.append(rid)
+        self._in_flight.append(same)
+        try:
+            async with self._lock:  # one turn at a time in a room
+                res = await asyncio.to_thread(self.handler.on_text, self.metadata, text,
+                                              fixture_id=fid)  # fmt: skip
+        finally:
+            self._in_flight.remove(same)
         out = {
             "status": res.status,
             "reason": res.reason,

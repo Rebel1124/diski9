@@ -58,11 +58,6 @@ def test_the_standing_principle_and_rules_are_in_lucys_instructions():
         "Selection quality and estimated value", "Recovery profile", "Accumulator composition",
         "Diversification and potential dependencies", "Research coverage and uncertainty",
         "never scores, grades, ratings or traffic lights", "bold lead-ins (no headings)",
-        # probability is not value (the owner's worked example)
-        "52% against a market at 50% with odds of 1.85 is still about 3.8% negative",
-        "praise the reasoning, never the wager", "never imply it will win",
-        "never a demand to remove it", "never an independent model edge",
-        "never call it nine owner assessments",
         # tone and respect
         "a team you want to win, a team you think will win and a selection offering value",
         "instead of asking the owner to justify it", "never a checklist",
@@ -76,6 +71,15 @@ def test_the_standing_principle_and_rules_are_in_lucys_instructions():
         "still an ordinary charged turn", "ask them to save first",
     ):  # fmt: skip
         assert phrase in rules, phrase
+    # CP9.7 Stage 4C (package C): "Probability and price" now applies to every selection
+    # (merged with R-4C-1) and lives once in the general instructions, word for word
+    for phrase in (
+        "52% against a market at 50% with odds of 1.85 is still about 3.8% negative",
+        "praise the reasoning, never the wager", "never imply it will win",
+        "never a demand to remove it", "never an independent model edge",
+        "never call it nine owner assessments",
+    ):  # fmt: skip
+        assert phrase in ins and phrase not in rules, phrase
 
 
 def test_the_worked_example_in_the_instructions_is_arithmetically_right():

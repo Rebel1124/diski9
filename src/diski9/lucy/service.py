@@ -32,7 +32,7 @@ from diski9.research_service.settings import TrustedOwner
 
 from . import cards, confirm
 from .assistant import LUCY, Assistant
-from .challenges import DraftCollector
+from .challenges import DraftCollector, rejected_in
 from .context import ContextError, MatchContext, resolve_context
 from .engine import TURN_RESERVATION, TurnResult, owner_message, run_turn
 from .model import is_offline
@@ -220,7 +220,8 @@ class LucyService:
                 tools = self.owner_tools_factory(p)
             except Exception:  # noqa: BLE001 - refused or unavailable: tools left out
                 tools = None
-        drafts = DraftCollector(lambda fid: self._with_discussion(p, owner, fid)) \
+        drafts = DraftCollector(lambda fid: self._with_discussion(p, owner, fid),
+                                rejected=rejected_in(s)) \
             if self.judge is not None and self.sessions.history is not None else None  # fmt: skip
         scenarios = ScenarioCollector(lambda fid: self._with_discussion(p, owner, fid),
                                       self._names)  # fmt: skip
@@ -476,7 +477,11 @@ class LucyService:
         role, text, status = cards.result_turn(result, home=home, away=away)
         if not role:
             return
-        turn = Turn(role, text, self.runtime.clock(), status=status)
+        # R-4C-2: a rejection's class and codes go with the notice (stored in its
+        # ``checked`` list, never shown and never sent to the model)
+        from .collaboration import diagnostic_marks
+
+        turn = Turn(role, text, self.runtime.clock(), diagnostic_marks(result), status=status)
         with s.lock:
             s.thread(fid).add(turn)
         seqs = self.sessions.persist(s, fid, [turn])
@@ -592,6 +597,20 @@ class LucyService:
             return card
         return self.propose_your_view(card["args"], fixture_id, reply_seq=reply_seq,
                                       selected=selected, acks=acks)  # fmt: skip
+
+    def your_view_selection(self, fixture_id, reply_seq: int) -> tuple | None:
+        """CP9.7 Stage 4C (R-4C-6): the card's current ticked rows and acknowledgements as
+        ``(rows, acks)`` sets of the checklist values, or None when the card is gone or
+        settled. The page compares with it so a redraw that merely re-mounts the card
+        (the same values) changes nothing."""
+        card = self.open().your_view_cards.get((int(fixture_id), int(reply_seq)))
+        if card is None or card.get("outcome") is not None or not card.get("proposal"):
+            return None
+        p = card["proposal"]
+        rows = {f"{r['key']}|{r['side']}" for r in p.get("rows") or () if r.get("selected")}
+        needs = [k for k, v in (p.get("needs") or {}).items() if v]
+        acks = {k for k in needs if (p.get("acks") or {}).get(k)}
+        return rows, acks
 
     def apply_your_view(self, fixture_id, reply_seq: int, *, bound: dict | None) -> dict:
         """The owner pressed Apply: the desk applies exactly the approved proposal or says

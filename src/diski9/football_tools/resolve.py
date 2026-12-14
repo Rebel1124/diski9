@@ -32,6 +32,10 @@ FIXTURE_WINDOW = timedelta(days=60)  # upcoming fixtures considered by fixture r
 MAX_CANDIDATES = 5
 _STOP = {"fc", "afc", "cf", "sc", "ac", "the", "club", "de"}
 _SPLIT = re.compile(r"\s+(?:v|vs|versus|against|and|-|x)\s+|\s+v\.\s+", re.I)
+# CP9.7 Stage 4C (R-4C-5): club suffixes people add to a stored short name
+# ("Coventry City" for a stored "Coventry", "Hull City" for "Hull")
+_SUFFIXES = {"city", "town", "united", "utd", "athletic", "rovers", "albion", "county",
+             "wanderers", "hotspur", "rangers", "wednesday", "orient"}  # fmt: skip
 _DEICTIC = re.compile(r"^(?:this|that|the)\s+(?:match|game|fixture|one)$|^(?:it|this|that)$", re.I)
 
 # Curated aliases (D-A5): familiar names and abbreviations -> the provider's stored
@@ -133,8 +137,16 @@ def match_team(query: str, universe: dict[int, Team]) -> tuple[str, list[Team], 
         hits = [t for t in universe.values() if normalise(t.name) == target]
         if len(hits) == 1:
             return "exact", hits, "alias"
-    # whole-word containment ("Manchester" -> both Manchester clubs) and fuzzy spelling
+    # a stored short name plus a familiar club suffix ("Coventry City" -> "Coventry"):
+    # exact only when exactly one team's whole name is the query without suffixes
     words = set(cq.split())
+    if words & _SUFFIXES:
+        bare = [t for t in universe.values()
+                if (tw := set(_core(t.name).split())) and tw < words
+                and not (words - tw) - _SUFFIXES]  # fmt: skip
+        if len(bare) == 1:
+            return "exact", bare, "suffix"
+    # whole-word containment ("Manchester" -> both Manchester clubs) and fuzzy spelling
     contain = [t for t in universe.values() if words and words <= set(_core(t.name).split())]
     if len(contain) > 1:
         return "ambiguous", contain, "partial"

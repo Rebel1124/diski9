@@ -31,14 +31,14 @@ PARAMETERS = {
     "properties": {"question": {"type": "string", "maxLength": 300}},
 }
 DESCRIPTION = (
-    "Check one narrow, current football fact on the web, for example 'Has Rodri been ruled "
-    "out of Saturday's match?', when the answer genuinely matters to what the owner asked "
-    "and it is not in your research or Diski 9's football data. A bounded paid check (up to "
-    "about US$0.16), at most one per reply; never for odds, prices or betting value, and "
-    "never routinely. Report what it found as an outside report with its sources and dates: "
-    "it is not part of your sealed research and never changes an adjustment by itself. If "
-    "it could not be verified, say so plainly. A different reading of facts already "
-    "established needs no fact-check."
+    "Check one narrow, current football fact on the web (for example 'Has Rodri been ruled "
+    "out of Saturday's match?') when the answer genuinely matters to what the owner asked "
+    "and it is not in your research or Diski 9's data. A bounded paid check (up to about "
+    "US$0.16), at most one per reply; never for odds, prices or betting value, never "
+    "routinely. Report it as an outside report with sources and dates: not part of your "
+    "sealed research, and it never changes an adjustment by itself. If it could not be "
+    "verified, say so plainly. A different reading of facts already established needs no "
+    "fact-check."
 )
 WHY = {
     "one_per_turn": "Only one fact-check per reply; answer with what you have.",

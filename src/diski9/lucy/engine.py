@@ -62,6 +62,15 @@ TURN_DEADLINE_S = 60.0
 # CP9.7 Stage 4A decision: the instructions, the twenty tool schemas and a portfolio
 # snapshot alone fill most of 24,000 by a third call (see the Stage 4A readiness record).
 TURN_RESERVATION = {"openai_input": 64_000, "openai_output": 2_400}
+# CP9.7 Stage 4C (R-4C-5): sent only with the turn's last permitted call
+FINAL_CALL_NOTE = {
+    "role": "developer",
+    "content": "This is your last step for this reply: no further tools can be used. Answer "
+    "now from the results you already have. If something you set out to check is still "
+    "missing (for example a comparison that did not run), say plainly what you established "
+    "and what remains unresolved; never give figures you did not receive and never imply an "
+    "unfinished check succeeded. Do not ask the owner to send the same question again.",
+}
 TOOL_RESULT_CHARS = 12_000  # one tool result in the model's input
 DROP_FIRST = (
     "history",
@@ -109,6 +118,8 @@ MESSAGES = {
     "not_authorised": "Lucy is available to the owner only.",
     "disabled": "Lucy is switched off at the moment.",
     "busy": "Lucy is busy with another request. Try again in a moment.",
+    "duplicate": "You sent the same message while Lucy was still answering it, so it wasn't "
+    "sent a second time and nothing extra was charged.",
     "budget": "This month's AI allowance has been reached, so Lucy can't reply now. Viewing "
     "football data and ratings still works.",
     "daily_limit": "Today's conversation limit has been reached. Try again tomorrow.",
@@ -119,11 +130,15 @@ MESSAGES = {
     "model_failed": "Lucy couldn't get an answer from the AI service just now. Please try "
     "again in a moment.",
     "model_not_offline": "Lucy is unavailable in this environment.",
-    "turn_limit": "Lucy reached an internal limit before she could finish that answer. That's "
-    "a limit on our side, not a problem with your question. Please send it again.",
-    "incomplete": "Lucy's answer was cut short by an internal length limit, so it isn't shown. "
-    "Please send your question again.",
-    "empty_reply": "Lucy didn't produce an answer that time. Please send your question again.",
+    # CP9.7 Stage 4C (R-4C-5, package D): a limit that the same question would very likely
+    # meet again is never answered with "send it again"; a narrower question is offered
+    "turn_limit": "Lucy couldn't finish that answer within one reply. That's a limit on our "
+    "side, not a problem with your question. Asking the same thing again would probably stop "
+    "at the same point, so try one part at a time (for example, one comparison per message).",
+    "incomplete": "Lucy's answer was longer than one reply allows, so it isn't shown. Asking "
+    "for a shorter answer, or one part at a time, will usually work.",
+    "empty_reply": "Lucy didn't produce an answer that time. Nothing was changed; you can ask "
+    "again.",
     "tool_failed": "Lucy couldn't read the football data she needed for that answer. Please "
     "try again.",
 }
@@ -339,7 +354,8 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
 
     def loop(h):
         work = list(items)
-        for _ in range(MAX_MODEL_CALLS):
+        for i in range(MAX_MODEL_CALLS):
+            final = i == MAX_MODEL_CALLS - 1
             authorise_before_dispatch(rt, owner)  # refusal: settled not_sent if first
             # one more call must fit inside the reserved units (a full call's worth)
             per_call = {k: v // MAX_MODEL_CALLS for k, v in TURN_RESERVATION.items()}
@@ -349,7 +365,11 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
                 raise ModelFailure("cancelled")
             state["calls"] += 1
             try:
-                step = model.respond(assistant.instructions, work, tools)
+                # R-4C-5: the last permitted call is kept for the reply - no further tool
+                # may be called, so the owner gets an answer from what is established
+                step = model.respond(assistant.instructions,
+                                     work + [FINAL_CALL_NOTE] if final else work, tools,
+                                     final=final)  # fmt: skip
             except ModelFailure as exc:
                 state["usage"] = _add(state["usage"], exc.usage)
                 raise
@@ -358,6 +378,8 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
                 if not step.text:
                     raise ModelFailure("empty_reply")
                 return step.text
+            if final:  # a tool asked for on the reply-only call is never run (R-4C-5)
+                raise ModelFailure("turn_limit", detail="final_call_tool_request")
             for call in step.calls:
                 state["tools"] += 1
                 if state["tools"] > MAX_TOOL_CALLS:

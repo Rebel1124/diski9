@@ -63,16 +63,14 @@ CHECKED = {
 
 
 PORTFOLIO_SNAPSHOT_DESCRIPTION = (
-    "A read-only snapshot of the owner's saved Weekly Challenge portfolio (the current round "
-    "by default): the saved draft against the current edition and any confirmed submission "
-    "(frozen), one row per original position, the configuration, the existing engine's "
-    "figures per probability perspective (market, Diski 9 when all nine have one, Your View "
-    "with its composition) with both headline figures - all nine winning and recovering the "
-    "allocation - selection-level probabilities, reference odds, differences and estimated "
-    "EV, and research coverage. part: overview (start here: headline figures and compact "
-    "rows), draft_detail or submission_detail (every figure of one portfolio). Use it for "
-    "any portfolio review and again after the owner says something changed. It changes "
-    "nothing and starts no research."
+    "A read-only snapshot of the owner's saved Weekly Challenge portfolio (current round by "
+    "default): the saved draft against the current edition and any confirmed submission "
+    "(frozen), one row per position, the configuration and the engine's figures per "
+    "perspective (market; Diski 9 when all nine have one; Your View with its composition) "
+    "with both headline figures, selection-level probabilities, reference odds, "
+    "differences, estimated EV and research coverage. part: overview (start here), "
+    "draft_detail or submission_detail (every figure of one portfolio). It changes nothing "
+    "and starts no research."
 )
 
 
@@ -80,18 +78,16 @@ PORTFOLIO_PARTS = ("overview", "draft_detail", "submission_detail")
 
 
 PORTFOLIO_WHAT_IF_DESCRIPTION = (
-    "A temporary, read-only hypothetical comparison: the owner's saved draft (current "
-    "edition) or confirmed submission (its own frozen edition, historical only) with one or "
-    "two explicitly named replacements applied together, against the unchanged portfolio, on "
-    "ONE basis (market, model = Diski 9, or your_view). Positions are the zero-based pos of "
-    "the portfolio_snapshot rows; the replacement is a match (fixture_id, from the snapshot, "
-    "the match in context or resolve_fixture) and its market and outcome. Leave the second "
-    "replacement's four fields null for a single change. Returns both portfolios' figures "
-    "and the differences, or an issue code and no figures for an invalid scenario. Only for "
-    "an alternative the owner named and asked to compare (or agreed to after you offered): "
-    "never to search, rank or optimise. At most two calls per reply. It never saves or "
-    "changes anything and starts no research. snapshot_fingerprint: the fingerprint of the "
-    "snapshot being discussed, or null."
+    "A temporary, read-only comparison: the owner's saved draft (current edition) or "
+    "confirmed submission (its own frozen edition) with one or two named replacements "
+    "applied together, against the unchanged portfolio, on ONE basis (market, model = "
+    "Diski 9, or your_view). position_N: the zero-based pos of the portfolio_snapshot row "
+    "replaced. fixture_id_N: null for a different pick on that row's own match (no lookup "
+    "needed); otherwise from the snapshot rows or the match in context; resolve_fixture only "
+    "for a match in neither. Leave all four fields of the second replacement null for one "
+    "change. snapshot_fingerprint: the fingerprint of the snapshot you discussed, or null. "
+    "Returns both portfolios' figures and the differences, or an issue code and no figures "
+    "for an invalid scenario."
 )
 
 
@@ -105,7 +101,7 @@ def _what_if_schema() -> dict:
         "portfolio": {"type": "string", "enum": ["draft", "submission"]},
         "basis": {"type": "string", "enum": ["market", "model", "your_view"]},
         "position_1": pos,
-        "fixture_id_1": fid,
+        "fixture_id_1": fid | {"type": ["integer", "null"]},
         "market_1": {"type": "string", "enum": list(MARKETS)},
         "outcome_1": {"type": "string", "enum": list(OUTCOMES)},
         "position_2": pos | {"type": ["integer", "null"]},
@@ -136,11 +132,15 @@ def _what_if_runner(owner_tools) -> Callable[[dict], dict]:
                 "the comparisons already made; the owner can ask for another one next.",
             }
         second = (a["position_2"], a["fixture_id_2"], a["market_2"], a["outcome_2"])
-        if any(v is None for v in second) and any(v is not None for v in second):
+        # fixture_id null = the replaced selection's own match (Stage 4C, R-4C-5)
+        named = (second[0], second[2], second[3])
+        if (any(v is None for v in named) and any(v is not None for v in named)) or (
+                second[0] is None and second[1] is not None):  # fmt: skip
             return {
                 "status": "refused",
                 "reason": "invalid_arguments",
-                "message": "the second replacement needs all four fields, or none.",
+                "message": "the second replacement needs a position, market and outcome, or "
+                "nothing at all.",
             }
         reps = [(a["position_1"], a["fixture_id_1"], a["market_1"], a["outcome_1"])]
         if second[0] is not None:
@@ -222,6 +222,7 @@ def _validate(spec: ToolSpec, args) -> dict:
             (tt == "integer" and isinstance(v, int) and not isinstance(v, bool))
             or (tt == "string" and isinstance(v, str))
             or (tt == "null" and v is None)
+            or (tt == "boolean" and isinstance(v, bool))  # Stage 4C: retry_requested
             # CP9.7 Stage 2d correction: arrays of strings (``propose_your_view.areas``),
             # each item checked against the item enum, no repeats, within maxItems
             or (tt == "array" and isinstance(v, list) and _array_ok(sch, v))

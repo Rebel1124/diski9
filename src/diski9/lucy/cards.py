@@ -23,9 +23,19 @@ from .challenges import _up, _xg, card_lines
 from .collaboration import assessment_reserved_usd
 from .research import AREAS
 
+# CP9.7 Stage 4C (R-4C-3): one voice (the notice speaks about Lucy, never "my ... her"),
+# and no invitation to repeat a paid attempt that would likely fail the same way. A
+# transient failure may be tried again; a rejected one is discussed instead.
 FAILED_NOTICE = (
-    "Your point is recorded, but my reassessment didn't complete{why}. Ask me again if "
-    "you'd like me to try."
+    "Your point is recorded, but Lucy's reassessment didn't complete{why}. Nothing was "
+    "changed. You can ask her to try again."
+)
+REJECTED_NOTICE = (
+    "Your point is recorded, but Lucy's reassessment didn't pass the research checks, so "
+    "nothing was changed: no number moved and nothing was validated. You can still talk it "
+    "through with her: what's established, what's uncertain, and what would change her "
+    "view. Another formal reassessment of the same point is only worthwhile with new "
+    "evidence or new reasoning."
 )
 WHY = {
     "budget": " (the AI allowance couldn't cover it)",
@@ -33,7 +43,6 @@ WHY = {
     "provider_busy": " (the AI service was busy)",
     "timeout": " (it took too long)",
     "already_used": " (that confirmation had already been used)",
-    "rejected": " (her reply didn't pass the research checks, so nothing changed)",
 }
 CHARGED = " This attempt still used a small amount of the month's AI allowance."
 STALE = "That card is out of date, so nothing was done. Here is the latest view."
@@ -165,6 +174,8 @@ def result_turn(result: dict, *, home: str = "the home side",
         return "lucy", text, "ok"
     if oc in ("answered", "busy"):
         return "", "", ""  # nothing to report: already answered, or in flight elsewhere
+    if oc == "rejected":
+        return "notice", REJECTED_NOTICE + (CHARGED if charged else ""), "failed"
     why = WHY.get(result.get("reason") or oc, "")
     text = FAILED_NOTICE.format(why=why) + (CHARGED if charged else "")
     return "notice", text, "failed"

@@ -244,7 +244,9 @@ def test_incomplete_and_failed_responses_are_recognised(store):
     s = svc.open()
     _, res = svc.send(s.session_id, "Hello")
     assert res.reason == "incomplete" and res.detail == "incomplete:max_output_tokens"
-    assert "cut short" in res.message and s.thread().turns[-1].text == res.message
+    assert "one part at a time" in res.message  # Stage 4C: never "send it again"
+    assert "send your question again" not in res.message
+    assert s.thread().turns[-1].text == res.message
 
 
 # ------------------------------------------------------------- WP2: presentation

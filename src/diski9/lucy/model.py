@@ -65,12 +65,15 @@ class ScriptedModel:
 
     offline = True  # positively offline: no network code, no credentials
 
-    def respond(self, instructions: str, items: list[dict], tools: list[dict]) -> ModelStep:
+    def respond(
+        self, instructions: str, items: list[dict], tools: list[dict], *, final: bool = False
+    ) -> ModelStep:
         self.calls.append(
             {
                 "instructions": instructions,
                 "items": list(items),
                 "tools": [t["name"] for t in tools],
+                "final": final,
             }
         )
         if callable(self.script):
@@ -132,7 +135,12 @@ class OpenAIConversationModel:
     timeout_s: float = 45.0
     name: str = "openai"
 
-    def respond(self, instructions: str, items: list[dict], tools: list[dict]) -> ModelStep:
+    def respond(
+        self, instructions: str, items: list[dict], tools: list[dict], *, final: bool = False
+    ) -> ModelStep:
+        """``final``: the turn's last permitted call (CP9.7 Stage 4C, R-4C-5). The tools are
+        still listed, so the cached prefix is unchanged, but the model may not call one
+        (``tool_choice`` ``none``): it answers from the results it already has."""
         payload = {
             "model": self.model,
             "instructions": instructions,
@@ -141,6 +149,8 @@ class OpenAIConversationModel:
             "max_output_tokens": self.max_output_tokens,
             "store": False,
         }
+        if final:
+            payload["tool_choice"] = "none"
         try:
             resp = self.client.with_options(timeout=self.timeout_s).responses.create(**payload)
         except Exception as exc:  # noqa: BLE001 - provider errors become a failure code

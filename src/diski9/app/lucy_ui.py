@@ -1126,6 +1126,13 @@ SEND_JS = (
         }
         return none;
     }
+    // CP9.7 Stage 4C (R-4C-6): one request at a time. While Lucy's Thinking indicator is
+    // in a transcript a turn is in flight: Send, Enter and the chips do nothing (any newly
+    // typed text stays in the box). The reply, a failure or a cancellation redraws the
+    // transcript from the saved history, which removes the indicator.
+    const busy = (transcripts || []).some(x => (Array.isArray(x) ? x : (x ? [x] : []))
+        .some(c => c && c.props && c.props.className === 'lucy-msg lucy typing'));
+    if (busy) { return none; }
     let text = '';
     if (t.type === 'lucy-chip') {
         const k = (chipIds || []).findIndex(c => c.w === t.w && c.i === t.i);
@@ -1322,6 +1329,10 @@ def register(app) -> None:
         persisted both turns), or say plainly that the live connection failed."""
         svc = service()
         if not reply or svc is None:
+            raise PreventUpdate
+        if reply.get("reason") == "duplicate":
+            # Stage 4C (R-4C-6): the worker did not run a repeat of the message it is
+            # still answering; the original's message and Thinking stay as they are
             raise PreventUpdate
         try:
             s = svc.open()
@@ -1618,6 +1629,15 @@ def register(app) -> None:
         ack = next((v for v, i in zip(acks, ack_ids, strict=False)
                     if (i["f"], i["s"], i["w"]) == (f, seq, w)), None) or []  # fmt: skip
         if sel is None:
+            raise PreventUpdate
+        # CP9.7 Stage 4C (R-4C-6): a redraw re-mounts the card and Dash fires this again
+        # with the same values. Only a real change is acted on; otherwise the transcript
+        # (with the owner's pending message and Thinking) is left exactly as it is.
+        try:
+            now = svc.your_view_selection(f, seq)
+        except LucyRefused:
+            raise PreventUpdate from None
+        if now is None or (set(sel), set(ack)) == now:
             raise PreventUpdate
         try:
             svc.reselect_your_view(f, seq, [tuple(x.split("|")) for x in sel],

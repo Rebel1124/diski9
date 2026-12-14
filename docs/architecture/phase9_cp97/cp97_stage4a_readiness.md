@@ -1000,3 +1000,112 @@ Nothing below is implemented. No paid call, limit change, integrated CI, migrati
 The owner watches the message and Thinking throughout.
 
 **Optional, owner decision:** collaborative Your View application after a discussion. This is outstanding since S2, and its cost depends on whether a formal reassessment runs (R-4C-4).
+
+## 23. Stage 4C implementation record (packages A to J, owner-approved 14 Dec 2026)
+
+Authorised: packages A to J; intermediate `[skip ci]` commits to `feature/phase-9-lucy`. Not done, as instructed: no paid call, no live session, no limit change (four model calls, six tool calls, 64,000 input tokens), no integrated CI (K), no migration, no football-store change, no API-Football request, no CP9.7 closure, no CP9.8.
+
+### 23.1 What changed
+
+| Package | Change | Where |
+|---|---|---|
+| A | Snapshot and match-in-context first; `resolve_fixture` only for a match in neither. A same-match alternative passes `fixture_id: null`: the comparison takes the replaced row's match from the saved portfolio and re-checks it inside its own snapshot (refused as `portfolio_changed` if it moved). The resolver accepts a stored short name plus a club suffix ("Coventry City" → "Coventry", exact only when unique). | `assistant.WHAT_IF_RULES`, `registry` (schema, runner, description), `owner_tools/tools.py`, `football_tools/resolve.py` |
+| B | The last permitted call keeps the same instructions and tools (cached prefix unchanged) but is sent with `tool_choice: none` and a closing note: answer from what is established, say what is unresolved, never invent figures or imply an unfinished check succeeded, never ask for the same question again. A tool requested on that call is never run. Limits unchanged. | `engine.py`, `model.py` |
+| C | Consolidation (§23.2). | `assistant.py`, tool descriptions |
+| D | Failure notices by cause: `turn_limit` and `incomplete` suggest one part at a time and never "send it again"; a rejected reassessment says nothing changed and nothing was validated, suggests discussing it, and says a new formal reassessment is worthwhile only with new evidence or reasoning. | `engine.MESSAGES`, `cards.py`, `collaboration.MESSAGES` |
+| E | The Your View card's selection callback ignores a remount (values unchanged). Send, Enter and chips do nothing while Thinking is shown. Server side: a repeated request id is never answered twice, and the same text for the same match arriving while it is still being answered is refused before any turn (no charge); the same question after the answer runs normally. A duplicate refusal never redraws the page. | `lucy_ui.py`, `service.your_view_selection`, `worker.TextBridge`, `engine.MESSAGES["duplicate"]` |
+| F | R-4C-1 in the general "Probability, price and value" rule: lead with positive, negative or roughly fair; EV as a percentage; fair odds and probability where relevant; edge is not positive EV; credits per allocation only for portfolio figures or when asked; query a quoted price far from the last market price. | `assistant.WORKSPACE_RULES` |
+| G | R-4C-2: a rejected reassessment is classified (`safeguard`, `invalid_response`, `conflict`, `defect`) with validator codes only, logged with the lookup id and stored with the failure notice (its `checked` list: never shown, never sent to the model). `reconcile` lists them. Previously unhandled errors in normalisation are now classified instead of ending the job silently. | `collaboration.py`, `service._post_result`, `live_session.cmd_reconcile` |
+| H | R-4C-3: one voice in notices ("Lucy's reassessment ..."), and the instructions say that a reply starting a reassessment still gives an immediate football reading; after a rejection Lucy keeps discussing from established facts and never presents an unvalidated number as agreed. | `cards.py`, `assistant.WORKSPACE_RULES` |
+| I | R-4C-4: four levels in the instructions (conversation, conditional agreement, formal reassessment, Your View via the owner's Apply). After a recorded rejection of the waiting point, a retry is refused unless the owner explicitly asks to try again (`retry_requested: true`); transient failures are unaffected. | `assistant.py`, `challenges.py` (`rejected_in`, `retry_requested`) |
+
+### 23.2 Instruction consolidation (package C)
+
+| | Before 4C (`02c1386`) | After 4C | Change |
+|---|---|---|---|
+| Instructions | 21,780 | 20,753 | −4.7% |
+| Tool schemas (20 tools, JSON) | 14,991 | 13,884 | −7.4% |
+| **Fixed prefix per call** | **36,771** | **34,637** | **−5.8%** |
+
+The 15% target was **not reached**. Consolidation removed about 3,600 characters, but the guidance the owner required in this stage (R-4C-1, the four levels and the post-rejection behaviour of R-4C-3/4, the same-match path, `retry_requested`) added about 1,500. Every remaining sentence is either a pinned accepted rule (the 2a, 3a and 3b tests pin about 90 phrases verbatim) or connective text already cut back. No safeguard was removed to reach a number. Options that would reach 15% are all owner decisions (§23.6).
+
+**Traceability: what moved or was removed, and where the rule now lives.**
+
+| Removed or merged | Surviving authoritative location |
+|---|---|
+| Collaboration: "call draft_challenge only with what is genuinely new (reconsideration ... list)" | `draft_challenge` description (reconsideration, new_reasoning) and the schema enum |
+| Collaboration and draft description: "A different reading of facts already established needs no fact-check" | `fact_check` description (verbatim; pinned) |
+| Workspace: add-when-no-adjustment, ask-when-ambiguous, "say briefly that you'll take a proper look", "a draft is not a decision" | `draft_challenge` description (verbatim pins kept); workspace level (3) "without predicting the outcome" |
+| Portfolio "Probability and price" | General "Probability, price and value" (all pinned phrases verbatim, merged with R-4C-1; tests now check the full instructions) |
+| Portfolio: "read it again ... say the earlier figures no longer apply" | Same paragraph, "say the portfolio changed (read it again too before restating figures ...)" |
+| Snapshot description: "use it for any portfolio review and again after a change" | Portfolio rules |
+| What-if description: owner-named only, no search or optimisation, two per reply, "starts no research" | `WHAT_IF_RULES` (pinned) and the registry's per-turn `scenario_limit`; read-only in "comparisons are read only" |
+| What-if rules: position and fingerprint mechanics | What-if description (`position_N`, `snapshot_fingerprint`) |
+| What-if rules: example "(more likely to recover the allocation, slightly lower estimated return)" | Removed (example only); the rule "explain the trade-off" stays |
+| Examples in `propose_your_view` and `explore_scenario` descriptions | Fewer examples; every rule and pinned phrase kept |
+
+### 23.3 Headroom (calibrated token measurement, Stage 4A method)
+
+- Fullest supported turn (12-turn history at its limit, snapshot, two comparisons, reply): room before the fourth call is **5,566 tokens** (was 4,027 after 4B; pinned test requires more than 4,000). Under the +20% stress profile it still stops at the room gate, as before.
+- The S3b comparison now needs three calls (snapshot, comparison, reply) instead of the five it effectively needed live; the four-call limit leaves one spare, and the fourth call is always a reply.
+
+### 23.4 Collaborative Your View: technical blocker for the live demonstration (reported for decision)
+
+The collaborative path is implemented end to end: reassessment, then a settled discussed view, then `propose_your_view` with source `discussed`, then the deterministic preview and Apply. It is covered offline (Stage 2c/2d tests).
+
+On the owner's Mac, however, the Brentford v Newcastle discussion still has the **S2 point waiting** (rejected in S2, before diagnostics existed). While a point waits:
+- the "discussed" source is refused (`discussion_waiting`);
+- any new reassessment request retries that waiting S2 point rather than starting the owner's new one.
+
+The judgement contract has no "withdraw an unanswered point" round; adding one would be a contract change and probably a migration, so it is not done.
+
+The cheapest way through, within the existing design:
+1. The owner explicitly asks Lucy to try the S2 point again. This is one paid reassessment, reserved US$0.085, typically charged US$0.02-0.04. Because the S2 rejection has no recorded diagnostic, the new gate allows it.
+2. If that completes, the thread is clear and the collaborative demonstration proceeds.
+3. If it is rejected again, the new diagnostics will finally show why, and the demonstration is blocked on that match pending the owner's decision.
+
+### 23.5 Proposed minimum live acceptance session (needs owner authorisation)
+
+One session, Brentford v Newcastle thread and the development round, owner messages in this order:
+
+| # | Purpose | Expected |
+|---|---|---|
+| 1 | Same Bournemouth-win comparison as S3b | Three calls; figures from the tool; no fixture lookup |
+| 2 | A comparison with an alternative on a match outside the portfolio | `resolve_fixture` once; completes |
+| 3 | One R-4C-1 value question (including a quoted price far from the market) | Positive/negative/fair first, EV %, fair odds, constructive query |
+| 4 | "Please try the point you couldn't finish last time again" | One paid reassessment of the S2 point; notice or Lucy's assessment; diagnostics if rejected |
+| 5 | A coherent football argument for changing one adjustment (owner's own reasoning, for example the size of the Newcastle Squad & Availability lift) | Lucy's immediate reading, then one paid reassessment |
+| 6 | Follow-up on her reassessed view (only if needed to settle) | Settled discussed view, or a clear reason she holds hers |
+| 7 | "Apply the view we agreed to my Your View" | Card from source `discussed`; deterministic preview; nothing saved until Apply |
+| 8 | After Apply: "confirm what was saved" | Only the agreed slot changed; original sealed research unchanged |
+
+Throughout, the owner watches the message and Thinking indicator (R-4C-6). Reconcile afterwards plus a read-only check that:
+- the sealed run is unchanged;
+- one application has source kind `judgement`;
+- only the agreed slot differs.
+
+**Spend.** Eight conversation turns at about US$0.04-0.05 each, plus up to three reassessments at about US$0.02-0.04 each: **estimated US$0.45-0.55**. Worst case at full reservations (eight turns at US$0.19 plus three reassessments at US$0.085): **US$1.78**, within the US$3 session cap.
+
+**Budget after S3b.** Programme US$1.338948 of US$5.5675, so US$4.228552 remains. Month to date about US$11.23 against the US$16 review point and the US$20 ceiling.
+
+### 23.6 Remaining limitations and risks
+
+- Prefix reduction 5.8%, not 15%. Options for the owner:
+  - (a) load the portfolio and what-if rules (about 9,100 characters, about 2,000 tokens) only from the call after a portfolio tool is used in a turn;
+  - (b) retire the two legacy portfolio tools superseded by `portfolio_snapshot` (`my_selections`, `my_portfolio_review`; about 600 characters);
+  - (c) review the accepted discussion guidance v3 (4,121 characters) for overlap.
+
+  Each has behavioural or acceptance implications; none is done.
+- Tool-choice behaviour on the final call is provider behaviour. It is enforced locally too: a tool requested then is never run.
+- The live tokeniser is unpublished; headroom figures are calibrated estimates.
+- Live reliability of reassessments is still unproven since S2 (R-4C-2 now records why).
+- The S3b duplicate turn: its trigger (re-send after the message vanished, or another cause) remains unconfirmed by the owner; both the browser and the server now prevent it.
+
+### 23.7 Validation
+
+- **New offline tests (17).** S3b replay ending in a reply on the final call; two comparisons still fit; a tool requested on the final call is never run; three-call path; suffix resolution; same-match arguments; guidance placement; duplicate request id and in-flight text refused before any turn; legitimate later repeat runs; rejection classification and marks; notice wording; diagnostics never shown or sent.
+- **PostgreSQL (3).** Same-match result identical to the explicit fixture; missing position refused; portfolio change between reads refused.
+- **Browser (4)**, with a Your View card present and a slowed turn: the message and Thinking stay visible until reply, failure notice or crash recovery (message back in the box); repeated Send, Enter and chip events start exactly one turn.
+- **Updated tests.** S3 retry tests now require an explicit retry request after a recorded rejection (and show the repeat starts nothing); the notice and incomplete wording; the relocated "Probability and price" pins (checked in the full instructions, verbatim).
+- **Deliberate breakages: 13 of 13 caught.** Final-call flag, tool_choice, final-call tool guard, suffix rule, same-match argument check, retry gate, diagnostic marks, rejection classification, duplicate request id, duplicate in-flight, rejected-notice wording, remount guard (browser), in-flight browser guard (browser).
+- **Regression.** Lucy-related offline suites 3,040 passed (2 skipped, both environment-only) before the final pin fixes; harnesses including the rigid, timid, drifter and sycophantic negative controls 480 passed after them; PostgreSQL and browser suites for Lucy, Your View, owner tools, portfolio and Stage 4B/4C 211 passed (23 files). Ruff check and format clean.

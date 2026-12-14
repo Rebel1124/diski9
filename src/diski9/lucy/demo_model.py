@@ -346,6 +346,8 @@ def _draft_args(text: str, research: dict) -> dict | None:
         "condition": None,
         "reconsideration": None,
         "new_reasoning": None,
+        # Stage 4C (R-4C-4): only an explicit request to try the point again
+        "retry_requested": True if _has(t, "try again", "try it again", "try that again") else None,
     }
 
 

@@ -42,14 +42,13 @@ PARAMETERS = {
     },
 }
 DESCRIPTION = (
-    "Calculate the owner's own hypothetical number for one adjustment, for example 'what "
-    "if City's Fitness & Scheduling were -0.10?' or 'what if Chelsea got +0.10 for "
-    "motivation?'. Use semantics 'replace' to replace your adjustment in that area for that "
-    "team, or 'add' for a separate extra effect. The Diski 9 Goal Model works out the "
-    "estimated goals and probabilities from your research. It is free and changes nothing: "
-    "it is the owner's scenario, not your view, so present it as theirs and give your own "
-    "opinion of it separately. Use it for hypotheticals; use draft_challenge only when the "
-    "owner clearly asks you to reconsider your own adjustment."
+    "Calculate the owner's own hypothetical number for one adjustment (for example 'what if "
+    "City's Fitness & Scheduling were -0.10?'): semantics 'replace' replaces your adjustment "
+    "in that area for that team, 'add' is a separate extra effect. The Diski 9 Goal Model "
+    "works out the estimated goals and probabilities from your research. It is free and "
+    "changes nothing: it is the owner's scenario, not your view, so present it as theirs "
+    "and give your own opinion separately. To reconsider your own adjustment, use "
+    "draft_challenge."
 )
 WORDS = {
     "no_research": "There's no research with numbers for this match to build a scenario on.",

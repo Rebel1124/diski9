@@ -639,6 +639,15 @@ def cmd_reconcile(_args) -> int:
                 "AND created_at >= :t"),
                 {"u": m["owner"], "t": m["started_at"]}).scalar()  # fmt: skip
             yv = _your_view_since(conn, m["owner"], m["started_at"])
+            # CP9.7 Stage 4C (R-4C-2): reassessment rejections since the start, as the
+            # codes stored with their notices (no conversation content)
+            diag = [
+                [x for x in (r[0] or []) if str(x).startswith("diagnostic:")]
+                for r in conn.execute(text(
+                    "SELECT checked FROM match_research.conversation_turns WHERE user_id = :u "
+                    "AND role = 'notice' AND created_at >= :t ORDER BY id"),
+                    {"u": m["owner"], "t": m["started_at"]}).all()
+            ]  # fmt: skip
     finally:
         eng.dispose()
     s = summarise(rows)
@@ -646,7 +655,9 @@ def cmd_reconcile(_args) -> int:
                       "conversation_turns": turns, "session_cap_usd": str(SESSION_CAP_USD),
                       "your_view_apply": bool(m.get("your_view_apply")),
                       "development_rounds": bool(m.get("development_rounds")),
-                      "your_view": yv}, indent=2, default=str))  # fmt: skip
+                      "your_view": yv,
+                      "reassessment_diagnostics": [d for d in diag if d]},
+                     indent=2, default=str))  # fmt: skip
     ok = not s["unsettled_lookups"] and Decimal(s["charged_usd"]) <= SESSION_CAP_USD
     ok &= yv is None or (
         not yv["not_persisted"] and (yv["applications"] == 0 or bool(m.get("your_view_apply")))

@@ -76,7 +76,7 @@ def card_tokens(svc, fid=D.MAIN, act=None):
     return out
 
 
-def challenge(svc, run=True):
+def challenge(svc, run=True, text=None):
     """R5: a concrete request starts the reassessment automatically once Lucy's reply is
     saved. Returns the action the server ran; ``run=False`` holds it back, as if the
     process stopped between saving the reply and starting the reassessment."""
@@ -89,7 +89,7 @@ def challenge(svc, run=True):
 
     svc.run_action = hold
     try:
-        svc.send(None, CONCRETE, bound=svc.binding())
+        svc.send(None, text or CONCRETE, bound=svc.binding())
     finally:
         del svc.run_action
     (tok, _bound) = seen[-1]
@@ -370,14 +370,22 @@ def test_failed_assessment_records_the_point_and_offers_an_explicit_retry(env, m
     challenge(svc)
     last = svc.open().thread().turns[-1]
     assert last.role == "notice" and "Your point is recorded" in last.text
-    assert "Ask me again if you'd like me to try" in last.text
+    # Stage 4C (R-4C-3/4): one voice, no invitation to repeat the same paid attempt, and
+    # the rejection's class and codes kept with the notice (never shown)
+    assert "didn't pass the research checks" in last.text and "her reply" not in last.text
+    assert "Ask me again" not in last.text and "new evidence or new reasoning" in last.text
+    assert any(m.startswith("diagnostic:invalid_response:") for m in last.checked)
+    assert "diagnostic:argument:A1" in last.checked
     d = svc.research_view(D.MAIN)["discussion"]
     assert d["awaiting_assessment"]["argument_id"] == "A1"  # recorded, unanswered
     first = assessments(svc)
     assert first == ["reservation", "settlement"]  # one attempt, no automatic retry
     assert card_tokens(svc, act="retry") == []  # no retry card: asking again is the retry
     monkeypatch.setattr(dr, "demo_assessment", real)
-    retry = challenge(svc)  # the owner asks again in conversation
+    # repeating the same point after a rejection starts nothing (R-4C-4)
+    svc.send(None, CONCRETE, bound=svc.binding())
+    assert assessments(svc) == first
+    retry = challenge(svc, text=CONCRETE + " Please try that again.")  # an explicit request
     assert confirm.verify(retry, user_id=demo_owner().user_id)["act"] == "retry"
     assert rounds(svc) == ["owner", "lucy"]  # never duplicated
     assert assessments(svc) == first + ["reservation", "settlement"]
@@ -396,7 +404,7 @@ def test_a_retry_card_used_after_its_attempt_failed_cannot_reserve_again(env, mo
     svc = researched(store)
     monkeypatch.setattr(dr, "demo_assessment", lambda payload: {"kind": "nonsense"})
     challenge(svc)
-    retry = challenge(svc, run=False)  # the owner asks again; held before it starts
+    retry = challenge(svc, run=False, text=CONCRETE + " Please try that again.")  # held
     p, owner = svc._owner()
     c = confirm.verify(retry, user_id=p.user_id)
     lid = confirm.lookup_id(c["n"])

@@ -134,6 +134,7 @@ PARAMETERS = {
         "condition",
         "reconsideration",
         "new_reasoning",
+        "retry_requested",
     ],  # fmt: skip
     "properties": {
         "area": {"type": "string", "enum": list(ALL_KEYS)},
@@ -147,33 +148,29 @@ PARAMETERS = {
         "condition": {"type": ["string", "null"], "maxLength": MAX_CONDITION},
         "reconsideration": {"type": ["string", "null"], "enum": [*eh.RECONSIDERATION_KINDS, None]},
         "new_reasoning": {"type": ["string", "null"], "maxLength": MAX_REASONING},
+        "retry_requested": {"type": ["boolean", "null"]},
     },
 }
 DESCRIPTION = (
-    "Start your formal reassessment of an adjustment (a bounded paid check, up to about "
-    "US${cost:.2f}, run automatically after your reply). Use it ONLY when the owner clearly "
-    "asks you to reconsider or change one of your adjustments, with a concrete direction "
-    "and, where stated, a size or a reason, for one area and side. Never for a question, an "
-    "explanation, an opinion without a request to change, or a hypothetical ('what if it "
-    "were -0.10?': use explore_scenario for that). semantics: 'replace' = the owner's value "
-    "instead of your adjustment on that area and side; 'add' = a separate new reason in "
-    "addition to your adjustments. If you have no adjustment on that area and side, use "
-    "'add' (nothing can be replaced). If you have one there and cannot tell which they "
-    "mean, or cannot tell whether they want a reassessment at all, ask them instead of "
-    "calling this. value: the owner's stated xG "
-    "value (e.g. '-0.15'), or null if they gave none. point: the owner's argument in their "
-    "own words. kind: how the owner describes it, if they did, else null. If an earlier "
-    "point is still waiting and the owner asks you to try again, call this again: that "
-    "point is retried, never recorded twice. Your reply should say briefly and naturally "
-    "that you'll take a proper look; never state the outcome before the reassessment. "
-    "reconsideration and new_reasoning: null the first time a point is raised. When the "
-    "owner returns to a point you have already reassessed (the research tool's "
-    "discussion.effects), set reconsideration to what is genuinely new (new_evidence, "
-    "new_consideration, clarification, reinterpretation, magnitude_argument, or settlement "
-    "of a point still in dispute) and new_reasoning to that new consideration in a short "
-    "sentence; a settlement also needs a value and its football reason. Repetition, "
-    "rephrasing or pressure is not new: discuss it in your reply instead. A different "
-    "reading of facts already established needs no fact-check."
+    "Start your formal reassessment of one of your adjustments (a bounded paid check, up to "
+    "about US${cost:.2f}, run automatically after your reply), only when the owner clearly "
+    "asks you to reconsider or change it, with a concrete direction for one area and side; "
+    "never for a question, an explanation, an opinion or a hypothetical (that is "
+    "explore_scenario). semantics: 'replace' = the owner's value instead of your adjustment "
+    "there; 'add' = a separate new reason on top. If you have no adjustment on that area "
+    "and side, use 'add'. If you have one there and cannot tell "
+    "which they mean, or whether they want a reassessment at all, ask instead. value: the "
+    "owner's stated xG change (e.g. '-0.15') or null; point: their argument in their own "
+    "words; kind: how they describe it, else null. If an earlier point is still waiting and "
+    "the owner asks you to try again, call this again: that point is retried, never "
+    "recorded twice (retry_requested: true only when they explicitly asked to try it again, "
+    "else null). Say briefly that you'll take a proper look; never state the outcome before "
+    "the reassessment. reconsideration and new_reasoning: null the first time a point is "
+    "raised. When the owner returns to a point already reassessed (discussion.effects), set "
+    "reconsideration to what is genuinely new (a settlement is of a point still in "
+    "dispute) and new_reasoning to it in a short sentence; a settlement also needs a value "
+    "and its football reason. Repetition, rephrasing or pressure is not new: discuss it in "
+    "your reply instead."
 )
 
 MESSAGES = {
@@ -190,6 +187,13 @@ MESSAGES = {
     "empty_point": "Include the owner's argument.",
     "unanswered": "An earlier point is still waiting for your reassessment. Tell the owner "
     "you'll try that one again now (it is retried, not recorded twice).",
+    # CP9.7 Stage 4C (R-4C-4): the waiting point's last attempt failed the research checks
+    "retry_after_rejection": "Your last reassessment of the point still waiting didn't pass "
+    "the research checks, and another attempt at the same point would very likely fail the "
+    "same way, so none was started. Discuss it in your reply instead: what is established, "
+    "what is uncertain, any conditional view (for example: if it's confirmed, I'd remove "
+    "it) and what would change your view. Only if the owner explicitly asks you to try that "
+    "point again, call this again with retry_requested true.",
     "frozen": "This discussion was based on research that has since been revised.",
     # K-9 (CP9.7 Stage 2a): returning to a point already reassessed. The message is in
     # plain football words (Lucy may say it as it stands); how to call the tool again is
@@ -384,12 +388,27 @@ def repeat_guard(history: dict | None, reconsideration: str | None, reasoning: s
     return None
 
 
+def rejected_in(session):
+    """R-4C-4: whether a recorded attempt at a waiting argument was rejected, read from the
+    conversation's notices (their owner-invisible diagnostic marks, R-4C-2)."""
+
+    def rejected(fixture_id, argument_id) -> bool:
+        mark = f"diagnostic:argument:{argument_id}"
+        return any(t.role == "notice" and mark in (t.checked or ())
+                   for t in session.thread(fixture_id).turns)  # fmt: skip
+
+    return rejected
+
+
 @dataclass
 class DraftCollector:
     """The ``draft_challenge`` tool for one turn: validates each call and keeps the last
     valid draft for the server to reassess after the reply is saved."""
 
     view_for: object  # fixture id -> research view with discussion
+    # R-4C-4: (fixture id, argument id) -> whether an attempt at that waiting point was
+    # recorded as rejected (the notice's diagnostic marks); None = never known
+    rejected: object = None
     draft: dict | None = None
     retry: dict | None = None  # R5: a waiting argument to try again (with its run)
     calls: list = field(default_factory=list)
@@ -401,6 +420,12 @@ class DraftCollector:
         if out.draft is not None:
             self.draft, self.retry = out.draft, None
         elif out.retry is not None:
+            aid = out.retry.get("argument_id")
+            if (self.rejected is not None and aid and self.rejected(fixture_id, aid)
+                    and args.get("retry_requested") is not True):  # fmt: skip
+                self.calls[-1] = "retry_after_rejection"
+                return {"status": "refused", "reason": "retry_after_rejection",
+                        "message": MESSAGES["retry_after_rejection"]}  # fmt: skip
             self.draft = None
             self.retry = {
                 **out.retry,
@@ -500,5 +525,5 @@ def argument_from(draft: dict, *, home: str, away: str, number: int) -> tuple[di
 
 __all__ = ["DESCRIPTION", "DRAFT_VERSION", "GUARD_HINT", "GUARD_REASONS", "PARAMETERS",
            "DraftCollector", "DraftOutcome",
-           "argument_from", "card_lines", "repeat_guard", "substantive_words",
-           "validate"]  # fmt: skip
+           "argument_from", "card_lines", "rejected_in", "repeat_guard",
+           "substantive_words", "validate"]  # fmt: skip

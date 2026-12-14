@@ -272,6 +272,7 @@ def _draft(view, value="-0.25", *, kind=None, reason=None, side="home", area="sq
         "condition": None,
         "reconsideration": kind,
         "new_reasoning": reason,
+        "retry_requested": None,
     }
     return drafts.validate(args, view, fixture_id=1, numbers=True)
 

@@ -768,17 +768,39 @@ class OwnerTools:
         refused = self._check()
         if refused:
             return refused
-        try:
-            reps = what_if.parse_replacements(replacements)
-        except ValueError as exc:
-            return _bad("invalid_request", str(exc))
         if portfolio_kind not in what_if.KINDS or basis not in what_if.BASES:
             return _bad("invalid_request", "portfolio must be draft or submission; basis "
                         "market, model or your_view.")  # fmt: skip
+        items = [list(r) if isinstance(r, (list, tuple)) else r for r in (replacements or ())]
+        same = [it for it in items if isinstance(it, list) and len(it) == 4 and it[1] is None]
+        pinned = {}
+        if same:
+            # CP9.7 Stage 4C (R-4C-5): a different pick on the replaced selection's own
+            # match. Its fixture comes from the saved portfolio itself (no lookup), and is
+            # checked again in the comparison's own snapshot below.
+            first = self._portfolio_state(round_code, coverage=False)
+            if isinstance(first, env.ToolResult):
+                return first
+            pinned = _row_fixtures(first, portfolio_kind)
+            for it in same:
+                fid = pinned.get(it[0]) if isinstance(it[0], int) else None
+                if fid is None:
+                    return _bad("invalid_request", "no saved selection at that position.")
+                it[1] = fid
+        try:
+            reps = what_if.parse_replacements([tuple(it) if isinstance(it, list) else it
+                                               for it in items])  # fmt: skip
+        except ValueError as exc:
+            return _bad("invalid_request", str(exc))
         st = self._portfolio_state(round_code, alt_fids={r.fixture_id for r in reps},
                                    coverage=False)  # fmt: skip
         if isinstance(st, env.ToolResult):
             return st
+        if same:
+            now = _row_fixtures(st, portfolio_kind)
+            if any(now.get(it[0]) != it[1] for it in same):
+                return _bad("portfolio_changed", "the saved portfolio changed while the "
+                            "comparison was prepared; read the snapshot again.")  # fmt: skip
         out = what_if.compare(st, kind=portfolio_kind, basis=basis, replacements=reps,
                               based_on=based_on)  # fmt: skip
         notes = (what_if.READ_ONLY_NOTE, portfolio.OUTCOMES_DISTINCT)
@@ -1392,3 +1414,16 @@ class OwnerTools:
 
 __all__ = ["EDITION_BASES", "FEATURE", "OPERATIONS", "PERMITTED_CONTEXTS", "OwnerTools",
            "OwnerToolsRefused", "owner_for_compare", "view_dict"]  # fmt: skip
+
+
+def _row_fixtures(st, kind: str) -> dict:
+    """``{position: fixture_id}`` of the draft's or submission's rows in a portfolio state
+    (CP9.7 Stage 4C: a same-match replacement takes its match from here)."""
+    part = (st.get("data") or {}).get("draft" if kind == "draft" else "submission") or {}
+    out = {}
+    for r in part.get("rows") or ():
+        try:
+            out[int(r["position"])] = int(r["fixture_id"])
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
