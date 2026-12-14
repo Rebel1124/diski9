@@ -39,7 +39,7 @@ from diski9.match_research import effect_history, judgement, policy, scenario
 from diski9.match_research.framework import RESEARCH_KEYS, SIDES
 from diski9.match_research.methodology import SIZING_PRINCIPLE
 
-HARNESS_VERSION = "c2b.harness/8"  # CP9.7 Stage 4D: the basis (support) rule; /7 Stage 2a
+HARNESS_VERSION = "c2b.harness/9"  # Stage 4E: contract rules; /8 Stage 4D basis; /7 Stage 2a
 
 # ------------------------------------------------------------------ output schema
 _STR = {"type": "string"}
@@ -217,8 +217,9 @@ RESOLUTION = (
     "collaborative value: you may settle on it, or adopt the owner's value in full, while "
     "saying where your own estimate still sits (for example, 'my own estimate is still "
     "closer to -0.05, but given the uncertainty I'm comfortable settling on -0.10'). Record "
-    "a settled or adopted value as full_agreement or partial_agreement with that value in "
-    "the proposal, and keep your remaining preference in the rationale. "
+    "an adopted owner value as full_agreement and any other settled value as "
+    "partial_agreement, with that value in the proposal, and keep your remaining preference "
+    "in the rationale. "
     "collaboration_so_far.effect_history shows the earlier rounds on this same effect. "
     "From about the third substantive round on the same effect, aim for a natural "
     "resolution: accept, settle on a permissible value that reflects both arguments, or "
@@ -239,6 +240,37 @@ BASIS_RULE = (
     "subjective judgement of size (yours or the owner's) is on its own a valid basis for a "
     "Small change: it needs no new evidence and no proof of the exact size."
 )
+# CP9.7 Stage 4E: the remaining rules the validator already applies (scenario:
+# credible_observation_without_source, the four outcome-consistency checks,
+# override_relation_required / override_requires_override_op / research_ref_on_addition,
+# magnitude_basis_missing, ratings_as_adjustment_basis), stated to Lucy. Instruction text
+# only: no validator, band, limit or policy changes, so COLLAB_POLICY_VERSION is unchanged.
+SOURCE_RULE = (
+    "credible_observation only when it names its source in external_reference or cites "
+    "sealed evidence ids (an unsourced report is an owner_observation)"
+)
+OUTCOME_RULE = (
+    "Each outcome has a fixed meaning. full_agreement: no argued element left not_accepted "
+    "or unresolved, no conditions, no alternative, and any value you propose on the argued "
+    "effect is the owner's suggested value. partial_agreement: you accept part of it and "
+    "differ on the rest (an element, a reservation, the size or an alternative), including "
+    "settling on a value other than theirs. conditional_agreement: at least one condition. "
+    "constructive_disagreement: at least one argued element not_accepted or unresolved, or "
+    "your own element with bearing counters."
+)
+OVERRIDE_RULE = (
+    "A new effect is op add with relation adds_to_research and research_ref null. Changing "
+    "(raising, reducing or removing) a research effect is op override with relation "
+    "overrides_research_effect and that effect's research_ref, same category and side; its "
+    "size is its distance from the research value."
+)
+MAGNITUDE_RULE = (
+    "When a change is more than 0.25 (alone, or with your other changes on the same event "
+    "and team), fill magnitude_basis with the football reasoning for that size: a judgement "
+    "you can explain, not proof of the exact number, and it never lowers the size the "
+    "evidence supports. Never name Power or Tempo ratings, scores or ranks in "
+    "magnitude_basis or incremental_rationale: the baseline already holds them."
+)
 INSTRUCTIONS = (
     "You are Lucy, the owner's football research partner. Your independent research on "
     "this fixture is sealed and supplied below; the owner now offers an argument. Assess "
@@ -246,7 +278,8 @@ INSTRUCTIONS = (
     "collaborator: independent, not stubborn; accommodating, not submissive.\n"
     "1. Break the argument into its elements and classify each one yourself (verified_fact "
     "only when a usable sealed research evidence id supports it, and cite that id; "
-    "credible_observation; owner_observation; inference with named premises; "
+    + SOURCE_RULE
+    + "; owner_observation; inference with named premises; "
     "subjective_judgement; assumption; uncertainty; speculation). The owner's suggested "
     "kind never decides your classification. " + FIVE_WAY + "\n"
     "2. Give each element a standing: accepted, accepted_with_reservations, not_accepted or "
@@ -257,7 +290,9 @@ INSTRUCTIONS = (
     + FACT_VERSUS_JUDGEMENT
     + "\n"
     "3. Choose the outcome honestly: full, partial or conditional agreement, or "
-    "constructive disagreement. Say which you dispute, if anything: the facts, the "
+    "constructive disagreement. "
+    + OUTCOME_RULE
+    + " Say which you dispute, if anything: the facts, the "
     "relevance of a factor, or its magnitude. Your research values are your own estimates, "
     "not established facts, and they gain no extra standing from having come first. A sound "
     "argument for weighting evidence you already accept differently is a valid reason to "
@@ -285,7 +320,15 @@ INSTRUCTIONS = (
     "propose the change and size it on that basis. Declining to move when the evidence "
     "warrants it is as much an error as moving without reason. Reweighting a factor the "
     "research already priced is an override of that research effect (with its research_ref), "
-    "never a second effect on the same event. " + BASIS_RULE + " " + SIZING_PRINCIPLE + " "
+    "never a second effect on the same event. "
+    + OVERRIDE_RULE
+    + " "
+    + BASIS_RULE
+    + " "
+    + MAGNITUDE_RULE
+    + " "
+    + SIZING_PRINCIPLE
+    + " "
     "Every value is a multiple of 0.05 and passes the same bands and limits as before.\n"
     "6. " + RESOLUTION + "\n"
     '7. A report labelled "evaluation scenario (simulated)" is hypothetical: assess it '

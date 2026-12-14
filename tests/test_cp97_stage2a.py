@@ -111,7 +111,7 @@ def test_a_justified_material_adjustment_passes_the_existing_validation():
 # ==================================================================== instructions
 def test_harness_7_carries_the_approved_collaboration_text():
     t = c2b.INSTRUCTIONS
-    assert c2b.HARNESS_VERSION == "c2b.harness/8"
+    assert c2b.HARNESS_VERSION == "c2b.harness/9"
     for phrase in (
         c2b.COLLABORATION_PRINCIPLE,
         "consider it fully when first presented. Do not require repeated challenges",

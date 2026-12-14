@@ -142,7 +142,7 @@ def test_unaccepted_basis_is_still_rejected(env, monkeypatch):
 # ---------------------------------------------------------------- instructions and schema
 def test_instructions_and_schema_state_the_basis_rule_without_changing_validators():
     t = c2b.INSTRUCTIONS
-    assert c2b.BASIS_RULE in t and c2b.HARNESS_VERSION == "c2b.harness/8"
+    assert c2b.BASIS_RULE in t and c2b.HARNESS_VERSION == "c2b.harness/9"
     for phrase in (
         "basis lists element ids only, each one you have accepted",
         "Research evidence ids such as E7 never go in basis",

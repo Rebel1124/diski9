@@ -94,7 +94,9 @@ SAFEGUARD_CODES = frozenset({
     "aggregate_exceptional", "aggregate_substantial", "category_limit_exceeded",
     "inference_without_premises",
 })  # fmt: skip
-_DIAG_CODE = re.compile(r"[a-z][a-z0-9_]{0,47}")
+# CP9.7 Stage 4E: a validator code may carry one lower-case qualifier (the band codes,
+# collaborative_band_unmet:moderate), which was previously reported as "unclassified".
+_DIAG_CODE = re.compile(r"[a-z][a-z0-9_]{0,47}(?::[a-z_]{1,16})?")
 # CP9.7 Stage 4D: the codes whose reason names identifiers the answer referenced but the
 # discussion does not contain. Only those identifiers are kept (the judgement/1 id syntax,
 # never free text), so a repeat failure can be diagnosed without storing any conversation.
