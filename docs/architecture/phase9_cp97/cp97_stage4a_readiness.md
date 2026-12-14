@@ -1175,3 +1175,36 @@ Run at `ac7a90d` after a fast-forward update (no dependency or migration change 
 - **Portfolio:** confirmed submission version 1 (snapshot 8); 9 selections on 9 matches, every one at its expected position (buckets A, B, C, draft order kept within each), buckets equal to the snapshot's, all eligible; 4/3/2.
 - **Ledger:** no unsettled lookup reservations, no running research; month to date US$11.222968; since S3b started US$0.315226 (equal to the reconciled S3b charge, so the programme total is still US$1.338948).
 - **Preflight:** all OK at app_0016; session ceiling US$14.22 (month to date plus the US$3 cap).
+
+## 25. Final live acceptance session S4 (14 Dec 2026, 12:25 UTC): results
+
+### 25.1 Conduct and reconciliation
+
+The owner sent four of the eight authorised messages and stopped, as instructed, after the authorised S2 retry was rejected. `reconcile`: 5 lookups reserved and settled (4 turns, 1 reassessment), no overruns, no research runs, charged **US$0.264834**, RECONCILED. Programme total US$1.603782 of US$5.5675 (US$3.963718 remaining); month to date US$11.487802.
+
+Post-session read-only check (S4V), all as expected:
+- session switches never persisted; no process left running;
+- no Your View application, no proposal and no Your View change (Brentford v Newcastle still version 1, squad away 0.10, all else 0); the S4V "CHECK application record" is expected (no Apply);
+- sealed research unchanged (record hash `2c17383b…c67249`), no research run, no revision;
+- no judgement round added (the rejected assessment does not enter the thread; A1 is still unanswered);
+- conversation turns: owner 4, Lucy 4, notice 1; no owner message stored twice (**no duplicate dispatch**);
+- portfolio untouched (submission version 1, draft last saved before the session); no audit rows; no unsettled reservation.
+
+### 25.2 Findings
+
+| # | Message | Result |
+|---|---|---|
+| 1 | Bournemouth win instead of BTTS (S3b repeat) | **Defect S4-1.** No call exhaustion (4 calls: snapshot, what-if, snapshot), but the comparison ran on the wrong pick. Lucy said so honestly and gave no invented figures. Probable cause: the snapshot shows draft rows (building order) and submission rows (grouped A, B, C) with different position numbers for the same picks (Bournemouth–Coventry BTTS is draft position 2, submission position 4; submission position 2 is another match). A draft position used against the submission selects the wrong row. Tool arguments are not logged, so the cause is probable, not proven. |
+| 2 | Golden Arrows win instead of the draw (outside alternative) | **Passed.** Trade-off first, before and after figures (recover 37.23% → 36.87%, all nine 0.238% → 0.223%, expected gross 79.22 → 80.28), Challenger bucket explained, decision left with the owner. |
+| 3 | 3.50 offered on Newcastle to win | **Partly met.** Led with negative value, EV −27.3%, probability 20.8% on Your View vs 18.5% model. Missing: fair odds (about 4.80) and a comparison with the round's market price (only `my_your_view` and `research_findings` were used). |
+| 4 | Fernández-Pardo argument; S2 point retried | Lucy's conversational reading was reasonable and she correctly retried the waiting S2 point rather than opening a duplicate. **Rejected:** `diagnostic:invalid_response:unknown_basis_element` on argument A1. |
+
+Chat persistence: messages and Thinking stayed visible; no duplicate (confirmed by S4V).
+
+### 25.3 Reassessment rejection: cause analysis (offline)
+
+`unknown_basis_element` (`match_research.scenario`) means an adjustment's `basis` names an id that is neither an owner argument element (`A1.e1`) nor one of Lucy's own elements (`S1.e1`). The reassessment instructions (`research_eval.c2b.INSTRUCTIONS`) explain the id formats for `premises` and `evidence_ids`, but give **no rule for `basis`**, and the answer schema leaves `basis` undescribed (`_IDLIST`). A research evidence id (`E7`) or research reference in `basis` produces exactly this code. The offending id is not stored (codes only, by design), so the cause is probable, not proven; S2 (same argument, same instructions) very likely failed the same way. Validation is correct and stays unchanged; the gap is in what the model is told.
+
+### 25.4 Status
+
+Collaborative Your View is still **not demonstrated**. Per the owner's instruction, no further reassessment was attempted. Correction options are reported for the owner's decision; nothing is implemented. Integrated CI, CP9.7 closure, deployment and CP9.8 remain unauthorised.
