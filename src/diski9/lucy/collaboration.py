@@ -95,7 +95,33 @@ SAFEGUARD_CODES = frozenset({
     "inference_without_premises",
 })  # fmt: skip
 _DIAG_CODE = re.compile(r"[a-z][a-z0-9_]{0,47}")
+# CP9.7 Stage 4D: the codes whose reason names identifiers the answer referenced but the
+# discussion does not contain. Only those identifiers are kept (the judgement/1 id syntax,
+# never free text), so a repeat failure can be diagnosed without storing any conversation.
+REF_CODES = frozenset({
+    "unknown_basis_element", "unknown_premise", "unknown_evidence", "unknown_element",
+    "unknown_condition", "unknown_reconsidered_assessment",
+})  # fmt: skip
+_DIAG_ID = re.compile(r"[A-Za-z][A-Za-z0-9_.-]{0,31}")
+MAX_DIAG_REFS = 8
 log = logging.getLogger(__name__)
+
+
+def _refs(exc) -> list[str]:
+    """``code=id`` for each unknown identifier a rejected answer referenced (ids only)."""
+    out: list[str] = []
+    for r in getattr(exc, "reasons", ()) or ():
+        if getattr(r, "code", None) not in REF_CODES:
+            continue
+        text = str(getattr(r, "text", "") or "")
+        # unknown_evidence explains itself after the id ("E9 is not in the anchor research")
+        toks = text.split()[:1] if r.code == "unknown_evidence" else text.split(", ")
+        for t in toks:
+            t = t.strip()
+            item = f"{r.code}={t}"
+            if _DIAG_ID.fullmatch(t) and item not in out:
+                out.append(item)
+    return out[:MAX_DIAG_REFS]
 
 
 def rejection(exc: BaseException) -> dict:
@@ -103,7 +129,11 @@ def rejection(exc: BaseException) -> dict:
     if isinstance(exc, sc.JudgementRejected):
         codes = sorted(c for c in exc.codes() if _DIAG_CODE.fullmatch(str(c)))[:8]
         kind = "safeguard" if codes and set(codes) <= SAFEGUARD_CODES else "invalid_response"
-        return {"class": kind, "codes": codes or ["unclassified"]}
+        out = {"class": kind, "codes": codes or ["unclassified"]}
+        refs = _refs(exc)
+        if refs:
+            out["refs"] = refs
+        return out
     if isinstance(exc, CollaborationError):
         return {"class": "conflict", "codes": ["discussion_changed"]}
     name = re.sub(r"(?<!^)(?=[A-Z])", "_", type(exc).__name__).lower()
@@ -117,6 +147,7 @@ def diagnostic_marks(result: dict) -> tuple[str, ...]:
     if not r:
         return ()
     marks = [f"diagnostic:{r.get('class')}:{c}" for c in r.get("codes") or ()]
+    marks += [f"diagnostic:ref:{x}" for x in (r.get("refs") or ())[:MAX_DIAG_REFS]]
     if result.get("argument_id"):
         marks.append(f"diagnostic:argument:{result['argument_id']}")
     return tuple(marks)
@@ -589,8 +620,9 @@ class JudgementDesk:
                     if isinstance(exc, CollaborationError) and "superseded" in str(exc):
                         raise
                     why = rejection(exc)
-                    log.warning("lucy: reassessment not accepted lookup=%s class=%s codes=%s",
-                                lookup_id, why["class"], ",".join(why["codes"]))  # fmt: skip
+                    log.warning("lucy: reassessment not accepted lookup=%s class=%s codes=%s "
+                                "refs=%s", lookup_id, why["class"], ",".join(why["codes"]),
+                                ",".join(why.get("refs") or ()) or "-")  # fmt: skip
                     return {"outcome": "rejected", "charged_usd": call.cap_relevant_usd,
                             "rejection": why, **base}  # fmt: skip
                 changes: list = []

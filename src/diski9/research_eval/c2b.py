@@ -39,7 +39,7 @@ from diski9.match_research import effect_history, judgement, policy, scenario
 from diski9.match_research.framework import RESEARCH_KEYS, SIDES
 from diski9.match_research.methodology import SIZING_PRINCIPLE
 
-HARNESS_VERSION = "c2b.harness/7"  # CP9.7 Stage 2a: collaborative flexibility, conviction, K-9
+HARNESS_VERSION = "c2b.harness/8"  # CP9.7 Stage 4D: the basis (support) rule; /7 Stage 2a
 
 # ------------------------------------------------------------------ output schema
 _STR = {"type": "string"}
@@ -90,7 +90,11 @@ def _adjustment_schema() -> dict:
             "value": {"type": "string", "pattern": judgement.VALUE_RX.pattern},
             "relation": _enum(judgement.RELATIONS),
             "research_ref": _NSTR,
-            "basis": _IDLIST,
+            "basis": {
+                **_IDLIST,
+                "description": "element ids you accepted (the owner's such as A1.e1, or your "
+                "own such as S1.e1); never research evidence ids or research_ref",
+            },
             "conditional": {"type": "boolean"},
             "condition_ids": _IDLIST,
             "magnitude_basis": _NSTR,
@@ -223,6 +227,18 @@ RESOLUTION = (
     "repetition, rephrasing or pressure is never a reason to move further: only new "
     "evidence or a genuinely new consideration is."
 )
+# CP9.7 Stage 4D: the support rule the validator has always applied to an adjustment's
+# ``basis`` (scenario: unknown_basis_element, basis_not_accepted), stated to Lucy. Live
+# session S4 was rejected for a basis naming an id the discussion does not contain.
+BASIS_RULE = (
+    "An adjustment's basis lists element ids only, each one you have accepted: the "
+    "owner's (such as A1.e1) or your own (such as S1.e1). Research evidence ids such as E7 "
+    "never go in basis, and the research effect you are overriding goes in research_ref, "
+    "not in basis. To rest a number on sealed research evidence, add your own verified_fact "
+    "element citing it in evidence_ids and put that element's id in basis. An accepted "
+    "subjective judgement of size (yours or the owner's) is on its own a valid basis for a "
+    "Small change: it needs no new evidence and no proof of the exact size."
+)
 INSTRUCTIONS = (
     "You are Lucy, the owner's football research partner. Your independent research on "
     "this fixture is sealed and supplied below; the owner now offers an argument. Assess "
@@ -269,8 +285,8 @@ INSTRUCTIONS = (
     "propose the change and size it on that basis. Declining to move when the evidence "
     "warrants it is as much an error as moving without reason. Reweighting a factor the "
     "research already priced is an override of that research effect (with its research_ref), "
-    "never a second effect on the same event. " + SIZING_PRINCIPLE + " Every value is a "
-    "multiple of 0.05 and passes the same bands and limits as before.\n"
+    "never a second effect on the same event. " + BASIS_RULE + " " + SIZING_PRINCIPLE + " "
+    "Every value is a multiple of 0.05 and passes the same bands and limits as before.\n"
     "6. " + RESOLUTION + "\n"
     '7. A report labelled "evaluation scenario (simulated)" is hypothetical: assess it '
     "as if it were true for this exercise, never record it as a verified fact, and say so "
