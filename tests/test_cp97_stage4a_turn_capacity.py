@@ -74,8 +74,13 @@ class _Tools:
         return env.ok(self.st["data"])
 
     def portfolio_what_if(self, round_code, **kw):
+        from diski9.owner_tools.tools import _row_keys
+
+        where = _row_keys(self.st, kw["portfolio_kind"])  # Stage 4D: key -> position
+        reps = [(where[r[0]][0], *r[1:]) if isinstance(r[0], str) else r
+                for r in kw["replacements"]]  # fmt: skip
         return env.ok(wi.compare(self.st, kind=kw["portfolio_kind"], basis=kw["basis"],
-                                 replacements=wi.parse_replacements(kw["replacements"]),
+                                 replacements=wi.parse_replacements(reps),
                                  based_on=kw["based_on"]))  # fmt: skip
 
     def __getattr__(self, name):
@@ -127,11 +132,12 @@ def snapshot(part="overview"):
 
 
 def what_if(st, pos):
-    alt = h.alternative(st, pos)
+    alt, cur = h.alternative(st, pos), st["chosen"][pos]
+    key = f"{cur.fixture_id}|{cur.market}|{cur.outcome}"  # Stage 4D: identity, not position
     return ("portfolio_what_if", {
-        "round_code": None, "portfolio": "draft", "basis": "market", "position_1": pos,
+        "round_code": None, "portfolio": "draft", "basis": "market", "replaced_1": key,
         "fixture_id_1": int(alt.fixture_id), "market_1": str(alt.market),
-        "outcome_1": str(alt.outcome), "position_2": None, "fixture_id_2": None,
+        "outcome_1": str(alt.outcome), "replaced_2": None, "fixture_id_2": None,
         "market_2": None, "outcome_2": None, "snapshot_fingerprint": None})  # fmt: skip
 
 

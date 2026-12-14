@@ -136,7 +136,7 @@ WHAT_IF_RULES = (
     "comparisons per reply, at most two replacements each, both evaluated together); if "
     "asked for the best portfolio, say you can compare alternatives they name.\n"
     "- Identify the scenario from the conversation and the snapshot: the replaced "
-    "selection's row and the named alternative (its own match needs no lookup; "
+    "selection's key and the named alternative (its own match needs no lookup; "
     "resolve_fixture only for a match in neither the snapshot nor the context). Never ask "
     "the owner for positions, keys or ids. If it is genuinely ambiguous which selection or "
     "outcome they mean, ask one short natural question; never guess, never invent an id. If "

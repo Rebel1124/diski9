@@ -139,8 +139,8 @@ class _Stub:
 
 
 def _args(**over):
-    a = {"round_code": None, "portfolio": "draft", "basis": "market", "position_1": 1,
-         "fixture_id_1": 101, "market_1": "1X2", "outcome_1": "HOME", "position_2": None,
+    a = {"round_code": None, "portfolio": "draft", "basis": "market", "replaced_1": "100|1X2|AWAY",
+         "fixture_id_1": 101, "market_1": "1X2", "outcome_1": "HOME", "replaced_2": None,
          "fixture_id_2": None, "market_2": None, "outcome_2": None,
          "snapshot_fingerprint": None}  # fmt: skip
     return a | over
@@ -150,18 +150,18 @@ def test_the_registry_schema_is_strict_and_carries_no_identity():
     reg = registry.build_registry(None, None, owner_tools=_Stub())
     spec = reg.specs["portfolio_what_if"]
     props = spec.parameters["properties"]
-    assert set(props) == {"round_code", "portfolio", "basis", "position_1", "fixture_id_1",
-                          "market_1", "outcome_1", "position_2", "fixture_id_2", "market_2",
+    assert set(props) == {"round_code", "portfolio", "basis", "replaced_1", "fixture_id_1",
+                          "market_1", "outcome_1", "replaced_2", "fixture_id_2", "market_2",
                           "outcome_2", "snapshot_fingerprint"}  # fmt: skip
     assert spec.parameters["additionalProperties"] is False
     assert props["basis"]["enum"] == ["market", "model", "your_view"]
     assert registry.CHECKED["portfolio_what_if"] == "a hypothetical comparison"
     for bad in (
         _args(user_id="x"), _args(sql="select 1"), _args(basis="research"),
-        _args(portfolio="hypothetical"), _args(position_1=-1), _args(position_1=32),
-        _args(position_1="1"), _args(fixture_id_1=0), _args(market_1="CORNERS"),
+        _args(portfolio="hypothetical"), _args(replaced_1=1), _args(replaced_1="x" * 65),
+        _args(replaced_1=None), _args(fixture_id_1=0), _args(market_1="CORNERS"),
         _args(outcome_1="WIN"), _args(replacements=[1, 2, 3]),
-        {k: v for k, v in _args().items() if k != "position_2"}, "draft", [],
+        {k: v for k, v in _args().items() if k != "replaced_2"}, "draft", [],
         _args(snapshot_fingerprint="x" * 65), _args(round_code="x" * 65),
     ):  # fmt: skip
         out = reg.call("portfolio_what_if", bad)
@@ -169,21 +169,23 @@ def test_the_registry_schema_is_strict_and_carries_no_identity():
     # a half-specified second replacement is refused before anything is read
     stub = _Stub()
     reg = registry.build_registry(None, None, owner_tools=stub)
-    out = reg.call("portfolio_what_if", _args(position_2=3))
+    out = reg.call("portfolio_what_if", _args(replaced_2="300|1X2|DRAW"))
     assert out["reason"] == "invalid_arguments" and stub.calls == []
 
 
 def test_at_most_two_scenario_calls_per_turn_and_the_count_is_the_turns():
     stub = _Stub()
     reg = registry.build_registry(None, None, owner_tools=stub)
-    two = _args(position_2=4, fixture_id_2=202, market_2="BTTS", outcome_2="BTTS_YES")
+    two = _args(
+        replaced_2="400|BTTS|BTTS_NO", fixture_id_2=202, market_2="BTTS", outcome_2="BTTS_YES"
+    )
     assert reg.call("portfolio_what_if", _args())["status"] == "ok"
     assert reg.call("portfolio_what_if", two)["status"] == "ok"
     third = reg.call("portfolio_what_if", _args())
     assert third["status"] == "refused" and third["reason"] == "scenario_limit"
     assert len(stub.calls) == 2  # the third read nothing
-    assert stub.calls[1][1]["replacements"] == [(1, 101, "1X2", "HOME"), (4, 202, "BTTS",
-                                                                           "BTTS_YES")]  # fmt: skip
+    assert stub.calls[1][1]["replacements"] == [("100|1X2|AWAY", 101, "1X2", "HOME"),
+                                              ("400|BTTS|BTTS_NO", 202, "BTTS", "BTTS_YES")]  # fmt: skip
     # a new turn builds a new registry, with its own count
     reg2 = registry.build_registry(None, None, owner_tools=stub)
     assert reg2.call("portfolio_what_if", _args())["status"] == "ok"

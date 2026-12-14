@@ -358,8 +358,9 @@ def test_the_registry_path_fits_whole_and_refuses_bad_arguments(engine, store, o
     reg = build_registry(store, resolve_context(store, S.FIX_A),
                          owner_tools=tools(engine, p, store))  # fmt: skip
     args = {"round_code": rv.code, "portfolio": "draft", "basis": "your_view",
-            "position_1": 0, "fixture_id_1": int(a0.fixture_id), "market_1": str(a0.market),
-            "outcome_1": str(a0.outcome), "position_2": 6, "fixture_id_2": int(a6.fixture_id),
+            "replaced_1": f"{keys[0]['fixture_id']}|{keys[0]['market']}|{keys[0]['outcome']}", "fixture_id_1": int(a0.fixture_id),
+            "market_1": str(a0.market), "outcome_1": str(a0.outcome),
+            "replaced_2": f"{keys[6]['fixture_id']}|{keys[6]['market']}|{keys[6]['outcome']}", "fixture_id_2": int(a6.fixture_id),
             "market_2": str(a6.market), "outcome_2": str(a6.outcome),
             "snapshot_fingerprint": None}  # fmt: skip
     out = reg.call("portfolio_what_if", args)
@@ -368,7 +369,7 @@ def test_the_registry_path_fits_whole_and_refuses_bad_arguments(engine, store, o
     assert lucy_engine._fit(out) == text and len(text) < lucy_engine.TOOL_RESULT_CHARS
     assert "reduced" not in out["data"]
     for bad in (args | {"user_id": str(p.user_id)}, args | {"basis": "research"},
-                args | {"position_1": "0"}, {k: v for k, v in args.items() if k != "basis"}):  # fmt: skip
+                args | {"replaced_1": 0}, {k: v for k, v in args.items() if k != "basis"}):  # fmt: skip
         r = reg.call("portfolio_what_if", bad)
         assert r["status"] == "refused" and r["reason"] == "invalid_arguments"
 
@@ -381,9 +382,10 @@ def test_a_scripted_turn_runs_two_comparisons_and_the_third_is_refused(engine, s
 
     p, rv, _, keys, _ = _world(engine, op, 7411)
     alt = _alt(_current(engine, rv), keys, 1)
-    args = {"round_code": rv.code, "portfolio": "draft", "basis": "market", "position_1": 1,
+    args = {"round_code": rv.code, "portfolio": "draft", "basis": "market",
+            "replaced_1": f"{keys[1]['fixture_id']}|{keys[1]['market']}|{keys[1]['outcome']}",
             "fixture_id_1": int(alt.fixture_id), "market_1": str(alt.market),
-            "outcome_1": str(alt.outcome), "position_2": None, "fixture_id_2": None,
+            "outcome_1": str(alt.outcome), "replaced_2": None, "fixture_id_2": None,
             "market_2": None, "outcome_2": None, "snapshot_fingerprint": None}  # fmt: skip
     seen = {}
 

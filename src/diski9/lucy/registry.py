@@ -81,30 +81,31 @@ PORTFOLIO_WHAT_IF_DESCRIPTION = (
     "A temporary, read-only comparison: the owner's saved draft (current edition) or "
     "confirmed submission (its own frozen edition) with one or two named replacements "
     "applied together, against the unchanged portfolio, on ONE basis (market, model = "
-    "Diski 9, or your_view). position_N: the zero-based pos of the portfolio_snapshot row "
-    "replaced. fixture_id_N: null for a different pick on that row's own match (no lookup "
-    "needed); otherwise from the snapshot rows or the match in context; resolve_fixture only "
-    "for a match in neither. Leave all four fields of the second replacement null for one "
-    "change. snapshot_fingerprint: the fingerprint of the snapshot you discussed, or null. "
-    "Returns both portfolios' figures and the differences, or an issue code and no figures "
-    "for an invalid scenario."
+    "Diski 9, or your_view). replaced_N: the key of the portfolio_snapshot row being "
+    "replaced (fixture|market|outcome, the same in the draft and the submission; its place "
+    "in the compared portfolio is found for you). fixture_id_N: null for a different pick on "
+    "that selection's own match (no lookup needed); otherwise from the snapshot rows or the "
+    "match in context; resolve_fixture only for a match in neither. Leave all four fields of "
+    "the second replacement null for one change. snapshot_fingerprint: the fingerprint of "
+    "the snapshot you discussed, or null. Returns both portfolios' figures and the "
+    "differences, or an issue code and no figures for an invalid scenario."
 )
 
 
 def _what_if_schema() -> dict:
     from diski9.owner_tools.what_if import MARKETS, OUTCOMES
 
-    pos = {"type": "integer", "minimum": 0, "maximum": 31}
+    key = {"type": "string", "maxLength": 64}  # a snapshot row's key (Stage 4D)
     fid = {"type": "integer", "minimum": 1}
     return _schema({
         "round_code": {"type": ["string", "null"], "maxLength": 64},
         "portfolio": {"type": "string", "enum": ["draft", "submission"]},
         "basis": {"type": "string", "enum": ["market", "model", "your_view"]},
-        "position_1": pos,
+        "replaced_1": key,
         "fixture_id_1": fid | {"type": ["integer", "null"]},
         "market_1": {"type": "string", "enum": list(MARKETS)},
         "outcome_1": {"type": "string", "enum": list(OUTCOMES)},
-        "position_2": pos | {"type": ["integer", "null"]},
+        "replaced_2": key | {"type": ["string", "null"]},
         "fixture_id_2": fid | {"type": ["integer", "null"]},
         "market_2": {"type": ["string", "null"], "enum": [*MARKETS, None]},
         "outcome_2": {"type": ["string", "null"], "enum": [*OUTCOMES, None]},
@@ -131,7 +132,7 @@ def _what_if_runner(owner_tools) -> Callable[[dict], dict]:
                 "message": "At most two hypothetical comparisons per reply. Answer with "
                 "the comparisons already made; the owner can ask for another one next.",
             }
-        second = (a["position_2"], a["fixture_id_2"], a["market_2"], a["outcome_2"])
+        second = (a["replaced_2"], a["fixture_id_2"], a["market_2"], a["outcome_2"])
         # fixture_id null = the replaced selection's own match (Stage 4C, R-4C-5)
         named = (second[0], second[2], second[3])
         if (any(v is None for v in named) and any(v is not None for v in named)) or (
@@ -139,10 +140,10 @@ def _what_if_runner(owner_tools) -> Callable[[dict], dict]:
             return {
                 "status": "refused",
                 "reason": "invalid_arguments",
-                "message": "the second replacement needs a position, market and outcome, or "
-                "nothing at all.",
+                "message": "the second replacement needs the replaced selection, a market and "
+                "an outcome, or nothing at all.",
             }
-        reps = [(a["position_1"], a["fixture_id_1"], a["market_1"], a["outcome_1"])]
+        reps = [(a["replaced_1"], a["fixture_id_1"], a["market_1"], a["outcome_1"])]
         if second[0] is not None:
             reps.append(second)
         res = owner_tools.portfolio_what_if(

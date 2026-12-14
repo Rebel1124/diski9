@@ -164,15 +164,15 @@ def test_comparison_tool_accepts_the_replaced_selections_own_match():
     def run(a):  # a fresh turn's runner each time (two comparisons per reply)
         return registry._what_if_runner(OT())(a)
 
-    base = {"round_code": None, "portfolio": "draft", "basis": "market", "position_1": 4,
+    base = {"round_code": None, "portfolio": "draft", "basis": "market", "replaced_1": "44|BTTS|BTTS_YES",
             "fixture_id_1": None, "market_1": "1X2", "outcome_1": "home",
-            "position_2": None, "fixture_id_2": None, "market_2": None, "outcome_2": None,
+            "replaced_2": None, "fixture_id_2": None, "market_2": None, "outcome_2": None,
             "snapshot_fingerprint": None}  # fmt: skip
     run(base)
-    assert seen[-1] == [(4, None, "1X2", "home")]
-    run(base | {"position_2": 5, "market_2": "BTTS", "outcome_2": "yes"})
-    assert seen[-1][1] == (5, None, "BTTS", "yes")
-    bad = run(base | {"position_2": 5, "market_2": None, "outcome_2": "yes"})
+    assert seen[-1] == [("44|BTTS|BTTS_YES", None, "1X2", "home")]
+    run(base | {"replaced_2": "55|1X2|DRAW", "market_2": "BTTS", "outcome_2": "yes"})
+    assert seen[-1][1] == ("55|1X2|DRAW", None, "BTTS", "yes")
+    bad = run(base | {"replaced_2": "55|1X2|DRAW", "market_2": None, "outcome_2": "yes"})
     assert bad["reason"] == "invalid_arguments"
     bad = run(base | {"fixture_id_2": 7})  # a match without a position
     assert bad["reason"] == "invalid_arguments"

@@ -644,9 +644,14 @@ def _research_brief(res: Mapping | None):
 
 
 def _compact_row(r: Mapping) -> dict:
+    # CP9.7 Stage 4D: every row carries the selection's identity (fixture|market|outcome),
+    # the same in the draft and the submission; a comparison names the replaced selection
+    # by it, never by a position (the two portfolios order the same picks differently)
     out = {"pos": r["position"], "status": r.get("status", "frozen")}
+    if r.get("selection_key"):
+        out["key"] = r["selection_key"]
     if "fixture_id" not in r or "model" not in r or "bucket_name" not in r:
-        return out | {"key": r["selection_key"]}
+        return out
     m, y = r["model"], r["your_view"]
     name = r.get("match")
     if isinstance(name, str) and len(name) > NAME_CAP:  # display only; key and pos identify it

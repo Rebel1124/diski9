@@ -772,6 +772,18 @@ class OwnerTools:
             return _bad("invalid_request", "portfolio must be draft or submission; basis "
                         "market, model or your_view.")  # fmt: skip
         items = [list(r) if isinstance(r, (list, tuple)) else r for r in (replacements or ())]
+        # CP9.7 Stage 4D: a replaced selection named by its identity (the snapshot row's
+        # key) is located in the compared portfolio below; its own match needs no lookup
+        keyed = [it for it in items if isinstance(it, list) and len(it) == 4
+                 and isinstance(it[0], str)]  # fmt: skip
+        keys_named = [it[0] for it in keyed]
+        for it in keyed:
+            fid = _key_fixture(it[0])
+            if fid is None:
+                return _bad("invalid_request", "the replaced selection is the key of a "
+                            "portfolio_snapshot row (fixture|market|outcome).")  # fmt: skip
+            if it[1] is None:
+                it[1] = fid
         same = [it for it in items if isinstance(it, list) and len(it) == 4 and it[1] is None]
         pinned = {}
         if same:
@@ -787,15 +799,38 @@ class OwnerTools:
                 if fid is None:
                     return _bad("invalid_request", "no saved selection at that position.")
                 it[1] = fid
+        if keyed:
+            alt = {it[1] for it in items if isinstance(it, list) and len(it) == 4
+                   and type(it[1]) is int and it[1] > 0}  # fmt: skip
+            st = self._portfolio_state(round_code, alt_fids=alt, coverage=False)
+            if isinstance(st, env.ToolResult):
+                return st
+            where = _row_keys(st, portfolio_kind)
+            if where is None:
+                return _bad("no_portfolio", "there is no saved draft to compare."
+                            if portfolio_kind == "draft" else
+                            "there is no confirmed submission to compare.")  # fmt: skip
+            for it in keyed:
+                found = where.get(it[0], [])
+                if len(found) != 1:  # never a guess: missing or ambiguous is refused
+                    return _bad(
+                        "selection_not_found" if not found else "ambiguous_selection",
+                        f"that selection ({it[0]}) is not in the saved {portfolio_kind}; read "
+                        "the snapshot again and name a selection of that portfolio."
+                        if not found else "that selection appears more than once.")  # fmt: skip
+                it[0] = found[0]
         try:
             reps = what_if.parse_replacements([tuple(it) if isinstance(it, list) else it
                                                for it in items])  # fmt: skip
         except ValueError as exc:
             return _bad("invalid_request", str(exc))
-        st = self._portfolio_state(round_code, alt_fids={r.fixture_id for r in reps},
-                                   coverage=False)  # fmt: skip
-        if isinstance(st, env.ToolResult):
-            return st
+        if not keyed:
+            st = self._portfolio_state(round_code, alt_fids={r.fixture_id for r in reps},
+                                       coverage=False)  # fmt: skip
+            if isinstance(st, env.ToolResult):
+                return st
+        elif not {r.fixture_id for r in reps} <= alt:
+            return _bad("invalid_request", "match ids must be whole numbers.")
         if same:
             now = _row_fixtures(st, portfolio_kind)
             if any(now.get(it[0]) != it[1] for it in same):
@@ -803,6 +838,11 @@ class OwnerTools:
                             "comparison was prepared; read the snapshot again.")  # fmt: skip
         out = what_if.compare(st, kind=portfolio_kind, basis=basis, replacements=reps,
                               based_on=based_on)  # fmt: skip
+        if keyed:  # Stage 4D: name the replaced selection wherever a position is reported
+            named = {it[0]: k for it, k in zip(keyed, keys_named, strict=True)}
+            for item in (*(out.get("requested") or ()), *(out.get("issues") or ())):
+                if isinstance(item, dict) and item.get("position") in named:
+                    item["replaced_key"] = named[item["position"]]
         notes = (what_if.READ_ONLY_NOTE, portfolio.OUTCOMES_DISTINCT)
         return env.ok(out, notes=notes, provenance={"round_id": st["round_id"]})
 
@@ -1414,6 +1454,29 @@ class OwnerTools:
 
 __all__ = ["EDITION_BASES", "FEATURE", "OPERATIONS", "PERMITTED_CONTEXTS", "OwnerTools",
            "OwnerToolsRefused", "owner_for_compare", "view_dict"]  # fmt: skip
+
+
+def _key_fixture(key: str) -> int | None:
+    """The fixture of a ``fixture|market|outcome`` selection key, or None if malformed."""
+    parts = key.split("|") if isinstance(key, str) and len(key) <= 64 else []
+    if len(parts) != 3 or not all(parts) or not parts[0].isdigit():
+        return None
+    fid = int(parts[0])
+    return fid if fid > 0 else None
+
+
+def _row_keys(st, kind: str) -> dict | None:
+    """``{selection_key: [positions]}`` of the draft's or submission's rows in one portfolio
+    state (CP9.7 Stage 4D); None when that portfolio does not exist."""
+    part = (st.get("data") or {}).get("draft" if kind == "draft" else "submission")
+    if not part or not part.get("rows"):
+        return None
+    out: dict = {}
+    for r in part["rows"]:
+        k, pos = r.get("selection_key"), r.get("position")
+        if isinstance(k, str) and isinstance(pos, int):
+            out.setdefault(k, []).append(pos)
+    return out
 
 
 def _row_fixtures(st, kind: str) -> dict:
