@@ -97,15 +97,18 @@ def resolve_context(store, fixture_id) -> MatchContext:
     )
 
 
-def upcoming_fixtures(store, limit: int = 40) -> list[dict]:
-    """Upcoming research-visible fixtures (the resolver's own universe and labels), for
-    the workspace's match picker: ``[{"fixture_id", "home_team", "away_team", ...}]``."""
+def upcoming_fixtures(store) -> list[dict]:
+    """Every upcoming research-visible fixture (the resolver's own universe, labels and
+    chronological order), for the workspace's match picker: ``[{"fixture_id",
+    "home_team", "away_team", ...}]``. The resolver's supported competitions and date
+    window are the only bounds: CP9.7 Stage 4B removed an arbitrary 40-fixture cap that
+    hid later matches in a busy week, whatever their research state."""
     now = store.now()
     with store.read() as conn:
         universe = team_universe(conn)
         names = {t.team_id: t.name for t in universe.values()}
         comps = competition_names(conn)
-        rows = _upcoming_for(conn, [], now)[:limit]
+        rows = _upcoming_for(conn, [], now)
         return [_fixture_label(r, names, comps) for r in rows]
 
 
