@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-13T07:15:41.598276+00:00",
+  "generated_at": "2026-12-14T07:15:37.293148+00:00",
   "qualifying_pools": 2,
   "target": "6 to 8 qualifying pools",
   "capture_target_reached": false,
@@ -71,35 +71,15 @@
       "observed_void_codes": {},
       "pending_fixtures": [
         1550227,
-        1550230,
         1550231,
-        1550232,
-        1550234,
-        1550235,
-        1552850,
-        1552853,
-        1552854,
-        1557507,
-        1557508,
-        1557509,
-        1557510,
         1557512,
-        1557516,
-        1563327,
-        1570483,
-        1570485,
-        1570487,
-        1570490,
-        1570491,
-        1575248,
-        1575252,
-        1575255
+        1570487
       ],
       "capture_errors": {},
       "incomplete_reason": null
     }
   ],
   "missing_weeks": [],
-  "api_requests_recorded": 197,
+  "api_requests_recorded": 199,
   "observed_vs_simulated": "All void counts above are observed provider results. Simulated cancellation scenarios are produced separately by the D-29 validation report and are never mixed into these figures."
 }
