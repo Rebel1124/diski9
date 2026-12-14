@@ -142,7 +142,7 @@ def test_unaccepted_basis_is_still_rejected(env, monkeypatch):
 # ---------------------------------------------------------------- instructions and schema
 def test_instructions_and_schema_state_the_basis_rule_without_changing_validators():
     t = c2b.INSTRUCTIONS
-    assert c2b.BASIS_RULE in t and c2b.HARNESS_VERSION == "c2b.harness/9"
+    assert c2b.BASIS_RULE in t and c2b.HARNESS_VERSION == "c2b.harness/10"
     for phrase in (
         "basis lists element ids only, each one you have accepted",
         "Research evidence ids such as E7 never go in basis",
@@ -202,10 +202,10 @@ def test_comparison_and_value_guidance_and_schemas():
 
     flat = " ".join(assistant.WORKSPACE_RULES.split())
     full = " ".join(assistant.WHAT_IF_RULES.split())
-    assert "the replaced selection's key" in full
+    # Stage 4F (C1) supersedes: the replaced pick by its team or a row key, found for you
+    assert "the replaced pick's team" in full
     d = " ".join(registry.PORTFOLIO_WHAT_IF_DESCRIPTION.split())
-    assert "replaced_N: the key of the portfolio_snapshot row" in d
-    assert "its place in the compared portfolio is found for you" in d
+    assert "replaced_N: the replaced pick's team or match" in d and "snapshot row key" in d
     props = registry._what_if_schema()["properties"]
     assert props["replaced_1"]["type"] == "string" and "position_1" not in props
     for phrase in (

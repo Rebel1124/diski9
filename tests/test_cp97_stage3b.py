@@ -77,13 +77,13 @@ def test_the_instructions_carry_option_b_and_the_standing_principle():
         "never use repeated comparisons to approximate that",
         "at most two comparisons per reply, at most two replacements each",
         # scenario identification
-        "Never ask the owner for positions, keys or ids", "ask one short natural question",
-        "never guess, never invent an id", "say the saved portfolio has changed",
-        "unsaved browser changes are not visible", "never current prices",
+        # (Stage 4F wording: names found by the tool in the compared edition)
+        "never ask for positions, keys or ids", "ask one short question",
+        "never guess or substitute", "use only the new figures",
+        "unsaved browser changes are not visible",
         # clarification: an unresolvable alternative is never guessed or substituted
-        "If you cannot identify the alternative's match reliably",
-        "say so plainly and do not run the comparison",
-        "never substitute a current match or use another edition",
+        "not in the edition: say so",
+        "Candidates back: ask",  # the tool itself never looks outside the compared edition
         # clarification: direction is not materiality
         "A direction only says which way a figure moved, not whether the change matters",
         # basis and provenance

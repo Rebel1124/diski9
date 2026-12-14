@@ -189,10 +189,11 @@ MESSAGES = {
     "you'll try that one again now (it is retried, not recorded twice).",
     # CP9.7 Stage 4C (R-4C-4): the waiting point's last attempt failed the research checks
     "retry_after_rejection": "Your last reassessment of the point still waiting didn't pass "
-    "the research checks, and another attempt at the same point would very likely fail the "
-    "same way, so none was started. Discuss it in your reply instead: what is established, "
-    "what is uncertain, any conditional view (for example: if it's confirmed, I'd remove "
-    "it) and what would change your view. Only if the owner explicitly asks you to try that "
+    "the research checks, and another attempt would very likely fail the same way, so none "
+    "was started. Answer the owner's football point naturally (an unconditional judgement "
+    "under uncertainty, a conditional view or a disagreement, whichever fits), and tell "
+    "them plainly that to make it formal they can ask you to try the waiting point again; "
+    "until then no figure is settled. Only if the owner explicitly asks you to try that "
     "point again, call this again with retry_requested true.",
     "frozen": "This discussion was based on research that has since been revised.",
     # K-9 (CP9.7 Stage 2a): returning to a point already reassessed. The message is in

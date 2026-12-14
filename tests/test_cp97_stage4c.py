@@ -151,7 +151,7 @@ def test_a_suffix_never_picks_between_two_teams():
 
 def test_comparison_tool_accepts_the_replaced_selections_own_match():
     schema = registry._what_if_schema()["properties"]
-    assert schema["fixture_id_1"]["type"] == ["integer", "null"]
+    assert schema["fixture_id_1"]["type"] == ["integer", "string", "null"]  # Stage 4F names
     seen = []
 
     class OT:
@@ -181,8 +181,9 @@ def test_comparison_tool_accepts_the_replaced_selections_own_match():
 def test_guidance_puts_the_snapshot_and_context_before_a_lookup():
     for text in (assistant.WHAT_IF_RULES, registry.PORTFOLIO_WHAT_IF_DESCRIPTION):
         flat = " ".join(text.split())
-        assert "resolve_fixture only for a match in neither" in flat
-        assert "own match" in flat
+        # Stage 4F (C1) supersedes: no lookup at all - the tool finds both in the edition
+        assert "found in the compared edition" in flat or "no snapshot or lookup first" \
+            in flat  # fmt: skip
     assert "a snapshot row or resolve_fixture" not in assistant.WHAT_IF_RULES
 
 

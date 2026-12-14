@@ -137,7 +137,7 @@ def test_missing_malformed_ambiguous_and_absent_portfolio_are_refused(engine, st
     outside = f"{alt.fixture_id}|{alt.market}|{alt.outcome}"  # not in the portfolio
     for key, reason in (
         (outside, "selection_not_found"),
-        ("Bournemouth", "invalid_request"),
+        ("Bournemouth", "selection_not_found"),  # Stage 4F: a name, not in the portfolio
         ("0|1X2|HOME", "invalid_request"),
         ("1|2", "invalid_request"),
     ):
@@ -209,7 +209,7 @@ def test_selection_value_refuses_bad_input_safely(engine, store, op):
                          ((S.FIX_A, None, None, "2.10"), "invalid_request"),
                          ((S.FIX_A, "1X2", "HOME", "1.00"), "invalid_request"),
                          ((S.FIX_A, "1X2", "HOME", "abc"), "invalid_request"),
-                         ((S.FIX_A, "1X2", "CORNERS", None), "not_offered"),
+                         ((S.FIX_A, "1X2", "CORNERS", None), "invalid_request"),  # 4F
                          ((99_999_999, None, None, None), "not_in_edition")):  # fmt: skip
         res = t.selection_value(*args, rv.code)
         assert res.status != "ok" and res.reason == reason, args

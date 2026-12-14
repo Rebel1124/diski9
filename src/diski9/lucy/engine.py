@@ -55,6 +55,30 @@ from .sessions import MAX_MESSAGE_CHARS, Session, Turn
 
 MAX_MODEL_CALLS = 4  # model calls per turn (tool rounds + the final reply)
 MAX_TOOL_CALLS = 6  # tool executions per turn
+# CP9.7 Stage 4F (C1): read-only tools whose identical call (same name and arguments) in
+# the same turn returns the result already obtained instead of running again. Tools that
+# record, propose, price or reassess anything are never reused, nor is portfolio_what_if
+# (its own per-reply limit of two comparisons is kept exactly as accepted).
+REUSABLE_TOOLS = frozenset({
+    "portfolio_snapshot", "selection_value", "my_your_view",
+    "research_findings", "resolve_fixture", "resolve_team", "fixture_facts", "standings",
+    "head_to_head", "team_matches", "recent_form", "team_ratings", "store_coverage",
+    "challenge_overview", "my_selections", "my_portfolio_review"})  # fmt: skip
+_LOOKUP_TOOLS = ("resolve_fixture", "resolve_team")
+_QUERY_WORD = re.compile(r"[^a-z0-9 ]+")
+
+
+def _lookup_hint(name: str, outcome: str, args) -> str:
+    """For a failed fixture or team lookup only: the query's words (team names; lower case,
+    at most 40 characters) so a not-found result can be diagnosed afterwards. Nothing
+    else from any tool call is ever recorded."""
+    if name not in _LOOKUP_TOOLS or outcome == "ok" or not isinstance(args, dict):
+        return ""
+    q = _QUERY_WORD.sub(" ", str(args.get("query") or "").lower())
+    q = " ".join(q.split())[:40]
+    return f":q={q}" if q else ""
+
+
 TURN_DEADLINE_S = 60.0
 # the turn's reservation: four calls' worth of input (the window, the tool results) and
 # output. 0.152 estimated, 0.19 reserved; settled on reported usage under usage_v2 (the
@@ -350,6 +374,7 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
 
     # --- no provider call above this line: the turn's reservation is committed ---
     state = {"usage": {}, "checked": [], "calls": 0, "tools": 0, "names": []}
+    reused: dict = {}  # Stage 4F (C1): (name, arguments) -> result, this turn only
     started = time.monotonic()
 
     def loop(h):
@@ -381,19 +406,32 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
             if final:  # a tool asked for on the reply-only call is never run (R-4C-5)
                 raise ModelFailure("turn_limit", detail="final_call_tool_request")
             for call in step.calls:
-                state["tools"] += 1
-                if state["tools"] > MAX_TOOL_CALLS:
-                    result = {"status": "refused", "reason": "tool_limit"}
+                key = None
+                if call.name in REUSABLE_TOOLS:
+                    key = (call.name, json.dumps(call.arguments, sort_keys=True, default=str))
+                if key is not None and key in reused:
+                    result, again = reused[key], True  # same call this turn: not run again
                 else:
-                    result = registry.call(call.name, call.arguments)
-                    if call.name in CHECKED and CHECKED[call.name] not in state["checked"]:
-                        state["checked"].append(CHECKED[call.name])
+                    again = False
+                    state["tools"] += 1
+                    if state["tools"] > MAX_TOOL_CALLS:
+                        result = {"status": "refused", "reason": "tool_limit"}
+                    else:
+                        result = registry.call(call.name, call.arguments)
+                        if call.name in CHECKED and CHECKED[call.name] not in state["checked"]:
+                            state["checked"].append(CHECKED[call.name])
+                        if key is not None:
+                            reused[key] = result
                 fitted = _fit(result)
-                # name, outcome and size only (registry names and status codes; no content)
+                # name, outcome and size only (registry names and status codes; no content);
+                # a failed lookup adds its team words (Stage 4F)
                 outcome = _code(result.get("reason") or result.get("status") or "ok"
                                 if isinstance(result, dict) else "ok")  # fmt: skip
                 name = call.name if call.name in registry.names else "unknown_tool"
-                state["names"].append(f"{name}:{outcome}:{len(fitted)}")
+                hint = _lookup_hint(name, outcome, call.arguments)
+                state["names"].append(
+                    f"{name}:{'reused' if again else outcome}:{len(fitted)}{hint}"
+                )
                 work.append(
                     {
                         "type": "function_call",

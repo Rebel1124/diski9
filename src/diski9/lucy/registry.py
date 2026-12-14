@@ -79,7 +79,8 @@ SELECTION_VALUE_DESCRIPTION = (
     "Read-only value of one round match's outcomes (current edition): reference odds and "
     "the market, Diski 9 and Your View probability, fair odds and EV. For one selection "
     "give market and outcome as in portfolio keys; quoted_odds: the owner's quoted decimal "
-    "price for it."
+    "price for it. Unpriced outcomes still get fair odds and EV at quoted_odds "
+    "(reference_status says why)."
 )
 
 
@@ -90,32 +91,30 @@ PORTFOLIO_WHAT_IF_DESCRIPTION = (
     "A temporary, read-only comparison: the owner's saved draft (current edition) or "
     "confirmed submission (its own frozen edition) with one or two named replacements "
     "applied together, against the unchanged portfolio, on ONE basis (market, model = "
-    "Diski 9, or your_view). replaced_N: the key of the portfolio_snapshot row being "
-    "replaced (fixture|market|outcome, the same in the draft and the submission; its place "
-    "in the compared portfolio is found for you). fixture_id_N: null for a different pick on "
-    "that selection's own match (no lookup needed); otherwise from the snapshot rows or the "
-    "match in context; resolve_fixture only for a match in neither. Leave all four fields of "
-    "the second replacement null for one change. snapshot_fingerprint: the fingerprint of "
-    "the snapshot you discussed, or null. Returns both portfolios' figures and the "
-    "differences, or an issue code and no figures for an invalid scenario."
+    "Diski 9, or your_view). Call it directly: no snapshot or lookup is needed first. "
+    'replaced_N: the replaced pick\'s team or match as the owner said it ("Amazulu"), or '
+    'a snapshot row key. fixture_id_N: the alternative\'s teams ("Brighton v Ipswich") or '
+    "match id, found in the compared edition only; null for another pick on the replaced "
+    "match. Several or no matching matches come back with candidates: ask, never guess. "
+    "Leave the second replacement's four fields null for one change. snapshot_fingerprint: "
+    "the one you discussed, or null."
 )
 
 
 def _what_if_schema() -> dict:
     from diski9.owner_tools.what_if import MARKETS, OUTCOMES
 
-    key = {"type": "string", "maxLength": 64}  # a snapshot row's key (Stage 4D)
-    fid = {"type": "integer", "minimum": 1}
+    key = {"type": "string", "maxLength": 64}  # a row key or the pick's team (Stage 4F)
     return _schema({
         "round_code": {"type": ["string", "null"], "maxLength": 64},
         "portfolio": {"type": "string", "enum": ["draft", "submission"]},
         "basis": {"type": "string", "enum": ["market", "model", "your_view"]},
         "replaced_1": key,
-        "fixture_id_1": fid | {"type": ["integer", "null"]},
+        "fixture_id_1": {"type": ["integer", "string", "null"], "minimum": 1, "maxLength": 64},
         "market_1": {"type": "string", "enum": list(MARKETS)},
         "outcome_1": {"type": "string", "enum": list(OUTCOMES)},
         "replaced_2": key | {"type": ["string", "null"]},
-        "fixture_id_2": fid | {"type": ["integer", "null"]},
+        "fixture_id_2": {"type": ["integer", "string", "null"], "minimum": 1, "maxLength": 64},
         "market_2": {"type": ["string", "null"], "enum": [*MARKETS, None]},
         "outcome_2": {"type": ["string", "null"], "enum": [*OUTCOMES, None]},
         "snapshot_fingerprint": {"type": ["string", "null"], "maxLength": 64},

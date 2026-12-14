@@ -785,6 +785,9 @@ class OwnerTools:
             return _bad("invalid_request", "portfolio must be draft or submission; basis "
                         "market, model or your_view.")  # fmt: skip
         items = [list(r) if isinstance(r, (list, tuple)) else r for r in (replacements or ())]
+        named = self._resolve_names(round_code, portfolio_kind, items)
+        if named is not None:
+            return named
         # CP9.7 Stage 4D: a replaced selection named by its identity (the snapshot row's
         # key) is located in the compared portfolio below; its own match needs no lookup
         keyed = [it for it in items if isinstance(it, list) and len(it) == 4
@@ -858,6 +861,61 @@ class OwnerTools:
                     item["replaced_key"] = named[item["position"]]
         notes = (what_if.READ_ONLY_NOTE, portfolio.OUTCOMES_DISTINCT)
         return env.ok(out, notes=notes, provenance={"round_id": st["round_id"]})
+
+    def _resolve_names(self, round_code, kind: str, items: list):
+        """CP9.7 Stage 4F (C1): turn a replaced pick named by team or match into its
+        portfolio key, and an alternative named by its teams into its match id, both within
+        the compared portfolio's own edition (the submission's frozen edition, or the
+        current edition for the draft). Returns None when done (``items`` updated in place),
+        or the refusal. The comparison itself re-reads and re-validates everything."""
+        quads = [it for it in items if isinstance(it, list) and len(it) == 4]
+        # a string with "|" is a row key (a malformed one is refused as before)
+        by_name = [
+            it
+            for it in quads
+            if (isinstance(it[0], str) and "|" not in it[0]) or isinstance(it[1], str)
+        ]
+        # fmt: skip
+        if not by_name:
+            return None
+        st = self._portfolio_state(round_code, coverage=False)
+        if isinstance(st, env.ToolResult):
+            return st
+        snap = st.get("sub_snap") if kind == "submission" else st.get("snap")
+        where = _row_keys(st, kind)
+        if snap is None or where is None:
+            return _bad(
+                "no_portfolio",
+                "there is no saved draft to compare."
+                if kind == "draft"
+                else "there is no confirmed submission to compare.",
+            )
+        row_key = {_key_fixture(k): k for k in where}
+        for it in by_name:
+            if isinstance(it[0], str) and "|" not in it[0]:
+                hits = _fixtures_named(it[0], [f for f in snap.fixtures
+                                               if int(f.fixture_id) in row_key])  # fmt: skip
+                if len(hits) != 1:
+                    return env.fail(
+                        env.AMBIGUOUS if hits else env.NOT_FOUND,
+                        "ambiguous_selection" if hits else "selection_not_found",
+                        "Several of the owner's selections match that name; ask which one."
+                        if hits else f"No selection in the saved {kind} is on a match "
+                        "with that name.",
+                        data={"candidates": _candidates(hits)} if hits else None)  # fmt: skip
+                it[0] = row_key[int(hits[0].fixture_id)]
+            if isinstance(it[1], str):
+                hits = _fixtures_named(it[1], list(snap.fixtures))
+                if len(hits) != 1:
+                    return env.fail(
+                        env.AMBIGUOUS if hits else env.NOT_FOUND,
+                        "several_matches" if hits else "match_not_in_edition",
+                        "Several matches in this edition fit; ask which one is meant."
+                        if hits else "No match with those teams is in the compared edition, "
+                        "so it cannot be compared (do not look for it elsewhere).",
+                        data={"candidates": _candidates(hits)} if hits else None)  # fmt: skip
+                it[1] = int(hits[0].fixture_id)
+        return None
 
     def _portfolio_state(self, round_code, *, alt_fids=(), coverage: bool = True):
         """The Stage 3a snapshot and the in-snapshot inputs behind it, read in one
@@ -1202,10 +1260,23 @@ class OwnerTools:
         if market is not None:
             offers = [o for o in offers if (str(o.market), str(o.outcome)) == (market, outcome)]
         if not offers:
-            return env.fail(env.NOT_FOUND, "not_offered" if market else "not_in_edition",
-                            "That outcome has no price in this round's current edition."
-                            if market else "That match has no prices in this round's current "
-                            "edition.")  # fmt: skip
+            # CP9.7 Stage 4F (C2): say precisely what is missing, and for one named outcome
+            # still give fair odds and the EV at the owner's price from the live research
+            # context's probabilities - never a substitute reference price
+            in_round = [o for o in snap.outcomes if int(o.fixture_id) == fid]
+            if not in_round:
+                why = "fixture_not_in_round"
+            elif not any(str(o.market) == market for o in in_round):
+                why = "market_not_offered"
+            else:
+                why = "outcome_not_offered"
+            if market is None:
+                return env.fail(
+                    env.NOT_FOUND,
+                    "not_in_edition",
+                    "That match has no prices in this round's current edition.",
+                )
+            return self._value_without_reference(fid, market, outcome, quote, why, st)
         rv = st["round"]
         rows = []
         for o in offers:
@@ -1244,6 +1315,54 @@ class OwnerTools:
                 "fixture_id": fid, "outcomes": rows,
                 "price_note": PRICE_NOTE_DEV if rv.is_development else PRICE_NOTE}  # fmt: skip
         return env.ok(data, notes=(VALUE_NOTE,), provenance={"round_id": str(rv.id)})
+
+    def _value_without_reference(self, fid, market, outcome, quote, why, st):
+        """Stage 4F (C2): one outcome with no price in the round. The probabilities come
+        from the live research context (the Match Lab's): the baseline (Diski 9's Goal
+        Model in State A; the market-informed research baseline in State B) and the
+        owner's saved Your View. Fair odds and, with a quote, the estimated EV at that
+        quote; no reference price, comparison or discrepancy is given."""
+        from diski9.odds.value import expected_value
+        from diski9.screener import goal_model as gm
+
+        if _OUTCOME_FAMILY.get(market) is None or outcome not in _OUTCOME_FAMILY[market]:
+            return _bad("invalid_request", "Invalid market and outcome.")
+        messages = {
+            "fixture_not_in_round": "That match is not in this round, so it has no round "
+            "reference price.",
+            "market_not_offered": "This round does not price that market for the match.",
+            "outcome_not_offered": "This round does not price that outcome for the match.",
+        }
+        view, state = self._live_view(fid)
+        stamp = yv.parse_stamp(view.current_context or view.stored_context)
+        perspectives = {}
+        if stamp is not None and state in ("A", "B"):
+            p = gm.markets(stamp.home, stamp.away)[_GM_KEY[outcome]]
+            perspectives["diski9" if state == "A" else "research_baseline"] = p
+        usable = view.state is not None and view.status in (yv.ACTIVE, yv.PRESERVED)
+        if usable and view.saved_goals:
+            g = view.saved_goals
+            perspectives["your_view"] = gm.markets(g["home"], g["away"])[_GM_KEY[outcome]]
+        if not perspectives:
+            return env.fail(env.NOT_FOUND, why, messages[why] + " No probability is "
+                            "available for it either, so no value can be given.")  # fmt: skip
+        rows = {}
+        for name, prob in perspectives.items():
+            row = {"probability": prob, "fair_odds": portfolio.fair_odds(prob)}
+            if quote is not None:
+                ev = expected_value(prob, quote)
+                row |= {"estimated_ev_at_quote": ev, "ev_direction": portfolio._ev_direction(ev)}
+            rows[name] = row
+        data = {
+            "fixture_id": fid, "pick": f"{market} {outcome}", "quoted_odds": quote,
+            "reference_price": None, "reference_status": why,
+            "probability_source": "live research context (Match Lab), research state "
+            f"{state}" if state in ("A", "B") else "the owner's saved Your View",
+            "perspectives": rows,
+        }  # fmt: skip
+        return env.ok(data, notes=(messages[why] + " Fair odds and EV at the quoted price "
+                                   "come from the probabilities shown; there is no round "
+                                   "price to compare the quote with.", VALUE_NOTE))  # fmt: skip
 
     # ============================================================ compare_with_research
     def compare_with_research(self, run_id: str, round_code: str | None = None,
@@ -1560,6 +1679,59 @@ def _key_fixture(key: str) -> int | None:
         return None
     fid = int(parts[0])
     return fid if fid > 0 else None
+
+
+# CP9.7 Stage 4F (C1): a comparison may name the replaced pick by its team or match and
+# the alternative by its teams. Both are matched deterministically against the compared
+# edition only (never the wider football store, which also holds matches outside the
+# round); several or no matches are refused with the candidates - never a guess.
+_NAME_SPLIT = re.compile(
+    r"\s+(?:v|vs|versus|against|x|-|to beat|beat|beats|plays)\s+|\s+v\.\s+", re.I
+)
+_NAME_FILLER = frozenset({
+    "to", "win", "wins", "beat", "beats", "draw", "both", "teams", "score", "over", "under",
+    "goals", "yes", "no", "btts", "on", "my", "pick", "home", "away", "match", "game",
+    "selection", "result", "the", "in", "for", "of"})  # fmt: skip
+
+
+def _name_words(text: str) -> set:
+    from diski9.football_tools.resolve import _STOP, ALIASES, normalise
+
+    t = normalise(text or "")
+    t = ALIASES.get(t, t)
+    return {w for w in t.split() if w not in _STOP}
+
+
+def _team_in(part: str, team: str) -> bool:
+    from diski9.football_tools.resolve import _SUFFIXES
+
+    words = _name_words(part) - _NAME_FILLER
+    team_words = _name_words(team)
+    core = (team_words - _SUFFIXES) or team_words
+    return bool(words) and bool(core) and (core <= words or words <= team_words)
+
+
+def _fixtures_named(text: str, fixtures) -> list:
+    """The fixtures whose teams the text names: every part must name one of its teams."""
+    parts = [p for p in _NAME_SPLIT.split(text or "") if p and p.strip()][:2]
+    if not parts:
+        return []
+    return [f for f in fixtures
+            if all(_team_in(p, f.home) or _team_in(p, f.away) for p in parts)]  # fmt: skip
+
+
+def _candidates(fixtures) -> list:
+    def when(k):
+        return k.isoformat() if hasattr(k, "isoformat") else (str(k) if k else None)
+
+    return [{"fixture_id": int(f.fixture_id), "match": f"{f.home} v {f.away}",
+             "kickoff": when(f.kickoff)} for f in fixtures[:5]]  # fmt: skip
+
+
+_OUTCOME_FAMILY = {"1X2": ("HOME", "DRAW", "AWAY"), "BTTS": ("BTTS_YES", "BTTS_NO"),
+                  "OU25": ("OVER_2_5", "UNDER_2_5")}  # fmt: skip
+_GM_KEY = {"HOME": "home", "DRAW": "draw", "AWAY": "away", "BTTS_YES": "btts_yes",
+           "BTTS_NO": "btts_no", "OVER_2_5": "over", "UNDER_2_5": "under"}  # fmt: skip
 
 
 def _row_keys(st, kind: str) -> dict | None:

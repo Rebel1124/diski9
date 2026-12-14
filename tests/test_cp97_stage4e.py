@@ -4,7 +4,7 @@
 The Stage 4D targeted review found five rules the validator has always applied that the
 reassessment instructions never stated: magnitude_basis above Small, a credible
 observation's source, outcome consistency, ratings never sizing an adjustment, and how an
-override is written. Stage 4E states them (``c2b.harness/9``); no validator, band, limit or
+override is written. Stage 4E states them (``c2b.harness/10``); no validator, band, limit or
 policy changes. Each rule is exercised here through the real pipeline with a valid and an
 invalid answer, on the demo research (squad home effect -0.15; the owner suggests -0.25).
 """
@@ -216,7 +216,7 @@ def test_instructions_state_each_rule_and_policy_is_unchanged():
     for rule in (c2b.SOURCE_RULE, c2b.OUTCOME_RULE, c2b.OVERRIDE_RULE, c2b.MAGNITUDE_RULE,
                  c2b.BASIS_RULE):  # fmt: skip
         assert rule in t
-    assert c2b.HARNESS_VERSION == "c2b.harness/9"
+    assert c2b.HARNESS_VERSION == "c2b.harness/10"
     assert "an adopted owner value as full_agreement and any other settled value as" in t
     assert "partial_agreement" in t and "settle on a value" not in c2b.MAGNITUDE_RULE
     # the magnitude rule explains a size, never demands proof or discourages one

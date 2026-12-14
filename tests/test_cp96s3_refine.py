@@ -122,7 +122,7 @@ def test_non_recovered_research_brief_is_unchanged():
     b = c2b.research_brief(run)
     assert "input" not in b and "validation" not in b  # the accepted C2b brief, as before
     assert all("partly_withdrawn" not in c for c in b["categories"])
-    assert c2b.HARNESS_VERSION == "c2b.harness/9"  # R2, then CP9.7 Stage 2a (brief unchanged)
+    assert c2b.HARNESS_VERSION == "c2b.harness/10"  # R2, then CP9.7 Stage 2a (brief unchanged)
 
 
 def test_recovered_request_is_deterministic_and_carries_the_validated_brief():

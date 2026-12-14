@@ -39,7 +39,7 @@ from diski9.match_research import effect_history, judgement, policy, scenario
 from diski9.match_research.framework import RESEARCH_KEYS, SIDES
 from diski9.match_research.methodology import SIZING_PRINCIPLE
 
-HARNESS_VERSION = "c2b.harness/9"  # Stage 4E: contract rules; /8 Stage 4D basis; /7 Stage 2a
+HARNESS_VERSION = "c2b.harness/10"  # 4F uncertainty; 4E contract; 4D basis; 2a
 
 # ------------------------------------------------------------------ output schema
 _STR = {"type": "string"}
@@ -245,6 +245,16 @@ BASIS_RULE = (
 # override_relation_required / override_requires_override_op / research_ref_on_addition,
 # magnitude_basis_missing, ratings_as_adjustment_basis), stated to Lucy. Instruction text
 # only: no validator, band, limit or policy changes, so COLLAB_POLICY_VERSION is unchanged.
+# CP9.7 Stage 4F (C3): a size judgement that weighs uncertain team news is a
+# subjective_judgement (an unconditional Small change is permitted now); "uncertainty"
+# is an unknown with no reasoned size (no allowance); "only if X happens" is conditional.
+UNCERTAINTY_RULE = (
+    "A judgement of an effect's expected size that weighs uncertain team news (with doubts "
+    "over his minutes, +0.05 overall today) is a subjective_judgement and can support an "
+    "unconditional Small change now; uncertainty is only for an unknown stated without a "
+    "reasoned size; a view that applies only if an event happens is conditional (with "
+    "conditions). Never recast one as another against the owner's words."
+)
 SOURCE_RULE = (
     "credible_observation only when it names its source in external_reference or cites "
     "sealed evidence ids (an unsourced report is an owner_observation)"
@@ -281,7 +291,7 @@ INSTRUCTIONS = (
     + SOURCE_RULE
     + "; owner_observation; inference with named premises; "
     "subjective_judgement; assumption; uncertainty; speculation). The owner's suggested "
-    "kind never decides your classification. " + FIVE_WAY + "\n"
+    "kind never decides your classification. " + FIVE_WAY + " " + UNCERTAINTY_RULE + "\n"
     "2. Give each element a standing: accepted, accepted_with_reservations, not_accepted or "
     "unresolved, with a short note saying why. Accept true facts even when you reject the "
     "conclusion drawn from them. When you accept an inference, name the sealed evidence "

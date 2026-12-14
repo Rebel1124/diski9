@@ -51,7 +51,7 @@ WORDS = {
     # CP9.7 Stage 4B C2: the same discussion states the card refuses, checked here first
     "discussion_waiting": "The owner's latest point in the discussion hasn't been answered by "
     "a completed reassessment, so there's no settled discussed view to apply. Nothing was "
-    "prepared or saved.",
+    "prepared or saved. The owner can ask you to try that point again to complete it.",
     "discussion_out_of_date": "That discussion belongs to an earlier version of the research "
     "or starting point, so it can't be applied. Nothing was prepared or saved.",
     "discussion_conditional": "The discussed view depends on conditions that haven't been "
