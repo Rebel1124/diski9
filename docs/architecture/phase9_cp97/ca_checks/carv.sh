@@ -5,6 +5,7 @@ set -Eeuo pipefail
 trap 'echo "CARV-FAILED at line $LINENO (nothing was changed)"' ERR
 FIX=1557519; ROUND="dev-w51-synthetic-odds"; CT=diski9-postgres-1; AUTHORISED=7; REASSESS=2
 SEALED=2c17383b1d0c0a1bf9ad5dfc5d699800415e0812e0d6793ed02cf42574c67249
+S3B="2026-12-14 10:37:12+00"; BEFORE_S3B=1.023722; PROGRAMME_MAX=5.5675; AUTHORISED_CODE=fd706e9
 fail() { echo "CARV-FAILED: $*"; exit 1; }
 cd "$HOME/Desktop/diski9-p9" 2>/dev/null || fail "worktree ~/Desktop/diski9-p9 not found"
 [ "$(docker inspect -f '{{.State.Running}}' "$CT" 2>/dev/null || true)" = "true" ] || fail "container $CT is not running"
@@ -58,6 +59,17 @@ Q -c "SELECT round(coalesce(sum(cap_relevant_usd), 0)::numeric, 6) AS session_us
              (SELECT round(sum(cap_relevant_usd)::numeric, 6) FROM match_research.usage_ledger
                WHERE $W AND at >= date_trunc('month', now())) AS month_to_date_usd
         FROM match_research.usage_ledger WHERE $W AND at >= '$T1';"
+
+V "SELECT CASE WHEN coalesce(sum(cap_relevant_usd), 0) <= 3 THEN 'PASS  session spend within the US\$3 cap'
+               ELSE 'CHECK session spend above the US\$3 cap' END FROM match_research.usage_ledger WHERE $W AND at >= '$T1';"
+V "SELECT 'INFO  programme US\$' || round($BEFORE_S3B + coalesce(sum(cap_relevant_usd), 0), 6) || ' of US\$$PROGRAMME_MAX'
+     FROM match_research.usage_ledger WHERE $W AND at >= '$S3B';"
+L=$(V "SELECT count(*) FROM match_research.usage_ledger WHERE $W AND operation = 'lookup'
+         AND units->>'kind' = 'reservation' AND at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';")
+echo "INFO  daily allowance: $L of 40 lookups used today (UTC)"
+V "SELECT CASE WHEN count(*) FILTER (WHERE units->>'activity' = 'fact_check') <= 1 THEN 'PASS  fact checks: ' || count(*) FILTER (WHERE units->>'activity' = 'fact_check') || ' (at most 1)'
+               ELSE 'CHECK more than one fact check' END
+     FROM match_research.usage_ledger WHERE $W AND at >= '$T1' AND operation = 'lookup' AND units->>'kind' = 'reservation';"
 
 echo "=== 3. Lucy's assessment moved only by acceptance; research and revisions unchanged ==="
 V "SELECT CASE WHEN count(*) = 1 AND bool_and(record_hash = '$SEALED')

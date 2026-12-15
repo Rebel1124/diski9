@@ -1,4 +1,4 @@
-# Lucy's current assessment: live rehearsal guide (proposed; needs separate live authorisation)
+# Lucy's current assessment: live rehearsal guide (owner-authorised 15 Dec 2026 against fd706e9)
 
 This is a guide, not a script. Talk to Lucy the way you normally would. Don't steer her towards agreeing or disagreeing; whichever she does, the reasons are what we're looking at. Claude checks the numbers, the records and the costs afterwards.
 
@@ -57,7 +57,7 @@ Open Brentford v Newcastle in Lucy's workspace.
 ### 4. A quoted price (1 message)
 
 - *Ask:* "If I could get Newcastle at 3.40, is that value on your current numbers?"
-- She should use her current assessment (not an unaccepted one), say what fair odds she gets, and note that the prices are frozen at 12 December.
+- She should use her current assessment (not an unaccepted one) and give her probability, fair odds and estimated EV. She should note that the prices are frozen at 12 December.
 
 ### 5. Your own Your View adjustment (1 message, then Apply)
 

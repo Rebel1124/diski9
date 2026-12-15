@@ -6,6 +6,7 @@ trap 'echo "CARP-FAILED at line $LINENO (nothing was changed)"' ERR
 FIX=1557519; ROUND="dev-w51-synthetic-odds"; CT=diski9-postgres-1; NEED=10; ENVELOPE=1.66
 BEFORE_S6R=74a80a4
 SEALED=2c17383b1d0c0a1bf9ad5dfc5d699800415e0812e0d6793ed02cf42574c67249
+S3B="2026-12-14 10:37:12+00"; BEFORE_S3B=1.023722; PROGRAMME_MAX=5.5675; AUTHORISED_CODE=fd706e9
 KEYS="1600405|1X2|HOME,1600404|1X2|HOME,1600407|OU25|UNDER_2_5,1600408|OU25|UNDER_2_5,1557518|BTTS|BTTS_YES,1557522|BTTS|BTTS_YES,1557524|BTTS|BTTS_YES,1600402|1X2|DRAW,1600403|1X2|DRAW"
 fail() { echo "CARP-FAILED: $*"; exit 1; }
 ok() { echo "$( [ "$1" = "1" ] && echo PASS || echo CHECK )  $2"; }
@@ -14,6 +15,7 @@ cd "$HOME/Desktop/diski9-p9" 2>/dev/null || fail "worktree ~/Desktop/diski9-p9 n
 echo "=== 1. repository ==="
 git fetch -q origin feature/phase-9-lucy || fail "could not fetch feature/phase-9-lucy"
 ok "$( [ "$(git rev-parse HEAD)" = "$(git rev-parse FETCH_HEAD)" ] && echo 1 || echo 0)" "HEAD $(git rev-parse --short HEAD) is the pushed feature/phase-9-lucy (run: git pull --ff-only)"
+ok "$(git diff --quiet "$AUTHORISED_CODE" HEAD -- src pyproject.toml uv.lock migrations_app migrations && echo 1 || echo 0)" "application code, dependencies and migrations identical to the authorised $AUTHORISED_CODE"
 ok "$( [ -z "$(git status --porcelain --untracked-files=no)" ] && echo 1 || echo 0)" "working tree clean"
 CH=$(git diff --name-only "$BEFORE_S6R" HEAD -- pyproject.toml uv.lock migrations_app migrations | wc -l | tr -d ' ')
 ok "$( [ "$CH" = "0" ] && echo 1 || echo 0)" "no dependency or migration change since $BEFORE_S6R ($CH files)"
@@ -91,6 +93,9 @@ MTD=$(V "SELECT round(coalesce(sum(cap_relevant_usd), 0)::numeric, 6) FROM match
 V "SELECT CASE WHEN $MTD + $ENVELOPE <= 16 THEN 'PASS  month to date US\$' || $MTD || ' (expect about 12.364629); at the US\$$ENVELOPE worst case '
                     || ($MTD + $ENVELOPE) || ', below the US\$16 review point and the US\$20 ceiling'
                ELSE 'CHECK month to date US\$' || $MTD || ' leaves too little headroom' END;"
+PROG=$(V "SELECT round($BEFORE_S3B + coalesce(sum(cap_relevant_usd), 0), 6) FROM match_research.usage_ledger WHERE $W AND at >= '$S3B';")
+V "SELECT CASE WHEN $PROG + $ENVELOPE <= $PROGRAMME_MAX THEN 'PASS  programme US\$' || $PROG || ' of US\$$PROGRAMME_MAX (expect about 2.480609); at the US\$$ENVELOPE worst case ' || ($PROG + $ENVELOPE)
+               ELSE 'CHECK programme US\$' || $PROG || ' leaves too little room for US\$$ENVELOPE' END;"
 L=$(V "SELECT count(*) FROM match_research.usage_ledger WHERE $W AND operation = 'lookup'
          AND units->>'kind' = 'reservation' AND at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';")
 ok "$( [ $((40 - L)) -ge "$NEED" ] && echo 1 || echo 0)" "daily allowance: $L of 40 lookups used today (UTC); the rehearsal needs up to $NEED (7 messages, 2 reassessments, 1 fact check)"
