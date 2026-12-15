@@ -1,11 +1,9 @@
 {
-  "generated_at": "2026-12-14T07:15:37.293148+00:00",
-  "qualifying_pools": 2,
+  "generated_at": "2026-12-15T07:15:38.258614+00:00",
+  "qualifying_pools": 3,
   "target": "6 to 8 qualifying pools",
   "capture_target_reached": false,
-  "open_rounds": [
-    "2026-W50"
-  ],
+  "open_rounds": [],
   "incomplete_rounds": [],
   "collection_finished": false,
   "rounds": [
@@ -55,8 +53,8 @@
       "round": "2026-W50",
       "capture_status": "complete",
       "timeliness": "on_time",
-      "state": "open",
-      "qualifying": false,
+      "state": "closed",
+      "qualifying": true,
       "opens": true,
       "eligible_fixtures": 63,
       "eligible_leagues": 7,
@@ -69,17 +67,12 @@
         "South African Premiership"
       ],
       "observed_void_codes": {},
-      "pending_fixtures": [
-        1550227,
-        1550231,
-        1557512,
-        1570487
-      ],
+      "pending_fixtures": [],
       "capture_errors": {},
       "incomplete_reason": null
     }
   ],
   "missing_weeks": [],
-  "api_requests_recorded": 199,
+  "api_requests_recorded": 200,
   "observed_vs_simulated": "All void counts above are observed provider results. Simulated cancellation scenarios are produced separately by the D-29 validation report and are never mixed into these figures."
 }
