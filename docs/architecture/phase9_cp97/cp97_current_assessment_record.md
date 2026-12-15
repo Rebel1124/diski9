@@ -309,3 +309,51 @@ freshness and source disclosures are unchanged.
   - compact tool payloads (the largest are the portfolio snapshot and what-if);
   - move rarely needed reference text behind a tool;
   - review the 64,000-token turn reservation and the history window together.
+
+## 6. Live rehearsal (15 Dec 2026, 09:25–09:33 UTC, code fd706e9; owner-authorised)
+
+### 6.1 Reconciliation (read-only: `reconcile`, `carv.sh`)
+
+| Item | Result | Limit |
+|---|---|---|
+| Owner messages charged | 7, all saved and matched by lookup id; 0 missing, 0 refused, 0 repeats | 7 |
+| Reassessments | 0 | 2 |
+| Fact checks | 0 | 1 |
+| New research runs, revisions | 0, 0 | 0 |
+| Session spend | US$0.261893 | US$3 cap; US$1.66 planned |
+| Month to date | US$12.626522 | US$16 review, US$20 ceiling |
+| Programme | US$2.742502 | US$5.5675 |
+| Daily lookups (UTC) | 19 of 40 | – |
+
+- **Provider usage and the ledger reconcile exactly.** Each of the 7 settlements equals the reported usage priced at list rates ×1.25. The rates are input US$2/M, cached input US$0.10/M and output US$10/M; the total is US$0.261893.
+- **Unchanged:** the sealed research (2c17383b…c67249), approved revision 1, and the portfolio (no submission or draft change).
+- **Your View:** version 2 → 3, through the owner's Apply on the owner-sourced card.
+  - Brentford Fitness & Scheduling +0.05 added.
+  - Newcastle Squad & Availability +0.05 kept.
+  - No application row was written (as designed for owner-sourced values), and the proposal was consumed.
+- **Lucy's assessment:** unchanged; no acceptance was recorded.
+- **Consistency:** Match Lab and Lucy reported the same saved Your View (1.97–1.02; 59.5/21.5/19.0).
+
+### 6.2 Behaviour observed
+
+- **Natural disagreement, with reasons.** Lucy kept her position on three owner points.
+  - A larger Newcastle squad adjustment for Fernández-Pardo off the bench: kept +0.05, but would increase it with evidence of meaningful minutes.
+  - +0.20 under Tactics & Management for individual quality: declined as double counting the baseline.
+  - Brentford +0.05 Fitness & Scheduling: declined because both sides have the same turnaround, but would revisit given a workload difference.
+  - She asked a constructive follow-up each time and started no paid reassessment without a reason to.
+- **Price assessment.** On her current assessment she gave Newcastle 19.7%, fair odds 5.08 and estimated EV −33.1% at 3.40. These figures are correct. She stated that no Weekly Challenge reference price exists for this match.
+- **Owner-sourced Your View.** The flow worked as designed: preview, one changed slot, the rest kept, Apply. Afterwards Lucy confirmed that her assessment had not changed.
+
+### 6.3 Findings (not corrected; no change authorised)
+
+1. **Market perspective missing from Lucy's tools for matches outside the round (material to the four-perspective criterion).**
+   - Lucy said the market was "not available here", while the Match Reference showed the margin-removed market (52.3/23.5/24.1, prices seen 12 Dec).
+   - Cause: Lucy's market figures come only from the Weekly Challenge edition (`selection_value`). Brentford v Newcastle is not in W51, because it kicks off before the deadline.
+   - She was honest about what she could verify, but the conversation and the page disagree.
+2. **"xG" in Lucy's replies.** The card now says "goals", but her conversational wording still says "xG". This comes from her approved instructions, which were deliberately left unchanged.
+3. **Card heading for owner-sourced values.** The heading reads "What Lucy proposes changing", although the card is labelled "Your own value — not Lucy's assessment".
+
+### 6.4 Acceptance criteria not exercised
+
+- **Not exercised live:** reassessment, the single acceptance card, and Lucy's assessment changing without Your View. Lucy did not find the owner's points persuasive, and the 7-message allowance was used.
+- **Status unchanged:** these remain offline-validated only (§2, §5.2).
