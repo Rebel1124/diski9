@@ -108,7 +108,7 @@ class OpenProposal:
         pass
 
 
-def no_source_lock(conn, run_id):
+def no_source_lock(conn, run_id, user_id=None):
     """These tests use in-memory stand-ins for the research run (no run row to lock);
     the real run lock is exercised in ``test_backend_cp97_stage2c_plus``."""
 

@@ -285,7 +285,7 @@ class SharedProposalBook:
         )
 
 
-def lock_run(conn: Connection, run_id) -> None:
+def lock_run(conn: Connection, run_id, user_id=None) -> None:
     """Take the run row lock that every source writer conflicts with (revision insert and
     decision take FOR SHARE in ``revisions_guard``; discussion threads and rounds take FOR
     NO KEY UPDATE in their guards). Held until the application commits: a concurrent
@@ -295,9 +295,11 @@ def lock_run(conn: Connection, run_id) -> None:
         UUID(str(run_id))
     except ValueError:
         raise ProposalRefused("source") from None
+    # owner filter (defence in depth over RLS): a source never locks another owner's run
+    owner = "" if user_id is None else " AND user_id = :u"
     found = conn.execute(
-        text("SELECT 1 FROM match_research.runs WHERE id = :r FOR NO KEY UPDATE"),
-        {"r": str(run_id)},
+        text(f"SELECT 1 FROM match_research.runs WHERE id = :r{owner} FOR NO KEY UPDATE"),
+        {"r": str(run_id), **({} if user_id is None else {"u": _uid(user_id)})},
     ).first()
     if found is None:
         raise ProposalRefused("source")

@@ -174,8 +174,8 @@ def _paused_lock(started: threading.Event, release: threading.Event):
     """A source lock that takes the real run lock, then pauses inside the application
     transaction (so another transaction can be started against it)."""
 
-    def lock(conn, run_id):
-        ap.lock_run(conn, run_id)
+    def lock(conn, run_id, user_id=None):
+        ap.lock_run(conn, run_id, user_id=user_id)
         started.set()
         assert release.wait(15)
 

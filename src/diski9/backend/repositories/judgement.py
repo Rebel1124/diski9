@@ -192,8 +192,10 @@ class PostgresJudgementRepository:
             raise NotFound("unknown thread") from None
         row = (
             conn.execute(
-                text("SELECT * FROM match_research.judgement_threads WHERE id = :i"),
-                {"i": thread_id},
+                text(
+                    "SELECT * FROM match_research.judgement_threads WHERE id = :i AND user_id = :u"
+                ),  # owner filter: defence in depth over RLS
+                {"i": thread_id, "u": self.user_id},
             )
             .mappings()
             .one_or_none()

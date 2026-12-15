@@ -410,8 +410,11 @@ class PostgresResearchRepository:
         with self._tx() as conn:
             self._lock(conn)
             used = conn.execute(
-                text("SELECT 1 FROM match_research.usage_ledger WHERE units->>'lookup_id' = :i"),
-                {"i": lookup_id},
+                text(
+                    "SELECT 1 FROM match_research.usage_ledger WHERE user_id = :u "
+                    "AND units->>'lookup_id' = :i"
+                ),
+                {"u": self.user_id, "i": lookup_id},  # owner filter: defence in depth over RLS
             ).first()
             if used:
                 raise LifecycleError("fact-check identifier already used")
@@ -435,8 +438,8 @@ class PostgresResearchRepository:
             self._lock(conn)
             rows = conn.execute(
                 text("SELECT units FROM match_research.usage_ledger "
-                     "WHERE units->>'lookup_id' = :i"),
-                {"i": lookup_id}).scalars().all()  # fmt: skip
+                     "WHERE user_id = :u AND units->>'lookup_id' = :i"),
+                {"u": self.user_id, "i": lookup_id}).scalars().all()  # fmt: skip
             kinds = {u.get("kind") for u in rows}
             if "reservation" not in kinds:
                 raise LifecycleError("no reservation for this fact-check")
@@ -484,9 +487,9 @@ class PostgresResearchRepository:
         with self._tx() as conn:
             rows = conn.execute(
                 text("SELECT fixture_id, max(completed_at) FROM match_research.runs "
-                     "WHERE assistant = :a AND status = 'succeeded' AND record_hash IS NOT "
-                     "NULL AND completed_at >= :s GROUP BY fixture_id"),
-                {"a": assistant, "s": since},
+                     "WHERE user_id = :u AND assistant = :a AND status = 'succeeded' AND "
+                     "record_hash IS NOT NULL AND completed_at >= :s GROUP BY fixture_id"),
+                {"u": self.user_id, "a": assistant, "s": since},
             ).all()  # fmt: skip
         return {int(f): at for f, at in rows}
 
@@ -495,9 +498,9 @@ class PostgresResearchRepository:
             return []
         with self._tx() as conn:
             ids = conn.execute(
-                text("SELECT id FROM match_research.runs WHERE assistant = :a "
+                text("SELECT id FROM match_research.runs WHERE user_id = :u AND assistant = :a "
                      "AND fixture_id = :f ORDER BY created_at"),
-                {"a": assistant, "f": fixture_id},
+                {"u": self.user_id, "a": assistant, "f": fixture_id},
             ).scalars().all()  # fmt: skip
             return [self._load(conn, str(i)) for i in ids]
 
@@ -531,10 +534,10 @@ class PostgresResearchRepository:
         row = (
             conn.execute(
                 text(
-                    "SELECT * FROM match_research.runs WHERE id = :id"
+                    "SELECT * FROM match_research.runs WHERE id = :id AND user_id = :u"
                     + (" FOR UPDATE" if lock else "")
                 ),
-                {"id": run_id},
+                {"id": run_id, "u": self.user_id},
             )
             .mappings()
             .one_or_none()
