@@ -266,6 +266,9 @@ class Repository(Protocol):
     def finish_with_settlement(self, run: Run, settlement, *, at: datetime) -> None: ...
     def reserve_lookup(self, lookup_id, reservation, *, user_id, assistant, reconcile): ...
     def settle_lookup(self, lookup_id, settlement, *, user_id, assistant, at) -> bool: ...
+    # CP9.8 Stage B voice usage (``stt``/``tts`` rows; one ceiling)
+    def reserve_voice(self, voice_id, reservation, *, user_id, assistant) -> None: ...
+    def settle_voice(self, voice_id, settlement, *, user_id, assistant, at) -> bool: ...
     def reconcile_abandoned(self, now, config, *, user_id, reconcile) -> list: ...
     def usage_summary(self, now: datetime, config, *, user_id) -> dict: ...
     def runs_for_fixture(self, user_id: str, assistant: str, fixture_id: int) -> list[Run]: ...
@@ -375,6 +378,12 @@ class InMemoryRepository:
             recent_lookups=sum(
                 x["operation"] == "lookup" and x["units"].get("kind") == "reservation"
                 and x["at"] > now - timedelta(seconds=cfg.runaway_window_s) for x in rows),
+            open_voice_reservations=len(voice_open := [
+                x for x in rows if x["operation"] in budget.VOICE_OPERATIONS
+                and x["units"].get("kind") == "reservation"
+                and x["units"].get("lookup_id") not in settled]),
+            open_voice_reserved=sum((Decimal(x["units"]["reserved_usd"]) for x in voice_open),
+                                    Decimal(0)),
         )  # fmt: skip
 
     def _sweep_lookups_locked(self, user_id, now, cfg) -> list[str]:
@@ -383,13 +392,13 @@ class InMemoryRepository:
         rows = [x for x in self.ledger if x["user_id"] == user_id]
         settled = {x["units"].get("lookup_id") for x in rows
                    if x["units"].get("kind") == "settlement"}  # fmt: skip
-        due = [x for x in rows if x["operation"] == "lookup"
+        due = [x for x in rows if x["operation"] in budget.RESERVED_OPERATIONS
                and x["units"].get("kind") == "reservation" and budget.is_usage_v2(x["units"])
                and x["units"].get("lookup_id") not in settled
                and (now - x["at"]).total_seconds() >= cfg.lookup_abandon_after_s]  # fmt: skip
         for x in due:
             st = budget.abandoned_lookup_settlement(x)
-            self._ledger_row(user_id, x["assistant"], None, "lookup", st.provider, st.model,
+            self._ledger_row(user_id, x["assistant"], None, st.operation, st.provider, st.model,
                              st.ledger_units(), st.estimated_usd, st.safety_factor,
                              st.cap_relevant_usd, now)  # fmt: skip
         return [x["units"]["lookup_id"] for x in due]
@@ -484,6 +493,42 @@ class InMemoryRepository:
                              settlement.cap_relevant_usd, at)  # fmt: skip
             return True
 
+    # ------------------------------------------------- CP9.8 Stage B voice usage
+    def reserve_voice(self, voice_id, reservation, *, user_id, assistant) -> None:
+        """One voice reservation row (``stt`` or ``tts``) under the owner lock, after the
+        abandoned sweep and the full budget check (the one monthly ceiling)."""
+        if reservation.kind != budget.VOICE:
+            raise LifecycleError("not a voice reservation")
+        with self._lock:
+            if any(x["units"].get("lookup_id") == voice_id for x in self.ledger):
+                raise LifecycleError("voice reservation identifier already used")
+            self._sweep_lookups_locked(user_id, reservation.now, reservation.config)
+            budget.check(self._budget_state(user_id, reservation), reservation)
+            self._ledger_row(user_id, assistant, None, reservation.voice_operation,
+                             reservation.provider, reservation.model,
+                             budget.lookup_reservation_units(voice_id, reservation),
+                             reservation.estimated_usd, reservation.safety_factor,
+                             Decimal(0), reservation.now)  # fmt: skip
+
+    def settle_voice(self, voice_id, settlement, *, user_id, assistant, at) -> bool:
+        """At most one settlement per voice reservation (False when already settled)."""
+        with self._lock:
+            mine = [x for x in self.ledger if x["user_id"] == user_id
+                    and x["units"].get("lookup_id") == voice_id]  # fmt: skip
+            res = [x for x in mine if x["units"].get("kind") == "reservation"]
+            if not res or res[0]["operation"] not in budget.VOICE_OPERATIONS:
+                raise LifecycleError("no voice reservation for this identifier")
+            if settlement.operation != res[0]["operation"]:
+                raise LifecycleError("a voice settlement must match its reservation")
+            if any(x["units"].get("kind") == "settlement" for x in mine):
+                return False  # idempotent: already settled (by the meter or the sweep)
+            budget.require_matching_charge_model(res[0]["units"], settlement)
+            self._ledger_row(user_id, assistant, None, settlement.operation,
+                             settlement.provider, settlement.model, settlement.ledger_units(),
+                             settlement.estimated_usd, settlement.safety_factor,
+                             settlement.cap_relevant_usd, at)  # fmt: skip
+            return True
+
     def reconcile_abandoned(self, now, config, *, user_id, reconcile) -> list[str]:
         with self._lock:
             done = self._reconcile_locked(user_id, now, config, reconcile)
@@ -533,11 +578,15 @@ def summarise(rows: list[dict], running: list[dict], now: datetime, config) -> d
     # summary considers reservations of any age, not only this month's
     settled_ids = {x["units"].get("lookup_id") for x in rows
                    if x["units"].get("kind") == "settlement"}  # fmt: skip
-    v2_open = [x for x in rows if x["operation"] == "lookup"
+    v2_open = [x for x in rows if x["operation"] in budget.RESERVED_OPERATIONS
                and x["units"].get("kind") == "reservation" and budget.is_usage_v2(x["units"])
                and x["units"].get("lookup_id") not in settled_ids]  # fmt: skip
-    v2_open_usd = sum((Decimal(x["units"]["reserved_usd"]) for x in v2_open), Decimal(0))
-    open_res = budget.open_reserved(running) + v2_open_usd  # sealed reservations
+    v2_open_usd = sum((Decimal(x["units"]["reserved_usd"]) for x in v2_open
+                       if x["operation"] == "lookup"), Decimal(0))
+    voice_open = [x for x in v2_open if x["operation"] in budget.VOICE_OPERATIONS]
+    voice_open_usd = sum((Decimal(x["units"]["reserved_usd"]) for x in voice_open), Decimal(0))
+    voice_settled = [x for x in settle if x["operation"] in budget.VOICE_OPERATIONS]
+    open_res = budget.open_reserved(running) + v2_open_usd + voice_open_usd  # sealed
     cap = total(month, "cap_relevant_usd")
     lookup_unreported = [x for x in by("unreported_reservation") if x["operation"] == "lookup"]
     research_unreported = [x for x in by("unreported_reservation") if x["operation"] == "research"]
@@ -548,9 +597,14 @@ def summarise(rows: list[dict], running: list[dict], now: datetime, config) -> d
         "ceiling_usd": config.monthly_ceiling_usd,
         "settled_estimated_provider_usd": total(by("reported"), "estimated_usd"),
         "buffered_cap_relevant_usd": cap,
-        "open_investigation_reservations": {"count": len(running), "usd": open_res - v2_open_usd},
+        "open_investigation_reservations": {"count": len(running),
+                                            "usd": open_res - v2_open_usd - voice_open_usd},
         "fact_check_precharges": {"count": len(pre), "usd": total(pre, "cap_relevant_usd")},
-        "open_lookup_reservations": {"count": len(v2_open), "usd": v2_open_usd},
+        "open_lookup_reservations": {"count": len(v2_open) - len(voice_open), "usd": v2_open_usd},
+        # CP9.8 Stage B: voice recognition and synthesis (one ceiling with everything else)
+        "voice": {"open_count": len(voice_open), "open_usd": voice_open_usd,
+                  "settled_count": len(voice_settled),
+                  "settled_cap_relevant_usd": total(voice_settled, "cap_relevant_usd")},
         # best estimate of provider cost: every settlement's list estimate (reported usage,
         # else the reservation's); used by the estimate-based reconciliation (C3-M)
         "settled_estimated_all_usd": sum(

@@ -142,6 +142,55 @@ def lookup_mark(lookup_id) -> str:
     return f"{LOOKUP_MARK}{lookup_id}"
 
 
+# CP9.8 Stage B (D5): Talk marks, stored in ``checked`` like the lookup mark (internal
+# identifiers, not content; no schema change). ``voice:spoken`` on an owner turn: the
+# final recognised utterance of a spoken message. ``voice:heard:<n>`` on a notice: Lucy was
+# interrupted and about ``n`` characters of the reply before it were delivered audibly.
+SPOKEN_MARK = "voice:spoken"
+HEARD_MARK = "voice:heard:"
+INTERRUPTED_NOTE = " [interrupted here: the owner did not hear the rest of this reply]"
+UNHEARD_NOTE = "[not heard: the owner interrupted before this reply was spoken]"
+
+
+def heard_mark(chars: int) -> str:
+    return f"{HEARD_MARK}{max(0, int(chars))}"
+
+
+def heard_of(turn) -> int | None:
+    """The delivered character count a notice records, or None."""
+    for x in getattr(turn, "checked", None) or ():
+        if isinstance(x, str) and x.startswith(HEARD_MARK):
+            tail = x[len(HEARD_MARK) :]
+            if tail.isdigit():
+                return int(tail)
+    return None
+
+
+def _heard_map(turns) -> dict[int, int]:
+    """id(Lucy turn) -> characters delivered, for replies an interruption notice follows."""
+    out, last = {}, None
+    for t in turns:
+        if t.role == "lucy":
+            last = t
+        elif t.role == "notice" and last is not None:
+            n = heard_of(t)
+            if n is not None:
+                out[id(last)] = n
+                last = None
+    return out
+
+
+def _as_heard(text: str, heard: int | None) -> str:
+    """What the model is told of an interrupted reply: only the part the owner heard, and
+    that it was cut off. Never longer than the reply itself (no capacity growth)."""
+    if heard is None or heard >= len(text):
+        return text
+    if heard <= 0 or len(text) <= len(INTERRUPTED_NOTE):
+        return UNHEARD_NOTE[: len(text)]  # never longer than the reply it stands for
+    keep = min(heard, len(text) - len(INTERRUPTED_NOTE))
+    return text[:keep].rstrip() + INTERRUPTED_NOTE
+
+
 def lookup_of(turn) -> str | None:
     """The lookup id an owner turn was charged under, or None."""
     for x in getattr(turn, "checked", None) or ():
@@ -186,6 +235,9 @@ MESSAGES = {
     "again.",
     "tool_failed": "Lucy couldn't read the football data she needed for that answer. Please "
     "try again.",
+    # CP9.8 Stage B (D7): the owner spoke over Lucy, so this turn stopped before any further
+    # step; the new words are answered next (never an error on the owner's side)
+    "superseded": "You moved on, so Lucy stopped that answer and picked up your new point.",
 }
 CHARGED_NOTE = " This attempt still used a small amount of the month's AI allowance."
 # internal failure codes -> the owner-facing reason (the code itself goes to the log)
@@ -195,6 +247,7 @@ FAILURE_REASONS = {
     "empty_reply": "empty_reply",
     "bad_tool_arguments": "tool_failed",
     "provider_failed": "model_failed",
+    "superseded": "superseded",
 }
 
 
@@ -247,8 +300,11 @@ def _items(
             "content": "Application context (trusted): " + json.dumps(ctx, default=str),
         }
     ]
-    for t in session.thread().history():
-        items.append({"role": "user" if t.role == "owner" else "assistant", "content": t.text})
+    thread = session.thread()
+    heard = _heard_map(thread.turns)  # CP9.8 (D5): interrupted replies as actually heard
+    for t in thread.history():
+        content = t.text if t.role == "owner" else _as_heard(t.text, heard.get(id(t)))
+        items.append({"role": "user" if t.role == "owner" else "assistant", "content": content})
     items.append({"role": "user", "content": text})
     return items
 
@@ -298,10 +354,21 @@ def run_turn(
     fact_check=None,
     your_view=None,
     market=None,
+    sink=None,
+    superseded=None,
+    owner_marks: tuple[str, ...] = (),
 ) -> TurnResult:
     """Run one turn and record it in the session's current thread. ``research`` and
     ``owner_tools`` (CP9.6-E) are supplied by the trusted service for this owner;
-    ``drafts`` (Stage 3) is the read-only ``draft_challenge`` collector, if offered."""
+    ``drafts`` (Stage 3) is the read-only ``draft_challenge`` collector, if offered.
+
+    CP9.8 Stage B (Talk; all three default to the text behaviour): ``sink`` streams the
+    turn's model calls (:class:`model.StreamSink`) and receives the validated reply;
+    ``superseded`` is checked before every dispatch and every tool execution - once true,
+    nothing further is sent or run (a call already sent finishes, so its usage is reported
+    and settled exactly; the existing cancel token is not used for this because it ends
+    the wait early and leaves the in-flight call's usage unreported); ``owner_marks`` are
+    added to the owner turn's marks (``voice:spoken``)."""
     text = (text or "").strip()
     if not text:
         return TurnResult("refused", reason="empty_message")
@@ -333,12 +400,16 @@ def run_turn(
             fact_check,
             your_view,
             market,
+            sink,
+            superseded,
+            tuple(owner_marks or ()),
         )
 
 
 def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
                  research=None, owner_tools=None, drafts=None, scenarios=None,
-                 fact_check=None, your_view=None, market=None) -> TurnResult:  # fmt: skip
+                 fact_check=None, your_view=None, market=None, sink=None,
+                 superseded=None, owner_marks=()) -> TurnResult:  # fmt: skip
     context = None
     if session.active is not None:
         try:
@@ -405,6 +476,8 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
         work = list(items)
         for i in range(MAX_MODEL_CALLS):
             final = i == MAX_MODEL_CALLS - 1
+            if superseded is not None and superseded():
+                raise ModelFailure("superseded")  # before this dispatch: nothing more sent
             authorise_before_dispatch(rt, owner)  # refusal: settled not_sent if first
             # one more call must fit inside the reserved units (a full call's worth)
             per_call = {k: v // MAX_MODEL_CALLS for k, v in TURN_RESERVATION.items()}
@@ -418,7 +491,8 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
                 # may be called, so the owner gets an answer from what is established
                 step = model.respond(assistant.instructions,
                                      work + [FINAL_CALL_NOTE] if final else work, tools,
-                                     final=final)  # fmt: skip
+                                     final=final,
+                                     **({"sink": sink} if sink is not None else {}))  # fmt: skip
             except ModelFailure as exc:
                 state["usage"] = _add(state["usage"], exc.usage)
                 raise
@@ -426,10 +500,16 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
             if not step.wants_tools:
                 if not step.text:
                     raise ModelFailure("empty_reply")
+                if sink is not None and not (superseded is not None and superseded()):
+                    reply = getattr(sink, "reply", None)
+                    if reply is not None:
+                        reply(step.text)  # the validated, complete reply (Talk)
                 return step.text
             if final:  # a tool asked for on the reply-only call is never run (R-4C-5)
                 raise ModelFailure("turn_limit", detail="final_call_tool_request")
             for call in step.calls:
+                if superseded is not None and superseded():
+                    raise ModelFailure("superseded")  # no tool runs for a superseded turn
                 key = None
                 if call.name in REUSABLE_TOOLS:
                     key = (call.name, json.dumps(call.arguments, sort_keys=True, default=str))
@@ -528,11 +608,11 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
         message = owner_message(reason, charged=charged)
         _log.warning("lucy turn failed reason=%s detail=%s %s", reason, detail,
                      json.dumps(diag, default=str, sort_keys=True))  # fmt: skip
-        thread.add(Turn("owner", text, now, checked=(lookup_mark(lookup_id),)))
+        thread.add(Turn("owner", text, now, checked=(lookup_mark(lookup_id), *owner_marks)))
         thread.add(Turn("notice", message, now, status="failed"))
         return TurnResult("failed", reason=reason, detail=detail, message=message, **common)
     _log.info("lucy turn completed %s", json.dumps(diag, default=str, sort_keys=True))
-    thread.add(Turn("owner", text, now, checked=(lookup_mark(lookup_id),)))
+    thread.add(Turn("owner", text, now, checked=(lookup_mark(lookup_id), *owner_marks)))
     thread.add(Turn("lucy", out.value, now, checked=tuple(state["checked"])))
     return TurnResult("completed", reply=out.value, **common)
 

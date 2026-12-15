@@ -313,6 +313,10 @@ class PostgresResearchRepository:
                 "SELECT count(*) FROM match_research.usage_ledger WHERE user_id = :u AND "
                 "operation = 'lookup' AND units->>'kind' = 'reservation' AND at > :since",
                 u=u, since=r.now - timedelta(seconds=r.config.runaway_window_s)),
+            # CP9.8 Stage B: unsettled voice reservations (any age) count against the ceiling
+            open_voice_reservations=one(_OPEN_VOICE.format(sel="count(*)"), u=u),
+            open_voice_reserved=Decimal(one(_OPEN_VOICE.format(
+                sel="coalesce(sum((r.units->>'reserved_usd')::numeric), 0)"), u=u)),
         )  # fmt: skip
 
     def _sweep_lookups(self, conn: Connection, now, cfg) -> list[str]:
@@ -320,7 +324,7 @@ class PostgresResearchRepository:
         threshold at their full reservation, under the owner lock (C3-M)."""
         rows = [dict(m) for m in conn.execute(text(
             "SELECT * FROM match_research.usage_ledger r WHERE r.user_id = :u AND "
-            "r.operation = 'lookup' AND r.units->>'kind' = 'reservation' AND "
+            "r.operation IN ('lookup', 'stt', 'tts') AND r.units->>'kind' = 'reservation' AND "
             "r.units->>'charge_model' = 'usage_v2' AND r.at <= :t AND NOT EXISTS (SELECT 1 "
             "FROM match_research.usage_ledger s WHERE s.user_id = :u AND s.units->>'kind' = "
             "'settlement' AND s.units->>'lookup_id' = r.units->>'lookup_id') ORDER BY r.at"),
@@ -450,6 +454,53 @@ class PostgresResearchRepository:
             self._settle_row(conn, None, settlement, at)
             return True
 
+    # ------------------------------------------------- CP9.8 Stage B voice usage
+    def reserve_voice(self, voice_id, reservation, *, user_id, assistant) -> None:
+        """One ``stt``/``tts`` reservation row under the owner's advisory lock, after the
+        abandoned sweep and the full budget check (the one monthly ceiling)."""
+        self._owner(user_id)
+        if reservation.kind != budget.VOICE:
+            raise LifecycleError("not a voice reservation")
+        with self._tx() as conn:
+            self._lock(conn)
+            used = conn.execute(
+                text("SELECT 1 FROM match_research.usage_ledger WHERE user_id = :u "
+                     "AND units->>'lookup_id' = :i"),
+                {"u": self.user_id, "i": voice_id}).first()  # fmt: skip
+            if used:
+                raise LifecycleError("voice reservation identifier already used")
+            self._sweep_lookups(conn, reservation.now, reservation.config)
+            budget.check(self._budget_state(conn, reservation), reservation)
+            record_usage(
+                conn, user_id=self.user_id, assistant=assistant, run_id=None,
+                operation=reservation.voice_operation, provider=reservation.provider,
+                model=reservation.model,
+                units=budget.lookup_reservation_units(voice_id, reservation),
+                estimated_usd=reservation.estimated_usd,
+                safety_factor=reservation.safety_factor, cap_relevant_usd=Decimal(0),
+                at=reservation.now,
+            )  # fmt: skip
+
+    def settle_voice(self, voice_id, settlement, *, user_id, assistant, at) -> bool:
+        """At most one settlement per voice reservation (False when already settled)."""
+        self._owner(user_id)
+        with self._tx() as conn:
+            self._lock(conn)
+            rows = conn.execute(
+                text("SELECT operation, units FROM match_research.usage_ledger "
+                     "WHERE user_id = :u AND units->>'lookup_id' = :i"),
+                {"u": self.user_id, "i": voice_id}).all()  # fmt: skip
+            res = [(op, u) for op, u in rows if u.get("kind") == "reservation"]
+            if not res or res[0][0] not in budget.VOICE_OPERATIONS:
+                raise LifecycleError("no voice reservation for this identifier")
+            if settlement.operation != res[0][0]:
+                raise LifecycleError("a voice settlement must match its reservation")
+            if any(u.get("kind") == "settlement" for _, u in rows):
+                return False
+            budget.require_matching_charge_model(res[0][1], settlement)
+            self._settle_row(conn, None, settlement, at)
+            return True
+
     def reconcile_abandoned(self, now, config, *, user_id, reconcile) -> list[str]:
         self._owner(user_id)
         with self._tx() as conn:
@@ -471,7 +522,8 @@ class PostgresResearchRepository:
             # unchanged), matching the enforcement in ``_budget_state``
             rows += [dict(r) for r in conn.execute(text(
                 "SELECT * FROM match_research.usage_ledger r WHERE r.user_id = :u AND "
-                "r.at < :a AND r.operation = 'lookup' AND r.units->>'kind' = 'reservation' "
+                "r.at < :a AND r.operation IN ('lookup', 'stt', 'tts') AND "
+                "r.units->>'kind' = 'reservation' "
                 "AND r.units->>'charge_model' = 'usage_v2' AND NOT EXISTS (SELECT 1 FROM "
                 "match_research.usage_ledger s WHERE s.user_id = :u AND s.units->>'kind' = "
                 "'settlement' AND s.units->>'lookup_id' = r.units->>'lookup_id')"),
@@ -602,6 +654,15 @@ def _policy_version() -> str:
     from diski9.match_research import policy
 
     return policy.POLICY_VERSION
+
+
+# CP9.8 Stage B: the owner's unsettled voice reservations (``stt``/``tts``), any age
+_OPEN_VOICE = (
+    "SELECT {sel} FROM match_research.usage_ledger r WHERE r.user_id = :u AND "
+    "r.operation IN ('stt', 'tts') AND r.units->>'kind' = 'reservation' AND NOT EXISTS "
+    "(SELECT 1 FROM match_research.usage_ledger s WHERE s.user_id = :u AND "
+    "s.units->>'kind' = 'settlement' AND s.units->>'lookup_id' = r.units->>'lookup_id')"
+)
 
 
 def record_usage(

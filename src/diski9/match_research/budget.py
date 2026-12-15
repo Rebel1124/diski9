@@ -63,6 +63,17 @@ CENTS6 = Decimal("0.000001")
 CHARGE_BASES = ("reported", "unreported_reservation", "abandoned", "not_sent")
 PRECHARGE, USAGE_V2 = "precharge", "usage_v2"  # lookup charge models (rows without: precharge)
 ACTIVITIES = ("fact_check", "conversation")  # lookup activity types (C3-M)
+# CP9.8 Stage B (P9-CP98-D6): voice usage. Speech recognition and synthesis are reserved
+# and settled exactly like a usage_v2 lookup (a reservation row and at most one settlement
+# row sharing an identifier in ``units.lookup_id``), under the ledger's existing ``stt`` and
+# ``tts`` operations (allowed by ``app_0013`` since CP9.2; no migration). They count against
+# the one monthly ceiling while open and when settled, but never against the daily lookup
+# count, the in-flight lookup limit or the conversation runaway guard, which count text
+# turns and fact-checks (``operation = 'lookup'`` only). Their own guard is the number of
+# open voice reservations per owner.
+VOICE = "voice"
+VOICE_OPERATIONS = ("stt", "tts")
+RESERVED_OPERATIONS = ("lookup", *VOICE_OPERATIONS)  # reservation/settlement row pairs
 # Lookup deadlines are at most 120 s (assessment); an unsettled usage_v2 reservation this
 # old is treated as abandoned and charged in full.
 LOOKUP_ABANDON_AFTER_S = 300
@@ -188,6 +199,9 @@ class BudgetConfig:
     runaway_max_calls: int | None = None  # rolling cap on paid lookups (None: off)
     runaway_window_s: int = 600
     lookup_abandon_after_s: int = LOOKUP_ABANDON_AFTER_S
+    # CP9.8 Stage B: at most this many unsettled voice reservations per owner (two
+    # recognition blocks overlapping at a rotation plus one synthesis allowance)
+    max_open_voice_reservations: int = 3
 
     @classmethod
     def from_env(cls) -> BudgetConfig:
@@ -278,6 +292,8 @@ class Reservation:
     # own lookup reservation is still open. It may run beside that one reservation only
     # (one extra in flight); every ceiling, daily limit and the runaway guard still apply.
     nested_in_turn: bool = False
+    # CP9.8 Stage B: for ``kind == "voice"``, the ledger operation (``stt`` or ``tts``)
+    voice_operation: str | None = None
 
 
 @dataclass
@@ -292,6 +308,9 @@ class BudgetState:
     open_lookup_reserved: Decimal = Decimal(0)  # unsettled usage_v2 lookup reservations
     conversation_lookups_today: int = 0
     recent_lookups: int = 0  # lookup reservations within the runaway window
+    # CP9.8 Stage B: unsettled voice reservations (any age) and their sealed amounts
+    open_voice_reservations: int = 0
+    open_voice_reserved: Decimal = Decimal(0)
 
 
 def check(state: BudgetState, r: Reservation) -> None:
@@ -320,9 +339,17 @@ def check(state: BudgetState, r: Reservation) -> None:
             counted = state.fact_checks_today - state.conversation_lookups_today
         if counted is not None and counted >= cfg.daily_fact_checks:
             raise BudgetRefused("daily_limit", f"{cfg.daily_fact_checks} fact-checks a day")
+    elif r.kind == VOICE:
+        if (r.voice_operation not in VOICE_OPERATIONS or r.activity != VOICE
+                or r.charge_model != USAGE_V2):  # fmt: skip
+            raise ValueError("a voice reservation needs a voice operation and usage_v2")
+        if state.open_voice_reservations >= cfg.max_open_voice_reservations:
+            raise BudgetRefused("voice_busy", f"{cfg.max_open_voice_reservations} open voice "
+                                "reservations")  # fmt: skip
     else:
         raise ValueError(f"unknown reservation kind {r.kind!r}")
-    committed = state.month_cap_used + state.open_reserved + state.open_lookup_reserved
+    committed = (state.month_cap_used + state.open_reserved + state.open_lookup_reserved
+                 + state.open_voice_reserved)  # fmt: skip
     if committed + r.reserved_usd > cfg.monthly_ceiling_usd:
         raise BudgetRefused(
             "budget",
@@ -401,10 +428,12 @@ def settle(
         basis, est, cap, units = "unreported_reservation", r_estimated_usd, r_reserved_usd, None
     exceeded = basis == "reported" and q6(cap) > q6(r_reserved_usd)
     model_tag = None
-    if operation == "lookup":
+    if operation in RESERVED_OPERATIONS:
         if charge_model not in (PRECHARGE, USAGE_V2):
             raise ValueError(f"unknown lookup charge model {charge_model!r}")
         model_tag = charge_model
+        if charge_model == PRECHARGE and operation != "lookup":
+            raise ValueError("voice usage is settled under usage_v2 only")
         if charge_model == PRECHARGE:  # the reservation row already carries the pre-charge
             cap = max(Decimal(0), cap - r_reserved_usd) if basis == "reported" else Decimal(0)
     return Settlement(operation, basis, q6(est), q6(cap), sf, q6(r_reserved_usd), units,
@@ -458,10 +487,12 @@ def require_matching_charge_model(reservation_units: dict, settlement: Settlemen
 
 
 def abandoned_lookup_settlement(row: dict) -> Settlement:
-    """Full-reservation charge for an unsettled usage_v2 lookup reservation row."""
+    """Full-reservation charge for an unsettled usage_v2 reservation row (a lookup, or a
+    CP9.8 voice reservation: the settlement keeps the row's own operation)."""
     u = row["units"]
     reserved = Decimal(str(u["reserved_usd"]))
-    return Settlement("lookup", "abandoned", q6(Decimal(row["estimated_usd"])), q6(reserved),
+    return Settlement(row.get("operation", "lookup"), "abandoned",
+                      q6(Decimal(row["estimated_usd"])), q6(reserved),
                       Decimal(row["safety_factor"]), q6(reserved), None, False,
                       u["pricing_version"], row["provider"], row["model"], u["lookup_id"],
                       USAGE_V2)  # fmt: skip
@@ -622,6 +653,9 @@ def open_reserved(running) -> Decimal:
 __all__ = [
     "APPLICATION_CEILING_USD",
     "CHARGE_BASES",
+    "RESERVED_OPERATIONS",
+    "VOICE",
+    "VOICE_OPERATIONS",
     "CeilingNotAuthorised",
     "HISTORICAL_APPLICATION_CEILING_USD",
     "MONTHLY_REVIEW_POINT_USD",

@@ -66,7 +66,13 @@ class ScriptedModel:
     offline = True  # positively offline: no network code, no credentials
 
     def respond(
-        self, instructions: str, items: list[dict], tools: list[dict], *, final: bool = False
+        self,
+        instructions: str,
+        items: list[dict],
+        tools: list[dict],
+        *,
+        final: bool = False,
+        sink=None,
     ) -> ModelStep:
         self.calls.append(
             {
@@ -83,7 +89,14 @@ class ScriptedModel:
                 raise ModelFailure("script_exhausted")
             out, self.script = self.script[0], list(self.script[1:])
         if isinstance(out, BaseException):
+            if sink is not None:
+                sink.discard()
             raise out
+        if sink is not None:  # the offline equivalent of a streamed call (Talk demos, tests)
+            for c in out.calls:
+                sink.tool_started(c.name)
+            if final and out.text and not out.calls:
+                sink.reply_delta(out.text)
         return out
 
 
@@ -124,6 +137,45 @@ def usage_units(usage) -> dict:
     return units
 
 
+# CP9.8 Stage B (D9, owner, 15 Dec 2026): the accepted conversation configuration, sent
+# explicitly. CP9.6 sent neither, so the provider's defaults applied; the CP9.1(b)
+# accepted configuration (P9-CP91B-CLOSE) is reasoning ``low`` on the Standard tier. The
+# SDK (openai 3.62.2) names the Standard tier ``default``. Configuration alignment only:
+# same model, same provider, same output limit.
+REASONING_EFFORT = "low"
+SERVICE_TIER = "default"
+
+
+class StreamSink:
+    """Where a streamed model call reports progress (CP9.8 Stage B, safe streaming).
+
+    The adapter only ever calls these three methods, from the turn's worker thread:
+
+    * ``tool_started(name)`` - the model has begun a function call (a tool round will run).
+      No content: the name only, so the voice layer can choose a contextual
+      acknowledgement before the call completes.
+    * ``reply_delta(text)`` - reply text, sent **only** on a reply-only call (``final``:
+      ``tool_choice`` ``none``, so no tool call can follow and supersede it). On any other
+      call text is held until the response completes, because a message may be followed
+      by a function call in the same response (Stage B instruction 4.1).
+    * ``discard()`` - the streamed text must not be used (the response ended incomplete,
+      failed or broke off). What was already released is the voice layer's to stop.
+
+    The base class ignores everything (text mode passes no sink and never streams)."""
+
+    def tool_started(self, name: str) -> None:  # noqa: B027 - optional hook
+        pass
+
+    def reply_delta(self, text: str) -> None:  # noqa: B027 - optional hook
+        pass
+
+    def discard(self) -> None:  # noqa: B027 - optional hook
+        pass
+
+
+_TERMINAL = ("response.completed", "response.incomplete", "response.failed")
+
+
 @dataclass
 class OpenAIConversationModel:
     """Responses API with application function tools. ``client`` is an OpenAI client (or
@@ -134,13 +186,12 @@ class OpenAIConversationModel:
     max_output_tokens: int = 700
     timeout_s: float = 45.0
     name: str = "openai"
+    reasoning_effort: str = REASONING_EFFORT
+    service_tier: str = SERVICE_TIER
 
-    def respond(
-        self, instructions: str, items: list[dict], tools: list[dict], *, final: bool = False
-    ) -> ModelStep:
-        """``final``: the turn's last permitted call (CP9.7 Stage 4C, R-4C-5). The tools are
-        still listed, so the cached prefix is unchanged, but the model may not call one
-        (``tool_choice`` ``none``): it answers from the results it already has."""
+    def payload(self, instructions: str, items: list[dict], tools: list[dict], *,
+                final: bool = False) -> dict:  # fmt: skip
+        """The exact request body (also used by the capacity and configuration tests)."""
         payload = {
             "model": self.model,
             "instructions": instructions,
@@ -148,43 +199,105 @@ class OpenAIConversationModel:
             "tools": responses_tools(tools),
             "max_output_tokens": self.max_output_tokens,
             "store": False,
+            "reasoning": {"effort": self.reasoning_effort},
+            "service_tier": self.service_tier,
         }
         if final:
             payload["tool_choice"] = "none"
+        return payload
+
+    def respond(
+        self,
+        instructions: str,
+        items: list[dict],
+        tools: list[dict],
+        *,
+        final: bool = False,
+        sink: StreamSink | None = None,
+    ) -> ModelStep:
+        """``final``: the turn's last permitted call (CP9.7 Stage 4C, R-4C-5). The tools are
+        still listed, so the cached prefix is unchanged, but the model may not call one
+        (``tool_choice`` ``none``): it answers from the results it already has.
+
+        ``sink`` (CP9.8 Talk only): the call is streamed and progress reported to it (see
+        :class:`StreamSink`). The result is parsed from the provider's own terminal
+        response object, exactly as an unstreamed one, so validation is unchanged."""
+        payload = self.payload(instructions, items, tools, final=final)
+        if sink is not None:
+            return self._streamed(payload, final, sink)
         try:
             resp = self.client.with_options(timeout=self.timeout_s).responses.create(**payload)
         except Exception as exc:  # noqa: BLE001 - provider errors become a failure code
             raise ModelFailure(f"provider_error:{type(exc).__name__}") from None
-        usage = usage_units(_get(resp, "usage"))
-        status = _get(resp, "status")
-        if status == "failed":  # the provider reports the response itself failed
-            code = _get(_get(resp, "error"), "code")
-            raise ModelFailure("provider_failed", usage, detail=_code(code))
-        output = _get(resp, "output") or []
-        calls, texts = [], []
-        for item in output:
-            kind = _get(item, "type")
-            if kind == "function_call":
-                try:
-                    args = json.loads(_get(item, "arguments") or "{}")
-                except json.JSONDecodeError:
-                    raise ModelFailure("bad_tool_arguments", usage) from None
-                calls.append(FunctionCall(_get(item, "call_id"), _get(item, "name"), args))
-            elif kind == "message":
-                for part in _get(item, "content") or []:
-                    if _get(part, "type") == "output_text":
-                        texts.append(_get(part, "text") or "")
-        if status == "incomplete":
-            # cut short (e.g. the output token limit, reasoning included): a partial
-            # answer is never shown as if complete; complete tool calls may still proceed
-            why = _code(_get(_get(resp, "incomplete_details"), "reason"))
-            if texts or not calls:
-                raise ModelFailure("incomplete", usage, detail=why)
-        return ModelStep(
-            text="".join(texts).strip() or None,
-            calls=tuple(calls),
-            usage=usage,
-        )
+        return _parse(resp)
+
+    def _streamed(self, payload: dict, final: bool, sink: StreamSink) -> ModelStep:
+        terminal = None
+        try:
+            events = self.client.with_options(timeout=self.timeout_s).responses.create(
+                **payload, stream=True
+            )
+            for ev in events:
+                kind = _get(ev, "type")
+                if kind == "response.output_item.added":
+                    item = _get(ev, "item")
+                    if _get(item, "type") == "function_call":
+                        sink.tool_started(str(_get(item, "name") or ""))
+                elif kind == "response.output_text.delta":
+                    if final:  # a reply-only call: nothing can follow that supersedes it
+                        sink.reply_delta(_get(ev, "delta") or "")
+                elif kind in _TERMINAL:
+                    terminal = _get(ev, "response")
+                elif kind == "error":
+                    sink.discard()
+                    raise ModelFailure("provider_failed", detail=_code(_get(ev, "code")))
+        except ModelFailure:
+            raise
+        except Exception as exc:  # noqa: BLE001 - a broken stream is a provider error
+            sink.discard()
+            raise ModelFailure(f"provider_error:{type(exc).__name__}") from None
+        if terminal is None:  # the stream ended without the provider's terminal event
+            sink.discard()
+            raise ModelFailure("provider_error:stream_ended")
+        try:
+            return _parse(terminal)
+        except ModelFailure:
+            sink.discard()  # incomplete or failed: streamed text is never presented as final
+            raise
+
+
+def _parse(resp) -> ModelStep:
+    """One Responses result -> :class:`ModelStep` (identical for streamed and unstreamed)."""
+    usage = usage_units(_get(resp, "usage"))
+    status = _get(resp, "status")
+    if status == "failed":  # the provider reports the response itself failed
+        code = _get(_get(resp, "error"), "code")
+        raise ModelFailure("provider_failed", usage, detail=_code(code))
+    output = _get(resp, "output") or []
+    calls, texts = [], []
+    for item in output:
+        kind = _get(item, "type")
+        if kind == "function_call":
+            try:
+                args = json.loads(_get(item, "arguments") or "{}")
+            except json.JSONDecodeError:
+                raise ModelFailure("bad_tool_arguments", usage) from None
+            calls.append(FunctionCall(_get(item, "call_id"), _get(item, "name"), args))
+        elif kind == "message":
+            for part in _get(item, "content") or []:
+                if _get(part, "type") == "output_text":
+                    texts.append(_get(part, "text") or "")
+    if status == "incomplete":
+        # cut short (e.g. the output token limit, reasoning included): a partial
+        # answer is never shown as if complete; complete tool calls may still proceed
+        why = _code(_get(_get(resp, "incomplete_details"), "reason"))
+        if texts or not calls:
+            raise ModelFailure("incomplete", usage, detail=why)
+    return ModelStep(
+        text="".join(texts).strip() or None,
+        calls=tuple(calls),
+        usage=usage,
+    )
 
 
 def _get(obj, key):
@@ -215,11 +328,14 @@ def is_offline(model) -> bool:
 
 
 __all__ = [
+    "REASONING_EFFORT",
+    "SERVICE_TIER",
     "FunctionCall",
     "ModelFailure",
     "ModelStep",
     "OpenAIConversationModel",
     "ScriptedModel",
+    "StreamSink",
     "is_offline",
     "responses_tools",
     "usage_units",
