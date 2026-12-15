@@ -33,7 +33,7 @@ import time
 from datetime import UTC, datetime
 
 from . import voice_log
-from .voice import TurnTimeline, VoiceController, authorised_text
+from .voice import TurnTimeline, VoiceController, authorised_text, covered_audio
 from .voice_budget import VoiceLimits, VoiceMeter, VoiceRefused
 from .voice_config import VOICE_FEATURE, VoiceConfig, VoiceUnavailable, require_talk
 
@@ -77,9 +77,11 @@ def classes():
                                "Diski 9 engine")  # fmt: skip
 
     class LucyVoiceAgent(Agent):
-        def __init__(self, controller: VoiceController, meter: VoiceMeter, on_refused):
+        def __init__(self, controller: VoiceController, meter: VoiceMeter, on_refused,
+                     on_uncovered=lambda: None):  # fmt: skip
             super().__init__(instructions="", tools=[])  # the engine holds both
             self.controller, self.meter, self.on_refused = controller, meter, on_refused
+            self.on_uncovered = on_uncovered
 
         async def llm_node(self, chat_ctx, tools, model_settings):
             msg = _last_user_message(chat_ctx)
@@ -101,6 +103,12 @@ def classes():
                     if handle is not None:
                         _watch(handle, self.controller, seen["speech"])
                 yield chunk
+
+        async def stt_node(self, audio, model_settings):
+            """6.1: audio reaches Deepgram only while a reserved block covers it."""
+            gated = covered_audio(audio, self.meter, self.on_uncovered)
+            async for ev in Agent.default.stt_node(self, gated, model_settings):
+                yield ev
 
         async def tts_node(self, text, model_settings):
             gated = authorised_text(text, self.meter, self.on_refused)
@@ -143,7 +151,8 @@ def _watch(handle, controller: VoiceController, speech) -> None:
 
 def build_session(cfg: VoiceConfig, vad, keys: dict, limits: VoiceLimits):
     """The AgentSession with the accepted CP9.1(b) configuration and no LLM of its own."""
-    from livekit.agents import AgentSession
+    from livekit.agents import AgentSession, APIConnectOptions
+    from livekit.agents.voice.agent_session import SessionConnectOptions
     from livekit.plugins import cartesia, deepgram
     from livekit.plugins.turn_detector.multilingual import MultilingualModel
 
@@ -161,6 +170,10 @@ def build_session(cfg: VoiceConfig, vad, keys: dict, limits: VoiceLimits):
         preemptive_generation=False,  # a speculative turn would be a paid, reserved turn
         min_interruption_duration=cfg.min_interruption_s,
         user_away_timeout=float(limits.idle_s),
+        # 6.2: a retried synthesis would resend text the meter authorised once - never
+        # retry (fail closed: the reply stays on screen). Recognition retries resend no
+        # audio (frames are consumed once from the stream's input), so they stay default.
+        conn_options=SessionConnectOptions(tts_conn_options=APIConnectOptions(max_retry=0)),
     )  # fmt: skip
 
 
@@ -252,7 +265,10 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
     def refused() -> None:  # a visual notice: nothing further is synthesised
         asyncio.ensure_future(state(paused | {"mode": controller.mode}))
 
-    agent = classes()["LucyVoiceAgent"](controller, meter, refused)
+    def uncovered() -> None:  # 6.1: frames were dropped; the next tick stops listening
+        asyncio.ensure_future(controller.tick())
+
+    agent = classes()["LucyVoiceAgent"](controller, meter, refused, uncovered)
 
     def _left(participant):  # B1: a vanished window must not keep Talk (or its claim)
         if getattr(participant, "identity", None) != owner.user_id:

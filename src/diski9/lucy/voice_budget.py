@@ -47,7 +47,8 @@ log = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class VoiceLimits:
     stt_block_s: int = 120
-    stt_renew_before_s: int = 30
+    stt_renew_before_s: int = 30  # of block audio left
+    stt_block_max_age_s: int = 240  # an idle block is settled well inside the 300 s sweep
     tts_chunk_chars: int = 1_200
     tts_chunk_max_age_s: int = 120  # settled well inside the 300 s abandoned sweep
     session_max_s: int = 3_600  # design record §10.1 (60 minutes)
@@ -70,8 +71,9 @@ class _Open:
     reserved: Decimal
     opened_mono: float
     size: int  # seconds (stt) or characters (tts) reserved
-    started_mono: float | None = None  # stt: when audio started flowing under it
+    started_mono: float | None = None  # stt: when it became the active block
     used: int = 0  # tts: characters sent
+    audio: float = 0.0  # stt: audio seconds admitted to recognition
 
 
 class VoiceMeter:
@@ -92,6 +94,7 @@ class VoiceMeter:
         self.started_at: float | None = None
         self.tts_sent = 0
         self.stop_reason: str | None = None  # why recognition will stop (refused renewal)
+        self.exhausted = False  # no block covers further audio
         self.closed = False
         # B1: when set, every reservation also needs the owner's Talk claim to be held by
         # this session (a superseded or stale session reserves nothing further)
@@ -147,6 +150,13 @@ class VoiceMeter:
                         "sweep charges the full reservation)")  # fmt: skip
 
     # ------------------------------------------------------------ recognition
+    # Correction (Stage B review, 6.1): coverage is enforced where audio is DISPATCHED.
+    # Every audio frame passes :meth:`admit_audio` before it can reach the recognition
+    # stream (the worker's ``stt_node``); a frame no reserved block has room for is dropped,
+    # whatever the timing of the control loop. Blocks are consumed by the audio seconds
+    # admitted - exactly what recognition can bill - and settled on those seconds. The
+    # one-second tick only reserves the next block ahead and rotates an idle block before
+    # the abandoned sweep could charge it in full.
     def start_listening(self) -> None:
         """Reserve the first recognition block; audio may be enabled only after this
         returns. Raises :class:`VoiceRefused` (nothing billable starts)."""
@@ -159,19 +169,39 @@ class VoiceMeter:
                 raise VoiceRefused("session_limit")
             blk = self._reserve("stt", self.limits.stt_block_s)
             blk.started_mono = self.mono()
-            self.current, self.stop_reason = blk, None
+            self.current, self.stop_reason, self.exhausted = blk, None, False
             if self.started_at is None:
                 self.started_at = blk.started_mono
 
     def _session_over(self) -> bool:
         return self.mono() - self.started_at >= self.limits.session_max_s
 
-    def _block_end(self, b: _Open) -> float:
-        return b.started_mono + b.size
+    def admit_audio(self, seconds: float) -> bool:
+        """May ``seconds`` of audio be sent to recognition? Consumes reserved block time;
+        moves to a block reserved ahead when the current one is full. False: drop it."""
+        seconds = max(0.0, float(seconds))
+        with self._lock:
+            while True:
+                b = self.current
+                if b is None or self.closed:
+                    return False
+                if b.audio + seconds <= b.size:
+                    b.audio += seconds
+                    return True
+                if self.next is None:
+                    self.exhausted = True  # no further audio is covered
+                    self.stop_reason = self.stop_reason or "not_renewed"
+                    return False
+                self._settle_stt(b)
+                self.current, self.next = self.next, None
+                self.current.started_mono = self.mono()
+
+    def _settle_stt(self, b: _Open) -> None:
+        self._settle(b, math.ceil(b.audio - 1e-9))  # whole seconds, rounded up
 
     def tick(self) -> str:
         """Called about once a second by the worker. Returns ``ok``, or ``stop_audio``
-        when audio input must be disabled now (no block covers further audio)."""
+        when audio input must be disabled (nothing further is covered)."""
         with self._lock:
             now = self.mono()
             age = now - self.tts.opened_mono if self.tts is not None else 0
@@ -184,32 +214,36 @@ class VoiceMeter:
                 self.stop_reason = "session_limit"
                 self.stop_listening()
                 return "stop_audio"
-            end = self._block_end(self.current)
-            if now >= end:
-                self._settle(self.current, self.current.size)
+            if self.exhausted:
+                self.stop_listening()
+                return "stop_audio"
+            b = self.current
+            if now - b.opened_mono >= self.limits.stt_block_max_age_s:
+                # an idle (muted, quiet) block is settled on what it admitted before the
+                # sweep could charge it in full, and a fresh one takes its place
+                self._settle_stt(b)
                 self.current, nxt, self.next = None, self.next, None
-                if nxt is None:
-                    self.stop_reason = self.stop_reason or "not_renewed"
+                try:
+                    self.current = nxt or self._reserve("stt", self.limits.stt_block_s)
+                except VoiceRefused as exc:
+                    self.stop_reason = exc.reason
                     return "stop_audio"
-                nxt.started_mono = end
-                self.current = nxt
-                return self.tick()  # a long gap between ticks: check the new block too
-            if now >= end - self.limits.stt_renew_before_s and self.next is None \
+                self.current.started_mono = now
+                return "ok"
+            if b.size - b.audio <= self.limits.stt_renew_before_s and self.next is None \
                     and self.stop_reason is None:  # fmt: skip
                 try:
                     self.next = self._reserve("stt", self.limits.stt_block_s)
                 except VoiceRefused as exc:
-                    self.stop_reason = exc.reason  # audio stops at the end of this block
+                    self.stop_reason = exc.reason  # audio stops when this block is full
             return "ok"
 
     def stop_listening(self) -> None:
-        """Audio input has been disabled: settle the active block on the seconds it ran
-        and release a block reserved ahead (nothing was streamed under it)."""
+        """Audio input has been disabled: settle the active block on the audio seconds it
+        admitted and release a block reserved ahead (nothing was admitted under it)."""
         with self._lock:
             if self.current is not None:
-                ran = math.ceil(max(0.0, min(self.mono(), self._block_end(self.current))
-                                    - self.current.started_mono))  # fmt: skip
-                self._settle(self.current, ran)
+                self._settle_stt(self.current)
                 self.current = None
             if self.next is not None:
                 self._settle(self.next, 0)
@@ -224,7 +258,7 @@ class VoiceMeter:
         with self._lock:
             if self.current is None:
                 return None
-            left = self._block_end(self.current) - self.mono()
+            left = self.current.size - self.current.audio
             return left + (self.next.size if self.next is not None else 0)
 
     # ------------------------------------------------------------ synthesis

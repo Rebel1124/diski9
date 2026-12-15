@@ -170,6 +170,7 @@ def test_the_session_uses_the_accepted_configuration_and_no_speculative_turns(mo
         getattr(s.options.preemptive_generation, "enabled", False) is False  # fmt: skip
     assert s.stt.model == "nova-3" and s.stt._opts.mip_opt_out is True
     assert s.tts.model == "sonic-3.6"
+    assert s.conn_options.tts_conn_options.max_retry == 0  # 6.2: never resend text
 
 
 @lk

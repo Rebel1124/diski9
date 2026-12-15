@@ -93,39 +93,60 @@ def test_worked_maximum_exposures_at_the_fixture_prices():
 
 
 # ------------------------------------------------------------------ recognition blocks
+def speak(m, c, seconds, step=1.0, tick=True):
+    """``seconds`` of audio frames offered to recognition, ticking like the worker."""
+    admitted = 0.0
+    for _ in range(int(seconds / step)):
+        if m.admit_audio(step):
+            admitted += step
+        c.advance(step)
+        if tick:
+            m.tick()
+    return admitted
+
+
 def test_a_block_is_reserved_before_audio_and_rotated_ahead_of_its_end():
     m, c = meter()
-    assert not m.listening
+    assert not m.listening and m.admit_audio(0.02) is False  # nothing covered yet
     m.start_listening()
     (r,) = rows(m, "stt", "reservation")
     assert r["cap_relevant_usd"] == 0 and r["units"]["reserved_usd"] == "0.015250"
     assert r["units"]["activity"] == "voice" and r["units"]["charge_model"] == "usage_v2"
-    c.advance(89)
-    assert m.tick() == "ok" and m.next is None
-    c.advance(1)  # 30 s before the end: the next block is reserved ahead
-    assert m.tick() == "ok" and m.next is not None
-    c.advance(30)
-    assert m.tick() == "ok" and m.listening
+    speak(m, c, 89)
+    assert m.next is None
+    speak(m, c, 2)  # 30 s of block audio left: the next block is reserved ahead
+    assert m.next is not None
+    assert speak(m, c, 40) == 40  # continuous audio across the rotation
     (st,) = rows(m, "stt", "settlement")
     assert st["units"]["reported"] == {"deepgram_stt_seconds": 120,
                                        "livekit_participant_seconds": 240}  # fmt: skip
 
 
-def test_a_refused_renewal_stops_audio_at_the_end_of_the_covered_block():
+def test_a_refused_renewal_drops_uncovered_audio_at_the_dispatch_point():
     m, c = meter(ceiling="0.02")  # room for exactly one block
     m.start_listening()
-    c.advance(95)
-    assert m.tick() == "ok" and m.stop_reason == "budget"  # warned early, audio continues
-    c.advance(25)
+    assert speak(m, c, 95) == 95 and m.stop_reason == "budget"  # warned early
+    assert speak(m, c, 40, tick=False) == 25  # only the covered 25 s were admitted
     assert m.tick() == "stop_audio" and not m.listening
     assert len(rows(m, "stt", "reservation")) == 1  # nothing billable beyond the block
+    (st,) = rows(m, "stt", "settlement")
+    assert st["units"]["reported"]["deepgram_stt_seconds"] == 120
 
 
-def test_stopping_early_settles_the_seconds_run_and_releases_a_block_reserved_ahead():
+def test_a_stalled_control_loop_cannot_let_uncovered_audio_through():
+    """6.1: with no tick at all (a stalled loop), audio beyond the reserved block is
+    dropped where it would be dispatched; the block is never exceeded."""
     m, c = meter()
     m.start_listening()
-    c.advance(100.2)
-    m.tick()  # reserves the next block
+    assert speak(m, c, 500, step=0.02, tick=False) == pytest.approx(120, abs=0.03)
+    assert m.exhausted and m.tick() == "stop_audio"
+
+
+def test_stopping_early_settles_the_audio_admitted_and_releases_a_block_reserved_ahead():
+    m, c = meter()
+    m.start_listening()
+    speak(m, c, 100.2, step=0.2)  # reserves the next block ahead
+    assert m.next is not None
     m.stop_listening()
     settled = {r["units"]["lookup_id"]: r["units"] for r in rows(m, "stt", "settlement")}
     bases = sorted(u["charge_basis"] for u in settled.values())
@@ -134,11 +155,15 @@ def test_stopping_early_settles_the_seconds_run_and_releases_a_block_reserved_ah
     assert rep["reported"]["deepgram_stt_seconds"] == 101  # whole seconds, rounded up
 
 
-def test_a_long_gap_between_ticks_cannot_leave_audio_uncovered():
+def test_an_idle_block_is_settled_and_replaced_before_the_abandoned_sweep():
     m, c = meter()
     m.start_listening()
-    c.advance(500)  # the worker stalled: no renewal happened
-    assert m.tick() == "stop_audio"
+    speak(m, c, 10)
+    c.advance(235)  # muted: no audio for minutes
+    assert m.tick() == "ok" and m.listening
+    st = rows(m, "stt", "settlement")
+    assert len(st) == 1 and st[0]["units"]["reported"]["deepgram_stt_seconds"] == 10
+    assert len(rows(m, "stt", "reservation")) == 2  # a fresh block took its place
 
 
 def test_the_session_duration_limit_stops_audio():
@@ -170,10 +195,9 @@ def test_lost_authorisation_refuses_the_next_block_and_writes_nothing():
     m, c = meter(authorise=authorise)
     m.start_listening()
     ok["v"] = False
-    c.advance(95)
-    m.tick()
+    speak(m, c, 95)
     assert m.stop_reason == "not_authorised" and m.next is None
-    c.advance(30)
+    assert speak(m, c, 30, tick=False) == 25
     assert m.tick() == "stop_audio"
     m2, _ = meter(authorise=authorise)
     with pytest.raises(VoiceRefused):

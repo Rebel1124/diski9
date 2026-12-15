@@ -111,9 +111,11 @@ class TurnSpeech(StreamSink):
         self.reply_started = False
         self.tools = 0
         self.yielded = 0  # segments handed to the transport
+        self.reply_yielded = 0  # of which reply sentences
         self.result: dict | None = None  # the bridge's published reply (when the turn ends)
         self.playback: tuple[bool, int | None] | None = None  # (interrupted, spoken chars)
         self.recorded = False
+        self.stop_cause: str | None = None  # discarded | mismatch | owner (Stop control)
 
     # ---- called from the engine thread
     def _push(self, seg: Segment) -> None:
@@ -155,6 +157,7 @@ class TurnSpeech(StreamSink):
         if self.delta_text:
             if self.delta_text.strip() != (text or "").strip():
                 self.stopped = True
+                self.stop_cause = "mismatch"
                 log.warning("lucy voice: streamed text did not match the validated reply; "
                             "speech stopped")  # fmt: skip
                 return
@@ -166,6 +169,7 @@ class TurnSpeech(StreamSink):
 
     def discard(self) -> None:
         self.stopped = True
+        self.stop_cause = self.stop_cause or "discarded"
 
     # ---- event loop side
     def finish(self, notice: str | None = None) -> None:
@@ -186,6 +190,8 @@ class TurnSpeech(StreamSink):
             if not self.live() or (self.stopped and seg.kind == "reply"):
                 continue
             self.yielded += 1
+            if seg.kind == "reply":
+                self.reply_yielded += 1  # handed to the transport: may have been heard
             yield seg.spoken + " "
 
     def heard_reply_chars(self, spoken_chars: int | None) -> int:
@@ -255,25 +261,34 @@ class TurnTimeline:
             self.marks[name] = self.clock() if at is None else at
 
     def measures(self) -> dict:
-        """The six D2 measures this turn supports (seconds, 3 dp); None when unknown.
-        ``first_substantive_s`` uses the reply's first audio when the transport reports
-        it, else the release of its first sentence to synthesis (labelled)."""
+        """The D2 measures this turn supports (seconds, 3 dp); None when unknown.
+
+        Every name says what it actually measures (Stage B review, section 7). None is a
+        browser-audible time: ``*_server_s`` come from the worker's LiveKit timestamps
+        (owner speech end as the worker's voice detection saw it; the first audio frame
+        the worker pushed to the room), and ``*_proxy_s`` from the release of text to
+        synthesis. Browser playout is not measured in Stage B; audible latency is a Gate
+        L1 measurement, never inferred from these."""
         m, d = self.marks, {}
 
         def gap(a, b):
             return round(m[b] - m[a], 3) if a in m and b in m else None
 
-        d["first_audible_s"] = gap("speech_end", "first_audio")
-        basis = "audio" if "reply_audio" in m else "released"
-        d["first_substantive_s"] = gap("speech_end", f"reply_{basis}")
-        d["substantive_basis"] = basis
-        d["complete_s"] = gap("speech_end", "playout_end")
-        d["research_ack_s"] = None  # research by voice is Stage D
-        d["interruption_s"] = gap("interrupt", "playback_stopped")
-        if self.interrupted_previous_at is not None and "reply_released" in m:
-            d["interrupt_to_next_s"] = round(m["reply_released"] - self.interrupted_previous_at, 3)
+        d["first_audio_server_s"] = gap("speech_end", "first_audio")
+        if "reply_audio" in m:
+            d["first_substantive_server_s"] = gap("speech_end", "reply_audio")
+            d["first_substantive_release_proxy_s"] = None
         else:
-            d["interrupt_to_next_s"] = None
+            d["first_substantive_server_s"] = None
+            d["first_substantive_release_proxy_s"] = gap("speech_end", "reply_released")
+        d["playout_end_server_s"] = gap("speech_end", "playout_end")
+        d["research_ack_s"] = None  # research by voice is Stage D
+        d["interruption_server_s"] = gap("interrupt", "playback_stopped")
+        if self.interrupted_previous_at is not None and "reply_released" in m:
+            d["interrupt_to_next_release_proxy_s"] = round(
+                m["reply_released"] - self.interrupted_previous_at, 3)  # fmt: skip
+        else:
+            d["interrupt_to_next_release_proxy_s"] = None
         d["kind"] = self.kind
         return d
 
@@ -300,7 +315,33 @@ async def authorised_text(text: AsyncIterable[str], meter, on_refused: Callable[
             on_refused()
 
 
+def frame_seconds(frame) -> float:
+    """Duration of one audio frame (``rtc.AudioFrame`` shape)."""
+    rate = getattr(frame, "sample_rate", 0) or 0
+    return (getattr(frame, "samples_per_channel", 0) or 0) / rate if rate else 0.0
+
+
+async def covered_audio(frames: AsyncIterable, meter, on_uncovered: Callable[[], None]
+                        ) -> AsyncIterator:  # fmt: skip
+    """Correction 6.1: forward audio to recognition only while a reserved block has room
+    for it (``meter.admit_audio``). Uncovered frames are dropped here, before the
+    recognition stream, whatever the control loop's timing; ``on_uncovered`` runs once per
+    gap so the transport can stop listening and say why."""
+    gap = False
+    async for frame in frames:
+        if meter.admit_audio(frame_seconds(frame)):
+            gap = False
+            yield frame
+        elif not gap:
+            gap = True
+            on_uncovered()
+
+
 # --------------------------------------------------------------- the controller
+CUT_SHORT = ("That answer was cut short, so don't rely on the part you heard. What happened "
+             "is shown on screen.")  # fmt: skip
+CORRECTED = ("Correction: what I just said didn't match my final answer. The full answer is "
+             "on screen.")  # fmt: skip
 CONFIRM_ON_SCREEN = "If you'd like me to run that reassessment, confirm it on screen."
 INTERRUPTED_NOTICE = "Lucy was interrupted here, so the rest of her reply above wasn't spoken."
 UNSPOKEN_NOTICE = "Lucy's reply above wasn't spoken because you moved on."
@@ -467,6 +508,10 @@ class VoiceController:
             notice = speech.result.get("text")  # a refusal or failure the owner should hear
         elif speech.result.get("confirm_on_screen"):
             notice = CONFIRM_ON_SCREEN  # B2: nothing paid starts from speech alone
+        if speech.reply_yielded and speech.stop_cause in ("discarded", "mismatch"):
+            # section 7: part of an answer was already heard and cannot be withdrawn; say
+            # so (this notice is itself authorised by the synthesis gate, or not spoken)
+            notice = CUT_SHORT if speech.stop_cause == "discarded" else CORRECTED
         if speech.tools:
             speech.timeline.kind = "analytical"
         self.acks.last_turn_acked = speech.acked
@@ -519,6 +564,7 @@ class VoiceController:
         what was heard is recorded when the transport reports the playback."""
         if self.current is not None:
             self.current.stopped = True
+            self.current.stop_cause = "owner"
 
     async def on_interrupt(self, at: float | None = None) -> None:
         """The owner started speaking over Lucy (the transport stops playback itself)."""
@@ -534,6 +580,9 @@ async def _maybe_await(x):
     return x
 
 
-__all__ = ["ACK_GROUPS", "ACK_PHRASES", "Acknowledger", "END", "INTERRUPTED_NOTICE",
-           "STATES", "TurnSpeech", "TurnTimeline", "UNSPOKEN_NOTICE", "UtteranceGate",
-           "VoiceController", "authorised_text", "log_timeline"]  # fmt: skip
+__all__ = [
+    "ACK_GROUPS", "ACK_PHRASES", "Acknowledger", "CONFIRM_ON_SCREEN", "END",
+    "INTERRUPTED_NOTICE", "STATES", "TurnSpeech", "TurnTimeline", "UNSPOKEN_NOTICE",
+    "UtteranceGate", "VoiceController", "authorised_text", "covered_audio", "frame_seconds",
+    "log_timeline",
+]  # fmt: skip

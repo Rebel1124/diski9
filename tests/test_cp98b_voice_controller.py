@@ -43,9 +43,10 @@ class Script:
     """One scripted turn: optional tool rounds, a reply (or failure), and pauses."""
 
     def __init__(self, reply=LONG, tools=(), pause=0.0, status="completed", reason=None,
-                 card=None, gate=None):  # fmt: skip
+                 card=None, gate=None, deltas=(), discard=False):  # fmt: skip
         self.reply, self.tools, self.pause = reply, tools, pause
         self.status, self.reason, self.card, self.gate = status, reason, card, gate
+        self.deltas, self.discard = deltas, discard
 
 
 class Handler:
@@ -88,6 +89,12 @@ class Handler:
             if superseded and superseded():
                 return TurnResult("failed", reason="superseded", message="stopped")
             self.dispatches.append("reply")
+            for d in sc.deltas:  # a reply-only call streaming its text
+                sink.reply_delta(d)
+            if sc.deltas:
+                time.sleep(0.05)  # the transport plays what was released meanwhile
+            if sc.discard:  # the stream then ended incomplete
+                sink.discard()
             if sc.status != "completed":
                 return TurnResult(sc.status, reason=sc.reason, message="Lucy couldn't get an "
                                   "answer from the AI service just now.")  # fmt: skip
@@ -567,3 +574,81 @@ def test_a_repeated_segment_id_is_refused_even_after_the_text_window():
     t["now"] += 60
     assert not gate.admit("Who wins?", "seg-1")  # the same final delivered again
     assert gate.admit("Who wins?", "seg-2")  # a new utterance with the same words
+
+
+# ------------------------------------------------------------------ section 7 notices
+def test_an_answer_cut_short_after_part_was_heard_is_followed_by_a_spoken_notice():
+    async def go():
+        c, h, room, *_ = controller(Script(deltas=("Newcastle should edge it. ", "Becau"),
+                                           discard=True, status="failed",
+                                           reason="incomplete"))  # fmt: skip
+        await c.set_mode("talk")
+        return await collect(c.respond("Who wins?"))
+
+    out = run(go())
+    assert out[0].strip() == "Newcastle should edge it."  # already heard: not withdrawn
+    assert out[-1].strip() == shape(V.CUT_SHORT)
+
+
+def test_streamed_speech_that_disagrees_with_the_final_answer_is_corrected_aloud():
+    async def go():
+        c, h, room, *_ = controller(Script(deltas=("Arsenal by a mile. ",),
+                                           reply="Arsenal by a whisker. Honestly close."))  # fmt: skip
+        await c.set_mode("talk")
+        return await collect(c.respond("Who wins?"))
+
+    out = run(go())
+    assert out[0].strip() == "Arsenal by a mile." and out[-1].strip() == shape(V.CORRECTED)
+    assert "whisker" not in "".join(out)  # the rest is on screen, not spoken
+
+
+def test_measure_names_never_claim_audible_latency():
+    t = V.TurnTimeline(clock=lambda: 0.0)
+    for k, at in (("speech_end", 0.0), ("reply_released", 1.2), ("first_audio", 1.5),
+                  ("playout_end", 4.0)):  # fmt: skip
+        t.mark(k, at)
+    m = t.measures()
+    assert m["first_audio_server_s"] == 1.5 and m["first_substantive_server_s"] is None
+    assert m["first_substantive_release_proxy_s"] == 1.2 and m["playout_end_server_s"] == 4.0
+    assert not [k for k in m if "audible" in k]
+
+
+def test_audio_reaches_recognition_only_while_covered():
+    class M:
+        def __init__(self):
+            self.left = 0.05
+
+        def admit_audio(self, s):
+            if self.left + 1e-9 >= s:
+                self.left -= s
+                return True
+            return False
+
+    class F:
+        sample_rate, samples_per_channel = 16_000, 320  # 20 ms
+
+    async def go():
+        gaps = []
+
+        async def frames():
+            for _ in range(6):
+                yield F()
+
+        out = [f async for f in V.covered_audio(frames(), M(), lambda: gaps.append(1))]
+        return out, gaps
+
+    out, gaps = run(go())
+    assert len(out) == 2 and gaps == [1]  # 40 ms admitted; the rest dropped, told once
+
+
+def test_no_cut_short_notice_when_nothing_of_the_reply_was_played():
+    async def go():
+        loop = asyncio.get_running_loop()
+        sp = V.TurnSpeech(loop, lambda: True, V.Acknowledger())
+        sp.reply_delta("Newcastle should edge it. ")
+        sp.discard()  # before the transport took anything
+        sp.result = {"status": "failed", "reason": "incomplete", "text": "Cut."}
+        return sp
+
+    sp = run(go())
+    assert sp.reply_yielded == 0  # so the notice is the ordinary failure message only

@@ -131,6 +131,18 @@ def auth_settings(values: Mapping[str, str]) -> dict[str, str]:
             if k.startswith(AUTH_PREFIX) or k in AUTH_KEYS}  # fmt: skip
 
 
+def probe_cap(raw) -> Decimal:
+    """CP9.8: a lower cap for a separately authorised probe (Gate L1). Only ever LOWERS the
+    session cap: positive and no higher than ``SESSION_CAP_USD``; anything else refuses."""
+    try:
+        cap = Decimal(str(raw))
+    except Exception:  # noqa: BLE001
+        raise ValueError("the cap must be a dollar amount") from None
+    if not cap.is_finite() or cap <= 0 or cap > SESSION_CAP_USD:
+        raise ValueError(f"the cap must be above 0 and at most US${SESSION_CAP_USD}")
+    return cap.quantize(Decimal("0.01"))
+
+
 def session_ceiling(committed_usd: Decimal, cap: Decimal = SESSION_CAP_USD) -> Decimal:
     """The month-to-date committed amount plus the session cap, never above the authorised
     application ceiling. Enforced by the existing monthly-ceiling check on every
@@ -240,7 +252,7 @@ def _engine(url: str):
 
 
 def checks(your_view_apply: bool = False, development_rounds: bool = False,
-           voice: bool = False) -> dict | None:  # fmt: skip
+           voice: bool = False, cap: Decimal | None = None) -> dict | None:  # fmt: skip
     """Every check that needs no provider call; None when anything fails."""
     ok = True
     for f in (CREDENTIALS, APPDB_ENV, MAIN_ENV):
@@ -302,9 +314,10 @@ def checks(your_view_apply: bool = False, development_rounds: bool = False,
     ok &= _say(owner is not None, "one owner account with Lucy research access")
     if not ok:
         return None
-    ceiling = session_ceiling(committed)
+    cap = SESSION_CAP_USD if cap is None else cap
+    ceiling = session_ceiling(committed, cap)
     _say(True, f"month to date US${committed:.2f}; session ceiling US${ceiling:.2f} "
-               f"(cap US${SESSION_CAP_USD:.2f}, never above US$20)")  # fmt: skip
+               f"(cap US${cap:.2f}, never above US$20)")  # fmt: skip
     _say(True, "Your View applying: ON for this session only, in " + EVAL_DATABASE
          if your_view_apply else "Your View applying: off (proposals preview only)")  # fmt: skip
     _say(True, "Development rounds: VISIBLE for this session only (synthetic odds, "
@@ -314,7 +327,8 @@ def checks(your_view_apply: bool = False, development_rounds: bool = False,
     return {"creds": creds, "auth": auth, "appdb_url": appdb_url, "owner": owner,
             "committed": committed, "ceiling": ceiling,
             "your_view_apply": your_view_apply,
-            "development_rounds": development_rounds, "voice_creds": vcreds}  # fmt: skip
+            "development_rounds": development_rounds, "voice_creds": vcreds,
+            "cap": cap}  # fmt: skip
 
 
 def voice_prices_ok() -> bool:
@@ -378,7 +392,8 @@ def cmd_preflight(args) -> int:
     print("Preflight: no provider call, no LiveKit connection, nothing written.")
     c = checks(getattr(args, "your_view_apply", False),
                getattr(args, "development_rounds", False),
-               **({"voice": True} if getattr(args, "voice", False) else {}))  # fmt: skip
+               **({"voice": True} if getattr(args, "voice", False) else {}),
+               **({"cap": args.cap} if getattr(args, "cap", None) else {}))  # fmt: skip
     return 0 if c is not None else 1
 
 
@@ -608,7 +623,8 @@ def cmd_buildcheck(_args) -> int:
 def cmd_start(args) -> int:
     c = checks(getattr(args, "your_view_apply", False),
                getattr(args, "development_rounds", False),
-               **({"voice": True} if getattr(args, "voice", False) else {}))  # fmt: skip
+               **({"voice": True} if getattr(args, "voice", False) else {}),
+               **({"cap": args.cap} if getattr(args, "cap", None) else {}))  # fmt: skip
     if c is None:
         print("REFUSED: fix the problems above; nothing was started.")
         return 1
@@ -624,6 +640,7 @@ def cmd_start(args) -> int:
                                   "committed_before_usd": str(c["committed"]),
                                   "your_view_apply": c["your_view_apply"],
                                   "development_rounds": c["development_rounds"],
+                                  "session_cap_usd": str(c.get("cap", SESSION_CAP_USD)),
                                   "status": "starting"}))  # fmt: skip
     secret = secrets.token_urlsafe(48)
     env = child_env(os.environ, creds=c["creds"], auth=c["auth"], appdb_url=c["appdb_url"],
@@ -718,8 +735,9 @@ def cmd_reconcile(_args) -> int:
                       "reassessment_diagnostics": [d for d in diag if d],
                       "conversation_accounting": acc},
                      indent=2, default=str))  # fmt: skip
+    cap = Decimal(str(m.get("session_cap_usd") or SESSION_CAP_USD))  # a probe's lower cap
     ok = (not s["unsettled_lookups"] and not s["unsettled_voice"]
-          and Decimal(s["charged_usd"]) <= SESSION_CAP_USD)  # fmt: skip
+          and Decimal(s["charged_usd"]) <= cap)  # fmt: skip
     if acc["missing_or_partial"]:  # S6-R: a charged exchange without a saved exchange
         ok = False
         print(f"CHECK: {len(acc['missing_or_partial'])} charged conversation exchange(s) "
@@ -872,6 +890,10 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--your-view-apply", action="store_true", help=yv_help)
     s.add_argument("--development-rounds", action="store_true", help=dev_help)
     s.add_argument("--voice", action="store_true", help=voice_help)
+    cap_help = ("CP9.8 Gate L1 (when authorised): a LOWER session cap in US$ (at most the "
+                "US$3.00 session cap)")  # fmt: skip
+    s.add_argument("--cap", type=probe_cap, help=cap_help)  # refused cleanly if invalid
+    pf.add_argument("--cap", type=probe_cap, help=cap_help)
     s.set_defaults(func=cmd_start)
     sub.add_parser("reconcile").set_defaults(func=cmd_reconcile)
     ac = sub.add_parser("account")  # S6-R: read-only conversation accounting
