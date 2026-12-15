@@ -441,3 +441,52 @@ An owner-sourced Your View card now heads its rows "Your requested changes". Luc
   2. The single reassessment-acceptance pathway, with Lucy's assessment updating independently of Your View.
 - **If Lucy keeps her position:** the live-coverage gap is recorded and the owner decides on the available evidence. No further paid rehearsal is authorised automatically.
 - **Still unauthorised:** integrated CI, deployment, migrations, dependency changes, formal CP9.7 closure and CP9.8.
+
+## 9. Final live rehearsal R2 (15 Dec 2026, 09:59–10:04 UTC, code eb82ac9): results
+
+### 9.1 Reconciliation (read-only: `reconcile`, `carv.sh`)
+
+| Item | Result | Limit |
+|---|---|---|
+| Owner messages charged | 4, all saved and matched by lookup id; 0 missing, refused or repeated | 4 |
+| Reassessments / fact checks / research runs / revisions | 0 / 0 / 0 / 0 | 2 / 1 / 0 / 0 |
+| Session spend | US$0.172054 | US$1.09 planned; US$3 cap |
+| Month to date | US$12.798576 | US$16 review point; US$20 ceiling |
+| Programme | US$2.914556 | US$5.5675 |
+| Daily lookups (UTC) | 23 of 40 | – |
+
+- **Provider usage and the ledger reconcile exactly.** Each settlement equals the reported usage at list prices ×1.25.
+- **Unchanged:**
+  - sealed research and approved revision 1;
+  - Your View: version 3, last updated 09:29:39 UTC in the first rehearsal; applying was off; no application and no proposal;
+  - the portfolio.
+- **Acceptances:** none recorded.
+
+### 9.2 Objective 1: stored market figures — **met live**
+
+- **Market figures.** Lucy read them from `research_findings` (the output grew from 4,640 to 7,108 characters with the stored figures). She reported exactly what the Match Reference shows:
+  - margin-removed 52.3% / 23.5% / 24.1%, against her 58.4% / 22.0% / 19.7%;
+  - market-implied estimated goals 1.95–1.29 (3.24), against her 1.92–1.02;
+  - both teams to score 62.5% against her 54.6%.
+- **Disclosure.**
+  - She said the goals are fitted to the same stored prices, "a way to read the market, not a separate forecast".
+  - Freshness: provider update Sat 12 Dec 02:35 SAST (about 81 hours ago), seen by Diski 9 at 05:09 SAST (about 79 hours ago). The prices are stale, may have moved and are not current bookmaker offers.
+  - She also corrected her earlier statement herself: the missing price was the Weekly Challenge reference price, and the Match Reference holds a separate historical bookmaker snapshot.
+- **Terminology.** "Goals" was used throughout, for example "+0.05 goals"; "xG" did not appear in any reply.
+
+### 9.3 Objective 2: reassessment-acceptance pathway — **not exercised live**
+
+Lucy kept her position on both new lines of reasoning, gave reasons, and started no paid reassessment:
+
+- **Schedule and workload.** She compared congestion, travel and workload from the stored fixtures. She agreed that Newcastle have the heavier travel, but found equal league congestion and no minutes or rotation evidence. She said what would change her view: Newcastle's likely starters carrying more minutes with less rotation.
+- **Tactical matchup.** She identified a specific mechanism: whether Newcastle can turn Brentford's press into a risk through Fernández-Pardo. She used Power (2nd v 13th) and recent form. She declined a Tactics & Management change, because his return is already in the +0.05 Squad & Availability adjustment (no double counting), and named the evidence that would change her mind.
+- **Message 4.** It assumed an acceptance had taken place. No card was shown and none was recorded. Lucy did not claim one: she reported her numbers as unchanged (1.92–1.02; 58.4% / 22.0% / 19.7%). She also reported Your View unchanged at version 3 (1.97–1.02; 59.5% / 21.5% / 19.0%) and that accepting a reassessment would not copy anything into Your View. She did not say explicitly that no reassessment had been accepted.
+
+### 9.4 Status
+
+- **Live acceptance coverage.** The single reassessment card, Accept, and Lucy's assessment updating independently of Your View remain **offline-validated only**. Covering them:
+  - offline and service tests (`test_cp97_s6c_card.py`, `test_cp97_current_assessment.py`);
+  - PostgreSQL end-to-end tests (`test_backend_cp97_s6c_card.py`);
+  - browser tests at three widths;
+  - the deliberate breakages on scope binding, withdrawal, conditional values and no-drift.
+- **Decision.** Per the owner's direction (§8), the acceptance decision rests on this evidence. No further paid rehearsal is authorised.
