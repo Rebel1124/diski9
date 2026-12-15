@@ -332,17 +332,23 @@ def test_completed_reassessment_selects_the_discussed_view(env):
 
 
 def test_follow_up_cards_agree_and_decide_are_bound_and_single_use(env):
+    """S6C single card: a reassessment that proposed a revision offers exactly one card
+    (Accept = approve the revision); no agreement card beside it. Agreement and decline
+    stay available, single-use, in the Research panel."""
     _, store = env
     svc = researched(store)
     challenge(svc)
-    agree = card_tokens(svc, act="agree")
+    assert card_tokens(svc, act="agree") == []
     decide = card_tokens(svc, act="decide")
-    assert len(agree) == 1 and len(decide) == 2  # Approve and Decline of revision 1
-    assert svc.confirm_card(agree[0], bound=svc.binding())["outcome"] == "agreed"
-    assert svc.confirm_card(agree[0], bound=svc.binding())["outcome"] == "agree_returned"
+    assert len(decide) == 1  # Accept reassessment (revision 1)
+    assert confirm.verify(decide[0], user_id=demo_owner().user_id)["dec"] == "approved"
+    panel = svc.panel_tokens(D.MAIN)
+    assert svc.confirm_card(panel["agree"], bound=svc.binding())["outcome"] == "agreed"
+    assert svc.confirm_card(panel["agree"], bound=svc.binding())["outcome"] == "agree_returned"
     v = svc.research_view(D.MAIN)
     assert v["agreed"] and v["revisions"][0]["decision"] is None  # agreeing approves nothing
-    assert svc.confirm_card(decide[1], bound=svc.binding())["outcome"] == "declined"
+    decline = svc.panel_tokens(D.MAIN)["decide"][1]["declined"]
+    assert svc.confirm_card(decline, bound=svc.binding())["outcome"] == "declined"
     assert svc.confirm_card(decide[0], bound=svc.binding())["outcome"] == "decided_already"
     assert svc.research_view(D.MAIN)["revisions"][0]["decision"] == "declined"
 
@@ -662,22 +668,23 @@ const { chromium } = require('playwright');
     r.after = await p.locator('.lucy-page .lucy-transcript').innerText();
     r.reference = await p.locator('.lucy-ref').innerText();
     r.findingsAfter = await p.locator('.lucy-findings').innerText();
-    await shot('assessed', '.lucy-page .lucy-cc-agree');
+    await shot('assessed', '.lucy-page .lucy-cc-decide');
     await shot('reference_discussed', '.lucy-ref .lucy-view-bar');
     // the original research is one click away
     await p.locator('.lucy-ref .lucy-view-toggle label', { hasText: "Lucy's research" }).click();
     await p.waitForFunction(() => document.querySelector('.lucy-findings').innerText.includes('Showing Lucy\'s original research'), null, { timeout: 10000 });
     r.original = await p.locator('.lucy-ref').innerText();
     await shot('reference_original', '.lucy-ref .lucy-view-bar');
-    // agreement on the card is recorded once
+    // S6C: exactly one actionable card for the reassessment; Accept approves the revision
     await p.locator('.lucy-ref .lucy-view-toggle label', { hasText: 'Discussed view' }).click();
     await p.waitForTimeout(500);
-    await p.locator('.lucy-page .lucy-cc-agree button', { hasText: 'I agree' }).click();
-    await p.waitForSelector('.lucy-page .lucy-cc-agree .lucy-cc-done', { timeout: 10000 });
-    r.agreed = await p.locator('.lucy-page .lucy-cc-agree').innerText();
-    // the revision card stays a separate, still-valid action after agreement
+    r.cardCount = await p.locator('.lucy-page .lucy-cc').count();
+    r.agreeCards = await p.locator('.lucy-page .lucy-cc-agree').count();
     r.revision = await p.locator('.lucy-page .lucy-cc-decide').innerText();
     await shot('revision', '.lucy-page .lucy-cc-decide');
+    await p.locator('.lucy-page .lucy-cc-decide button', { hasText: 'Accept reassessment' }).click();
+    await p.waitForSelector('.lucy-page .lucy-cc-decide .lucy-cc-done', { timeout: 10000 });
+    r.accepted = await p.locator('.lucy-page .lucy-cc-decide').innerText();
     // R4: the owner's own scenario, free, never Lucy's view and never selected for them
     await say("What if Brookvale's squad adjustment were -0.30?");
     r.scenarioReply = await p.locator('.lucy-page .lucy-msg.lucy:not(.welcome):not(.typing)').last().innerText();
@@ -742,10 +749,13 @@ def test_browser_conversation_journey(env):
         assert "Partly agrees" not in r["after"], w  # no outcome label (R3)
         assert "Proposed (not approved)" in r["reference"] and "Discussed view" in r["reference"]
         assert "Original research" in r["original"], w
-        assert "Agreement recorded" in r["agreed"], w
-        assert "Update Lucy's research?" in r["revision"], w
+        assert r["cardCount"] == 1 and r["agreeCards"] == 0, (w, r["cardCount"])  # S6C
+        assert "Accept Lucy's reassessment?" in r["revision"], w
         assert "Brookvale — Squad & Availability" in r["revision"], w
-        assert "−0.15 → −0.20 xG" in r["revision"] and "Approve revision" in r["revision"], w
+        assert "Before −0.15 xG" in r["revision"] and "Lucy now −0.20 xG" in r["revision"], w
+        assert "Accept reassessment" in r["revision"] and "Not now" in r["revision"], w
+        assert "Your View is not changed" in r["revision"], w
+        assert "Approved." in r["accepted"], w
         assert "understates it" in r["dock"], w  # the same thread in the floating assistant
         assert "your scenario" in r["scenarioReply"].lower(), w
         assert "Your scenario" not in r["selectedBefore"], w  # never selected for the owner

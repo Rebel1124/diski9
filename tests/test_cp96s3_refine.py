@@ -152,13 +152,16 @@ def test_revision_card_names_the_team_area_and_change():
         home="Brookvale", away="Ashford", view=None,
         changes=[{"category": "squad", "side": "home", "before": "-0.15", "after": "-0.20"}],
     )  # fmt: skip
-    assert words["title"] == "Update Lucy's research?"
+    # S6C single card: the revision variant of "Accept Lucy's reassessment?"
+    assert words["title"] == "Accept Lucy's reassessment?" and words["kind"] == "revision"
     assert words["changes"] == [("Brookvale — Squad & Availability", "−0.15 → −0.20 xG")]
-    assert words["go"] == "Approve revision"
-    assert words["cost"].startswith("Free. Saves this as an approved revision. Your original")
-    plain = cards.describe({"act": "decide", "dec": "declined", "rev": 1}, home="H",
+    assert words["go"] == "Accept reassessment" and words["no"] == "Not now"
+    assert words["cost"].startswith("Free. Accepting saves this as an approved revision")
+    assert "original sealed research stays available" in words["cost"]
+    assert "Your View is not changed" in words["cost"]
+    plain = cards.describe({"act": "decide", "dec": "approved", "rev": 1}, home="H",
                            away="A", view=None)  # fmt: skip
-    assert plain["go"] == "Decline" and plain["changes"] == []  # heading only if unknown
+    assert plain["changes"] == []  # heading only if unknown
 
 
 @pytest.fixture(scope="module")
@@ -182,9 +185,11 @@ def _assessed(store):
 
 def test_demo_revision_card_shows_the_real_change(env):
     svc = _assessed(env[1])
-    (dec, *_) = [w for _, c, w, _ in _cards(svc) if c["act"] == "decide"]
-    assert dec["title"] == "Update Lucy's research?"
-    assert dec["changes"] == [("Brookvale — Squad & Availability", "−0.15 → −0.20 xG")]
+    (dec,) = [w for _, c, w, _ in _cards(svc) if c["act"] == "decide"]  # exactly one
+    assert dec["title"] == "Accept Lucy's reassessment?"
+    ((where, figures),) = dec["changes"]  # the assessment's own before / suggestion / now
+    assert where == "Brookvale — Squad & Availability"
+    assert figures.startswith("Before −0.15 xG") and figures.endswith("Lucy now −0.20 xG")
 
 
 @pytest.mark.parametrize("first", ["agree", "approved", "declined"])
@@ -192,8 +197,12 @@ def test_every_card_shown_actionable_can_act_and_no_other(env, first):
     """After one action, every other card's displayed state matches what confirming it
     would do: actionable cards act; cards shown as done or out of date do nothing."""
     svc = _assessed(env[1])
-    toks = {("decide", c["dec"]) if c["act"] == "decide" else (c["act"], None): t
-            for t, c, _, _ in _cards(svc)}  # fmt: skip
+    # S6C: the conversation offers the single Accept card; agreement and decline come
+    # from the Research panel (the same confirmation path)
+    toks = {("decide", c["dec"]): t for t, c, _, _ in _cards(svc) if c["act"] == "decide"}
+    panel = svc.panel_tokens(D.MAIN)
+    toks[("agree", None)] = panel["agree"]
+    toks[("decide", "declined")] = panel["decide"][1]["declined"]
     key = ("agree", None) if first == "agree" else ("decide", first)
     out = svc.confirm_card(toks[key], bound=svc.binding())["outcome"]
     assert out in ("agreed", "approved", "declined")

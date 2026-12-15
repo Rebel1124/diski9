@@ -343,7 +343,8 @@ class LucyService:
         if hist is not None:
             try:
                 seqs = hist.bind(s.user_id, self.assistant.key).append_once(
-                    fid, turns, lookup_mark(lookup))
+                    fid, turns, lookup_mark(lookup)
+                )
             except Exception:  # noqa: BLE001 - held in memory instead; never lost
                 _log.warning("lucy: an unsaved exchange could not be saved on recovery",
                              exc_info=True)  # fmt: skip
@@ -436,6 +437,7 @@ class LucyService:
                 away=away,
                 view=view,
                 changes=session.revision_info.get((fixture_id, c.get("rev"))),
+                number=session.assessment_numbers.get((fixture_id, seq)),
             )
             state = session.card_state.get(c["n"])
             if state is None:  # never show a button that can no longer act
@@ -564,6 +566,9 @@ class LucyService:
                 s.revision_info[(fid, int(result["revision"]))] = list(
                     result.get("revision_changes") or ()
                 )
+        if result.get("number"):
+            with s.lock:
+                s.assessment_numbers[(fid, seqs[-1])] = dict(result["number"])
         for tok in cards.follow_up_tokens(view, result, user_id=p.user_id, fixture_id=fid,
                                           reply_seq=seqs[-1]):  # fmt: skip
             with s.lock:

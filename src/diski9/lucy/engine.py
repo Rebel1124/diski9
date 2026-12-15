@@ -146,7 +146,7 @@ def lookup_of(turn) -> str | None:
     """The lookup id an owner turn was charged under, or None."""
     for x in getattr(turn, "checked", None) or ():
         if isinstance(x, str) and x.startswith(LOOKUP_MARK):
-            return x[len(LOOKUP_MARK):]
+            return x[len(LOOKUP_MARK) :]
     return None
 
 

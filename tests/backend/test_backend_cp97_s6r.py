@@ -155,13 +155,26 @@ def test_session_accounting_query_runs_on_postgres(conv, engine, tmp_path):
     marker = tmp_path / "session-20261220T000000Z.json"
     marker.write_text("{}")
     marker.with_name(marker.stem + "-worker.log").write_text(
-        "lucy worker: a message was refused before any turn (expired)\n")
+        "lucy worker: a message was refused before any turn (expired)\n"
+    )
     rows = [
-        {"operation": "lookup", "cap_relevant_usd": "0", "at": NOW,
-         "units": {"kind": "reservation", "lookup_id": lid, "activity": "conversation",
-                   "reserved": {"openai_input": 64000, "openai_output": 2400}}},
-        {"operation": "lookup", "cap_relevant_usd": "0.04", "at": NOW,
-         "units": {"kind": "settlement", "lookup_id": lid}},
+        {
+            "operation": "lookup",
+            "cap_relevant_usd": "0",
+            "at": NOW,
+            "units": {
+                "kind": "reservation",
+                "lookup_id": lid,
+                "activity": "conversation",
+                "reserved": {"openai_input": 64000, "openai_output": 2400},
+            },
+        },
+        {
+            "operation": "lookup",
+            "cap_relevant_usd": "0.04",
+            "at": NOW,
+            "units": {"kind": "settlement", "lookup_id": lid},
+        },
     ]
     with engine.connect() as c:
         acc = _accounting(c, {"owner": uid, "started_at": "2000-01-01T00:00:00+00:00"},

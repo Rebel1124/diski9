@@ -66,8 +66,10 @@ def secret(monkeypatch):
 def seed(hist, n, fixture=D.MAIN, user=None):
     """``n`` saved turns of earlier conversation (owner/Lucy alternating)."""
     if n:
-        hist.bind(user or OWNER).append(fixture, [
-            Turn("owner" if i % 2 == 0 else "lucy", f"earlier {i}", D.NOW) for i in range(n)])
+        hist.bind(user or OWNER).append(
+            fixture,
+            [Turn("owner" if i % 2 == 0 else "lucy", f"earlier {i}", D.NOW) for i in range(n)],
+        )
 
 
 def rows(hist, fixture=D.MAIN, user=None):
@@ -127,7 +129,11 @@ def test_worker_saves_every_exchange_at_and_past_the_window(store, prior):
         assert [r["seq"] for r in saved] == list(range(1, len(saved) + 1))
         q, a = saved[-2], saved[-1]
         assert (q["role"], q["body"], a["role"], a["body"]) == (
-            "owner", f"question {k}", "lucy", replies[k])
+            "owner",
+            f"question {k}",
+            "lucy",
+            replies[k],
+        )
         assert q["checked"] == [lookup_mark(out["lookup"])]  # exact lookup association
         assert room.sent[-1][1] == out
     # the in-memory working window is still bounded
@@ -213,8 +219,10 @@ def test_worker_persistence_failure_is_reported_and_sealed(store, caplog):
     assert len(rows(hist)) == 10  # nothing written (all or nothing)
     x = unsaved.unseal(out["unsaved"], user_id=OWNER)
     assert x["l"] == out["lookup"] and x["f"] == D.MAIN
-    assert [t[:2] for t in x["t"]] == [["owner", "will this be saved?"],
-                                        ["lucy", "the charged answer"]]
+    assert [t[:2] for t in x["t"]] == [
+        ["owner", "will this be saved?"],
+        ["lucy", "the charged answer"],
+    ]
     assert x["t"][0][2] == [lookup_mark(out["lookup"])]
     assert any("lucy exchange NOT saved" in r.message and out["lookup"] in r.message
                for r in caplog.records)  # fmt: skip
@@ -341,20 +349,35 @@ def test_local_path_failure_shows_the_exchange_once_with_a_notice(store):
 # ------------------------------------------------------------- accounting
 S6_LEDGER = [  # the owner's S6 ledger rows 306-315 (pasted read-only output)
     ("2026-12-15 00:38:26.923529", "reservation", "9604fb7c-0176-49fa-8d23-3e41a6bbdbea", "0"),
-    ("2026-12-15 00:38:36.311337", "settlement", "9604fb7c-0176-49fa-8d23-3e41a6bbdbea",
-     "0.040968"),
+    (
+        "2026-12-15 00:38:36.311337",
+        "settlement",
+        "9604fb7c-0176-49fa-8d23-3e41a6bbdbea",
+        "0.040968",
+    ),
     ("2026-12-15 00:39:18.596022", "reservation", "43490367-729c-4a90-8049-8c20e0d1b2f7", "0"),
-    ("2026-12-15 00:39:25.142946", "settlement", "43490367-729c-4a90-8049-8c20e0d1b2f7",
-     "0.027456"),
+    (
+        "2026-12-15 00:39:25.142946",
+        "settlement",
+        "43490367-729c-4a90-8049-8c20e0d1b2f7",
+        "0.027456",
+    ),
     ("2026-12-15 00:46:39.079404", "reservation", "95805ac6-6a7e-464a-9b51-b3a4899012f5", "0"),
-    ("2026-12-15 00:46:48.841474", "settlement", "95805ac6-6a7e-464a-9b51-b3a4899012f5",
-     "0.042209"),
+    (
+        "2026-12-15 00:46:48.841474",
+        "settlement",
+        "95805ac6-6a7e-464a-9b51-b3a4899012f5",
+        "0.042209",
+    ),
     ("2026-12-15 00:49:02.039581", "reservation", "f88413be-0d9a-47f3-b493-abcada8808e0", "0"),
-    ("2026-12-15 00:49:10.626565", "settlement", "f88413be-0d9a-47f3-b493-abcada8808e0",
-     "0.042206"),
+    (
+        "2026-12-15 00:49:10.626565",
+        "settlement",
+        "f88413be-0d9a-47f3-b493-abcada8808e0",
+        "0.042206",
+    ),
     ("2026-12-15 00:49:36.165093", "reservation", "211ebf61-b7fd-4b05-b3d7-501ddb221e9c", "0"),
-    ("2026-12-15 00:49:46.18941", "settlement", "211ebf61-b7fd-4b05-b3d7-501ddb221e9c",
-     "0.042520"),
+    ("2026-12-15 00:49:46.18941", "settlement", "211ebf61-b7fd-4b05-b3d7-501ddb221e9c", "0.042520"),
 ]
 LOST = {"95805ac6-6a7e-464a-9b51-b3a4899012f5", "f88413be-0d9a-47f3-b493-abcada8808e0",
         "211ebf61-b7fd-4b05-b3d7-501ddb221e9c"}  # fmt: skip
@@ -369,31 +392,55 @@ def ledger(entries, reserved=None):
     for at, kind, lid, usd in entries:
         u = {"kind": kind, "lookup_id": lid}
         if kind == "reservation":
-            u |= {"activity": "conversation",
-                  "reserved": reserved or {"openai_input": 64000, "openai_output": 2400}}
+            u |= {
+                "activity": "conversation",
+                "reserved": reserved or {"openai_input": 64000, "openai_output": 2400},
+            }
         out.append({"operation": "lookup", "units": u, "cap_relevant_usd": usd, "at": ts(at)})
     return out
 
 
 S6_TURNS = [  # the four rows saved in S6 (seqs 77-80; saved just after settlement)
-    {"fixture_id": 1557519, "seq": 77, "role": "owner", "checked": [],
-     "created_at": ts("2026-12-15 00:38:36.33")},
-    {"fixture_id": 1557519, "seq": 78, "role": "lucy", "checked": ["portfolio"],
-     "created_at": ts("2026-12-15 00:38:36.33")},
-    {"fixture_id": 1557519, "seq": 79, "role": "owner", "checked": [],
-     "created_at": ts("2026-12-15 00:39:25.18")},
-    {"fixture_id": 1557519, "seq": 80, "role": "lucy", "checked": ["value"],
-     "created_at": ts("2026-12-15 00:39:25.18")},
+    {
+        "fixture_id": 1557519,
+        "seq": 77,
+        "role": "owner",
+        "checked": [],
+        "created_at": ts("2026-12-15 00:38:36.33"),
+    },
+    {
+        "fixture_id": 1557519,
+        "seq": 78,
+        "role": "lucy",
+        "checked": ["portfolio"],
+        "created_at": ts("2026-12-15 00:38:36.33"),
+    },
+    {
+        "fixture_id": 1557519,
+        "seq": 79,
+        "role": "owner",
+        "checked": [],
+        "created_at": ts("2026-12-15 00:39:25.18"),
+    },
+    {
+        "fixture_id": 1557519,
+        "seq": 80,
+        "role": "lucy",
+        "checked": ["value"],
+        "created_at": ts("2026-12-15 00:39:25.18"),
+    },
 ]
-S6_LOG = "\n".join([  # the relevant worker log lines (shape as in the owner's log)
-    '{"message": "lucy turn completed {\\"lookup\\": \\"9604fb7c-0176-49fa-8d23-3e41a6bbdbea\\"}"}',
-    '{"message": "lucy turn completed {\\"lookup\\": \\"43490367-729c-4a90-8049-8c20e0d1b2f7\\"}"}',
-    '{"message": "lucy turn completed {\\"lookup\\": \\"95805ac6-6a7e-464a-9b51-b3a4899012f5\\"}"}',
-    '{"message": "lucy worker: a message was refused before any turn (the room\'s handoff '
-    'is expired or names another participant)", "level": "WARNING"}',
-    '{"message": "lucy turn completed {\\"lookup\\": \\"f88413be-0d9a-47f3-b493-abcada8808e0\\"}"}',
-    '{"message": "lucy turn completed {\\"lookup\\": \\"211ebf61-b7fd-4b05-b3d7-501ddb221e9c\\"}"}',
-])
+S6_LOG = "\n".join(
+    [  # the relevant worker log lines (shape as in the owner's log)
+        '{"message": "lucy turn completed {\\"lookup\\": \\"9604fb7c-0176-49fa-8d23-3e41a6bbdbea\\"}"}',
+        '{"message": "lucy turn completed {\\"lookup\\": \\"43490367-729c-4a90-8049-8c20e0d1b2f7\\"}"}',
+        '{"message": "lucy turn completed {\\"lookup\\": \\"95805ac6-6a7e-464a-9b51-b3a4899012f5\\"}"}',
+        '{"message": "lucy worker: a message was refused before any turn (the room\'s handoff '
+        'is expired or names another participant)", "level": "WARNING"}',
+        '{"message": "lucy turn completed {\\"lookup\\": \\"f88413be-0d9a-47f3-b493-abcada8808e0\\"}"}',
+        '{"message": "lucy turn completed {\\"lookup\\": \\"211ebf61-b7fd-4b05-b3d7-501ddb221e9c\\"}"}',
+    ]
+)
 
 
 def test_s6_accounting_finds_the_three_lost_exchanges():
@@ -409,7 +456,8 @@ def test_s6_accounting_finds_the_three_lost_exchanges():
     assert acc["rejected_or_expired_sends"] == 1 and acc["owner_messages_attempted"] == 6
     assert acc["by_purpose"] == {"conversation": {"lookups": 5, "usd": "0.195359"}}
     assert {r["matched_by"] for r in acc["exchanges"] if r["state"] == "saved"} == {
-        "time (saved before S6-R)"}
+        "time (saved before S6-R)"
+    }
     # the earlier check counted saved owner turns only: 2, not 5
     assert acc["saved_owner_turns"] == 2
 
@@ -422,11 +470,21 @@ def test_accounting_matches_by_lookup_id_and_finds_partial_exchanges():
                     ("2026-12-20 10:05:09", "settlement", b, "0.03")])  # fmt: skip
     late = ts("2026-12-20 11:00:00")  # long after: only the lookup id can match these
     turns = [
-        {"fixture_id": 1, "seq": 1, "role": "owner", "checked": [lookup_mark(a)],
-         "created_at": late},
+        {
+            "fixture_id": 1,
+            "seq": 1,
+            "role": "owner",
+            "checked": [lookup_mark(a)],
+            "created_at": late,
+        },
         {"fixture_id": 1, "seq": 2, "role": "lucy", "checked": [], "created_at": late},
-        {"fixture_id": 1, "seq": 3, "role": "owner", "checked": [lookup_mark(b)],
-         "created_at": late},  # its reply is missing
+        {
+            "fixture_id": 1,
+            "seq": 3,
+            "role": "owner",
+            "checked": [lookup_mark(b)],
+            "created_at": late,
+        },  # its reply is missing
     ]
     acc = conversation_accounting(rows_, turns)
     states = {r["lookup"]: (r["state"], r["matched_by"]) for r in acc["exchanges"]}
@@ -438,13 +496,25 @@ def test_accounting_never_counts_reassessments_or_fact_checks_as_messages():
     conv, reas, fc = ("00000000-0000-4000-8000-0000000000c1",
                       "00000000-0000-4000-8000-0000000000c2",
                       "00000000-0000-4000-8000-0000000000c3")  # fmt: skip
-    rows_ = ledger([("2026-12-20 10:00:00", "reservation", conv, "0"),
-                    ("2026-12-20 10:00:05", "settlement", conv, "0.04")])
-    rows_ += ledger([("2026-12-20 10:01:00", "reservation", reas, "0"),
-                     ("2026-12-20 10:01:30", "settlement", reas, "0.06")],
-                    reserved={"openai_input": 4000, "openai_output": 6000})
-    f = ledger([("2026-12-20 10:02:00", "reservation", fc, "0"),
-                ("2026-12-20 10:02:10", "settlement", fc, "0.01")])
+    rows_ = ledger(
+        [
+            ("2026-12-20 10:00:00", "reservation", conv, "0"),
+            ("2026-12-20 10:00:05", "settlement", conv, "0.04"),
+        ]
+    )
+    rows_ += ledger(
+        [
+            ("2026-12-20 10:01:00", "reservation", reas, "0"),
+            ("2026-12-20 10:01:30", "settlement", reas, "0.06"),
+        ],
+        reserved={"openai_input": 4000, "openai_output": 6000},
+    )
+    f = ledger(
+        [
+            ("2026-12-20 10:02:00", "reservation", fc, "0"),
+            ("2026-12-20 10:02:10", "settlement", fc, "0.01"),
+        ]
+    )
     f[0]["units"]["activity"] = "fact_check"
     acc = conversation_accounting(rows_ + f, [])
     assert acc["accepted_for_processing"] == 1 and acc["charged_exchanges"] == 1
@@ -524,8 +594,16 @@ def ids(t):
 
 def call(app, f, reply):
     with app.server.test_request_context("/"):
-        return f(reply, ids("lucy-transcript"), ids("lucy-send"), ids("lucy-input"),
-                 ids("lucy-status"), ids("lucy-orb"), ids("lucy-usage"), ids("lucy-ref"))
+        return f(
+            reply,
+            ids("lucy-transcript"),
+            ids("lucy-send"),
+            ids("lucy-input"),
+            ids("lucy-status"),
+            ids("lucy-orb"),
+            ids("lucy-usage"),
+            ids("lucy-ref"),
+        )
 
 
 @pytest.mark.parametrize("db_up", [True, False])
@@ -546,7 +624,9 @@ def test_live_reply_not_saved_by_the_worker_is_never_silently_lost(store, db_up)
     if db_up:  # saved now, once, with no second paid call; the owner is told
         assert unsaved.RECOVERED_NOTE in page and unsaved.UNSAVED_NOTICE not in page
         assert [r["body"] for r in rows(hist, user=DEMO_OWNER_ID)[-2:]] == [
-            "lost question", "lost answer"]
+            "lost question",
+            "lost answer",
+        ]
     else:  # held in memory and shown with the notice
         assert unsaved.UNSAVED_NOTICE in page
         assert len(rows(hist, user=DEMO_OWNER_ID)) == 80
@@ -578,8 +658,10 @@ def test_accounting_time_match_takes_the_turn_saved_after_its_own_settlement():
                     ("2026-12-20 10:10:00", "reservation", b, "0"),
                     ("2026-12-20 10:10:09", "settlement", b, "0.03")])  # fmt: skip
     saved_at = ts("2026-12-20 10:10:09.40")  # just after b's settlement, not a's
-    turns = [{"fixture_id": 1, "seq": 1, "role": "owner", "checked": [], "created_at": saved_at},
-             {"fixture_id": 1, "seq": 2, "role": "lucy", "checked": [], "created_at": saved_at}]
+    turns = [
+        {"fixture_id": 1, "seq": 1, "role": "owner", "checked": [], "created_at": saved_at},
+        {"fixture_id": 1, "seq": 2, "role": "lucy", "checked": [], "created_at": saved_at},
+    ]
     acc = conversation_accounting(rows_, turns)
     assert [r["lookup"] for r in acc["missing_or_partial"]] == [a]
     assert acc["saved_exchanges"] == 1

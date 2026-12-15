@@ -221,8 +221,10 @@ CARD_STATE = {
 
 
 def _card(cards: list, w: str, *, reassessing: bool) -> html.Div:
-    """One inline confirmation card (a revision's Approve and Decline share one card).
-    Compact, plain football language; the buttons carry signed tokens."""
+    """One inline confirmation card. After a reassessment there is exactly one ("Accept
+    Lucy's reassessment?", S6C): Accept runs the existing approve-revision or
+    record-agreement action; "Not now" writes nothing. Compact, plain football language;
+    the buttons carry signed tokens."""
     tok, c, words, state = cards[0]
     act = c["act"]
     title = words.get("title")
@@ -242,6 +244,8 @@ def _card(cards: list, w: str, *, reassessing: bool) -> html.Div:
     lines.append(html.Div(words.get("cost") or "", className="lucy-cc-cost"))
     if state is not None:
         text = CARD_STATE.get(state, "Done.")
+        if state == "dismissed" and words.get("later"):  # S6C: what "Not now" left
+            text = words["later"]
         if state in ("created", "pending") and not reassessing:
             text = "Done. See Lucy's reply below."
         lines.append(html.Div([icon("check", "ic-sm"), " ", text], className="lucy-cc-done",
