@@ -421,3 +421,23 @@ An owner-sourced Your View card now heads its rows "Your requested changes". Luc
   - total input: 63,966 tokens, 34 under the 64,000-token reservation.
 
   Any per-call instruction or schema growth breaches one of them. This adds to the §5.3 consideration.
+
+## 8. Owner decisions before the final rehearsal (15 Dec 2026)
+
+- **Accepted:** the three corrections (§7) and their validation. This includes carrying the terminology guidance in the findings data and reusing `research_findings` rather than adding a tool.
+- **Carried forward as explicit CP9.8/CP9.9 considerations:**
+  - turn-capacity headroom (4,182 against 4,000);
+  - total-input headroom (63,966 of the 64,000-token turn reservation).
+
+  No further capacity change is made in CP9.7.
+- **R2 authorised** against eb82ac9 (guide and checks at af813f2):
+  - at most 4 messages, 2 reassessments and 1 contingency fact check;
+  - at most US$1.09 reserved;
+  - existing caps and safeguards unchanged;
+  - no research, retries, API-Football calls or refresh;
+  - Your View applying disabled.
+- **Objectives:**
+  1. Lucy accurately explains the stored Match Reference market figures, with their source and freshness.
+  2. The single reassessment-acceptance pathway, with Lucy's assessment updating independently of Your View.
+- **If Lucy keeps her position:** the live-coverage gap is recorded and the owner decides on the available evidence. No further paid rehearsal is authorised automatically.
+- **Still unauthorised:** integrated CI, deployment, migrations, dependency changes, formal CP9.7 closure and CP9.8.
