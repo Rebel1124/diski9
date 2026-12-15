@@ -43,7 +43,12 @@ ZERO = "0" * 40
 CODE_DIRS = ("src/", "tests/", "tools/", ".github/", "scripts/")
 ARTEFACT_DIRS = ("docs/screenshots/", "docs/benchmarks/")
 # documentation read by the application or by tests: changes need the full suite
-READ_BY_CODE = ("docs/legal/", "docs/research/", "docs/methodology.md")
+READ_BY_CODE = (
+    "docs/legal/",
+    "docs/research/",
+    "docs/methodology.md",
+    "docs/architecture/phase9_cp97/s6_checks/",
+)
 
 
 def is_doc(path: str) -> bool:

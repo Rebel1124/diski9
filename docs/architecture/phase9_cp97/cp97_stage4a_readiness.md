@@ -1619,3 +1619,13 @@ The proposed live rehearsal (`docs/evaluation/cp97_ca_rehearsal_guide.md`, check
   - terminology as guidance only;
   - the CP9.10 least-privilege and RLS requirement.
 - **Next:** one integrated CI run is authorised. Closure needs the owner's explicit approval.
+
+### 31.7 Integrated CI 243 and corrections (15 Dec 2026)
+
+- **CI 243** (run 49515210600, dd6639f): 6,398 passed, 3 failed, 4 skipped. None was a CP9.7 application defect (record §11).
+- **Owner-authorised corrections:**
+  - The grant test now excludes only the actual table owner (read from `pg_tables`). It is validated under the `postgres` and `diski9` owners, with eight mutations caught.
+  - `docs/architecture/phase9_cp97/s6_checks/` has been added to the CI change-scope `READ_BY_CODE` list.
+- **Browser timeout:** recorded as likely intermittent, with no change. It is monitored in the next run.
+- **Unchanged:** application code, dependencies, migrations, configuration and safeguards. The expected count is 6,405 and the timeout is 90 minutes.
+- **Next:** one further integrated CI run is authorised. Closure needs the owner's explicit approval.

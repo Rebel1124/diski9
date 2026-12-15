@@ -532,3 +532,66 @@ Lucy kept her position on both new lines of reasoning, gave reasons, and started
 
 - **Authorised:** one full integrated CI run for CP9.7.
 - **Still unauthorised:** further paid calls or rehearsals, unrelated enhancements, deployment, merging into main, formal CP9.7 closure and CP9.8. Closure needs the owner's explicit approval after CI.
+
+## 11. Integrated CI 243 and corrections (15 Dec 2026)
+
+### 11.1 CI 243 result
+
+- **Run:** 49515210600 (manual run), commit dd6639f. Its application code is identical to eb82ac9.
+- **Result:** 6,398 passed, **3 failed**, 4 skipped, of 6,405 collected. The tests took 1 h 09 min, inside the 90-minute limit.
+- **Passed steps:**
+  - lint and formatting;
+  - the competition schema migrating from an empty database through `app_0016`;
+  - the real Supabase Auth server starting;
+  - browser tooling installing.
+
+None of the three failures was a defect in CP9.7 application code.
+
+### 11.2 Findings and corrective actions (owner-authorised)
+
+1. **`test_backend_cp97_stage2c_plus.py::test_migration_objects_grants_and_row_level_security`: a test portability assumption.**
+   - The test ignored grants held by a role named `postgres`. On CI the tables are owned by `diski9`, so the owner's inherent privileges were reported as extras. It was the test's first integrated run.
+   - **Correction (test only):**
+     - The test reads each table's actual owner from `pg_tables` and excludes only that role, for its own table.
+     - It also asserts that the runtime role `diski9_app` never owns either table.
+     - The expected grant set, unexpected-grant detection and the RLS assertions are unchanged.
+   - **Validation** on a disposable local cluster (PostgreSQL 16; CI uses 17):
+     - The old test reproduces the CI failure with `diski9` as owner.
+     - The corrected test passes with `postgres` and with `diski9` as owner.
+     - A temporary mutation harness (not committed) checked eight changes against both owners. All eight were reported:
+       - an extra `DELETE` or `UPDATE` for the runtime role;
+       - `SELECT` for `anon`;
+       - `INSERT` for `authenticated`;
+       - `SELECT` for `diski9_research`;
+       - a missing expected grant;
+       - RLS disabled;
+       - the runtime role made the owner.
+     - A grant to the superuser that is *not* the owner is also reported, so only the actual owner is excluded.
+   - This is a portability correction, not a relaxation of the security requirements.
+
+2. **`test_ci_change_scope.py::test_every_docs_path_read_by_code_is_excluded`: a genuine scope gap, caught by its guard.**
+   - Since Stage 4F, two PostgreSQL tests read `docs/architecture/phase9_cp97/s6_checks/` (`s6v.sh`, `a1_answered.sql`). The folder was missing from `READ_BY_CODE` in `tools/ci/change_scope.py`.
+   - In practice the current `.sh` and `.sql` files already forced the full suite, because only Markdown counts as documentation. A Markdown file added to that folder would not have.
+   - **Correction:** the folder was added to `READ_BY_CODE`. No other CI tooling changed.
+   - **Validation:**
+     - Changes to `s6v.sh`, `a1_answered.sql` or a Markdown file in the folder now classify as **full**.
+     - Ordinary documentation (this record, the decision register, `README.md`) still classifies as **docs-only**.
+     - The change-scope suite passes, 28 of 28, including the full-history test.
+     - The guard test fails again with the correction reverted.
+
+3. **`test_cp96s1_context.py::test_browser_switching_is_ordered_and_stale_actions_do_nothing`: browser timeout.**
+   - The picker option "Brookvale v Ashford · Premier League" did not appear within Playwright's 30-second click timeout.
+   - The test passed CI 242 and local regression testing. CP9.7 does not touch the picker.
+   - Three local reruns at dd6639f passed in 24.9 s, 20.3 s and 20.8 s.
+   - **Handling (owner-accepted):** recorded as a likely intermittent timing failure on a loaded runner. Its root cause is **not proven**. There is no test or application change, no longer timeout, no retry and no weakened assertion. It is monitored in the next integrated run and will be investigated further if it fails again.
+
+### 11.3 Unchanged
+
+- Application code, dependencies (`uv.lock`), migrations, runtime configuration, CI workflow and all security, analytical and financial safeguards are unchanged.
+- Only the test above and the `READ_BY_CODE` tuple changed.
+- The collected test count is unchanged at 6,405.
+
+### 11.4 Authorised next step
+
+- **Authorised:** one further full integrated CI run.
+- **Still unauthorised:** formal closure, merging, deployment, paid activity and CP9.8.

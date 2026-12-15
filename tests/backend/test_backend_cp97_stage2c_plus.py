@@ -193,8 +193,15 @@ def test_migration_objects_grants_and_row_level_security(engine):
             "SELECT grantee, table_name, privilege_type FROM information_schema.role_table_grants "
             "WHERE table_schema = 'match_research' AND table_name IN "
             "('your_view_applications', 'your_view_proposals')")).all()  # fmt: skip
+        owners = dict(conn.execute(text(
+            "SELECT tablename, tableowner FROM pg_tables WHERE schemaname = 'match_research' "
+            "AND tablename IN ('your_view_applications', 'your_view_proposals')")).all())  # fmt: skip
     assert rls == {"your_view_applications": True, "your_view_proposals": True}
-    got = {(g, t, p) for g, t, p in grants if g != "postgres"}
+    # the owner (postgres locally, diski9 in CI) holds every privilege inherently; exclude
+    # only that role, for its own table. The runtime role must never be the owner.
+    assert set(owners) == {"your_view_applications", "your_view_proposals"}
+    assert WEB not in owners.values()
+    got = {(g, t, p) for g, t, p in grants if g != owners[t]}
     assert got == {(WEB, "your_view_applications", "SELECT"),
                    (WEB, "your_view_applications", "INSERT"),
                    (WEB, "your_view_proposals", "SELECT"),
