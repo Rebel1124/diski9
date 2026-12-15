@@ -1,9 +1,9 @@
-# CP9.7 current-assessment live rehearsal: post-session check (owner Mac; read-only). Run after Ctrl-C and reconcile:
+# CP9.7 current-assessment FINAL live rehearsal (R2): post-session check (owner Mac; read-only). Run after Ctrl-C and reconcile:
 # bash docs/architecture/phase9_cp97/ca_checks/carv.sh
 bash <<'CARV'
 set -Eeuo pipefail
 trap 'echo "CARV-FAILED at line $LINENO (nothing was changed)"' ERR
-FIX=1557519; ROUND="dev-w51-synthetic-odds"; CT=diski9-postgres-1; AUTHORISED=7; REASSESS=2
+FIX=1557519; ROUND="dev-w51-synthetic-odds"; CT=diski9-postgres-1; AUTHORISED=4; REASSESS=2
 SEALED=2c17383b1d0c0a1bf9ad5dfc5d699800415e0812e0d6793ed02cf42574c67249
 S3B="2026-12-14 10:37:12+00"; BEFORE_S3B=1.023722; PROGRAMME_MAX=5.5675; AUTHORISED_CODE=fd706e9
 fail() { echo "CARV-FAILED: $*"; exit 1; }
@@ -20,7 +20,7 @@ case "$OWNER" in ""|*,*) fail "expected exactly one owner account";; esac
 M=$(ls -1 "$HOME/Diski9-Phase9-eval/lucy-live"/session-*.json 2>/dev/null | sort | tail -1 || true)
 [ -n "$M" ] || fail "no session record found"
 T1=$(uv run --no-sync python -c 'import json,sys; print(json.load(open(sys.argv[1]))["started_at"])' "$M")
-[ "$(V "SELECT '$T1'::timestamptz > '2026-12-15 07:00:00+00'")" = "t" ] || fail "latest session record is not the rehearsal"
+[ "$(V "SELECT '$T1'::timestamptz > '2026-12-15 09:34:00+00'")" = "t" ] || fail "latest session record is not the rehearsal"
 W="user_id = '$OWNER'"
 echo "OK  read-only; one owner; rehearsal started $T1 ($(basename "$M"))"
 
@@ -81,14 +81,14 @@ V "SELECT CASE WHEN count(*) = 0 THEN 'PASS  no research run and no revision cre
            UNION ALL SELECT v.created_at FROM match_research.revisions v JOIN match_research.runs r ON r.id = v.run_id
             WHERE r.$W AND v.created_at >= '$T1') z;"
 
-echo "=== 4. Your View: changed only by the owner's own Apply ==="
+echo "=== 4. Your View unchanged (version 3; applying was off for this session) ==="
 Q -c "SELECT fixture_id, context_kind, version, updated_at, state
         FROM app.your_view_adjustments WHERE $W AND fixture_id = $FIX ORDER BY context_kind;"
 V "SELECT 'INFO  Your View rows updated in this session: ' || coalesce(string_agg(fixture_id || ' v' || version, ', '), 'none')
-          || ' (expect ' || $FIX || ' v3 after the owner-sourced Apply, nothing else)'
+          || ' (expect none: Your View applying was off)'
      FROM app.your_view_adjustments WHERE $W AND updated_at >= '$T1';"
-V "SELECT CASE WHEN count(*) = 0 THEN 'PASS  no application row (owner-sourced values record none; Lucy-sourced would)'
-               ELSE 'INFO  ' || count(*) || ' application rows: ' || string_agg(source_kind || ' ' || version_before || '->' || version_after, ', ') END
+V "SELECT CASE WHEN count(*) = 0 THEN 'PASS  no Your View application in this session'
+               ELSE 'CHECK ' || count(*) || ' application rows: ' || string_agg(source_kind || ' ' || version_before || '->' || version_after, ', ') END
      FROM match_research.your_view_applications WHERE $W AND created_at >= '$T1';"
 Q -c "SELECT status, count(*) FROM match_research.your_view_proposals
        WHERE $W AND updated_at >= '$T1' GROUP BY status ORDER BY status;"

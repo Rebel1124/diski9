@@ -1,12 +1,12 @@
-# CP9.7 current-assessment live rehearsal: pre-session check (owner Mac; read-only; nothing is changed).
+# CP9.7 current-assessment FINAL live rehearsal (R2): pre-session check (owner Mac; read-only; nothing is changed).
 # Run: bash docs/architecture/phase9_cp97/ca_checks/carp.sh
 bash <<'CARP'
 set -Eeuo pipefail
 trap 'echo "CARP-FAILED at line $LINENO (nothing was changed)"' ERR
-FIX=1557519; ROUND="dev-w51-synthetic-odds"; CT=diski9-postgres-1; NEED=10; ENVELOPE=1.66
+FIX=1557519; ROUND="dev-w51-synthetic-odds"; CT=diski9-postgres-1; NEED=7; ENVELOPE=1.09
 BEFORE_S6R=74a80a4
 SEALED=2c17383b1d0c0a1bf9ad5dfc5d699800415e0812e0d6793ed02cf42574c67249
-S3B="2026-12-14 10:37:12+00"; BEFORE_S3B=1.023722; PROGRAMME_MAX=5.5675; AUTHORISED_CODE=fd706e9
+S3B="2026-12-14 10:37:12+00"; BEFORE_S3B=1.023722; PROGRAMME_MAX=5.5675; AUTHORISED_CODE=eb82ac9
 KEYS="1600405|1X2|HOME,1600404|1X2|HOME,1600407|OU25|UNDER_2_5,1600408|OU25|UNDER_2_5,1557518|BTTS|BTTS_YES,1557522|BTTS|BTTS_YES,1557524|BTTS|BTTS_YES,1600402|1X2|DRAW,1600403|1X2|DRAW"
 fail() { echo "CARP-FAILED: $*"; exit 1; }
 ok() { echo "$( [ "$1" = "1" ] && echo PASS || echo CHECK )  $2"; }
@@ -63,7 +63,7 @@ V "WITH s AS (SELECT state, version FROM app.your_view_adjustments
                 FROM s, jsonb_each(s.state->'cats') c, jsonb_each_text(c.value) x)
    SELECT 'INFO  Your View version ' || coalesce((SELECT version FROM s)::text, 'none') || '; non-zero: '
           || coalesce((SELECT string_agg(cat || ' ' || side || ' ' || val, ', ') FROM v WHERE val <> 0), 'none')
-          || ' (expect version 2, squad away 0.05)';"
+          || ' (expect version 3: squad away 0.05, fitness home 0.05)';"
 V "SELECT 'INFO  judgement rounds this research week: ' || coalesce(string_agg(kind || ' ' || n, ', '), 'none')
      FROM (SELECT j.kind, count(*) n FROM match_research.judgement_rounds j
              JOIN match_research.judgement_threads t ON t.id = j.thread_id
@@ -90,14 +90,14 @@ V "SELECT CASE WHEN count(*) = 0 THEN 'PASS  no research running' ELSE 'CHECK re
      FROM match_research.runs WHERE $W AND status IN ('queued', 'running');"
 MTD=$(V "SELECT round(coalesce(sum(cap_relevant_usd), 0)::numeric, 6) FROM match_research.usage_ledger
           WHERE $W AND at >= date_trunc('month', now());")
-V "SELECT CASE WHEN $MTD + $ENVELOPE <= 16 THEN 'PASS  month to date US\$' || $MTD || ' (expect about 12.364629); at the US\$$ENVELOPE worst case '
+V "SELECT CASE WHEN $MTD + $ENVELOPE <= 16 THEN 'PASS  month to date US\$' || $MTD || ' (expect about 12.626522); at the US\$$ENVELOPE worst case '
                     || ($MTD + $ENVELOPE) || ', below the US\$16 review point and the US\$20 ceiling'
                ELSE 'CHECK month to date US\$' || $MTD || ' leaves too little headroom' END;"
 PROG=$(V "SELECT round($BEFORE_S3B + coalesce(sum(cap_relevant_usd), 0), 6) FROM match_research.usage_ledger WHERE $W AND at >= '$S3B';")
-V "SELECT CASE WHEN $PROG + $ENVELOPE <= $PROGRAMME_MAX THEN 'PASS  programme US\$' || $PROG || ' of US\$$PROGRAMME_MAX (expect about 2.480609); at the US\$$ENVELOPE worst case ' || ($PROG + $ENVELOPE)
+V "SELECT CASE WHEN $PROG + $ENVELOPE <= $PROGRAMME_MAX THEN 'PASS  programme US\$' || $PROG || ' of US\$$PROGRAMME_MAX (expect about 2.742502); at the US\$$ENVELOPE worst case ' || ($PROG + $ENVELOPE)
                ELSE 'CHECK programme US\$' || $PROG || ' leaves too little room for US\$$ENVELOPE' END;"
 L=$(V "SELECT count(*) FROM match_research.usage_ledger WHERE $W AND operation = 'lookup'
          AND units->>'kind' = 'reservation' AND at >= date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC';")
-ok "$( [ $((40 - L)) -ge "$NEED" ] && echo 1 || echo 0)" "daily allowance: $L of 40 lookups used today (UTC); the rehearsal needs up to $NEED (7 messages, 2 reassessments, 1 fact check)"
-echo "=== CARP-DONE (read-only; nothing was changed). Next: live_session preflight --your-view-apply ==="
+ok "$( [ $((40 - L)) -ge "$NEED" ] && echo 1 || echo 0)" "daily allowance: $L of 40 lookups used today (UTC); the rehearsal needs up to $NEED (4 messages, 2 reassessments, 1 fact check)"
+echo "=== CARP-DONE (read-only; nothing was changed). Next: live_session preflight (no --your-view-apply: Your View stays read-only) ==="
 CARP
