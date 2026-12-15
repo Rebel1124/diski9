@@ -14,7 +14,7 @@ This record is the single entry point for CP9.7. It records the final accepted a
 | Test-only CI corrections | `aadd76d` (CI 243 findings), `a35088b` (CI 244 finding) |
 | Integrated CI (acceptance) | **CI 245**, run `49543970672`, commit `a35088b`: 6,401 passed, 0 failed, 0 errors, 4 skipped; 6,405 collected; 1 h 04 min |
 | CI results documentation | `ca43f45` |
-| Formal closure | the commit that adds this record (identified in §9 after it is pushed) |
+| Formal closure | `ff1a9f5` |
 | Detailed records | [`cp97_current_assessment_record.md`](cp97_current_assessment_record.md) (§1–§14), [`cp97_stage4a_readiness.md`](cp97_stage4a_readiness.md) (§1–§32), the stage records in this folder, and the register [`../../product/phase9_decisions.md`](../../product/phase9_decisions.md) (rows P9-CP97-*) |
 
 Application code at `a35088b` and `ca43f45` is identical to `eb82ac9`. The only changes after it are three test corrections and one line in the CI change-scope tool (§4).
@@ -118,4 +118,4 @@ Not authorised: CP9.8 implementation, further paid calls or live rehearsals, add
 
 ## 9. Closure commit
 
-Recorded after push in the register row P9-CP97-CLOSED.
+The formal closure commit is `ff1a9f5`, which added this record. The following commit records this reference.

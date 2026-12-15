@@ -22,7 +22,7 @@ It is meant to be applied to the latest existing documents. When the owner share
 - **CI history:**
   - CI 243 (`49515210600`, `dd6639f`): 3 failures, fixed by tests and CI scope only in `aadd76d`.
   - CI 244 (`49529736363`, `aadd76d`): 1 historical Phase 6C.6 date-dependent test, fixed in `a35088b`.
-- **CI results documentation:** `ca43f45`. **Closure:** see P9-CP97-CLOSED.
+- **CI results documentation:** `ca43f45`. **Formal closure:** `ff1a9f5` (P9-CP97-CLOSED).
 - **Authoritative CP9.7 documents:** `docs/architecture/phase9_cp97/cp97_closure_record.md` (entry point), `cp97_current_assessment_record.md`, `cp97_stage4a_readiness.md`, and the register `docs/product/phase9_decisions.md`.
 - **Previous baseline (CP9.6):** CI 242 (`49100470774`, `a2fa9d4`); final implementation commit `c352ce3`.
 
