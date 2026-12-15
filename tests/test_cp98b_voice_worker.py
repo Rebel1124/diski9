@@ -241,7 +241,7 @@ def test_a_superseded_turn_never_offers_an_actionable_result(store, monkeypatch)
                     sessions=SessionStore(clock, history=InMemoryConversationStore(clock)),
                     desk=object(), judge=object(), principal_for=lambda u: object(),
                     owner_tools_factory=lambda p: object())  # fmt: skip
-    h._research = lambda owner, principal: (lambda fid: {"available": True})
+    h._research = lambda owner, principal: lambda fid: {"available": True}
     monkeypatch.setattr(h.sessions, "persist", lambda s, f, new: [1, 2])
     m = signed_metadata(demo_owner().user_id, "sid", "lucy", room="lucy-r", mode="talk")
     live = h.on_text(m, "Reconsider Newcastle.", fixture_id=D.MAIN, superseded=lambda: False)
