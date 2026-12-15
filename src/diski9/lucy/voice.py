@@ -312,8 +312,15 @@ class VoiceController:
     def __init__(self, *, bridge, meter, publish_state: Callable[[dict], object],
                  set_audio_input: Callable[[bool], object],
                  clock: Callable[[], float] = time.monotonic, idle_s: float = 600,
-                 renew_check: Callable[[], bool] | None = None):  # fmt: skip
+                 renew_check: Callable[[], bool] | None = None,
+                 claim: Callable[[], object] | None = None):  # fmt: skip
         self.bridge, self.meter = bridge, meter
+        # B1: the owner's Talk claim (``lucy.exclusive``), taken before any audio and
+        # required by every voice reservation; None in tests that do not exercise it
+        self.claim_fn = claim
+        self.talk_claim = None
+        if claim is not None:
+            meter.exclusive = self.holds_claim
         self.publish_state, self.set_audio_input = publish_state, set_audio_input
         self.clock, self.idle_s = clock, idle_s
         self.renew_check = renew_check  # True while the handoff is valid
@@ -340,14 +347,28 @@ class VoiceController:
     def live_for(self, gen: int) -> Callable[[], bool]:
         return lambda: gen > self.superseded_upto
 
+    def holds_claim(self) -> bool:
+        return self.talk_claim is not None and self.talk_claim.alive()
+
+    def _release_claim(self) -> None:
+        c, self.talk_claim = self.talk_claim, None
+        if c is not None:
+            c.release()
+
     # ---- mode, mute
     async def set_mode(self, mode: str) -> bool:
         if mode == self.mode:
             return True
         if mode == "talk":
+            if self.claim_fn is not None:  # B1: one Talk session per owner (newest wins)
+                self.talk_claim = await asyncio.to_thread(self.claim_fn)
+                if self.talk_claim is None:
+                    await self._state("paused", "voice_busy")
+                    return False
             try:
                 self.meter.start_listening()  # a block is reserved before any audio flows
             except VoiceRefused as exc:
+                self._release_claim()
                 await self._state("paused", exc.reason)
                 return False
             self.mode = "talk"
@@ -365,7 +386,14 @@ class VoiceController:
         self.supersede()  # no further speech for anything in flight
         await _maybe_await(self.set_audio_input(False))
         self.meter.stop_listening()
+        self._release_claim()  # after the meter has settled what ran
         await self._state("paused" if reason else "off", reason)
+
+    async def stop(self, reason: str | None = None) -> None:
+        """End Talk from the transport (participant gone, job shutting down)."""
+        if self.mode == "talk":
+            await self._stop_talk(reason)
+        self._release_claim()
 
     async def set_muted(self, muted: bool) -> None:
         self.muted = bool(muted)
@@ -384,6 +412,9 @@ class VoiceController:
             return
         if self.renew_check is not None and not self.renew_check():
             await self._stop_talk("not_authorised")
+            return
+        if self.talk_claim is not None and await asyncio.to_thread(self.talk_claim.superseded):
+            await self._stop_talk("superseded")  # another window took Talk over (D-7)
             return
         if self.clock() - self.last_activity >= self.idle_s:
             await self._stop_talk("idle")

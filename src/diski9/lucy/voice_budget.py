@@ -93,6 +93,9 @@ class VoiceMeter:
         self.tts_sent = 0
         self.stop_reason: str | None = None  # why recognition will stop (refused renewal)
         self.closed = False
+        # B1: when set, every reservation also needs the owner's Talk claim to be held by
+        # this session (a superseded or stale session reserves nothing further)
+        self.exclusive: Callable[[], bool] | None = None
         self.settled: list[dict] = []  # content-free record of what was settled (diagnostics)
 
     # ------------------------------------------------------------ reservations
@@ -102,6 +105,8 @@ class VoiceMeter:
         return {"cartesia_characters": size}
 
     def _reserve(self, op: str, size: int) -> _Open:
+        if self.exclusive is not None and not self.exclusive():
+            raise VoiceRefused("superseded")
         try:
             self.authorise()
         except VoiceRefused:

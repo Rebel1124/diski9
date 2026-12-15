@@ -42,7 +42,10 @@ MESSAGES = {
     "not_renewed": "Talk paused because the session couldn't be renewed. Start it again to "
     "carry on.",
     "not_authorised": "Talk stopped because the session is no longer authorised.",
-    "voice_busy": "Talk is already running elsewhere for this account.",
+    "voice_busy": "Talk is already running elsewhere for this account and couldn't be moved "
+    "here just now. Try again in a moment.",
+    "superseded": "Talk moved to another window, so it stopped here. Chat still works.",
+    "disconnected": "Talk stopped because this window lost its connection.",
     "unavailable": "Talk is unavailable just now. Chat still works.",
 }
 

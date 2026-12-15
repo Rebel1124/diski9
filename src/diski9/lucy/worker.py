@@ -138,6 +138,21 @@ class TextHandler:
         if fixture_id is not None:
             session.active = int(fixture_id)
         fid = session.active
+        from .exclusive import TurnBusy, locks_for, owner_turn
+
+        try:  # B1: one turn at a time per owner across rooms and worker processes
+            turn_lock = owner_turn(locks_for(self.runtime.repo_for(owner)), owner.user_id)
+            turn_lock.__enter__()
+        except TurnBusy:
+            return TurnResult("refused", reason="busy")
+        try:
+            return self._turn(owner, principal, tools, session, fid, text, sink, superseded,
+                              owner_marks)  # fmt: skip
+        finally:
+            turn_lock.__exit__(None, None, None)
+
+    def _turn(self, owner, principal, tools, session, fid, text, sink, superseded,
+              owner_marks) -> TurnResult:  # fmt: skip
         mark = session.thread(fid).mark()  # S6-R: new turns by count added, not position
         research = self._research(owner, principal)
         drafts = DraftCollector(research, rejected=rejected_in(session)) \

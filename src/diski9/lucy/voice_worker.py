@@ -40,6 +40,7 @@ from .voice_config import VOICE_FEATURE, VoiceConfig, VoiceUnavailable, require_
 log = logging.getLogger(__name__)
 
 STATE_TOPIC = "lucy.voice"  # interaction states (content-free JSON) to the browser
+RECONNECT_GRACE_S = 30  # a dropped window may rejoin the same room within this
 RPC = ("lucy.set_mode", "lucy.mute", "lucy.stop_speaking", "lucy.renew", "lucy.end")
 KEYS = ("DEEPGRAM_API_KEY", "CARTESIA_API_KEY")
 _CLASSES: dict = {}
@@ -236,9 +237,13 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
         session.input.set_audio_enabled(enabled)
         session.output.set_audio_enabled(enabled)
 
+    from .exclusive import claim_talk, locks_for
+
+    locks = locks_for(handler.runtime.repo_for(owner))
     controller = VoiceController(bridge=bridge, meter=meter, publish_state=state,
                                  set_audio_input=set_audio, clock=time.monotonic,
-                                 idle_s=limits.idle_s, renew_check=bridge.talk_allowed)  # fmt: skip
+                                 idle_s=limits.idle_s, renew_check=bridge.talk_allowed,
+                                 claim=lambda: claim_talk(locks, owner.user_id))  # fmt: skip
 
     paused = {"state": "paused", "reason": "budget",
               "message": "Lucy's voice paused: the allowance for speech is used up. Her full "
@@ -248,6 +253,19 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
         asyncio.ensure_future(state(paused | {"mode": controller.mode}))
 
     agent = classes()["LucyVoiceAgent"](controller, meter, refused)
+
+    def _left(participant):  # B1: a vanished window must not keep Talk (or its claim)
+        if getattr(participant, "identity", None) != owner.user_id:
+            return
+
+        async def later():
+            await asyncio.sleep(RECONNECT_GRACE_S)  # a reconnect keeps the same session
+            if owner.user_id not in ctx.room.remote_participants:
+                await controller.stop("disconnected")
+
+        asyncio.ensure_future(later())
+
+    ctx.room.on("participant_disconnected", _left)
 
     @session.on("user_state_changed")
     def _user(ev):
@@ -298,6 +316,8 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
 
     async def stop() -> None:
         task.cancel()
+        with contextlib.suppress(Exception):
+            await controller.stop("ended")
         meter.close()  # every open reservation settled on what was used
 
     ctx.add_shutdown_callback(stop)
