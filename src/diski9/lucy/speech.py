@@ -145,6 +145,7 @@ class SentenceStreamer:
         self._buf = ""
         self._scan = 0
         self.released_raw: list[str] = []
+        self.pairs: list[tuple[str, str]] = []  # (raw segment, spoken form or "")
 
     def feed(self, delta: str) -> list[str]:
         self._buf += delta or ""
@@ -169,10 +170,11 @@ class SentenceStreamer:
     def _emit(self, seg: str, out: list) -> None:
         if seg:
             self.released_raw.append(seg)  # every character, whitespace included, once
-        if seg.strip():
-            spoken = shape_segment(seg)
-            if spoken:
-                out.append(spoken)
+        spoken = shape_segment(seg) if seg.strip() else ""
+        if seg:
+            self.pairs.append((seg, spoken))
+        if spoken:
+            out.append(spoken)
 
 
 def segments(text: str) -> list[str]:

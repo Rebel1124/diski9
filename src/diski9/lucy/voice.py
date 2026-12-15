@@ -1,0 +1,497 @@
+"""Talk: the voice controller (CP9.8 Stage B, Voice Foundation; owner decisions D1-D9).
+
+One worker, one room, one engine (D1). LiveKit's ``AgentSession`` only listens, decides
+when the owner has finished speaking, and plays audio; every analytical turn is the
+existing turn engine reached through the room's :class:`~diski9.lucy.worker.TextBridge`
+(same lock, same handler, same tools, limits, reservation, history and cards as Chat).
+This module is the transport-independent part, tested offline without LiveKit:
+
+* :class:`TurnSpeech` - one spoken turn's output. It is the engine's
+  :class:`~diski9.lucy.model.StreamSink`: it turns validated reply text into shaped
+  sentences (``lucy.speech``), offers a selective contextual acknowledgement when a slow
+  tool round starts, and stops releasing anything the moment its generation is superseded
+  or the stream is discarded. It records raw/spoken pairs so heard speech can be mapped
+  back to reply characters (D5).
+* :class:`Acknowledger` - deterministic contextual acknowledgements (D2): only for tool
+  rounds where a meaningful delay is expected, at most one per turn, never two turns
+  running, never the same phrase twice in a row.
+* :class:`UtteranceGate` - duplicate STT finals never become two turns.
+* :class:`VoiceController` - generations (barge-in supersedes the running turn: no
+  further dispatch, no stale speech, no stale actionable result; D7), Talk/Chat mode and
+  mute, interaction states, interruption records (D5), session renewal, the meter's
+  recognition blocks, idle and session limits, and the per-turn latency timeline (D2).
+
+Synthesis authorisation is enforced where text actually reaches the synthesiser
+(:func:`authorised_text`, used by the worker's ``tts_node``), so no path - reply,
+acknowledgement or notice - can bypass the voice meter.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import itertools
+import json
+import logging
+import time
+from collections.abc import AsyncIterable, AsyncIterator, Callable
+from dataclasses import dataclass, field
+
+from .engine import heard_mark
+from .model import StreamSink
+from .speech import SentenceStreamer, shape
+from .voice_budget import VoiceRefused
+from .voice_config import message as voice_message
+
+log = logging.getLogger(__name__)
+
+STATES = ("off", "listening", "thinking", "checking", "speaking", "muted", "paused",
+          "unavailable")  # fmt: skip
+END = object()
+
+# --------------------------------------------------------------- acknowledgements (D2)
+# Tools whose round is expected to take noticeably longer (a portfolio projection, a
+# comparison, an outside source, pricing). Quick local reads (ratings, standings, a fixture
+# lookup) get no acknowledgement: no filler on ordinary turns.
+ACK_GROUPS = {
+    "portfolio_snapshot": "portfolio", "my_portfolio_review": "portfolio",
+    "my_selections": "portfolio", "portfolio_what_if": "comparison",
+    "explore_scenario": "comparison", "fact_check": "outside",
+    "selection_value": "price", "challenge_overview": "portfolio",
+}  # fmt: skip
+ACK_PHRASES = {
+    "portfolio": ("Let me pull up your portfolio.", "One moment, I'll look at your picks.",
+                  "Let me have a look at your selections."),
+    "comparison": ("Let me work that comparison through.", "Give me a second to run that.",
+                   "I'll compare those properly."),
+    "outside": ("Let me check an outside source on that.", "I'll look that up quickly.",
+                "Let me verify that."),
+    "price": ("Let me check the prices.", "One moment, I'll look at the odds."),
+}  # fmt: skip
+
+
+class Acknowledger:
+    def __init__(self):
+        self._rot = {k: itertools.cycle(v) for k, v in ACK_PHRASES.items()}
+        self.last_phrase: str | None = None
+        self.last_turn_acked = False
+
+    def pick(self, tool: str) -> str | None:
+        group = ACK_GROUPS.get(tool)
+        if group is None or self.last_turn_acked:
+            return None
+        phrase = next(self._rot[group])
+        if phrase == self.last_phrase:
+            phrase = next(self._rot[group])
+        self.last_phrase = phrase
+        return phrase
+
+
+# --------------------------------------------------------------- one spoken turn
+@dataclass
+class Segment:
+    raw: str  # reply characters it stands for ("" for an acknowledgement or a notice)
+    spoken: str
+    kind: str  # ack | reply | notice
+
+
+class TurnSpeech(StreamSink):
+    """A spoken turn's output, fed from the engine's worker thread and read on the event
+    loop. Nothing is released once ``live()`` is false (superseded) or after a discard."""
+
+    def __init__(self, loop: asyncio.AbstractEventLoop, live: Callable[[], bool],
+                 acks: Acknowledger, timeline: TurnTimeline | None = None):  # fmt: skip
+        self.loop, self.live, self.acks = loop, live, acks
+        self.timeline = timeline or TurnTimeline()
+        self.queue: asyncio.Queue = asyncio.Queue()
+        self.streamer = SentenceStreamer()
+        self.segments: list[Segment] = []
+        self.delta_text = ""
+        self.stopped = False  # discarded or integrity failure: nothing more is spoken
+        self.acked = False
+        self.reply_started = False
+        self.tools = 0
+        self.yielded = 0  # segments handed to the transport
+        self.result: dict | None = None  # the bridge's published reply (when the turn ends)
+        self.playback: tuple[bool, int | None] | None = None  # (interrupted, spoken chars)
+        self.recorded = False
+
+    # ---- called from the engine thread
+    def _push(self, seg: Segment) -> None:
+        self.segments.append(seg)
+        self.loop.call_soon_threadsafe(self.queue.put_nowait, seg)
+
+    def tool_started(self, name: str) -> None:
+        self.tools += 1
+        if self.acked or self.reply_started or self.stopped or not self.live():
+            return
+        phrase = self.acks.pick(name)
+        if phrase:
+            self.acked = True
+            self.timeline.mark("ack_released")
+            self._push(Segment("", phrase, "ack"))
+
+    def _release(self, pairs) -> None:
+        for raw, spoken in pairs:
+            if spoken and not self.stopped and self.live():
+                if not self.reply_started:
+                    self.reply_started = True
+                    self.timeline.mark("reply_released")
+                self._push(Segment(raw, spoken, "reply"))
+
+    def reply_delta(self, text: str) -> None:  # a reply-only call: safe to speak
+        if self.stopped or not self.live():
+            return
+        self.delta_text += text
+        n = len(self.streamer.pairs)
+        self.streamer.feed(text)
+        self._release(self.streamer.pairs[n:])
+
+    def reply(self, text: str) -> None:
+        """The engine's validated complete reply. Streamed deltas must agree with it;
+        otherwise nothing further is spoken (the screen shows the authoritative text)."""
+        if self.stopped or not self.live():
+            return
+        n = len(self.streamer.pairs)
+        if self.delta_text:
+            if self.delta_text.strip() != (text or "").strip():
+                self.stopped = True
+                log.warning("lucy voice: streamed text did not match the validated reply; "
+                            "speech stopped")  # fmt: skip
+                return
+            self.streamer.flush()
+        else:
+            self.streamer.feed(text)
+            self.streamer.flush()
+        self._release(self.streamer.pairs[n:])
+
+    def discard(self) -> None:
+        self.stopped = True
+
+    # ---- event loop side
+    def finish(self, notice: str | None = None) -> None:
+        """End of the turn (on the loop): an optional spoken notice, then the end."""
+        if notice and self.live():
+            spoken = shape(notice)
+            if spoken:
+                seg = Segment("", spoken, "notice")
+                self.segments.append(seg)
+                self.queue.put_nowait(seg)
+        self.queue.put_nowait(END)
+
+    async def chunks(self) -> AsyncIterator[str]:
+        while True:
+            seg = await self.queue.get()
+            if seg is END:
+                return
+            if not self.live() or (self.stopped and seg.kind == "reply"):
+                continue
+            self.yielded += 1
+            yield seg.spoken + " "
+
+    def heard_reply_chars(self, spoken_chars: int | None) -> int:
+        """Reply characters covered by ``spoken_chars`` of delivered speech (D5): whole
+        segments up to that point plus a proportional part of the one cut off.
+        Acknowledgements and notices count no reply characters."""
+        if spoken_chars is None:
+            return sum(len(s.raw) for s in self.segments)
+        left, raw = max(0, spoken_chars), 0
+        for s in self.segments:
+            size = len(s.spoken) + 1
+            if left >= size:
+                raw += len(s.raw)
+                left -= size
+                continue
+            if s.raw:
+                raw += int(len(s.raw) * left / max(1, len(s.spoken)))
+            break
+        return raw
+
+    @property
+    def reply_chars(self) -> int:
+        return sum(len(s.raw) for s in self.segments)
+
+
+# --------------------------------------------------------------- duplicate finals
+class UtteranceGate:
+    """A recognised utterance is admitted once: the same segment id never twice, and the
+    same words again within ``window_s`` are treated as a duplicate final (the owner
+    repeating a question later is a new question)."""
+
+    def __init__(self, window_s: float = 3.0, clock: Callable[[], float] = time.monotonic):
+        self.window_s, self.clock = window_s, clock
+        self._ids: list[str] = []
+        self._last: tuple[str, float] | None = None
+
+    def admit(self, text: str, segment_id: str | None = None) -> bool:
+        norm = " ".join((text or "").split()).casefold()
+        if not norm:
+            return False
+        if segment_id is not None:
+            if segment_id in self._ids:
+                return False
+            self._ids = (self._ids + [segment_id])[-64:]
+        now = self.clock()
+        if self._last and self._last[0] == norm and now - self._last[1] < self.window_s:
+            return False
+        self._last = (norm, now)
+        return True
+
+
+# --------------------------------------------------------------- latency (D2)
+# Content-free marks, monotonic seconds. Names only; never text.
+MARKS = ("speech_end", "turn_start", "ack_released", "reply_released", "first_audio",
+         "reply_audio", "playout_end", "interrupt", "playback_stopped")  # fmt: skip
+
+
+@dataclass
+class TurnTimeline:
+    clock: Callable[[], float] = time.monotonic
+    marks: dict = field(default_factory=dict)
+    kind: str = "ordinary"  # ordinary | analytical | research
+    interrupted_previous_at: float | None = None
+
+    def mark(self, name: str, at: float | None = None) -> None:
+        if name in MARKS and name not in self.marks:
+            self.marks[name] = self.clock() if at is None else at
+
+    def measures(self) -> dict:
+        """The six D2 measures this turn supports (seconds, 3 dp); None when unknown.
+        ``first_substantive_s`` uses the reply's first audio when the transport reports
+        it, else the release of its first sentence to synthesis (labelled)."""
+        m, d = self.marks, {}
+
+        def gap(a, b):
+            return round(m[b] - m[a], 3) if a in m and b in m else None
+
+        d["first_audible_s"] = gap("speech_end", "first_audio")
+        basis = "audio" if "reply_audio" in m else "released"
+        d["first_substantive_s"] = gap("speech_end", f"reply_{basis}")
+        d["substantive_basis"] = basis
+        d["complete_s"] = gap("speech_end", "playout_end")
+        d["research_ack_s"] = None  # research by voice is Stage D
+        d["interruption_s"] = gap("interrupt", "playback_stopped")
+        if self.interrupted_previous_at is not None and "reply_released" in m:
+            d["interrupt_to_next_s"] = round(m["reply_released"] - self.interrupted_previous_at, 3)
+        else:
+            d["interrupt_to_next_s"] = None
+        d["kind"] = self.kind
+        return d
+
+
+def log_timeline(t: TurnTimeline) -> None:
+    """One content-free line per spoken turn (numbers and codes only)."""
+    log.info("lucy voice turn %s", json.dumps(t.measures(), sort_keys=True))
+
+
+# --------------------------------------------------------------- synthesis gate (D6)
+async def authorised_text(text: AsyncIterable[str], meter, on_refused: Callable[[], None]
+                          ) -> AsyncIterator[str]:  # fmt: skip
+    """Forward text to the synthesiser only after the meter covers its characters. On the
+    first refusal nothing further is forwarded for this speech (``on_refused`` shows the
+    visual notice); the stream is still drained so the pipeline ends cleanly."""
+    refused = False
+    async for chunk in text:
+        if refused or not chunk:
+            continue
+        if meter.authorise_tts(len(chunk)):
+            yield chunk
+        else:
+            refused = True
+            on_refused()
+
+
+# --------------------------------------------------------------- the controller
+INTERRUPTED_NOTICE = "Lucy was interrupted here, so the rest of her reply above wasn't spoken."
+UNSPOKEN_NOTICE = "Lucy's reply above wasn't spoken because you moved on."
+
+
+class VoiceController:
+    """One room's Talk state. ``bridge`` is the room's TextBridge; ``meter`` a
+    :class:`~diski9.lucy.voice_budget.VoiceMeter`; the callables are the transport's."""
+
+    def __init__(self, *, bridge, meter, publish_state: Callable[[dict], object],
+                 set_audio_input: Callable[[bool], object],
+                 clock: Callable[[], float] = time.monotonic, idle_s: float = 600,
+                 renew_check: Callable[[], bool] | None = None):  # fmt: skip
+        self.bridge, self.meter = bridge, meter
+        self.publish_state, self.set_audio_input = publish_state, set_audio_input
+        self.clock, self.idle_s = clock, idle_s
+        self.renew_check = renew_check  # True while the handoff is valid
+        self.mode = "chat"
+        self.muted = False
+        self.gen = 0
+        self.superseded_upto = 0  # every generation <= this is superseded
+        self.acks = Acknowledger()
+        self.gate = UtteranceGate(clock=clock)
+        self.last_activity = clock()
+        self.current: TurnSpeech | None = None
+        self.last_interrupt_at: float | None = None
+        self.state = "off"
+        self.timelines: list[dict] = []  # content-free per-turn measures (diagnostics)
+
+    # ---- states
+    async def _state(self, state: str, reason: str | None = None) -> None:
+        self.state = state
+        out = {"state": state, "mode": self.mode, "muted": self.muted}
+        if reason:
+            out |= {"reason": reason, "message": voice_message(reason)}
+        await _maybe_await(self.publish_state(out))
+
+    def live_for(self, gen: int) -> Callable[[], bool]:
+        return lambda: gen > self.superseded_upto
+
+    # ---- mode, mute
+    async def set_mode(self, mode: str) -> bool:
+        if mode == self.mode:
+            return True
+        if mode == "talk":
+            try:
+                self.meter.start_listening()  # a block is reserved before any audio flows
+            except VoiceRefused as exc:
+                await self._state("paused", exc.reason)
+                return False
+            self.mode = "talk"
+            self.last_activity = self.clock()
+            await _maybe_await(self.set_audio_input(not self.muted))
+            await self._state("muted" if self.muted else "listening")
+            return True
+        if mode == "chat":
+            await self._stop_talk(None)
+            return True
+        return False
+
+    async def _stop_talk(self, reason: str | None) -> None:
+        self.mode = "chat"
+        self.supersede()  # no further speech for anything in flight
+        await _maybe_await(self.set_audio_input(False))
+        self.meter.stop_listening()
+        await self._state("paused" if reason else "off", reason)
+
+    async def set_muted(self, muted: bool) -> None:
+        self.muted = bool(muted)
+        if self.mode == "talk":
+            await _maybe_await(self.set_audio_input(not self.muted))
+            await self._state("muted" if self.muted else "listening")
+
+    def supersede(self) -> None:
+        """Everything generated so far is superseded: no further dispatch for a running
+        turn, no further speech, no actionable result offered from it."""
+        self.superseded_upto = self.gen
+
+    # ---- periodic
+    async def tick(self) -> None:
+        if self.mode != "talk":
+            return
+        if self.renew_check is not None and not self.renew_check():
+            await self._stop_talk("not_authorised")
+            return
+        if self.clock() - self.last_activity >= self.idle_s:
+            await self._stop_talk("idle")
+            return
+        if self.meter.tick() == "stop_audio":
+            await self._stop_talk(self.meter.stop_reason or "not_renewed")
+
+    # ---- one utterance
+    async def respond(self, text: str, *, segment_id: str | None = None,
+                      timeline: TurnTimeline | None = None) -> AsyncIterator[str]:  # fmt: skip
+        """The spoken answer to one recognised utterance (the worker's ``llm_node``).
+        Superseding the previous generation first means a turn still running stops
+        before its next dispatch; this turn then waits for the room lock as a typed
+        message would (single flight is unchanged)."""
+        if self.mode != "talk" or not self.gate.admit(text, segment_id):
+            return
+        self.last_activity = self.clock()
+        self.supersede()
+        self.gen += 1
+        gen = self.gen
+        tl = timeline or TurnTimeline(clock=self.clock)
+        tl.interrupted_previous_at, self.last_interrupt_at = self.last_interrupt_at, None
+        tl.mark("turn_start")
+        speech = TurnSpeech(asyncio.get_running_loop(), self.live_for(gen), self.acks, tl)
+        self.current = speech
+        await self._state("thinking")
+        task = asyncio.ensure_future(self.bridge.on_voice(
+            text, sink=speech, superseded=lambda: not speech.live()))
+        task.add_done_callback(lambda f: self._turn_done(f, speech))
+        try:
+            async for chunk in speech.chunks():
+                if self.state != "speaking":
+                    await self._state("speaking")
+                yield chunk
+        finally:
+            if not task.done():  # the transport stopped consuming us: barge-in
+                self.supersede()
+
+    def _turn_done(self, fut, speech: TurnSpeech) -> None:
+        try:
+            out = fut.result()
+        except Exception:  # noqa: BLE001 - the bridge already published a failure
+            out = {"status": "failed"}
+        speech.result = out or {"status": "failed"}
+        notice = None
+        if speech.result.get("status") != "completed" and \
+                speech.result.get("reason") != "superseded":  # fmt: skip
+            notice = speech.result.get("text")  # a refusal or failure the owner should hear
+        if speech.tools:
+            speech.timeline.kind = "analytical"
+        self.acks.last_turn_acked = speech.acked
+        speech.finish(notice)
+        self.last_activity = self.clock()
+        asyncio.ensure_future(self._maybe_record(speech))
+
+    async def on_playback_finished(self, speech: TurnSpeech, *, interrupted: bool,
+                                   spoken_chars: int | None) -> None:  # fmt: skip
+        """The transport finished (or cut off) a turn's audio: the timeline is logged and
+        what was heard of the reply is recorded when it was not heard in full (D5)."""
+        speech.playback = (bool(interrupted), spoken_chars)
+        tl = speech.timeline
+        tl.mark("playout_end")
+        self.timelines.append(tl.measures())
+        log_timeline(tl)
+        if self.mode == "talk":
+            await self._state("muted" if self.muted else "listening")
+        await self._maybe_record(speech)
+
+    async def _maybe_record(self, speech: TurnSpeech) -> None:
+        """Once both the turn's result and its playback outcome are known (or the turn was
+        superseded before anything of it was played), record an interruption notice for
+        a completed reply that was not heard in full. Exactly once per turn."""
+        out = speech.result
+        if out is None or speech.recorded:
+            return
+        if speech.playback is None and (speech.live() or speech.yielded):
+            return  # still playing, or the transport will report what was played
+        speech.recorded = True
+        if out.get("status") != "completed":
+            return  # a failed or refused turn has no reply to mark
+        reply = (out.get("text") or "").strip()
+        interrupted, spoken = speech.playback or (True, 0)
+        if interrupted:
+            heard = speech.heard_reply_chars(spoken or 0)
+        elif not speech.live() or speech.stopped:
+            heard = speech.reply_chars  # what was released before speech stopped
+        else:
+            return  # played in full
+        if heard >= len(reply):
+            return
+        text = UNSPOKEN_NOTICE if heard <= 0 else INTERRUPTED_NOTICE
+        await self.bridge.record_notice(text, (heard_mark(heard),),
+                                        fixture_id=out.get("fixture_id"))  # fmt: skip
+
+    async def on_interrupt(self, at: float | None = None) -> None:
+        """The owner started speaking over Lucy (the transport stops playback itself)."""
+        if self.current is not None:
+            self.current.timeline.mark("interrupt", at)
+        self.last_interrupt_at = self.clock() if at is None else at
+        self.supersede()
+
+
+async def _maybe_await(x):
+    if asyncio.iscoroutine(x):
+        return await x
+    return x
+
+
+__all__ = ["ACK_GROUPS", "ACK_PHRASES", "Acknowledger", "END", "INTERRUPTED_NOTICE",
+           "STATES", "TurnSpeech", "TurnTimeline", "UNSPOKEN_NOTICE", "UtteranceGate",
+           "VoiceController", "authorised_text", "log_timeline"]  # fmt: skip

@@ -128,6 +128,7 @@ class TurnResult:
     # when it was not, the sealed exchange for the web process (``lucy.unsaved``)
     saved: bool | None = None
     unsaved: str | None = None
+    fixture_id: int | None = None  # CP9.8 Stage B: the match the turn ran on (set by the worker)
 
 
 _log = logging.getLogger(__name__)

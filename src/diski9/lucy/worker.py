@@ -112,7 +112,11 @@ class TextHandler:
 
         return view
 
-    def on_text(self, metadata: str, text: str, *, fixture_id: int | None = None) -> TurnResult:
+    def on_text(self, metadata: str, text: str, *, fixture_id: int | None = None,
+                sink=None, superseded=None, owner_marks: tuple = ()) -> TurnResult:  # fmt: skip
+        """One owner turn. CP9.8 Stage B (Talk): ``sink`` streams speech, ``superseded``
+        stops further dispatch after barge-in, ``owner_marks`` marks a spoken message;
+        a superseded turn never offers an actionable result (card, scenario, proposal)."""
         meta = self.verify(metadata)
         if isinstance(meta, TurnResult):
             return meta
@@ -160,7 +164,12 @@ class TextHandler:
             fact_check=self._fact_check_tool(owner),
             your_view=yv_req,
             market=self.market_reference,
+            sink=sink,
+            superseded=superseded,
+            owner_marks=owner_marks,
         )
+        result.fixture_id = fid
+        stale = superseded is not None and superseded()  # D7: no stale actionable result
         if result.status == "refused" and result.reason not in ("empty_message",):
             session.thread(fid).add(
                 Turn(
@@ -184,7 +193,7 @@ class TextHandler:
                                                               self.runtime.clock()))  # fmt: skip
             except Exception:  # noqa: BLE001 - the reply is still sent, marked not saved
                 log.warning("lucy worker: unsaved exchange not sealed", exc_info=True)
-        if drafts is not None and (drafts.draft or drafts.retry) \
+        if drafts is not None and (drafts.draft or drafts.retry) and not stale \
                 and result.status == "completed" and seqs:  # fmt: skip
             try:  # R5: the signed action goes back with the reply; the web process (which
                 # owns the judgement desk) starts it through the confirmation path
@@ -198,11 +207,30 @@ class TextHandler:
                 )
             except Exception:  # noqa: BLE001 - nothing started; the reply still goes back
                 log.warning("lucy worker: reassessment action not prepared", exc_info=True)
-        if scenarios is not None and scenarios.args and result.status == "completed":
+        if scenarios is not None and scenarios.args and result.status == "completed" \
+                and not stale:  # fmt: skip
             result.scenario = dict(scenarios.args)  # R4: recomputed by the web process
-        if yv_req is not None and yv_req.args and result.status == "completed":
+        if yv_req is not None and yv_req.args and result.status == "completed" and not stale:
             result.your_view = dict(yv_req.args)  # Stage 2c: resolved by the web process
         return result
+
+    def record_notice(self, metadata: str, text: str, marks: tuple,
+                      *, fixture_id: int | None = None) -> bool:  # fmt: skip
+        """CP9.8 Stage B (D5): a notice in the owner's weekly history (an interruption
+        record: ``voice:heard:<n>`` after the reply it concerns). No provider call."""
+        meta = self.verify(metadata)
+        if isinstance(meta, TurnResult):
+            return False
+        owner = TrustedOwner(meta["u"], established_by="research_session")
+        session = self.sessions.open(owner.user_id, self.assistant.key)
+        fid = session.active if fixture_id is None else int(fixture_id)
+        turn = Turn("notice", text, self.runtime.clock(), checked=tuple(marks))
+        session.thread(fid).add(turn)
+        try:
+            self.sessions.persist(session, fid, [turn])
+        except Exception:  # noqa: BLE001 - the in-memory record still guides this session
+            log.warning("lucy worker: an interruption notice was not saved")
+        return True
 
 
 def parse_message(payload: str) -> tuple[str, int | None]:
@@ -250,6 +278,7 @@ class TextBridge:
     # asked again after the answer is a legitimate new question and runs normally.
     _seen: deque = field(default_factory=lambda: deque(maxlen=256))
     _in_flight: list = field(default_factory=list)
+    _renewals: set = field(default_factory=set)  # CP9.8: accepted renewal nonces
 
     def owner_id(self) -> str | None:
         meta = self.handler.verify(self.metadata)
@@ -304,6 +333,79 @@ class TextBridge:
         }
         await self.send(json.dumps(out, default=str), REPLY_TOPIC)
         return out
+
+
+    # ------------------------------------------------- CP9.8 Stage B (Talk)
+    def renew(self, offered: str) -> bool:
+        """Replace the room's handoff with a renewal issued by the web process for this
+        same owner, assistant, session, room and mode (4.2). Replayed, stale, foreign or
+        forged renewals are refused; the current handoff stays (and expires on time)."""
+        from .web import accept_renewal, verify_metadata
+
+        try:
+            current = verify_metadata(self.metadata)
+        except (ValueError, LucyUnavailable):
+            return False  # an expired handoff is never extended
+        try:
+            accept_renewal(current, offered, seen=self._renewals)
+        except (ValueError, LucyUnavailable):
+            log.warning("lucy worker: a session renewal was refused")
+            return False
+        self.metadata = offered
+        return True
+
+    def talk_allowed(self) -> bool:
+        """The handoff is valid and was issued for Talk."""
+        from .web import verify_metadata
+
+        try:
+            return verify_metadata(self.metadata).get("m") == "talk"
+        except (ValueError, LucyUnavailable):
+            return False
+
+    async def on_voice(self, text: str, *, sink, superseded) -> dict:
+        """One recognised utterance: the same handler, lock and reply publication as a
+        typed message; the reply JSON says it was spoken, and a superseded turn's reply
+        carries no actionable result."""
+        if self.owner_id() is None or not self.talk_allowed():
+            out = {"status": "refused", "reason": "not_authorised",
+                   "text": owner_message("not_authorised"), "channel": "voice"}  # fmt: skip
+            await self.send(json.dumps(out), REPLY_TOPIC)
+            return out
+        text = (text or "")[:MAX_TEXT]
+        from .engine import SPOKEN_MARK
+
+        async with self._lock:  # one turn at a time in a room, typed or spoken
+            res = await asyncio.to_thread(self.handler.on_text, self.metadata, text,
+                                          sink=sink, superseded=superseded,
+                                          owner_marks=(SPOKEN_MARK,))  # fmt: skip
+        fid = getattr(res, "fixture_id", None)
+        out = {
+            "status": res.status,
+            "reason": res.reason,
+            "text": res.reply if res.status == "completed"
+            else (res.message or owner_message(res.reason)),
+            "checked": list(res.checked or ()),
+            "fixture_id": fid,
+            "channel": "voice",
+            "spoken": text,
+            **({"lookup": res.lookup_id} if res.lookup_id else {}),
+            **({"saved": res.saved} if res.saved is not None else {}),
+            **({"unsaved": res.unsaved} if res.unsaved else {}),
+            **({"card": res.card} if res.card else {}),
+            **({"scenario": res.scenario} if getattr(res, "scenario", None) else {}),
+            **({"your_view": res.your_view} if getattr(res, "your_view", None) else {}),
+            **({"superseded": True} if superseded() else {}),
+        }
+        await self.send(json.dumps(out, default=str), REPLY_TOPIC)
+        return out
+
+    async def record_notice(self, text: str, marks: tuple, *, fixture_id=None) -> None:
+        async with self._lock:  # ordered before the next turn (FIFO lock)
+            await asyncio.to_thread(self.handler.record_notice, self.metadata, text, marks,
+                                    fixture_id=fixture_id)  # fmt: skip
+        await self.send(json.dumps({"status": "notice", "text": text, "channel": "voice",
+                                    "fixture_id": fixture_id}), REPLY_TOPIC)  # fmt: skip
 
 
 # ------------------------------------------------------------------ LiveKit agent

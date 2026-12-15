@@ -83,6 +83,9 @@ def lucy_ready(svc) -> bool:
     )
 
 
+MODES = ("chat", "talk")
+
+
 def signed_metadata(
     user_id: str,
     session_id: str,
@@ -90,13 +93,27 @@ def signed_metadata(
     *,
     now: float | None = None,
     secret: bytes | None = None,
+    room: str | None = None,
+    mode: str | None = None,
 ) -> str:
-    """Compact signed metadata ``payload.signature`` (HMAC-SHA256) for the worker."""
+    """Compact signed metadata ``payload.signature`` (HMAC-SHA256) for the worker.
+
+    CP9.8 Stage B: a Talk handoff (``mode``) also binds its LiveKit ``room`` and carries a
+    random nonce ``n``, so every issued Talk handoff (including each renewal) is distinct
+    and can be accepted at most once. Without ``mode`` the handoff is exactly the CP9.6
+    Chat handoff (deterministic, unchanged)."""
     now = time.time() if now is None else now
     if not isinstance(session_id, str) or not isinstance(assistant, str):
         raise TypeError("session and assistant must be text")
     payload = {"u": owner_identity(user_id), "s": session_id, "a": assistant,
                "exp": int(now) + SESSION_TTL_S}  # fmt: skip
+    if mode is not None:
+        if mode not in MODES:
+            raise ValueError("unknown mode")
+        payload["m"] = mode
+        payload["n"] = base64.urlsafe_b64encode(os.urandom(9)).decode()
+        if room is not None:
+            payload["r"] = str(room)
     body = base64.urlsafe_b64encode(json.dumps(payload, sort_keys=True).encode()).rstrip(b"=")
     sig = hmac.new(secret or _secret(), body, hashlib.sha256).digest()
     return body.decode() + "." + base64.urlsafe_b64encode(sig).rstrip(b"=").decode()
@@ -122,7 +139,44 @@ def verify_metadata(token: str, *, now: float | None = None, secret: bytes | Non
         raise ValueError("malformed")  # only the canonical account id is ever signed
     if (time.time() if now is None else now) > exp:
         raise ValueError("expired")
+    if payload.get("m") not in (None, *MODES):
+        raise ValueError("malformed")
     return payload
+
+
+def renewed_metadata(current: str, principal, *, now: float | None = None,
+                     secret: bytes | None = None, talk_check=None) -> str:  # fmt: skip
+    """CP9.8 Stage B (4.2): a fresh handoff for the SAME owner, assistant, session, room
+    and mode, issued only while ``current`` is still valid (an expired or forged handoff is
+    never extended) and only to the signed-in ``principal`` it names. ``talk_check`` (the
+    Talk availability check, run on every renewal of a Talk handoff) raises when Talk is
+    no longer allowed - entitlement revoked, voice switched off, prices withdrawn.
+    ``ValueError`` for anything else that does not match."""
+    old = verify_metadata(current, now=now, secret=secret)  # signature and expiry
+    if owner_identity(principal.user_id) != old["u"]:
+        raise ValueError("not the handoff's owner")
+    if old.get("m") == "talk" and talk_check is not None:
+        talk_check(principal)
+    return signed_metadata(old["u"], old["s"], old["a"], now=now, secret=secret,
+                           room=old.get("r"), mode=old.get("m"))  # fmt: skip
+
+
+def accept_renewal(current: dict, offered: str, *, seen: set, now: float | None = None,
+                   secret: bytes | None = None) -> dict:  # fmt: skip
+    """The worker's side of a renewal: ``offered`` must be a valid handoff naming exactly
+    the current owner, assistant, session, room and mode, expiring later than the current
+    one, and never seen before (``seen`` holds accepted nonces). Returns its payload;
+    ``ValueError`` otherwise (replayed, stale, mismatched or forged)."""
+    new = verify_metadata(offered, now=now, secret=secret)
+    for k in ("u", "a", "s", "r", "m"):
+        if new.get(k) != current.get(k):
+            raise ValueError("renewal does not match this session")
+    if not isinstance(new.get("n"), str) or new["n"] in seen:
+        raise ValueError("renewal already used")
+    if new["exp"] <= current["exp"]:
+        raise ValueError("renewal is not newer")
+    seen.add(new["n"])
+    return new
 
 
 def register(server, get_service) -> None:
@@ -132,13 +186,31 @@ def register(server, get_service) -> None:
 
     from .service import LucyRefused
 
+    def _talk_check(svc):
+        from datetime import UTC, datetime
+
+        from .voice_config import require_talk
+
+        def check(principal):
+            require_talk(principal, datetime.now(UTC).date())
+
+        return check
+
     @server.post("/lucy/session")
     def lucy_session():
+        from flask import request
+
+        from .voice_config import VoiceUnavailable
+        from .voice_config import message as voice_message
+
         svc = get_service()
         if svc is None:
             return jsonify({"status": "unavailable", "message": "Lucy is unavailable."}), 503
+        body = request.get_json(silent=True) or {}
+        talk = body.get("mode") == "talk" if isinstance(body, dict) else False
         try:
             s = svc.open()
+            principal, _ = svc._owner() if talk else (None, None)
         except LucyRefused as exc:
             code = 401 if exc.reason == "not_signed_in" else 403
             return jsonify({"status": "refused", "reason": exc.reason}), code
@@ -147,6 +219,15 @@ def register(server, get_service) -> None:
             return jsonify({"status": "failed", "stage": "session",
                             "message": FAILED_TO_PREPARE}), 500  # fmt: skip
         mode = "local" if svc.demo else transport()  # the demonstration is always local
+        if talk:  # CP9.8 Stage B: Talk is checked on the server for every session
+            if mode != "livekit":
+                return jsonify({"status": "refused", "reason": "voice_off",
+                                "message": voice_message("voice_off")}), 403  # fmt: skip
+            try:
+                _talk_check(svc)(principal)
+            except VoiceUnavailable as exc:
+                return jsonify({"status": "refused", "reason": exc.reason,
+                                "message": voice_message(exc.reason)}), 403  # fmt: skip
         out = {
             "status": "ok",
             "session_id": s.session_id,
@@ -157,10 +238,17 @@ def register(server, get_service) -> None:
         if mode == "livekit":
             try:
                 owner = owner_identity(s.user_id)
-                out["metadata"] = signed_metadata(owner, s.session_id, svc.assistant.key)
-                out["token"] = livekit_token(owner, out["metadata"])
+                if talk:  # bound to its room, with a nonce (renewable, single use)
+                    room = new_room()
+                    out["metadata"] = signed_metadata(owner, s.session_id, svc.assistant.key,
+                                                      room=room, mode="talk")  # fmt: skip
+                    out["token"] = livekit_token(owner, out["metadata"], room=room, talk=True)
+                else:  # the CP9.6 Chat handoff, unchanged
+                    out["metadata"] = signed_metadata(owner, s.session_id, svc.assistant.key)
+                    out["token"] = livekit_token(owner, out["metadata"])
                 out["url"] = livekit_url()
                 out["expires_in"] = SESSION_TTL_S  # S6-R: the client renews before this
+                out["mode"] = "talk" if talk else "chat"
             except LucyUnavailable:
                 return jsonify({"status": "unavailable", "message": "Lucy is unavailable."}), 503
             except Exception:  # noqa: BLE001 - nothing was dispatched: say so, log the cause
@@ -169,6 +257,35 @@ def register(server, get_service) -> None:
                 return jsonify({"status": "failed", "stage": "session",
                                 "message": FAILED_TO_PREPARE}), 500  # fmt: skip
         return jsonify(out)
+
+    @server.post("/lucy/session/renew")
+    def lucy_session_renew():
+        """CP9.8 Stage B (4.2): renew the handoff of a live session without leaving its
+        room. Re-establishes the signed-in owner and their entitlement now (and Talk's
+        availability for a Talk session); refuses an expired, forged or foreign handoff.
+        No LiveKit token is issued: the room connection is unchanged."""
+        from flask import request
+
+        from .voice_config import VoiceUnavailable
+        from .voice_config import message as voice_message
+
+        svc = get_service()
+        if svc is None or svc.demo or transport() != "livekit":
+            return jsonify({"status": "unavailable", "message": "Lucy is unavailable."}), 503
+        body = request.get_json(silent=True) or {}
+        current = body.get("metadata") if isinstance(body, dict) else None
+        try:
+            principal, _ = svc._owner()
+            fresh = renewed_metadata(str(current or ""), principal, talk_check=_talk_check(svc))
+        except LucyRefused as exc:
+            code = 401 if exc.reason == "not_signed_in" else 403
+            return jsonify({"status": "refused", "reason": exc.reason}), code
+        except VoiceUnavailable as exc:
+            return jsonify({"status": "refused", "reason": exc.reason,
+                            "message": voice_message(exc.reason)}), 403  # fmt: skip
+        except (ValueError, LucyUnavailable):
+            return jsonify({"status": "refused", "reason": "not_renewable"}), 403
+        return jsonify({"status": "ok", "metadata": fresh, "expires_in": SESSION_TTL_S})
 
     @server.get("/lucy/ready")
     def lucy_readiness():
@@ -212,12 +329,19 @@ def livekit_url() -> str:
     return url
 
 
-def livekit_token(user_id: str, metadata: str) -> str:
+def new_room() -> str:
+    return "lucy-" + base64.urlsafe_b64encode(os.urandom(9)).decode()
+
+
+def livekit_token(user_id: str, metadata: str, *, room: str | None = None,
+                  talk: bool = False) -> str:  # fmt: skip
     """A short-lived LiveKit join token (requires the optional ``livekit-api`` package).
 
-    The token names the owner as the participant identity, lets the browser publish
-    data (text) only - no audio or video tracks - and dispatches the Lucy worker to the
-    room with the signed handoff metadata, which the worker verifies before it joins."""
+    The token names the owner as the participant identity and dispatches the Lucy worker
+    to the room with the signed handoff metadata, which the worker verifies before it
+    joins. Chat: the browser publishes data (text) only - no tracks. Talk (CP9.8 Stage B,
+    only after the server-side Talk check): it may also publish its **microphone** and
+    nothing else (no camera, no screen share)."""
     try:
         from livekit import api  # type: ignore[import-not-found]
     except ImportError:
@@ -227,9 +351,14 @@ def livekit_token(user_id: str, metadata: str) -> str:
         raise LucyUnavailable("LiveKit is not configured")
     from .worker import AGENT_NAME
 
-    room = "lucy-" + base64.urlsafe_b64encode(os.urandom(9)).decode()
-    grants = api.VideoGrants(room_join=True, room=room, can_publish=False,
-                             can_publish_data=True)  # fmt: skip
+    room = room or new_room()
+    if talk:
+        grants = api.VideoGrants(room_join=True, room=room, can_publish=True,
+                                 can_publish_sources=["microphone"],
+                                 can_publish_data=True)  # fmt: skip
+    else:
+        grants = api.VideoGrants(room_join=True, room=room, can_publish=False,
+                                 can_publish_data=True)  # fmt: skip
     dispatch = api.RoomConfiguration(
         agents=[api.RoomAgentDispatch(agent_name=AGENT_NAME, metadata=metadata)]
     )
@@ -249,7 +378,10 @@ __all__ = [
     "LucyUnavailable",
     "livekit_token",
     "livekit_url",
+    "accept_renewal",
+    "new_room",
     "owner_identity",
+    "renewed_metadata",
     "register",
     "signed_metadata",
     "transport",
