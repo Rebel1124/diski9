@@ -126,7 +126,7 @@ def _is_boundary(text: str, i: int) -> bool:
     if not nxt.isspace():
         return False  # "2.10", "e.g.x", "?!"
     if ch == ".":
-        word = re.search(r"([A-Za-z.]+)$", text[: i])
+        word = re.search(r"([A-Za-z.]+)$", text[:i])
         if word and word.group(1).rstrip(".") in _NO_BREAK:
             return False
         if re.search(r"(?:^|\s)[A-Z]$", text[:i]):

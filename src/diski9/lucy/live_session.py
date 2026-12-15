@@ -82,6 +82,10 @@ INIT_ERROR = "error initializing process"
 INIT_OK = "process initialized"
 
 LIVE_KEYS = ("OPENAI_API_KEY", "LIVEKIT_URL", "LIVEKIT_API_KEY", "LIVEKIT_API_SECRET")
+# CP9.8 Stage B: passed on only with ``--voice`` (Talk), never otherwise
+VOICE_KEYS = ("DEEPGRAM_API_KEY", "CARTESIA_API_KEY", "LUCY_VOICE_ID")
+VOICE_MODULES = ("livekit.plugins.deepgram", "livekit.plugins.cartesia",
+                 "livekit.plugins.silero", "livekit.plugins.turn_detector")  # fmt: skip
 AUTH_KEYS = ("DISKI9_APP_SECRET_KEY", "DISKI9_APP_TOKEN_ENCRYPTION_KEY",
              "DISKI9_APP_SITE_URL", "DISKI9_APP_TERMS_VERSION",
              "DISKI9_APP_COOKIE_SECURE")  # fmt: skip
@@ -114,6 +118,12 @@ def live_credentials(values: Mapping[str, str]) -> tuple[dict[str, str], list[st
     if creds.get("LIVEKIT_URL") and not creds["LIVEKIT_URL"].startswith("wss://"):
         problems.append("LIVEKIT_URL must be a wss:// URL")
     return creds, problems
+
+
+def voice_credentials(values: Mapping[str, str]) -> tuple[dict[str, str], list[str]]:
+    """The Talk keys (``--voice`` only), and the problems (names only, never values)."""
+    creds = {k: values[k] for k in VOICE_KEYS if values.get(k)}
+    return creds, [f"{k} is missing" for k in VOICE_KEYS if k not in creds]
 
 
 def auth_settings(values: Mapping[str, str]) -> dict[str, str]:
@@ -153,6 +163,7 @@ def child_env(
     ceiling: Decimal,
     your_view_apply: bool = False,
     development_rounds: bool = False,
+    voice_creds: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """The environment for the web app and the worker: the shell's environment without any
     provider, database or Lucy setting, then exactly the session's settings. The Your View
@@ -178,6 +189,9 @@ def child_env(
         env[YOUR_VIEW_APPLY_FLAG] = "1"
     if development_rounds:
         env[DEV_ROUNDS_FLAG] = "1"
+    if voice_creds:  # CP9.8 Stage B: Talk for this session only (``--voice``)
+        env.update(voice_creds)
+        env["LUCY_VOICE_ENABLED"] = "1"
     return env
 
 
@@ -187,7 +201,19 @@ def summarise(rows: list[dict]) -> dict:
            if r["operation"] == "lookup" and r["units"].get("kind") == "reservation"}  # fmt: skip
     st = [r for r in rows if r["units"].get("kind") == "settlement"]
     settled = {r["units"].get("lookup_id") for r in st if r["operation"] == "lookup"}
+    vres = {
+        r["units"].get("lookup_id")
+        for r in rows
+        if r["operation"] in ("stt", "tts") and r["units"].get("kind") == "reservation"
+    }
+    vset = {r["units"].get("lookup_id") for r in st if r["operation"] in ("stt", "tts")}
+    voice_usd = sum((Decimal(str(r["cap_relevant_usd"])) for r in st
+                     if r["operation"] in ("stt", "tts")), Decimal(0))  # fmt: skip
     return {
+        # CP9.8 Stage B: voice reservations (inside the same ceiling and session cap)
+        "voice_reserved": len(vres),
+        "unsettled_voice": sorted(x for x in vres - vset if x),
+        "voice_charged_usd": str(voice_usd.quantize(Decimal("0.000001"))),
         "lookups_reserved": len(res),
         "lookups_settled": len(settled & res),
         "unsettled_lookups": sorted(x for x in res - settled if x),
@@ -213,7 +239,8 @@ def _engine(url: str):
     return make_app_engine(BackendDatabaseSettings(environment="development"), url=url)
 
 
-def checks(your_view_apply: bool = False, development_rounds: bool = False) -> dict | None:
+def checks(your_view_apply: bool = False, development_rounds: bool = False,
+           voice: bool = False) -> dict | None:  # fmt: skip
     """Every check that needs no provider call; None when anything fails."""
     ok = True
     for f in (CREDENTIALS, APPDB_ENV, MAIN_ENV):
@@ -225,7 +252,17 @@ def checks(your_view_apply: bool = False, development_rounds: bool = False) -> d
     creds, problems = live_credentials(read_env_file(CREDENTIALS))
     for p in problems:
         ok &= _say(False, p)
-    _say(True, "live keys present: " + ", ".join(sorted(creds)) + " (voice keys never passed)")
+    raw = read_env_file(CREDENTIALS)
+    vcreds: dict[str, str] = {}
+    if voice:  # CP9.8 Stage B: Talk (names only; values never printed)
+        vcreds, vproblems = voice_credentials(raw)
+        for p in vproblems:
+            ok &= _say(False, p)
+        _say(True, "live keys present: " + ", ".join(sorted(creds)) + "; voice keys present: "
+             + ", ".join(sorted(vcreds)))  # fmt: skip
+    else:
+        _say(True, "live keys present: " + ", ".join(sorted(creds)) +
+             " (voice keys never passed)")  # fmt: skip
     main_values = read_env_file(MAIN_ENV)
     auth = auth_settings(main_values)
     ok &= _say(any(k.startswith(AUTH_PREFIX) for k in auth), "sign-in settings found")
@@ -239,12 +276,16 @@ def checks(your_view_apply: bool = False, development_rounds: bool = False) -> d
     ok &= _say(bool(appdb_url) and make_url(appdb_url).database == EVAL_DATABASE,
                f"application database is {EVAL_DATABASE}")  # fmt: skip
     ok &= _say(STORE.is_file(), f"football store copy at {STORE}")
-    for mod in ("openai", "livekit.agents", "livekit.api"):
+    for mod in ("openai", "livekit.agents", "livekit.api", *(VOICE_MODULES if voice else ())):
         try:
             __import__(mod)
             _say(True, f"{mod} installed")
         except ImportError:
-            ok &= _say(False, f"{mod} installed (uv sync --extra lucy --extra lucy-live)")
+            ok &= _say(False, f"{mod} installed (uv sync --extra lucy --extra lucy-live"
+                       + (" --extra lucy-voice)" if voice else ")"))  # fmt: skip
+    if voice:
+        ok &= _say(voice_prices_ok(), "voice prices approved and current (paid voice fails "
+                   "closed until a reviewed commit approves verified prices)")  # fmt: skip
     if not ok:
         return None
     from diski9.backend.db import migrate
@@ -268,10 +309,24 @@ def checks(your_view_apply: bool = False, development_rounds: bool = False) -> d
          if your_view_apply else "Your View applying: off (proposals preview only)")  # fmt: skip
     _say(True, "Development rounds: VISIBLE for this session only (synthetic odds, "
          "evaluation only)" if development_rounds else "Development rounds: hidden")  # fmt: skip
+    _say(True, "Talk: ON for this session only (voice inside the same session cap)"
+         if voice else "Talk: off (Chat only)")  # fmt: skip
     return {"creds": creds, "auth": auth, "appdb_url": appdb_url, "owner": owner,
             "committed": committed, "ceiling": ceiling,
             "your_view_apply": your_view_apply,
-            "development_rounds": development_rounds}  # fmt: skip
+            "development_rounds": development_rounds, "voice_creds": vcreds}  # fmt: skip
+
+
+def voice_prices_ok() -> bool:
+    from datetime import date
+
+    from diski9.research_providers import voice_pricing
+
+    try:
+        voice_pricing.approved(date.today())
+        return True
+    except voice_pricing.VoicePricesNotApproved:
+        return False
 
 
 def your_view_ready(appdb_url: str) -> bool:
@@ -322,7 +377,8 @@ def _owner_and_month(appdb_url: str):
 def cmd_preflight(args) -> int:
     print("Preflight: no provider call, no LiveKit connection, nothing written.")
     c = checks(getattr(args, "your_view_apply", False),
-               getattr(args, "development_rounds", False))  # fmt: skip
+               getattr(args, "development_rounds", False),
+               **({"voice": True} if getattr(args, "voice", False) else {}))  # fmt: skip
     return 0 if c is not None else 1
 
 
@@ -551,7 +607,8 @@ def cmd_buildcheck(_args) -> int:
 
 def cmd_start(args) -> int:
     c = checks(getattr(args, "your_view_apply", False),
-               getattr(args, "development_rounds", False))  # fmt: skip
+               getattr(args, "development_rounds", False),
+               **({"voice": True} if getattr(args, "voice", False) else {}))  # fmt: skip
     if c is None:
         print("REFUSED: fix the problems above; nothing was started.")
         return 1
@@ -572,7 +629,8 @@ def cmd_start(args) -> int:
     env = child_env(os.environ, creds=c["creds"], auth=c["auth"], appdb_url=c["appdb_url"],
                     store_url=f"sqlite:///{STORE}", secret=secret,
                     ceiling=c["ceiling"], your_view_apply=c["your_view_apply"],
-                    development_rounds=c["development_rounds"])  # fmt: skip
+                    development_rounds=c["development_rounds"],
+                    voice_creds=c.get("voice_creds") or None)  # fmt: skip
     check_env = {**env, "PGOPTIONS": "-c default_transaction_read_only=on"}
     rc = subprocess.run([sys.executable, "-m", "diski9.lucy.live_session", "buildcheck"],
                         env=check_env, timeout=180).returncode  # fmt: skip
@@ -660,7 +718,8 @@ def cmd_reconcile(_args) -> int:
                       "reassessment_diagnostics": [d for d in diag if d],
                       "conversation_accounting": acc},
                      indent=2, default=str))  # fmt: skip
-    ok = not s["unsettled_lookups"] and Decimal(s["charged_usd"]) <= SESSION_CAP_USD
+    ok = (not s["unsettled_lookups"] and not s["unsettled_voice"]
+          and Decimal(s["charged_usd"]) <= SESSION_CAP_USD)  # fmt: skip
     if acc["missing_or_partial"]:  # S6-R: a charged exchange without a saved exchange
         ok = False
         print(f"CHECK: {len(acc['missing_or_partial'])} charged conversation exchange(s) "
@@ -803,11 +862,16 @@ def main(argv: list[str] | None = None) -> int:
     pf = sub.add_parser("preflight")
     pf.add_argument("--your-view-apply", action="store_true", help=yv_help)
     pf.add_argument("--development-rounds", action="store_true", help=dev_help)
+    voice_help = ("CP9.8 (owner-authorised Gate L1 only): Talk for this session; voice keys "
+                  "are passed to the two processes only then; refused without approved "
+                  "voice prices")  # fmt: skip
+    pf.add_argument("--voice", action="store_true", help=voice_help)
     pf.set_defaults(func=cmd_preflight)
     s = sub.add_parser("start")
     s.add_argument("--port", type=int, default=8050)
     s.add_argument("--your-view-apply", action="store_true", help=yv_help)
     s.add_argument("--development-rounds", action="store_true", help=dev_help)
+    s.add_argument("--voice", action="store_true", help=voice_help)
     s.set_defaults(func=cmd_start)
     sub.add_parser("reconcile").set_defaults(func=cmd_reconcile)
     ac = sub.add_parser("account")  # S6-R: read-only conversation accounting

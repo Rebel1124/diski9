@@ -178,7 +178,7 @@ def test_an_ordinary_spoken_turn_runs_the_shared_engine_and_speaks_the_shaped_re
     c, h, room, states, out = run(go())
     assert "".join(out).strip() == shape("Market 52% vs model 45%.")
     assert h.calls == [("How does it look?", ("voice:spoken",), True)]  # the engine path
-    (topic, reply), = room.sent
+    ((topic, reply),) = room.sent
     assert topic == REPLY_TOPIC and reply["channel"] == "voice" and reply["status"] == "completed"
     assert [s["state"] for s in states][:3] == ["listening", "thinking", "speaking"]
 
@@ -266,7 +266,7 @@ def test_interrupting_an_acknowledgement_stops_the_turn_before_its_next_dispatch
     h, room, out = run(go())
     assert out[0].strip() in V.ACK_PHRASES["portfolio"]
     assert h.dispatches == ["portfolio_snapshot"]  # nothing dispatched after barge-in
-    (_, reply), = room.sent
+    ((_, reply),) = room.sent
     assert reply["status"] == "failed" and reply["reason"] == "superseded"
     assert h.notices == []  # no reply was produced, so nothing to mark
 
@@ -327,7 +327,7 @@ def test_an_interrupted_reply_never_offers_its_action_card():
         return room
 
     room = run(go())
-    (_, reply), = room.sent
+    ((_, reply),) = room.sent
     assert "card" not in reply
 
 
@@ -375,7 +375,9 @@ def test_a_failure_the_owner_did_not_interrupt_is_spoken_as_a_notice():
         return await collect(c.respond("Who wins?"))
 
     out = run(go())
-    assert "".join(out).strip() == shape("Lucy couldn't get an answer from the AI service just now.")
+    assert "".join(out).strip() == shape(
+        "Lucy couldn't get an answer from the AI service just now."
+    )
 
 
 def test_near_the_ceiling_synthesis_stops_without_dispatching_uncovered_text():

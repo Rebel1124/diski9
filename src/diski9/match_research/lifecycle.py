@@ -581,8 +581,10 @@ def summarise(rows: list[dict], running: list[dict], now: datetime, config) -> d
     v2_open = [x for x in rows if x["operation"] in budget.RESERVED_OPERATIONS
                and x["units"].get("kind") == "reservation" and budget.is_usage_v2(x["units"])
                and x["units"].get("lookup_id") not in settled_ids]  # fmt: skip
-    v2_open_usd = sum((Decimal(x["units"]["reserved_usd"]) for x in v2_open
-                       if x["operation"] == "lookup"), Decimal(0))
+    v2_open_usd = sum(
+        (Decimal(x["units"]["reserved_usd"]) for x in v2_open if x["operation"] == "lookup"),
+        Decimal(0),
+    )
     voice_open = [x for x in v2_open if x["operation"] in budget.VOICE_OPERATIONS]
     voice_open_usd = sum((Decimal(x["units"]["reserved_usd"]) for x in voice_open), Decimal(0))
     voice_settled = [x for x in settle if x["operation"] in budget.VOICE_OPERATIONS]
@@ -597,14 +599,19 @@ def summarise(rows: list[dict], running: list[dict], now: datetime, config) -> d
         "ceiling_usd": config.monthly_ceiling_usd,
         "settled_estimated_provider_usd": total(by("reported"), "estimated_usd"),
         "buffered_cap_relevant_usd": cap,
-        "open_investigation_reservations": {"count": len(running),
-                                            "usd": open_res - v2_open_usd - voice_open_usd},
+        "open_investigation_reservations": {
+            "count": len(running),
+            "usd": open_res - v2_open_usd - voice_open_usd,
+        },
         "fact_check_precharges": {"count": len(pre), "usd": total(pre, "cap_relevant_usd")},
         "open_lookup_reservations": {"count": len(v2_open) - len(voice_open), "usd": v2_open_usd},
         # CP9.8 Stage B: voice recognition and synthesis (one ceiling with everything else)
-        "voice": {"open_count": len(voice_open), "open_usd": voice_open_usd,
-                  "settled_count": len(voice_settled),
-                  "settled_cap_relevant_usd": total(voice_settled, "cap_relevant_usd")},
+        "voice": {
+            "open_count": len(voice_open),
+            "open_usd": voice_open_usd,
+            "settled_count": len(voice_settled),
+            "settled_cap_relevant_usd": total(voice_settled, "cap_relevant_usd"),
+        },
         # best estimate of provider cost: every settlement's list estimate (reported usage,
         # else the reservation's); used by the estimate-based reconciliation (C3-M)
         "settled_estimated_all_usd": sum(

@@ -235,11 +235,16 @@ def test_the_renew_endpoint_rechecks_the_owner_and_talk(web, monkeypatch):
     monkeypatch.setattr(vp, "MAX_AGE_DAYS", 10_000)
     cur = client.post("/lucy/session", json={"mode": "talk"}).json["metadata"]
     r = client.post("/lucy/session/renew", json={"metadata": cur})
-    assert r.status_code == 200 and verify_metadata(r.json["metadata"])["r"] == verify_metadata(cur)["r"]
+    assert (
+        r.status_code == 200
+        and verify_metadata(r.json["metadata"])["r"] == verify_metadata(cur)["r"]
+    )
     state["p"] = P(features=("lucy.research",))  # voice entitlement revoked
     assert client.post("/lucy/session/renew", json={"metadata": cur}).status_code == 403
     state["p"] = P(user=OTHER)
-    assert client.post("/lucy/session/renew", json={"metadata": cur}).json["reason"] == "not_renewable"
+    assert (
+        client.post("/lucy/session/renew", json={"metadata": cur}).json["reason"] == "not_renewable"
+    )
     state["p"] = P()
     assert client.post("/lucy/session/renew", json={"metadata": "junk"}).status_code == 403
 
@@ -252,10 +257,14 @@ def test_livekit_content_fields_never_reach_a_log(caplog):
 
     buf = io.StringIO()
     handler.stream = buf
+
     class Everything(logging.Formatter):
         def format(self, record):
-            return record.getMessage() + " " + json.dumps(
-                {k: str(v) for k, v in vars(record).items()}, sort_keys=True)
+            return (
+                record.getMessage()
+                + " "
+                + json.dumps({k: str(v) for k, v in vars(record).items()}, sort_keys=True)
+            )
 
     handler.setFormatter(Everything())
     root.addHandler(handler)
@@ -285,7 +294,7 @@ def test_a_spoken_turn_logs_no_speech_or_reply_text(caplog, monkeypatch):
     async def go():
         c, h, room, *_ = controller(Script(reply=reply, tools=("portfolio_snapshot",)))
         await c.set_mode("talk")
-        out = await collect(c.respond(utter))
+        await collect(c.respond(utter))
         await settle()
         await c.on_playback_finished(c.current, interrupted=True, spoken_chars=5)
         await settle()

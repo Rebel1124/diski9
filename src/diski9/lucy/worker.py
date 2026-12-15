@@ -334,7 +334,6 @@ class TextBridge:
         await self.send(json.dumps(out, default=str), REPLY_TOPIC)
         return out
 
-
     # ------------------------------------------------- CP9.8 Stage B (Talk)
     def renew(self, offered: str) -> bool:
         """Replace the room's handoff with a renewal issued by the web process for this
@@ -383,7 +382,8 @@ class TextBridge:
         out = {
             "status": res.status,
             "reason": res.reason,
-            "text": res.reply if res.status == "completed"
+            "text": res.reply
+            if res.status == "completed"
             else (res.message or owner_message(res.reason)),
             "checked": list(res.checked or ()),
             "fixture_id": fid,
@@ -431,8 +431,14 @@ async def entrypoint(ctx) -> None:  # pragma: no cover - runs inside a LiveKit j
 
     metadata = ctx.job.metadata or ""
     handler = handler_here()
-    if isinstance(handler.verify(metadata), TurnResult):
+    meta = handler.verify(metadata)
+    if isinstance(meta, TurnResult):
         log.warning("lucy worker: refused a job without valid signed metadata")
+        return
+    if meta.get("m") == "talk":  # CP9.8 Stage B: a Talk handoff (signed, server-checked)
+        from .voice_worker import talk_entrypoint
+
+        await talk_entrypoint(ctx, handler, metadata)
         return
     await ctx.connect(auto_subscribe=AutoSubscribe.SUBSCRIBE_NONE)  # text only
 

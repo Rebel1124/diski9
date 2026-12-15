@@ -224,8 +224,16 @@ def test_a_lost_meter_is_settled_in_full_once_by_the_sweep():
     assert {r["operation"] for r in swept} == {"stt", "tts"}
     assert sum(r["cap_relevant_usd"] for r in swept) == Decimal("0.015250") + Decimal("0.097500")
     m.close()  # the late meter's settlements find them settled: nothing added
-    assert len([r for r in rows(m2, kind="settlement")
-                if r["units"]["lookup_id"] in {x["units"]["lookup_id"] for x in swept}]) == 2
+    assert (
+        len(
+            [
+                r
+                for r in rows(m2, kind="settlement")
+                if r["units"]["lookup_id"] in {x["units"]["lookup_id"] for x in swept}
+            ]
+        )
+        == 2
+    )
 
 
 def test_close_is_idempotent():
@@ -299,9 +307,12 @@ def test_concurrent_synthesis_cannot_overspend_the_ceiling():
     ts = [threading.Thread(target=speak, args=(m,)) for m in meters]
     [t.start() for t in ts]
     [t.join() for t in ts]
-    open_res = sum(Decimal(r["units"]["reserved_usd"]) for r in rows(meters[0], kind="reservation")
-                   if r["units"]["lookup_id"] not in {x["units"]["lookup_id"]
-                                                      for x in rows(meters[0], kind="settlement")})
+    open_res = sum(
+        Decimal(r["units"]["reserved_usd"])
+        for r in rows(meters[0], kind="reservation")
+        if r["units"]["lookup_id"]
+        not in {x["units"]["lookup_id"] for x in rows(meters[0], kind="settlement")}
+    )
     used = sum(r["cap_relevant_usd"] for r in rows(meters[0], kind="settlement"))
     assert used + open_res <= Decimal("0.30")
 

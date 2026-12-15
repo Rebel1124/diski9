@@ -308,12 +308,18 @@ def register(server, get_service) -> None:
 
         if transport() != "livekit" or name not in STATIC_FILES:
             abort(404)
+        if name == TALK_FILE:  # CP9.8: the Talk client only when Talk is switched on
+            from .voice_config import voice_enabled
+
+            if not voice_enabled():
+                abort(404)
         resp = send_from_directory(STATIC_DIR, name, mimetype="text/javascript")
         resp.headers["X-Content-Type-Options"] = "nosniff"
         return resp
 
 
-STATIC_FILES = ("livekit-client.umd.js", "lucy_live.js")
+TALK_FILE = "lucy_talk.js"
+STATIC_FILES = ("livekit-client.umd.js", "lucy_live.js", TALK_FILE)
 STATIC_DIR = str(Path(__file__).resolve().parents[1] / "app" / "lucy_static")
 
 

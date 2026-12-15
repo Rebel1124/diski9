@@ -448,9 +448,19 @@ def conversation(svc, w: str) -> list:
     ]
 
 
+def talk_offered() -> bool:
+    """CP9.8 Stage B: Talk controls are shown only in live mode with voice switched on. The
+    server still checks the owner, the voice entitlement and approved prices on start."""
+    from diski9.lucy.voice_config import voice_enabled
+
+    return live_mode() == "livekit" and voice_enabled()
+
+
 def mode_switch() -> html.Div:
-    """Chat | Talk. Chat works now; Talk is a placeholder (CP9.8: voice). Switching keeps
-    the same match, thread and research context: both modes show the one conversation."""
+    """Chat | Talk. Talk is live when offered (CP9.8 Stage B), otherwise a placeholder.
+    Switching keeps the same match, thread and research context: both modes show the one
+    conversation."""
+    soon = [] if talk_offered() else [html.Span("Soon", className="lucy-soon")]
     return html.Div(
         [
             html.Button(
@@ -462,7 +472,7 @@ def mode_switch() -> html.Div:
                 **{"aria-pressed": "true"},
             ),
             html.Button(
-                [icon("mic", "ic-sm"), "Talk", html.Span("Soon", className="lucy-soon")],
+                [icon("mic", "ic-sm"), "Talk", *soon],
                 id={"type": "lucy-mode", "m": "talk"},
                 n_clicks=0,
                 type="button",
@@ -476,9 +486,60 @@ def mode_switch() -> html.Div:
     )
 
 
-def talk_panel() -> html.Div:
-    """The voice-mode placeholder: a larger orb and what is coming. No microphone access,
-    no voice session, no speech recognition or synthesis."""
+TALK_NOTE = (
+    "Lucy listens while Talk is on and answers aloud. Her replies also appear in the "
+    "conversation, with any detail on screen. Nothing is recorded; what you say is kept as "
+    "text for this research week, like Chat."
+)
+
+
+def _talk_btn(label: str, kind: str, primary: bool = False) -> html.Button:
+    return html.Button(label, type="button", disabled=kind != "start",
+                       className="ch-btn small" + (" primary" if primary else ""),
+                       **{"data-lucy-talk": kind})  # fmt: skip
+
+
+def talk_panel(w: str = WORKSPACE) -> html.Div:
+    """Talk. When offered (CP9.8 Stage B): start, mute, stop speaking and end controls
+    and a live state line driven by the Talk client. Otherwise the placeholder: no
+    microphone access, no voice session, no speech recognition or synthesis."""
+    if talk_offered():
+        return html.Div(
+            [
+                orb("talk", "xl"),
+                html.H3("Talk to Lucy"),
+                html.P(
+                    "Talk is off.",
+                    className="lucy-talk-state",
+                    role="status",
+                    **{
+                        "data-lucy-talk-state": "",
+                        "data-state": "off",
+                        "data-lucy-talk-w": w,
+                        "aria-live": "polite",
+                    },
+                ),  # fmt: skip
+                html.Div(
+                    [
+                        _talk_btn("Start talking", "start", primary=True),
+                        _talk_btn("Mute", "mute"),
+                        _talk_btn("Stop speaking", "stop"),
+                        _talk_btn("End Talk", "end"),
+                    ],
+                    className="lucy-talk-controls",
+                ),
+                html.P(TALK_NOTE, className="muted small"),
+                html.Button(
+                    "Continue in Chat",
+                    id={"type": "lucy-mode", "m": "chat-back"},
+                    n_clicks=0,
+                    type="button",
+                    className="ch-btn small",
+                ),  # fmt: skip
+            ],
+            className="lucy-talk",
+            **{"aria-label": "Talk mode"},
+        )
     return html.Div(
         [
             orb("talk", "xl"),
@@ -943,7 +1004,11 @@ def stores() -> list:
         dcc.Store(id="lucy-outbox", storage_type="memory"),
         # CP9.6-F live text: the transport (local unless the operator configured LiveKit
         # for a real, non-demonstration service) and Lucy's replies from the worker
-        dcc.Store(id="lucy-live-cfg", storage_type="memory", data={"transport": live_mode()}),
+        dcc.Store(
+            id="lucy-live-cfg",
+            storage_type="memory",
+            data={"transport": live_mode(), "talk": talk_offered()},
+        ),  # fmt: skip
         dcc.Store(id="lucy-live-in", storage_type="memory"),
         dcc.Store(id="lucy-live-loaded", storage_type="memory"),
         # CP9.6 Stage 1 match-context binding: the (match, generation) the screen is
@@ -1250,7 +1315,8 @@ def register(app) -> None:
             el.src = src; el.async = false; el.onload = ok; el.onerror = bad;
             document.head.appendChild(el);
         });
-        load('/lucy/static/livekit-client.umd.js').then(() => load('/lucy/static/lucy_live.js'));
+        load('/lucy/static/livekit-client.umd.js').then(() => load('/lucy/static/lucy_live.js'))
+            .then(() => (cfg.talk ? load('/lucy/static/lucy_talk.js') : null));
         return true;
     }""",
         Output("lucy-live-loaded", "data"),
@@ -1889,6 +1955,10 @@ def register(app) -> None:
             if (k >= 0 && (clicks || [])[k]) { m = t.m === 'talk' ? 'talk' : 'chat'; }
         }
         const cls = 'lucy-convo ml-card' + (m === 'talk' ? ' mode-talk' : '');
+        // CP9.8: a connected Talk room stops or resumes listening with the switch
+        if (window.diski9LucyTalk && window.diski9LucyTalk.active()) {
+            window.diski9LucyTalk.setMode(m);
+        }
         return [m, (convos || []).map(() => cls),
                 (ids || []).map(i => (i.m === 'chat-back' ? null
                                       : String((i.m === 'talk') === (m === 'talk'))))];

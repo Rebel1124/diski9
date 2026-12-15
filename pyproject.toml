@@ -30,6 +30,22 @@ lucy = ["openai==3.62.2"]
 # plugins. Optional, imported lazily; not installed by default or in CI.
 # `uv sync --extra lucy --extra lucy-live` on the Lucy host.
 lucy-live = ["livekit-agents==1.9.1", "livekit-api==2.0.1"]
+# Lucy Talk (CP9.8 Stage B, owner decision D1/D8): the audio plugins at the versions verified
+# in the CP9.1(b) spike - Deepgram recognition, Cartesia synthesis, local Silero VAD and the
+# pinned local turn detector (deprecated in 1.9.1; recorded technical debt). Deliberately NO
+# LiveKit LLM plugin: every analytical turn runs on the existing engine. Optional, imported
+# lazily; not installed by default or in CI. `uv sync --extra lucy --extra lucy-live
+# --extra lucy-voice` on the Lucy host.
+lucy-voice = [
+    "livekit-agents==1.9.1",
+    "livekit-plugins-deepgram==1.9.1",
+    "livekit-plugins-cartesia==1.9.1",
+    "livekit-plugins-silero==1.9.1",
+    "livekit-plugins-turn-detector==1.9.1",
+    # the turn detector's model runtime, held at the spike-verified versions (D8: no drift)
+    "transformers==5.25.1",
+    "huggingface-hub==2.5.0",
+]
 
 [project.scripts]
 diski9 = "diski9.cli:main"

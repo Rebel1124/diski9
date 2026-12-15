@@ -264,8 +264,10 @@ class VoiceMeter:
 
 
 def _stt_units(seconds: int, limits: VoiceLimits) -> dict:
-    return {"deepgram_stt_seconds": seconds,
-            "livekit_participant_seconds": seconds * limits.participants}
+    return {
+        "deepgram_stt_seconds": seconds,
+        "livekit_participant_seconds": seconds * limits.participants,
+    }
 
 
 def worst_case(pricing, limits: VoiceLimits = VoiceLimits()) -> dict:

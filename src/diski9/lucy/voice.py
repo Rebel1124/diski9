@@ -410,8 +410,9 @@ class VoiceController:
         speech = TurnSpeech(asyncio.get_running_loop(), self.live_for(gen), self.acks, tl)
         self.current = speech
         await self._state("thinking")
-        task = asyncio.ensure_future(self.bridge.on_voice(
-            text, sink=speech, superseded=lambda: not speech.live()))
+        task = asyncio.ensure_future(
+            self.bridge.on_voice(text, sink=speech, superseded=lambda: not speech.live())
+        )
         task.add_done_callback(lambda f: self._turn_done(f, speech))
         try:
             async for chunk in speech.chunks():
@@ -477,6 +478,13 @@ class VoiceController:
         text = UNSPOKEN_NOTICE if heard <= 0 else INTERRUPTED_NOTICE
         await self.bridge.record_notice(text, (heard_mark(heard),),
                                         fixture_id=out.get("fixture_id"))  # fmt: skip
+
+    def stop_speaking(self) -> None:
+        """The Stop control: silence the current reply only. The turn's analysis still
+        finishes and its full reply is shown (cancelling speech is not cancelling work);
+        what was heard is recorded when the transport reports the playback."""
+        if self.current is not None:
+            self.current.stopped = True
 
     async def on_interrupt(self, at: float | None = None) -> None:
         """The owner started speaking over Lucy (the transport stops playback itself)."""

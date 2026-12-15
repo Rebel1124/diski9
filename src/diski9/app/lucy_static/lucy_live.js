@@ -158,6 +158,9 @@
   }
 
   function send(text, fixtureId) {
+    // CP9.8 Stage B: while Talk is connected, typed messages share its room (one lock)
+    var talk = window.diski9LucyTalk;
+    if (talk && talk.active && talk.active()) { return talk.send(text, fixtureId); }
     renewIfDue();
     return connect().then(function (r) {
       return waitForAgent(r).then(function () { return r; });
@@ -197,6 +200,9 @@
 
   function onLate(fn) { lateHandler = typeof fn === "function" ? fn : null; }
 
+  function disconnect() { if (room) { drop(room); } }  // Talk takes over the conversation
+
   window.diski9LucyLive = {send: send, fixture: fixture, messages: MSG, onLate: onLate,
+                           disconnect: disconnect,
                            renewal: {marginS: RENEW_MARGIN_S, defaultTtlS: DEFAULT_TTL_S}};
 })();

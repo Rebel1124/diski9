@@ -1,0 +1,51 @@
+"""CP9.8 Stage B: the owner launcher's ``--voice`` option (prepared for Gate L1, which is
+not authorised). Pure helpers only: nothing is started, read from the owner's files or
+sent anywhere."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+from diski9.lucy import live_session as L
+
+BASE = {"PATH": "/usr/bin", "DEEPGRAM_API_KEY": "shell-dg", "CARTESIA_API_KEY": "shell-ca",
+        "LUCY_VOICE_ENABLED": "1", "LUCY_VOICE_ID": "shell-voice"}  # fmt: skip
+
+
+def env(voice=None):
+    return L.child_env(BASE, creds={"OPENAI_API_KEY": "k"}, auth={}, appdb_url="u",
+                       store_url="s", secret="x" * 40, ceiling=Decimal("3"),
+                       voice_creds=voice)  # fmt: skip
+
+
+def test_voice_keys_are_never_inherited_and_pass_only_with_voice():
+    e = env()
+    for k in ("DEEPGRAM_API_KEY", "CARTESIA_API_KEY", "LUCY_VOICE_ENABLED", "LUCY_VOICE_ID"):
+        assert k not in e  # the owner's shell never leaks Talk into a session
+    v = env({"DEEPGRAM_API_KEY": "file-dg", "CARTESIA_API_KEY": "file-ca",
+             "LUCY_VOICE_ID": "file-voice"})  # fmt: skip
+    assert v["LUCY_VOICE_ENABLED"] == "1" and v["DEEPGRAM_API_KEY"] == "file-dg"
+    assert v["LUCY_MONTHLY_BUDGET_USD"] == "3"  # the same session ceiling covers voice
+
+
+def test_voice_credentials_report_names_only():
+    creds, problems = L.voice_credentials({"DEEPGRAM_API_KEY": "secret-value"})
+    assert creds == {"DEEPGRAM_API_KEY": "secret-value"}
+    assert problems == ["CARTESIA_API_KEY is missing", "LUCY_VOICE_ID is missing"]
+    assert "secret-value" not in " ".join(problems)
+
+
+def test_voice_prices_are_not_approved_so_a_voice_preflight_fails_closed():
+    assert L.voice_prices_ok() is False
+
+
+def test_the_reconcile_summary_includes_voice_and_flags_unsettled_reservations():
+    def row(op, kind, vid, cap="0"):
+        return {"operation": op, "units": {"kind": kind, "lookup_id": vid},
+                "cap_relevant_usd": cap}  # fmt: skip
+
+    rows = [row("stt", "reservation", "v1"), row("stt", "settlement", "v1", "0.0121"),
+            row("tts", "reservation", "v2")]  # fmt: skip
+    s = L.summarise(rows)
+    assert s["voice_reserved"] == 2 and s["unsettled_voice"] == ["v2"]
+    assert s["voice_charged_usd"] == "0.012100" and s["charged_usd"] == "0.012100"

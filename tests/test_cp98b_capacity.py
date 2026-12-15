@@ -32,11 +32,17 @@ class TalkProvider(T.Provider):
         events = [{"type": "response.created"}]
         for item in resp["output"]:
             if item["type"] == "function_call":
-                events.append({"type": "response.output_item.added",
-                               "item": {"type": "function_call", "name": item["name"]}})
+                events.append(
+                    {
+                        "type": "response.output_item.added",
+                        "item": {"type": "function_call", "name": item["name"]},
+                    }
+                )
             else:
-                events += [{"type": "response.output_text.delta", "delta": p["text"]}
-                           for p in item["content"]]
+                events += [
+                    {"type": "response.output_text.delta", "delta": p["text"]}
+                    for p in item["content"]
+                ]
         events.append({"type": "response.completed", "response": resp})
         return iter(events)
 
@@ -118,8 +124,10 @@ def test_busiest_turn_payloads_are_identical_in_text_and_talk(store, world):  # 
     assert room > 4_000, room
     assert sum(v_in) <= eng.TURN_RESERVATION["openai_input"]
     assert sink.replies == ["Both compared."]
-    print(f"\nTalk busiest turn: per-call input {v_in}; room before the fourth call {room}; "
-          f"total {sum(v_in)} of {eng.TURN_RESERVATION['openai_input']}")
+    print(
+        f"\nTalk busiest turn: per-call input {v_in}; room before the fourth call {room}; "
+        f"total {sum(v_in)} of {eng.TURN_RESERVATION['openai_input']}"
+    )
 
 
 def test_limits_are_unchanged():

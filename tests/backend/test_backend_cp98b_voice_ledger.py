@@ -21,8 +21,8 @@ from diski9.research_providers import voice_pricing as vp
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from tests.backend.test_backend_c3m_settlement import reserve as reserve_lookup  # noqa: E402
 from tests.backend.test_backend_c3m_settlement import res as lookup_res  # noqa: E402
+from tests.backend.test_backend_c3m_settlement import reserve as reserve_lookup  # noqa: E402
 from tests.backend.test_backend_research_budget import (  # noqa: E402
     in_threads,
     ledger,

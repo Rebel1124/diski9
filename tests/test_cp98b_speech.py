@@ -38,8 +38,10 @@ def test_markdown_lists_headings_and_tables_become_sentences():
 
 
 def test_qualifications_and_uncertainty_pass_through_unchanged():
-    text = ("I'd probably lean to Newcastle, but only if Isak is confirmed fit; otherwise "
-            "I'm not convinced. It's close, and I could be wrong.")
+    text = (
+        "I'd probably lean to Newcastle, but only if Isak is confirmed fit; otherwise "
+        "I'm not convinced. It's close, and I could be wrong."
+    )
     assert shape(text) == text
 
 
@@ -68,7 +70,8 @@ WORDS = st.sampled_from(["Arsenal", "goals", "probably", "the", "market", "if", 
                          "Power", "e.g.", "Tempo", "**key**", "(about)", "odds"])  # fmt: skip
 TERMS = st.sampled_from([". ", "? ", "! ", "\n", " ", ", ", "; "])
 TEXT = st.lists(st.tuples(st.one_of(NUMS, WORDS), TERMS), min_size=1, max_size=30).map(
-    lambda xs: "".join(a + b for a, b in xs))
+    lambda xs: "".join(a + b for a, b in xs)
+)
 
 
 @settings(max_examples=300, deadline=None)
