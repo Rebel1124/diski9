@@ -1647,3 +1647,10 @@ The proposed live rehearsal (`docs/evaluation/cp97_ca_rehearsal_guide.md`, check
 - **CI 245** (run 49543970672, a35088b): 6,401 passed, 0 failed, 0 errors, 4 environment-dependent skips, in 1 h 04 min.
 - All four earlier failures passed (record §13).
 - The integrated-CI condition of the acceptance is met. Formal closure needs the owner's explicit approval.
+
+## 32. CP9.7 formally closed (owner, 15 Dec 2026)
+
+- CP9.7 is accepted and closed on CI 245 (run 49543970672, a35088b). Its application code is identical to `eb82ac9`.
+- Closure record: [`cp97_closure_record.md`](cp97_closure_record.md).
+- **Remaining Phase 9 estimate:** §24.4 is superseded by the proposal in the closure record's roadmap update pack ([`cp97_roadmap_handover_update.md`](cp97_roadmap_handover_update.md) §4), pending the owner's review.
+- **Next:** CP9.8 awaits explicit authorisation.

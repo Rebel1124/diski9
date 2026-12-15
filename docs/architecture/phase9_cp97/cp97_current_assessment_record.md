@@ -680,3 +680,9 @@ The original and corrected tests were run at simulated dates with `faketime`, in
   - The CI 244 AVX-512 skip did not occur on this runner.
 - **Warnings:** only GitHub Actions and Node.js platform deprecation notices, also present in CI 243 and CI 244. None came from the application or the tests.
 - **Status:** the integrated-CI condition of the owner's acceptance (§10) is met. Formal CP9.7 closure still needs the owner's explicit approval.
+
+## 14. Formal closure (owner, 15 Dec 2026)
+
+CP9.7 is **formally accepted and closed**. The integrated-CI condition of §10 is met by CI 245 (run 49543970672, a35088b). The owner accepted the explanations for the skips, the GitHub tooling warnings and the browser timeout that did not recur. The final accepted application implementation is `eb82ac9`.
+
+The scope, evidence, commits, financial position, limitations and future requirements are consolidated in [`cp97_closure_record.md`](cp97_closure_record.md). The limitations in §10.2 are carried forward unchanged, and no further CP9.7 implementation addresses them.
