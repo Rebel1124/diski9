@@ -28,7 +28,7 @@ def _registry(seen):
 def test_valid_area_lists_reach_the_tool(areas):
     seen = []
     out = _registry(seen).call("propose_your_view", {"source": "research", "areas": areas,
-                                                     "side": None})  # fmt: skip
+                                                     "side": None, "values": None})  # fmt: skip
     assert out == {"status": "prepared"} and seen[0]["areas"] == areas
 
 
@@ -37,7 +37,7 @@ def test_valid_area_lists_reach_the_tool(areas):
 def test_invalid_area_lists_are_still_refused(areas):
     seen = []
     out = _registry(seen).call("propose_your_view", {"source": "research", "areas": areas,
-                                                     "side": None})  # fmt: skip
+                                                     "side": None, "values": None})  # fmt: skip
     assert out["status"] == "refused" and out["reason"] == "invalid_arguments" and not seen
 
 

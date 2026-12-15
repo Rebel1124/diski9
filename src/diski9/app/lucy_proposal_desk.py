@@ -115,10 +115,13 @@ class YourViewDesk:
 
     # ------------------------------------------------------------------ sources
     @staticmethod
-    def _source(principal, owner, research, judge, fixture_id, kind):
-        """``(source, run, discussion snapshot hash)`` from the stored records."""
+    def _source(principal, owner, research, judge, fixture_id, kind, values=None):
+        """``(source, run, discussion snapshot hash)`` from the stored records (C1: the
+        owner's own values, with no research run and no discussion)."""
         if kind not in yp.SOURCES:
             raise yp.Refused("invalid_value")
+        if kind == "owner":
+            return yp.owner_source(values), None, None
         run = research.latest_sealed(owner, fixture_id)
         problems = research._svc(owner).verify(run.id) if run is not None else []
         thread, running, accepted = None, False, None
@@ -148,7 +151,7 @@ class YourViewDesk:
                 reply_seq: int, selected=None, acks=None) -> dict:  # fmt: skip
         """A card for the owner's request; never writes anything."""
         args = {"source": args.get("source"), "areas": list(args.get("areas") or ()),
-                "side": args.get("side")}  # fmt: skip
+                "side": args.get("side"), "values": args.get("values")}  # fmt: skip
         card = {"fixture_id": int(fixture_id), "args": args, "reply_seq": int(reply_seq),
                 "token": None, "nonce": None, "proposal": None, "refused": None,
                 "message": None, "available": self.available, "outcome": None,
@@ -156,9 +159,13 @@ class YourViewDesk:
                 "acks": dict(acks or {})}  # fmt: skip
         try:
             src, run, jh = self._source(principal, owner, research, judge, fixture_id,
-                                        args["source"])  # fmt: skip
+                                        args["source"], args["values"])  # fmt: skip
             live = self.live(int(fixture_id))
-            yp.check_baseline(run, live)
+            if src.origin == "owner":  # C1: the live starting point only, no research
+                if live is None:
+                    raise yp.Refused("no_live_baseline")
+            else:
+                yp.check_baseline(run, live)
             view = (self.view_reader or yv.get_your_view)(self.engine, principal, live.context)
             if view.status == yv.PRESERVED:
                 raise yp.Refused("view_preserved")
@@ -175,8 +182,8 @@ class YourViewDesk:
         if not p.noop:
             tok = confirm.mint(act="your_view", user_id=principal.user_id,
                                fixture_id=int(fixture_id), reply_seq=int(reply_seq),
-                               run_id=run.id, thread_id=src.thread_id,
-                               bind=p.binding())  # fmt: skip
+                               run_id=run.id if run is not None else None,
+                               thread_id=src.thread_id, bind=p.binding())  # fmt: skip
             claims = confirm.verify(tok, user_id=principal.user_id)
             card["token"], card["nonce"] = tok, claims["n"]
             self.book.issue(principal.user_id, fixture_id, claims["n"])
@@ -216,6 +223,7 @@ class YourViewDesk:
         found = replay()
         if found is not None:
             return found
+        owner_src = x["src"].get("origin") == "owner"  # C1: no application record
         if not self.available:
             return out("unavailable")
         try:
@@ -226,6 +234,8 @@ class YourViewDesk:
         if why is not None:
             # early answer (the transaction checks again); a duplicate of an approval
             # applied a moment ago still gets its original receipt
+            if why == "consumed" and owner_src:  # C1: the owner's values, applied once
+                return out("repeated")
             return replay() or out(why if why in OUTCOMES else "invalid")
         src_kind = x["src"]["kind"]
         needs = x.get("ack") or {}
@@ -243,6 +253,12 @@ class YourViewDesk:
             # inside the application transaction: lock the source's run row first (every
             # revision and discussion writer conflicts with it), then read the source
             # through this same transaction
+            if owner_src:  # C1: the owner's own values, bound in the approval itself
+                src = yp.owner_source(x.get("vals"))
+                if src.ident() != x["src"]:
+                    raise yp.Refused("stale_source")
+                seen["src"], seen["jh"] = src, None
+                return
             self.source_lock(conn, x["src"]["run"], user_id=principal.user_id)
             with ambient.using(conn):
                 src, run, jh = self._source(principal, owner, research, judge, fid, src_kind)
@@ -269,8 +285,8 @@ class YourViewDesk:
                 return found
             if reason in ("superseded", "expired", "cancelled"):
                 return out(reason)
-            if reason == "consumed":
-                return out("invalid")
+            if reason == "consumed":  # C1: single use is the consumed proposal itself
+                return out("repeated") if owner_src else out("invalid")
             self.book.retire(principal.user_id, fid, nonce)
             return out("stale", reason=reason)
 
@@ -279,8 +295,8 @@ class YourViewDesk:
                 self.engine, principal, live.context, nonce=nonce,
                 expected_version=x["ver"], expected_state_hash=x["sh"],
                 expected_preview=x["pv"], rebuild=rebuild, recheck=recheck,
-                recorder=self.recorder, proposals=self.book, record=record,
-                state_hash=yp.digest,
+                recorder=None if owner_src else self.recorder, proposals=self.book,
+                record=record, state_hash=yp.digest, record_application=not owner_src,
             )  # fmt: skip
         except apply_svc.ApplyUnavailable:
             return out("unavailable")

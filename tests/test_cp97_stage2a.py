@@ -139,8 +139,7 @@ def test_conversation_and_tool_descriptions_carry_the_refinements():
     assert assistant.COLLABORATION_RULES in rules and SIZING in rules
     for phrase in ("evidence-led, not evidence-restricted", "measured, not timid",
                    "neither of you has the burden of proof",
-                   "never announce a limit", "Agreement in conversation is not saved "
-                   "anywhere and never changes Your View"):  # fmt: skip
+                   "never announce a limit", "Accepting never changes Your View"):  # fmt: skip
         assert phrase in rules, phrase
     assert "A different reading of facts already established needs no fact-check." in (
         fact_tool.DESCRIPTION

@@ -80,8 +80,71 @@ SELECTION_VALUE_DESCRIPTION = (
     "the market, Diski 9 and Your View probability, fair odds and EV. For one selection "
     "give market and outcome as in portfolio keys; quoted_odds: the owner's quoted decimal "
     "price for it. Unpriced outcomes still get fair odds and EV at quoted_odds "
-    "(reference_status says why)."
+    "(reference_status says why). lucy_perspective: true only if asked how it looks on "
+    "your assessment."
 )
+
+
+# D-6 (CP9.7 current assessment): Lucy's own price perspective, only on request
+LUCY_PRICE_KEYS = {"HOME": "home", "DRAW": "draw", "AWAY": "away", "BTTS_YES": "btts_yes",
+                   "BTTS_NO": "btts_no", "OVER_2_5": "over", "UNDER_2_5": "under"}  # fmt: skip
+LUCY_PRICE_NOTE = (
+    "lucy_perspective is Lucy's CURRENT assessment (basis named), from her research's own "
+    "starting point, which can differ from the round's edition. It is never an unaccepted "
+    "or conditional reassessment and never a portfolio basis; say which probability you "
+    "use."
+)
+
+
+def with_lucy_perspective(result: dict, view: dict | None) -> dict:
+    """Add Lucy's current-assessment probability, fair odds and estimated EV (at the
+    reference price and at a quoted price) to a ``selection_value`` result - or say why
+    it can't be given. Deterministic: the probabilities are the assessment's own
+    (``calculation.preview`` of the accepted values), nothing is recalculated here."""
+    from diski9.odds.value import expected_value
+    from diski9.owner_tools import portfolio
+
+    if result.get("status") != "ok" or not isinstance(result.get("data"), dict):
+        return result
+    a = (view or {}).get("assessment") or {}
+    probs = (a.get("probabilities") or {}).get("research") if (
+        view and view.get("available") and view.get("state") in ("A", "B")) else None  # fmt: skip
+    data = dict(result["data"])
+    if not probs:
+        data["lucy_perspective"] = {"available": False, "reason": "no_numerical_research"}
+        return {**result, "data": data}
+    basis = ("Lucy's current assessment (her research with the owner's accepted "
+             "reassessments)" if a.get("kind") == "accepted" else
+             "Lucy's current assessment (her " + ("approved revision" if view.get("source")
+                                                  == "revision" else "original research")
+             + ")")  # fmt: skip
+
+    def persp(pick: str, ref=None, quote=None):
+        _, _, outcome = pick.partition(" ")
+        k = LUCY_PRICE_KEYS.get(outcome)
+        if k is None or probs.get(k) is None:
+            return {"available": False, "reason": "outcome_not_in_assessment"}
+        pr = float(probs[k])
+        out = {"probability": pr, "fair_odds": portfolio.fair_odds(pr)}
+        if ref is not None:
+            ev = expected_value(pr, float(ref))
+            out |= {"estimated_ev": ev, "ev_direction": portfolio._ev_direction(ev)}
+        if quote is not None:
+            ev = expected_value(pr, float(quote))
+            out |= {"estimated_ev_at_quote": ev,
+                    "ev_direction_at_quote": portfolio._ev_direction(ev)}  # fmt: skip
+        return out
+
+    if isinstance(data.get("outcomes"), list):
+        data["outcomes"] = [
+            {**row, "lucy_perspective": persp(row.get("pick", ""), row.get("reference_odds"),
+                                              (row.get("quoted") or {}).get("odds"))}
+            for row in data["outcomes"]
+        ]  # fmt: skip
+    elif data.get("pick"):
+        data["lucy_perspective"] = persp(data["pick"], None, data.get("quoted_odds"))
+    data["lucy_perspective_basis"] = basis
+    return {**result, "data": data, "notes": [*(result.get("notes") or []), LUCY_PRICE_NOTE]}
 
 
 PORTFOLIO_PARTS = ("overview", "draft_detail", "submission_detail")
@@ -447,6 +510,18 @@ def _research_view(view: dict | None, numbers: bool) -> dict:
     return out
 
 
+def _selection_value(owner_tools, research, a: dict) -> dict:
+    out = _view(owner_tools.selection_value(a["fixture_id"], a["market"], a["outcome"],
+                                            a["quoted_odds"], a["round_code"]))  # fmt: skip
+    if not a.get("lucy_perspective"):
+        return out
+    try:
+        view = research(int(a["fixture_id"])) if research is not None else None
+    except Exception:  # noqa: BLE001 - no research view: say so, never guess
+        view = None
+    return with_lucy_perspective(out, view)
+
+
 def build_registry(
     store,
     context: MatchContext | None,
@@ -665,17 +740,10 @@ def build_registry(
                         "market": {"type": ["string", "null"], "maxLength": 16},
                         "outcome": {"type": ["string", "null"], "maxLength": 16},
                         "quoted_odds": {"type": ["string", "null"], "maxLength": 10},
+                        "lucy_perspective": {"type": "boolean"},
                     }
                 ),  # fmt: skip
-                lambda a: _view(
-                    owner_tools.selection_value(
-                        a["fixture_id"],
-                        a["market"],
-                        a["outcome"],
-                        a["quoted_odds"],
-                        a["round_code"],
-                    )
-                ),  # fmt: skip
+                lambda a: _selection_value(owner_tools, research, a),
             )
         )
         if context is not None:

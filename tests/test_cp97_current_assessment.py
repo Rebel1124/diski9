@@ -249,3 +249,43 @@ def test_owner_scenario_starts_from_the_current_assessment(store):
     assert out.record["finals"]["home"]["research"] == "1.31"  # her current figure
     assert out.model_view()["based_on"].startswith("Lucy's assessment (her current")
     assert scenario_base(view(researched(store, [judged("-0.05")])[0])) is not None
+
+
+# ----------------------------------------------------- D-6: Lucy's price perspective
+def _value_result():
+    return {"status": "ok", "data": {"fixture_id": D.MAIN, "outcomes": [
+        {"pick": "1X2 HOME", "reference_odds": "2.60", "market_p": 0.37,
+         "quoted": {"odds": 3.0}},
+        {"pick": "1X2 AWAY", "reference_odds": "2.70", "market_p": 0.35}]}}  # fmt: skip
+
+
+def test_lucy_price_perspective_uses_her_current_assessment_with_its_basis(store):
+    from diski9.lucy.registry import LUCY_PRICE_NOTE, with_lucy_perspective
+    from diski9.odds.value import expected_value
+
+    svc, run_id, _ = researched(store, [judged("-0.05")])
+    challenge(svc, run_id)  # an unaccepted reassessment exists: never used silently
+    v = view(svc)
+    out = with_lucy_perspective(_value_result(), v)
+    home = out["data"]["outcomes"][0]["lucy_perspective"]
+    p = v["assessment"]["probabilities"]["research"]["home"]
+    assert home["probability"] == p and p != v["unaccepted"]["probabilities"]["research"]["home"]
+    assert home["estimated_ev"] == expected_value(p, 2.60)
+    assert home["estimated_ev_at_quote"] == expected_value(p, 3.0)
+    assert out["data"]["lucy_perspective_basis"].endswith("(her original research)")
+    assert LUCY_PRICE_NOTE in out["notes"] and "never a portfolio basis" in LUCY_PRICE_NOTE
+    svc.research_agree(run_id)  # accepted: now her assessment moves, basis says so
+    v = view(svc)
+    out = with_lucy_perspective(_value_result(), v)
+    assert out["data"]["outcomes"][0]["lucy_perspective"]["probability"] == (
+        v["assessment"]["probabilities"]["research"]["home"])  # fmt: skip
+    assert "accepted reassessments" in out["data"]["lucy_perspective_basis"]
+
+
+def test_lucy_price_perspective_refuses_without_numbers():
+    from diski9.lucy.registry import with_lucy_perspective
+
+    out = with_lucy_perspective(_value_result(), {"available": True, "state": "C"})
+    assert out["data"]["lucy_perspective"] == {"available": False,
+                                               "reason": "no_numerical_research"}  # fmt: skip
+    assert with_lucy_perspective({"status": "unavailable"}, None) == {"status": "unavailable"}

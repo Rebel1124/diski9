@@ -358,7 +358,7 @@ def test_the_collector_keeps_only_the_request_and_never_claims_a_save():
     assert out["status"] == "refused" and c.args is None
     out = c(1, {"source": "research", "areas": ["fitness"], "side": None})
     assert out["status"] == "requested" and "Nothing is saved" in out["message"]  # 4B C2
-    assert c.args == {"source": "research", "areas": ["fitness"], "side": None}
+    assert c.args == {"source": "research", "areas": ["fitness"], "side": None, "values": None}
     assert yvt.YourViewCollector(lambda fid: None)(1, {"source": "research"})["status"] == "refused"
 
 

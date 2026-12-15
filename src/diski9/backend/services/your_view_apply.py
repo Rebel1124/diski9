@@ -22,7 +22,10 @@ Lucy's runtime has no path to it. One read-write transaction, in the agreed orde
    ``write_in`` writes nothing, and without this check the request would report an
    application it did not make;
 8. ``recorder.record`` writes the durable approval record in the **same** transaction
-   (Stage 2c+, ``app_0016``); a failure there rolls the Your View write back.
+   (Stage 2c+, ``app_0016``); a failure there rolls the Your View write back. An
+   owner-sourced proposal (CP9.7 C1: the owner's own values, not Lucy's) writes no
+   application record (``record_application=False``); its single use is the shared
+   proposal's consumption, in the same transaction.
 
 There is no recorder in Stage 2c's production configuration, so this function refuses
 (``ApplyUnavailable``) before opening a transaction: the operational application pathway
@@ -109,6 +112,7 @@ def apply(
     proposals: ProposalState | None,
     record: dict,
     state_hash: Callable[[dict], str],
+    record_application: bool = True,
 ) -> Applied:
     """Apply one approved proposal in ONE transaction (Stage 1 addendum B.2, Stage 2c+).
 
@@ -118,7 +122,9 @@ def apply(
     approval record and the consumption of the proposal commit together or not at all.
     """
     authorize(principal, Capability.PERSIST_OWN_ANALYSIS)
-    if recorder is None or proposals is None or not getattr(proposals, "shared", False):
+    if proposals is None or not getattr(proposals, "shared", False):
+        raise ApplyUnavailable("Applying Lucy's proposals to Your View isn't available yet.")
+    if record_application and recorder is None:
         raise ApplyUnavailable("Applying Lucy's proposals to Your View isn't available yet.")
     if not isinstance(ctx, yv.LiveContext):
         raise ApplyRefused("context", "Only the live Match Lab view can take Lucy's proposals.")
@@ -153,10 +159,11 @@ def apply(
             raise ApplyRefused("state")
         if not _written_here(conn, principal, r):  # another request's first save
             raise ApplyRefused("version")
-        recorder.record(conn, principal, {**record, "nonce": nonce,
-                                          "version_before": expected_version,
-                                          "version_after": saved.version,
-                                          "section_d": dict(current["manual"])})  # fmt: skip
+        if record_application:  # C1 (owner-sourced values): Your View itself is the record
+            recorder.record(conn, principal, {**record, "nonce": nonce,
+                                              "version_before": expected_version,
+                                              "version_after": saved.version,
+                                              "section_d": dict(current["manual"])})  # fmt: skip
         proposals.consume(conn, principal.user_id, ctx.fixture_id, nonce)
         return Applied(expected_version, saved.version, saved)
 

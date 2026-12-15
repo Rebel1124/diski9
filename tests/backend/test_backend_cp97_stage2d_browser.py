@@ -186,7 +186,8 @@ def _model():
                                   "until you apply it.")  # fmt: skip
         assert "propose_your_view" in {t["name"] for t in tools}
         return ModelStep(calls=(FunctionCall("c1", "propose_your_view", {
-            "source": "research", "areas": ["squad", "fitness"], "side": None}),))  # fmt: skip
+            "source": "research", "areas": ["squad", "fitness"], "side": None,
+            "values": None}),))  # fmt: skip
 
     return ScriptedModel(step)
 

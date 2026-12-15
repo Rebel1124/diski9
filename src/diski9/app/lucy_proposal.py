@@ -19,6 +19,10 @@ nothing; the caller hands it trusted server-side records.
     current anchor, whose current snapshot is the one her latest assessment produced,
     with no owner argument waiting, no condition and nothing pending reassessment.
 
+  - ``owner`` (C1) - the owner's own value(s), on their explicit request: never Lucy's
+    assessment, labelled as such, and recorded only in Your View itself (no row in
+    Lucy's applications table).
+
   Pending and declined revisions are never chosen; a superseded or out-of-date thread,
   a conditional or pending snapshot and the owner's unendorsed scenario are refused.
   Every value, hash and eligibility decision comes from the stored records: the language
@@ -65,7 +69,8 @@ from diski9.match_research.framework import (
 )
 
 SCHEMA = "lucy.your_view_proposal/1"
-SOURCES = ("research", "original", "discussed")
+SOURCES = ("research", "original", "discussed", "owner")
+OWNER_LABEL = "Your own value — not Lucy's assessment"
 AREAS = {
     CONTEXT_KEY: "Match Context",
     "squad": "Squad & Availability",
@@ -118,6 +123,7 @@ WORDS = {
     "view_incompatible": "Your saved view belongs to another version of this match. Open "
     "the Match Lab to reset it before applying Lucy's adjustments.",
     "nothing_to_apply": "There are no adjustments in that assessment to apply.",
+    "no_values": "Tell Lucy exactly which value you want for which area and team.",
     "invalid_value": "One of those adjustments is outside the allowed steps or limits, so "
     "it can't be applied.",
     "out_of_range": "Applying that would put estimated goals outside 0 to 10, so it can't be "
@@ -195,9 +201,12 @@ class Source:
     hash: str  # record hash, revision hash or snapshot hash
     values: dict  # key -> side -> Decimal
     newer_revision: int | None = None  # an approved revision newer than this original
+    only: tuple | None = None  # owner source (C1): exactly the (area, team) slots named
 
     @property
     def label(self) -> str:
+        if self.origin == "owner":
+            return OWNER_LABEL
         if self.origin == "judgement" and self.kind == "research":
             return "Lucy's current assessment (includes accepted reassessments)"
         if self.origin == "judgement":
@@ -285,6 +294,46 @@ def judgement_source(run, problems: list, thread: dict | None, *, running: bool)
     seq = anchor.get("seq") if anchor.get("kind") == "revision" else None
     return Source("discussed", "judgement", run.id, seq, thread.get("thread_id"),
                   snap["snapshot_hash"], _values(snap["values"]))  # fmt: skip
+
+
+def owner_values(raw) -> list[dict]:
+    """C1: the owner's own values exactly as requested: ``[{area, side, value}]``, each
+    named once, on the 0.05 grid and within the area's limit (never rounded or clipped)."""
+    out, seen = [], set()
+    if isinstance(raw, str):  # the tool's compact form: "squad home -0.30; fitness away 0.10"
+        parts = [x.split() for x in raw.replace(",", ";").split(";") if x.strip()]
+        if any(len(x) != 3 for x in parts):
+            raise Refused("invalid_value")
+        raw = [{"area": a.lower(), "side": b.lower(), "value": c} for a, b, c in parts]
+    if not isinstance(raw, list) or not raw or len(raw) > len(RESEARCH_KEYS) * len(SIDES):
+        raise Refused("no_values")
+    for v in raw:
+        if not isinstance(v, dict):
+            raise Refused("invalid_value")
+        k, s = v.get("area"), v.get("side")
+        if k not in RESEARCH_KEYS or s not in SIDES or (k, s) in seen:
+            raise Refused("invalid_value")
+        try:
+            x = Decimal(str(v.get("value")).replace("−", "-").strip())
+        except (InvalidOperation, TypeError, ValueError):
+            raise Refused("invalid_value") from None
+        if x != x.quantize(Decimal("0.01")) or not on_step(x) or abs(x) > Decimal(str(limit(k))):
+            raise Refused("invalid_value")
+        seen.add((k, s))
+        out.append({"area": k, "side": s, "value": f"{x:.2f}"})
+    return sorted(out, key=lambda v: (RESEARCH_KEYS.index(v["area"]), SIDES.index(v["side"])))
+
+
+def owner_source(raw) -> Source:
+    """C1: an owner-sourced proposal - the owner's own numbers for the slots they named,
+    clearly not Lucy's assessment. No research, revision or discussion is its source, so
+    no application record names one (no row in Lucy's applications table)."""
+    vals = owner_values(raw)
+    values = {k: {s: ZERO for s in SIDES} for k in RESEARCH_KEYS}
+    for v in vals:
+        values[v["area"]][v["side"]] = Decimal(v["value"])
+    return Source("owner", "owner", None, None, None, digest(vals), values,
+                  only=tuple((v["area"], v["side"]) for v in vals))  # fmt: skip
 
 
 def check_baseline(run, live: LiveBaseline | None) -> None:
@@ -395,6 +444,16 @@ class Proposal:
             ],  # fmt: skip
             "ack": {k: bool(self.acks.get(k)) for k in sorted(self.needs)},
             "pv": self.preview_hash,
+            **(
+                {
+                    "vals": [
+                        {"area": k, "side": sd, "value": str(self.source.values[k][sd])}
+                        for k, sd in self.source.only
+                    ]
+                }
+                if self.source.origin == "owner"
+                else {}
+            ),
         }
 
     def record(self) -> dict:
@@ -453,9 +512,11 @@ def build(
         for s in SIDES:
             if side is not None and s != side:
                 continue
+            if source.only is not None and (key, s) not in source.only:
+                continue  # C1: only the slots the owner named
             after = source.values[key][s]
             before = d2(_get(current, key, s))
-            if after == ZERO and key not in named:
+            if after == ZERO and key not in named and source.only is None:
                 continue  # an absent adjustment never clears a saved one
             if abs(after) > Decimal(str(limit(key))) or not on_step(after):
                 raise Refused("invalid_value")  # never clipped into an eligible value

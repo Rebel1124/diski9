@@ -11,13 +11,15 @@ from dataclasses import dataclass
 
 from diski9.match_research.framework import RESEARCH_KEYS
 
-SOURCES = ("research", "original", "discussed")  # the app's proposal core checks the same
+SOURCES = ("research", "original", "discussed", "owner")  # the app's core checks the same
 PARAMETERS = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["source", "areas", "side"],
+    "required": ["source", "areas", "side", "values"],
     "properties": {
         "source": {"type": "string", "enum": list(SOURCES)},
+        # C1: the owner's own numbers, only with source 'owner' (null otherwise)
+        "values": {"type": ["string", "null"], "maxLength": 200},
         "areas": {
             "type": "array",
             "items": {"type": "string", "enum": list(RESEARCH_KEYS)},
@@ -31,10 +33,10 @@ DESCRIPTION = (
     "saved Your View for this match, only when the owner asks to use, apply or preview them "
     "(for example 'apply your research to my view', 'use the adjustments we agreed on', "
     "'only the Fitness changes'). "
-    "source: 'research' for your current assessment (your research with every "
-    "reassessment the owner accepted); 'original' only when the owner explicitly asks for "
-    "the original research; 'discussed' only when the owner explicitly asks for your latest "
-    "reassessment that they haven't accepted. areas: only the areas the owner named (empty for "
+    "source: 'research' = your current assessment; 'original' or 'discussed' (your "
+    "unaccepted reassessment) only if explicitly asked; 'owner' only to save the owner's OWN "
+    "stated number, values like 'squad home -0.30; fitness away 0.10' (else null). areas: "
+    "only the areas the owner named (empty for "
     "all); side: 'home' or 'away' only if they named one team. You never supply numbers: "
     "the server takes them from the stored research or discussion, checks they still apply "
     "and shows the exact changes after your reply. 'requested' means only that: never say "
@@ -57,6 +59,8 @@ WORDS = {
     "or starting point, so it can't be applied. Nothing was prepared or saved.",
     "discussion_conditional": "Your latest reassessment depends on conditions that haven't been "
     "settled, so it can't be applied. Nothing was prepared or saved.",
+    "no_values": "Ask the owner exactly which value they want for which area and team; "
+    "nothing was prepared or saved.",
     # the card's own outcomes that the service gives before the desk is reached
     "invalid": "This proposal can't be used, so nothing was saved.",
     "context_changed": "The match changed on screen, so nothing was saved.",
@@ -76,16 +80,21 @@ class YourViewCollector:
     def __call__(self, fixture_id: int, args: dict) -> dict:
         view = self.view_for(fixture_id)
         problem = None
-        if not view or not view.get("available"):
+        if args.get("source") == "owner":
+            pass  # checked below
+        elif not view or not view.get("available"):
             problem = "no_research"
         elif view.get("state") == "C":
             problem = "words_only"
         elif args.get("source") == "discussed":
             problem = discussion_problem(view.get("discussion"))
+        if args.get("source") == "owner":  # C1: the owner's own values need no research
+            problem = None if args.get("values") else "no_values"
         if problem:
             return {"status": "refused", "reason": problem, "message": WORDS[problem]}
+        owner_values = args.get("values") if args["source"] == "owner" else None
         self.args = {"source": args["source"], "areas": list(args.get("areas") or ()),
-                     "side": args.get("side")}  # fmt: skip
+                     "side": args.get("side"), "values": owner_values}  # fmt: skip
         return {
             "status": "requested",
             "message": PREPARED_MESSAGE,

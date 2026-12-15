@@ -279,8 +279,12 @@ def card(card: dict, w: str) -> html.Div:
         )
     p = card["proposal"]
     locked = card.get("outcome") is not None
-    kids = [title, html.Div([f"From {p['source']['label']}. ", html.Strong(NOT_SAVED)],
-                            className="lucy-yv-sub")]  # fmt: skip
+    owner_src = (p.get("source") or {}).get("origin") == "owner"
+    kids = [title, html.Div([html.B(p["source"]["label"]) if owner_src
+                             else f"From {p['source']['label']}. ",
+                             " · " if owner_src else None, html.Strong(NOT_SAVED)],
+                            className="lucy-yv-sub" + (" lucy-yv-owner" if owner_src
+                                                       else ""))]  # fmt: skip
     if (p.get("needs") or {}).get("superseded_original"):
         kids.append(
             html.Div(
