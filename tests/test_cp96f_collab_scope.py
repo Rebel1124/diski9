@@ -180,7 +180,9 @@ def test_conditional_positions_are_agreed_only_conditionally(store):
     from .test_app import _text
 
     t = _text(findings(svc, resolve_context(store, D.MAIN)))
-    assert "You agreed with the discussed view (on its conditions)" in t
+    assert "You agreed with Lucy's conditional scenario. It stays conditional" in t
+    assert "includes your accepted reassessments" not in t  # never part of her assessment
+    assert svc.research_view(D.MAIN)["assessment"]["kind"] == "research"
     # CP9.6 Stage 3: a conditional scenario is an explicit, labelled "If ..." choice in the
     # Match Reference, never selected automatically
     from diski9.app.lucy_views import options, select
@@ -218,17 +220,26 @@ def test_observation_only_override_stays_in_the_discussion(store):
     assert sealed.record["proposal"]["categories"][1]["home"] == "-0.15"
 
 
-def test_research_backed_reassessment_is_still_offered_for_approval(store):
-    """The accepted path is kept: the demo's override cites the sealed evidence."""
+def test_research_backed_reassessment_stays_collaborative_and_accepting_makes_it_current(store):
+    """Option B: an evidence-backed reassessment (the demo's override cites the sealed
+    evidence) no longer becomes a formal revision. It stays in the validated
+    collaborative layer, is offered for acceptance, and accepting it makes it Lucy's
+    current assessment; the sealed research is unchanged."""
     svc = build_demo_service(store, ticking(lambda: D.NOW))
     svc.judge.run_in_thread = False
     svc.research_start(D.MAIN, confirmed=True)
     svc.desk._jobs[(owner().user_id, D.MAIN)].thread.join(10)
     run_id = svc.research_view(D.MAIN)["run_id"]
+    sealed = svc.research_view(D.MAIN)["finals"]
     svc.research_challenge(run_id, "You've underplayed it: his replacement scored once.",
                            target=TARGET, confirmed=True)  # fmt: skip
-    rev = svc.research_view(D.MAIN)["revisions"]
-    assert len(rev) == 1 and rev[0]["decision"] is None  # pending: owner decides
+    v = svc.research_view(D.MAIN)
+    assert v["revisions"] == []  # no formal revision from conversation
+    assert v["assessment"]["kind"] == "research" and v["unaccepted"]["scope"]
+    assert svc.research_agree(run_id) is True
+    v = svc.research_view(D.MAIN)
+    assert v["assessment"]["kind"] == "accepted" and v["unaccepted"] is None
+    assert v["finals"] == sealed  # the sealed research itself is unchanged
 
 
 def test_invalid_owner_kind_and_overlong_source_are_refused_before_any_charge(store):

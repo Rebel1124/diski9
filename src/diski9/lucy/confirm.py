@@ -132,8 +132,8 @@ def mint(
     }
     if bind is not None:  # CP9.7 Stage 2c: the exact Your View proposal (only then present,
         # so the canonical form of every other action's token is unchanged)
-        if act != "your_view":
-            raise ValueError("only a Your View approval carries a proposal binding")
+        if act not in ("your_view", "agree"):  # Option B: an acceptance binds its scope
+            raise ValueError("only a Your View approval or an acceptance carries a binding")
         body["x"] = bind
     raw = canonical(body).encode()
     sig = hmac.new(_key(secret), b"lucy-confirm/1\x00" + raw, hashlib.sha256).digest()
@@ -167,8 +167,12 @@ def verify(token, *, user_id: str, now: float | None = None,
         raise TokenInvalid("expired")
     if claims.get("draft") is not None and draft_hash(claims["draft"]) != claims.get("dh"):
         raise TokenInvalid("draft")
-    if (claims["act"] == "your_view") != isinstance(claims.get("x"), dict):
-        raise TokenInvalid("malformed")
+    x = claims.get("x")
+    if claims["act"] == "your_view" and not isinstance(x, dict):
+        raise TokenInvalid("malformed")  # a Your View approval always binds its proposal
+    if "x" in claims and (claims["act"] not in ("your_view", "agree")
+                          or not isinstance(x, dict)):  # fmt: skip
+        raise TokenInvalid("malformed")  # Option B: an acceptance may bind its scope
     return claims
 
 

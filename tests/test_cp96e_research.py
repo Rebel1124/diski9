@@ -204,7 +204,12 @@ def _revision_raw(rt, run_id, value):
     return raw
 
 
-def test_revision_is_pending_until_the_owner_decides(env):
+def test_legacy_conversation_revision_is_pending_and_decline_only(env):
+    """Option B (D-4): a revision Lucy proposed in conversation (the retired path) is
+    superseded by her current assessment - it can only be declined, enforced by the
+    server; ownership and decide-once are unchanged."""
+    from diski9.lucy.research import RevisionSuperseded
+
     _, store = env
     d, rt = desk(store)
     run_id = research_once(d)
@@ -216,10 +221,12 @@ def test_revision_is_pending_until_the_owner_decides(env):
     assert v["finals"]["home"]["categories"] == "-0.15"  # pending: not in the current view
     with pytest.raises(LifecycleError):  # someone else can never decide it
         d.decide(TrustedOwner("00000000-0000-4000-8000-000000000bad"), run_id, seq, "approved")
-    d.decide(owner(), run_id, seq, "approved")
+    with pytest.raises(RevisionSuperseded):  # approval refused by the server
+        d.decide(owner(), run_id, seq, "approved")
     v = d.view(owner(), run_id)
-    assert v["source"] == "revision" and v["seq"] == 1
-    assert v["finals"]["home"]["categories"] == "-0.05"
+    assert v["source"] == "original" and v["finals"]["home"]["categories"] == "-0.15"
+    assert d.decide(owner(), run_id, seq, "declined") == "declined"
+    assert d.view(owner(), run_id)["revisions"][0]["decision"] == "declined"
     with pytest.raises(LifecycleError):  # decided once
         d.decide(owner(), run_id, seq, "declined")
 

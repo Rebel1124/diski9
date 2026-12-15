@@ -211,20 +211,22 @@ CARD_STATE = {
     "pending": "Lucy is trying the reassessment again.",
     "returned": "Already recorded.",
     "answered": "Lucy has already answered this.",
-    "agreed": "Agreement recorded.",
+    "agreed": "Accepted. This is now Lucy's current assessment.",
     "approved": "Approved.",
     "declined": "Declined.",
     "decided_already": "Already decided.",
+    "superseded": "Superseded by Lucy's current assessment.",
     "dismissed": "Not now.",
     "stale": "Out of date. Nothing was done here.",
 }
 
 
 def _card(cards: list, w: str, *, reassessing: bool) -> html.Div:
-    """One inline confirmation card. After a reassessment there is exactly one ("Accept
-    Lucy's reassessment?", S6C): Accept runs the existing approve-revision or
-    record-agreement action; "Not now" writes nothing. Compact, plain football language;
-    the buttons carry signed tokens."""
+    """One inline confirmation card. After a reassessment that changes Lucy's current
+    assessment there is exactly one ("Accept Lucy's reassessment?", Option B): it lists
+    every change it accepts and Accept records the acceptance (the existing agreement
+    round); "Not now" writes nothing. Compact, plain football language; the buttons carry
+    signed tokens."""
     tok, c, words, state = cards[0]
     act = c["act"]
     title = words.get("title")
@@ -238,6 +240,8 @@ def _card(cards: list, w: str, *, reassessing: bool) -> html.Div:
     if words.get("point"):
         lines.append(html.Div(html.Q(words["point"]), className="lucy-cc-point"))
     if words.get("conditions"):
+        if words.get("conditions_note"):  # Option B: conditional parts are never accepted
+            lines.append(html.Div(words["conditions_note"], className="lucy-cc-extra"))
         lines.append(html.Ul([html.Li(x) for x in words["conditions"]], className="lucy-cc-cond"))
     if words.get("extra"):
         lines.append(html.Div(words["extra"], className="lucy-cc-extra"))

@@ -121,7 +121,7 @@ class YourViewDesk:
             raise yp.Refused("invalid_value")
         run = research.latest_sealed(owner, fixture_id)
         problems = research._svc(owner).verify(run.id) if run is not None else []
-        thread, running = None, False
+        thread, running, accepted = None, False, None
         if run is not None and judge is not None:
             try:
                 thread = judge.thread(principal, owner, run.id)
@@ -131,10 +131,15 @@ class YourViewDesk:
                     raise yp.Refused("not_verified") from None
             st = judge.status(owner, run.id) if run is not None else None
             running = bool(st and st.get("running"))
+            if kind == "research" and thread is not None:
+                try:  # Option B: Lucy's current assessment includes accepted reassessments
+                    accepted = judge.accepted_position(principal, owner, run.id)
+                except Exception:  # noqa: BLE001 - never apply an unverifiable position
+                    raise yp.Refused("not_verified") from None
         if kind == "discussed":
             src = yp.judgement_source(run, problems, thread, running=running)
         else:
-            src = yp.research_source(kind, run, problems)
+            src = yp.research_source(kind, run, problems, accepted)
         jh = ((thread or {}).get("current_snapshot") or {}).get("snapshot_hash")
         return src, run, jh
 
@@ -238,7 +243,7 @@ class YourViewDesk:
             # inside the application transaction: lock the source's run row first (every
             # revision and discussion writer conflicts with it), then read the source
             # through this same transaction
-            self.source_lock(conn, x["src"]["run"])
+            self.source_lock(conn, x["src"]["run"], user_id=principal.user_id)
             with ambient.using(conn):
                 src, run, jh = self._source(principal, owner, research, judge, fid, src_kind)
             if src.ident() != x["src"] or jh != x["jh"]:

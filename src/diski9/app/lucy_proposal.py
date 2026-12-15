@@ -8,11 +8,14 @@ nothing; the caller hands it trusted server-side records.
 
 * **Sources (K-2).** One per proposal, never merged:
 
-  - ``research`` - the current research: the latest approved revision, else the
-    original sealed research;
+  - ``research`` - Lucy's current assessment (Option B): the latest approved revision,
+    else the original sealed research, plus every reassessment the owner accepted on the
+    active discussion (then recorded as a ``judgement`` source bound to the accepted
+    snapshot; its unconditional values only);
   - ``original`` - the original sealed research, named explicitly by the owner. When a
     newer approved revision exists it needs the owner's acknowledgement (addendum B.6);
-  - ``discussed`` - Lucy's current collaborative position: the active thread on the
+  - ``discussed`` - Lucy's latest reassessment, not yet accepted (K-2: only on the
+    owner's explicit request, never selected implicitly): the active thread on the
     current anchor, whose current snapshot is the one her latest assessment produced,
     with no owner argument waiting, no condition and nothing pending reassessment.
 
@@ -95,19 +98,20 @@ WORDS = {
     "starting point is no longer the one the Match Lab uses. Its adjustments can't be "
     "applied as they are; it's still there to discuss, and you can enter your own numbers "
     "in the Match Lab. Fresh research is optional and only starts if you ask for it.",
-    "no_discussion": "Lucy and you haven't reached a discussed view for this match yet.",
+    "no_discussion": "Lucy hasn't reassessed anything for this match yet, so there's no "
+    "reassessment to apply.",
     "discussion_superseded": "That discussion belongs to an earlier version of the "
     "research, so it can't be applied.",
     "discussion_out_of_date": "That discussion was based on an earlier starting point, so "
     "it can't be applied.",
     "discussion_waiting": "Lucy hasn't answered your latest point yet, so there's no settled "
-    "discussed view to apply.",
+    "reassessment to apply.",
     "discussion_running": "Lucy is still reassessing your point; ask again when she has answered.",
-    "discussion_conditional": "The discussed view depends on conditions that haven't been "
+    "discussion_conditional": "Lucy's latest reassessment depends on conditions that haven't been "
     "settled, so it can't be applied.",
-    "discussion_pending": "Part of the discussed view is still waiting for Lucy's "
+    "discussion_pending": "Part of Lucy's latest reassessment is still waiting for her "
     "reassessment, so it can't be applied yet.",
-    "discussion_not_lucy": "The discussed view hasn't been endorsed by Lucy, so it can't be "
+    "discussion_not_lucy": "That position hasn't been endorsed by Lucy, so it can't be "
     "applied. You can enter your own numbers in the Match Lab.",
     "view_preserved": "Your saved view was made against an earlier starting point. Open the "
     "Match Lab to revise or reset it before applying Lucy's adjustments.",
@@ -194,8 +198,10 @@ class Source:
 
     @property
     def label(self) -> str:
+        if self.origin == "judgement" and self.kind == "research":
+            return "Lucy's current assessment (includes accepted reassessments)"
         if self.origin == "judgement":
-            return "Lucy's discussed view"
+            return "Lucy's latest reassessment (not yet accepted)"
         if self.origin == "revision":
             return f"Lucy's research (approved revision {self.seq})"
         return "Lucy's original research"
@@ -217,9 +223,11 @@ def _approved(run) -> list:
     return [r for r in run.revisions if r.decision == "approved"]
 
 
-def research_source(kind: str, run, problems: list) -> Source:
-    """``research`` (latest approved revision, else the original) or ``original``, from a
-    sealed run of this owner; refused unless it verifies and is actionable."""
+def research_source(kind: str, run, problems: list, accepted: dict | None = None) -> Source:
+    """``research`` (Lucy's current assessment: the latest approved revision, else the
+    original, with any accepted reassessments) or ``original``, from a sealed run of this
+    owner; refused unless it verifies and is actionable. ``accepted``: the accepted
+    position on the active discussion (``JudgementDesk.accepted_position``)."""
     if run is None:
         raise Refused("no_research")
     if problems or not run.sealed:
@@ -229,6 +237,11 @@ def research_source(kind: str, run, problems: list) -> Source:
     if not run.actionable:
         raise Refused("no_research")
     approved = _approved(run)
+    if kind == "research" and accepted and accepted.get("values"):
+        anchor = accepted.get("anchor") or {}
+        seq = anchor.get("seq") if anchor.get("kind") == "revision" else None
+        return Source("research", "judgement", run.id, seq, accepted["thread_id"],
+                      accepted["snapshot_hash"], _values(accepted["values"]))  # fmt: skip
     if kind == "research" and approved:
         rev = approved[-1]
         return Source("research", "revision", run.id, rev.seq, None, rev.revision_hash,

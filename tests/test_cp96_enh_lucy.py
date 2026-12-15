@@ -396,9 +396,9 @@ def _views(v):
 
     base = select(v, "research")
     return {
-        "Lucy's research": base,
-        "Discussed view": {**base, "view_value": "discussed",
-                           "view_label": "Discussed view (proposed, not approved)"},
+        "Lucy's assessment": base,
+        "Not yet accepted": {**base, "view_value": "discussed",
+                             "view_label": "Latest reassessment (not yet accepted)"},
         "If scenario": {**base, "view_value": "c0", "view_label": "Conditional scenario: if x"},
         "Your scenario": {**base, "view_value": "own",
                           "view_label": "Your scenario (not endorsed by Lucy): change"},
@@ -413,7 +413,7 @@ def test_probabilities_card_has_no_odds_and_equal_fixed_columns(env):
     r, ov, _ = data.detail(D.MAIN)
     with create_app(data, lucy=svc).server.test_request_context("/lucy"):
         card = probabilities_card(data, r, ov, "1X2", research=_views(svc.research_view(D.MAIN))[
-            "Lucy's research"])  # fmt: skip
+            "Lucy's assessment"])  # fmt: skip
         assert card.children[0].children[0].children == "Probabilities"
         for market in ("1X2", "BTTS", "OU25"):
             for short, research in _views(svc.research_view(D.MAIN)).items():
@@ -429,8 +429,7 @@ def test_probabilities_card_has_no_odds_and_equal_fixed_columns(env):
                 assert 1 <= len(notes) <= 2
                 t = _text(block)
                 assert "a proposal only" in t and "margin removed" in t and "SAST" in t
-                label = research.get("view_label") if short != "Lucy's research" else (
-                    "Lucy's research (original research)")  # fmt: skip
+                label = research.get("view_label")  # Option B: always the selected label
                 assert label in t
         # without research: two numeric columns, still equal
         block = probabilities_block(data, r, ov, "1X2")
@@ -442,7 +441,7 @@ def test_probabilities_card_has_no_odds_and_equal_fixed_columns(env):
         mp.setattr(lab, "is_market_implied", lambda _r: True)
         try:
             b = probabilities_block(data, r, ov, "1X2", research=_views(
-                svc.research_view(D.MAIN))["Lucy's research"])  # fmt: skip
+                svc.research_view(D.MAIN))["Lucy's assessment"])  # fmt: skip
         finally:
             mp.undo()
         t = _text(b)
@@ -728,7 +727,7 @@ def test_browser_probabilities_talking_about_popover_reply_and_week(env):
             assert len(set(g["colors"])) == 1 and len(set(g["weights"])) == 1
             assert len(set(g["sizes"])) == 1
             assert g["colors"][0] == "rgb(230, 237, 243)"  # --text, no Lucy blue
-            assert g["headings"][1:] == ["Diski 9 model", "Lucy's research", "Market"]
+            assert g["headings"][1:] == ["Diski 9 model", "Lucy's assessment", "Market"]
         # F: the popover
         assert not x["closed"]["open"] and not x["closed"]["popVisible"]
         assert x["closed"]["nextIsInvite"]

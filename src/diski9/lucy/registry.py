@@ -397,13 +397,53 @@ def _research_view(view: dict | None, numbers: bool) -> dict:
             "point, aim for a natural resolution (never a limit). A settled point is "
             "reopened only by new evidence or a genuinely new consideration.",
         }
-    if numbers and view.get("finals"):
+    # Option B: Lucy's ONE current assessment - the research (anchor) plus every
+    # reassessment the owner accepted. Its figures are the ones every surface shows by
+    # default; the original research and an unaccepted reassessment are named separately.
+    a = view.get("assessment") or {}
+    accepted = a.get("kind") == "accepted"
+    out["lucy_assessment"] = {
+        "basis": "original research with accepted reassessments" if accepted
+        and view.get("source") != "revision" else (
+            "approved revision with accepted reassessments" if accepted else
+            "approved revision" if view.get("source") == "revision" else "original research"),
+        "note": "This is Lucy's current assessment. Use it unless the owner asks about the "
+        "original research or a reassessment they haven't accepted; then say which you use. "
+        "A reassessment the owner hasn't accepted, or a conditional scenario, is never her "
+        "current assessment.",
+    }  # fmt: skip
+    if accepted and (d or {}).get("anchor_values") is not None:
+        from . import current
+
+        out["lucy_assessment"]["accepted_changes"] = [
+            {k: c[k] for k in ("category", "side")}
+            | ({"original": c["before"], "now": c["after"]} if numbers else {})
+            for c in current.scope(d["anchor_values"], a.get("values"))
+        ]  # fmt: skip
+    finals = a.get("finals") or view.get("finals")
+    if numbers and finals:
         out["estimated_goals"] = {
-            side: {"before": f["baseline"], "after": f["final"]}
-            for side, f in view["finals"].items()
+            side: {"before": f["baseline"], "after": f["final"]} for side, f in finals.items()
         }
-        if view.get("probabilities"):
-            out["probabilities_1x2"] = view["probabilities"]
+        probs = a.get("probabilities") or view.get("probabilities")
+        if probs:
+            out["probabilities_1x2"] = probs
+        if accepted and view.get("finals"):
+            out["original_research"] = {
+                "estimated_goals": {s: f["final"] for s, f in view["finals"].items()},
+                "probabilities_1x2": view.get("probabilities"),
+            }  # fmt: skip
+    un = view.get("unaccepted") or {}
+    if un.get("scope"):
+        out["latest_reassessment_not_accepted"] = {
+            "changes": [{k: c[k] for k in ("category", "side")}
+                        | ({"before": c["before"], "after": c["after"]} if numbers else {})
+                        for c in un["scope"]],
+            **({"estimated_goals": {s: f["final"] for s, f in (un.get("finals") or {}).items()},
+                "probabilities_1x2": un.get("probabilities")} if numbers else {}),
+            "note": "Not Lucy's current assessment until the owner accepts it (the card "
+            "under your reply or the Research panel).",
+        }  # fmt: skip
     return out
 
 

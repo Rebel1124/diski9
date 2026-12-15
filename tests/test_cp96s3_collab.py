@@ -293,7 +293,7 @@ def test_scenario_turn_is_free_shown_as_yours_and_never_selected(env):
     assert select(v, "research")["finals"] == v["finals"]  # Lucy's research untouched
     from diski9.app.lucy_reference import _short
 
-    assert _short(sel) == "Your scenario" and _short(select(v, "research")) == "Lucy's research"
+    assert _short(sel) == "Your scenario" and _short(select(v, "research")) == "Lucy's assessment"
     p, owner = svc._owner()
     assert "owner_scenario" not in svc._with_discussion(p, owner, D.MAIN)  # not Lucy's view
     assert v["discussion"] is None and v["revisions"] == []

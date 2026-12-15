@@ -315,42 +315,59 @@ def test_altered_expired_foreign_and_other_match_tokens_are_refused(env):
 
 
 # --------------------------------------------------------------- views
-def test_completed_reassessment_selects_the_discussed_view(env):
+def test_a_reassessment_is_never_selected_implicitly(env):
+    """Option B: Lucy's current assessment stays selected; her unaccepted reassessment is
+    one click away, labelled, and only then do its numbers show."""
     _, store = env
     svc = researched(store)
     challenge(svc)
     v = svc.research_view(D.MAIN)
-    assert svc.view_choice(D.MAIN) == "discussed"
-    sel = select(v, svc.view_choice(D.MAIN))
-    assert sel["view_badge"] == "Proposed (not approved)"
-    assert sel["finals"]["home"]["final"] == v["discussion"]["finals"]["home"]  # 1.31
-    assert sel["probabilities"]["research"]["home"] != v["probabilities"]["research"]["home"]
-    orig = select(v, "research")  # the original research, one click away and unchanged
-    assert orig["finals"] == v["finals"] and orig["view_note"].startswith("Showing Lucy's original")
+    assert svc.view_choice(D.MAIN) == "research"
+    cur = select(v, svc.view_choice(D.MAIN))
+    assert cur["finals"] == v["finals"] and cur["view_badge"] == "Original research"
+    assert cur["view_note"] == "Lucy has a newer reassessment that is not accepted yet."
+    un = select(v, "discussed")
+    assert un["view_badge"] == "Not yet accepted"
+    assert un["view_label"] == "Latest reassessment (not yet accepted)"
+    assert un["finals"]["home"]["final"] == v["unaccepted"]["finals"]["home"]["final"]  # 1.31
+    assert un["probabilities"]["research"]["home"] != v["probabilities"]["research"]["home"]
     assert [k for k, _ in options(v)][:2] == ["research", "discussed"]
-    assert v["source"] == "original"  # nothing approved: the research itself is unchanged
+    assert v["source"] == "original"  # nothing accepted: the research itself is unchanged
 
 
-def test_follow_up_cards_agree_and_decide_are_bound_and_single_use(env):
-    """S6C single card: a reassessment that proposed a revision offers exactly one card
-    (Accept = approve the revision); no agreement card beside it. Agreement and decline
-    stay available, single-use, in the Research panel."""
+def test_accepting_makes_the_reassessment_lucys_current_assessment(env):
     _, store = env
     svc = researched(store)
     challenge(svc)
-    assert card_tokens(svc, act="agree") == []
-    decide = card_tokens(svc, act="decide")
-    assert len(decide) == 1  # Accept reassessment (revision 1)
-    assert confirm.verify(decide[0], user_id=demo_owner().user_id)["dec"] == "approved"
-    panel = svc.panel_tokens(D.MAIN)
-    assert svc.confirm_card(panel["agree"], bound=svc.binding())["outcome"] == "agreed"
-    assert svc.confirm_card(panel["agree"], bound=svc.binding())["outcome"] == "agree_returned"
+    unaccepted = svc.research_view(D.MAIN)["unaccepted"]
+    assert svc.confirm_card(svc.panel_tokens(D.MAIN)["agree"],
+                            bound=svc.binding())["outcome"] == "agreed"  # fmt: skip
     v = svc.research_view(D.MAIN)
-    assert v["agreed"] and v["revisions"][0]["decision"] is None  # agreeing approves nothing
-    decline = svc.panel_tokens(D.MAIN)["decide"][1]["declined"]
-    assert svc.confirm_card(decline, bound=svc.binding())["outcome"] == "declined"
-    assert svc.confirm_card(decide[0], bound=svc.binding())["outcome"] == "decided_already"
-    assert svc.research_view(D.MAIN)["revisions"][0]["decision"] == "declined"
+    cur = select(v, "research")
+    assert cur["view_badge"] == "Current assessment" and cur["view_note"] is None
+    assert cur["finals"] == unaccepted["finals"]  # exactly what was disclosed
+    assert cur["probabilities"] == unaccepted["probabilities"]
+    orig = select(v, "original")  # the sealed research, one click away and unchanged
+    assert orig["finals"] == v["finals"] and orig["view_note"].startswith("Showing Lucy's")
+    assert [k for k, _ in options(v)] == ["research", "original"]
+    assert v["revisions"] == []  # accepting never creates a revision
+
+
+def test_follow_up_card_is_bound_and_single_use(env):
+    """Option B single card: a reassessment that would change Lucy's assessment offers
+    exactly one acceptance card; the Research panel offers the same acceptance. No
+    revision card."""
+    _, store = env
+    svc = researched(store)
+    challenge(svc)
+    assert card_tokens(svc, act="decide") == []
+    (acc,) = card_tokens(svc, act="agree")
+    c = confirm.verify(acc, user_id=demo_owner().user_id)
+    assert c["x"]["scope"] == svc.research_view(D.MAIN)["unaccepted"]["scope"]
+    assert svc.confirm_card(acc, bound=svc.binding())["outcome"] == "agreed"
+    assert svc.confirm_card(acc, bound=svc.binding())["outcome"] == "agree_returned"
+    v = svc.research_view(D.MAIN)
+    assert v["agreed"] and v["revisions"] == []
 
 
 def test_agreement_binds_the_displayed_state(env):
@@ -455,10 +472,11 @@ def test_findings_follow_the_selected_view(env):
     with app.server.test_request_context("/lucy"):
         _, c = svc.set_context(None, D.MAIN)
         t = _text(findings(svc, c))
-        assert "Proposed (not approved)" in t and "instead of" in t and "−0.20 xG" in t
-        svc.choose_view(D.MAIN, "research")
+        assert "Lucy has a newer reassessment that is not accepted yet." in t
+        assert "Reassessed instead of" not in t
+        svc.choose_view(D.MAIN, "discussed")
         t = _text(findings(svc, c))
-        assert "Showing Lucy's original research (a discussed view exists)." in t
+        assert "Not yet accepted" in t and "instead of" in t and "−0.20 xG" in t
 
 
 def test_validation_details_are_consolidated_and_tools_see_only_validated_research():
@@ -668,23 +686,27 @@ const { chromium } = require('playwright');
     r.after = await p.locator('.lucy-page .lucy-transcript').innerText();
     r.reference = await p.locator('.lucy-ref').innerText();
     r.findingsAfter = await p.locator('.lucy-findings').innerText();
-    await shot('assessed', '.lucy-page .lucy-cc-decide');
-    await shot('reference_discussed', '.lucy-ref .lucy-view-bar');
-    // the original research is one click away
-    await p.locator('.lucy-ref .lucy-view-toggle label', { hasText: "Lucy's research" }).click();
-    await p.waitForFunction(() => document.querySelector('.lucy-findings').innerText.includes('Showing Lucy\'s original research'), null, { timeout: 10000 });
-    r.original = await p.locator('.lucy-ref').innerText();
-    await shot('reference_original', '.lucy-ref .lucy-view-bar');
-    // S6C: exactly one actionable card for the reassessment; Accept approves the revision
-    await p.locator('.lucy-ref .lucy-view-toggle label', { hasText: 'Discussed view' }).click();
+    await shot('assessed', '.lucy-page .lucy-cc-agree');
+    await shot('reference_current', '.lucy-ref .lucy-view-bar');
+    // Option B: her unaccepted reassessment is one click away, never selected for the owner
+    r.selectedAfter = await p.locator('.lucy-ref .lucy-view-badge').innerText();
+    await p.locator('.lucy-ref .lucy-view-toggle label', { hasText: 'Latest reassessment' }).click();
+    await p.waitForFunction(() => document.querySelector('.lucy-findings').innerText.includes('Not yet accepted'), null, { timeout: 10000 });
+    r.unaccepted = await p.locator('.lucy-ref').innerText();
+    await shot('reference_unaccepted', '.lucy-ref .lucy-view-bar');
+    await p.locator('.lucy-ref .lucy-view-toggle label', { hasText: "Lucy's assessment" }).click();
     await p.waitForTimeout(500);
+    // exactly one actionable card for the reassessment; Accept makes it current
     r.cardCount = await p.locator('.lucy-page .lucy-cc').count();
-    r.agreeCards = await p.locator('.lucy-page .lucy-cc-agree').count();
-    r.revision = await p.locator('.lucy-page .lucy-cc-decide').innerText();
-    await shot('revision', '.lucy-page .lucy-cc-decide');
-    await p.locator('.lucy-page .lucy-cc-decide button', { hasText: 'Accept reassessment' }).click();
-    await p.waitForSelector('.lucy-page .lucy-cc-decide .lucy-cc-done', { timeout: 10000 });
-    r.accepted = await p.locator('.lucy-page .lucy-cc-decide').innerText();
+    r.decideCards = await p.locator('.lucy-page .lucy-cc-decide').count();
+    r.acceptCard = await p.locator('.lucy-page .lucy-cc-agree').innerText();
+    await shot('acceptance', '.lucy-page .lucy-cc-agree');
+    await p.locator('.lucy-page .lucy-cc-agree button', { hasText: 'Accept reassessment' }).click();
+    await p.waitForSelector('.lucy-page .lucy-cc-agree .lucy-cc-done', { timeout: 10000 });
+    r.accepted = await p.locator('.lucy-page .lucy-cc-agree').innerText();
+    await p.waitForFunction(() => document.querySelector('.lucy-ref').innerText.includes('Current assessment'), null, { timeout: 10000 });
+    r.refAccepted = await p.locator('.lucy-ref').innerText();
+    await shot('reference_accepted', '.lucy-ref .lucy-view-bar');
     // R4: the owner's own scenario, free, never Lucy's view and never selected for them
     await say("What if Brookvale's squad adjustment were -0.30?");
     r.scenarioReply = await p.locator('.lucy-page .lucy-msg.lucy:not(.welcome):not(.typing)').last().innerText();
@@ -747,15 +769,17 @@ def test_browser_conversation_journey(env):
         assert "understates it" in r["after"], (w, r["after"][-400:])
         assert "So I'd now put Brookvale's Squad & Availability adjustment at" in r["after"], w
         assert "Partly agrees" not in r["after"], w  # no outcome label (R3)
-        assert "Proposed (not approved)" in r["reference"] and "Discussed view" in r["reference"]
-        assert "Original research" in r["original"], w
-        assert r["cardCount"] == 1 and r["agreeCards"] == 0, (w, r["cardCount"])  # S6C
-        assert "Accept Lucy's reassessment?" in r["revision"], w
-        assert "Brookvale — Squad & Availability" in r["revision"], w
-        assert "Before −0.15 xG" in r["revision"] and "Lucy now −0.20 xG" in r["revision"], w
-        assert "Accept reassessment" in r["revision"] and "Not now" in r["revision"], w
-        assert "Your View is not changed" in r["revision"], w
-        assert "Approved." in r["accepted"], w
+        assert "Latest reassessment (not yet accepted)" in r["reference"], w
+        assert r["selectedAfter"] == "Original research", w  # never selected implicitly
+        assert "Not yet accepted" in r["unaccepted"], w
+        assert r["cardCount"] == 1 and r["decideCards"] == 0, (w, r["cardCount"])
+        assert "Accept Lucy's reassessment?" in r["acceptCard"], w
+        assert "Brookvale — Squad & Availability" in r["acceptCard"], w
+        assert "Before −0.15 xG" in r["acceptCard"] and "Lucy now −0.20 xG" in r["acceptCard"], w
+        assert "Accept reassessment" in r["acceptCard"] and "Not now" in r["acceptCard"], w
+        assert "Your View is not changed" in r["acceptCard"], w
+        assert "Accepted. This is now Lucy's current assessment." in r["accepted"], w
+        assert "Original research" in r["refAccepted"], w  # one click away once accepted
         assert "understates it" in r["dock"], w  # the same thread in the floating assistant
         assert "your scenario" in r["scenarioReply"].lower(), w
         assert "Your scenario" not in r["selectedBefore"], w  # never selected for the owner

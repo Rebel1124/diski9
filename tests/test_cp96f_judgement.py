@@ -77,7 +77,10 @@ def test_challenge_needs_confirmation_and_one_settled_reservation(env):
     assert assessment_reserved_usd() == Decimal("0.085000")
 
 
-def test_research_backed_reassessment_becomes_a_pending_revision(env):
+def test_research_backed_reassessment_stays_collaborative_until_accepted(env):
+    """Option B: a reassessment resting on research evidence no longer proposes a formal
+    revision; accepting it makes it Lucy's current assessment, the sealed research and
+    the anchor unchanged."""
     _, store = env
     svc, run_id = researched(store)
     svc.research_challenge(run_id, "You've underplayed it: his replacement has scored once "
@@ -88,14 +91,16 @@ def test_research_backed_reassessment_becomes_a_pending_revision(env):
     assert d["rounds"][1]["outcome"] == "Agrees" and "-0.25" in d["rounds"][1]["rationale"]
     assert d["active"][0]["relation"] == "overrides_research_effect"
     assert d["finals"]["home"] == "1.26"  # 1.51 - 0.25
-    rev = v["revisions"][0]
-    assert rev["decision"] is None and rev["proposed_by"] == "assistant"
-    assert v["source"] == "original"  # pending: Lucy's research view unchanged
-    assert v["finals"]["home"]["final"] == "1.36"
-    svc.research_decide(run_id, rev["seq"], "approved")  # the owner's explicit approval
+    assert v["revisions"] == []  # never a formal revision from conversation
+    assert v["source"] == "original" and v["finals"]["home"]["final"] == "1.36"
+    assert v["unaccepted"]["finals"]["home"]["final"] == "1.26"
+    assert v["assessment"]["finals"]["home"]["final"] == "1.36"  # not current until accepted
+    svc.research_agree(run_id)  # the owner's explicit acceptance
     v = svc.research_view(D.MAIN)
-    assert v["source"] == "revision" and v["finals"]["home"]["final"] == "1.26"
-    assert v["discussion"] is None  # the old thread is anchored to superseded research
+    assert v["assessment"]["kind"] == "accepted"
+    assert v["assessment"]["finals"]["home"]["final"] == "1.26"
+    assert v["source"] == "original" and v["finals"]["home"]["final"] == "1.36"
+    assert v["discussion"]["anchor"]["kind"] == "original"  # acceptance never moves it
     sealed = svc.runtime.repo_for(owner()).get(run_id)
     assert sealed.record["proposal"]["categories"][1]["home"] == "-0.15"  # never rewritten
 
@@ -169,9 +174,11 @@ def test_discussion_ui_confirmation_and_implications(env):
         assert "Continue the conversation with her in the chat." in t
         svc.research_challenge(run_id, "His replacement rarely gets into the box.",
                                target=TARGET, confirmed=True)  # fmt: skip
+        t = _text(findings(svc, c))  # Lucy's assessment stays selected
+        assert "not accepted yet" in t and "Accept reassessment" in t
         svc.choose_view(D.MAIN, "discussed")
         t = _text(findings(svc, c))
-        assert "Proposed (not approved)" in t and "instead of" in t
+        assert "Not yet accepted" in t and "instead of" in t
 
 
 def test_no_your_view_or_portfolio_writer_in_collaboration():
@@ -224,20 +231,21 @@ def test_one_anchor_across_findings_reference_and_conversation(env):
                            "all season.", target=TARGET, confirmed=True)  # fmt: skip
     _, _, _, tool = _surfaces(svc, store, data)
     assert tool["discussion"]["changes_in_discussion"][0]["relation"]  # discussion is shown
-    assert tool["based_on"]["research"] == "Original research"  # pending: anchor unchanged
-    assert tool["what_could_change_it"]["pending_revisions"]
-    svc.research_decide(run_id, svc.research_view(D.MAIN)["revisions"][0]["seq"], "approved")
+    assert tool["based_on"]["research"] == "Original research"  # anchor unchanged
+    assert tool["lucy_assessment"]["basis"] == "original research"
+    assert tool["estimated_goals"]["home"]["after"] == "1.36"  # not current until accepted
+    un = tool["latest_reassessment_not_accepted"]
+    assert un["estimated_goals"]["home"] == "1.26" and un["changes"][0]["after"] == "-0.25"
+    svc.research_agree(run_id)
 
     v, panel, ref, tool = _surfaces(svc, store, data)
-    assert v["anchor"]["kind"] == "revision" and v["anchor"]["seq"] == 1
-    assert "Approved revision 1" in panel
-    assert "Lucy's research (approved revision 1)" in ref
-    assert tool["based_on"] == {**tool["based_on"], "research": "Approved revision 1",
-                                "revision": 1, "run": run_id}  # fmt: skip
+    assert v["anchor"]["kind"] == "original"  # acceptance never moves the anchor
+    assert "Lucy's current assessment includes your accepted reassessments" in panel
+    assert tool["lucy_assessment"]["basis"] == "original research with accepted reassessments"
     assert tool["estimated_goals"]["home"]["after"] == "1.26"  # the same numbers everywhere
-    # Stage 2 (A): the numbers appear once, in the Match Reference (no Impact duplicate)
-    assert "1.26" in ref and "1.26" not in panel
-    assert "discussion" not in tool  # the earlier discussion rested on superseded research
+    assert tool["original_research"]["estimated_goals"]["home"] == "1.36"
+    assert "latest_reassessment_not_accepted" not in tool
+    assert tool["probabilities_1x2"] == v["assessment"]["probabilities"]
 
 
 def test_research_age_is_not_evidence_freshness(env):

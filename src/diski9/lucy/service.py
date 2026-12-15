@@ -30,7 +30,7 @@ from diski9.research_providers import pricing
 from diski9.research_service.investigate import usage_summary
 from diski9.research_service.settings import TrustedOwner
 
-from . import cards, confirm, unsaved
+from . import cards, confirm, current, unsaved
 from .assistant import LUCY, Assistant
 from .challenges import DraftCollector, rejected_in
 from .context import ContextError, MatchContext, resolve_context
@@ -431,14 +431,7 @@ class LucyService:
                 c = confirm.verify(tok, user_id=p.user_id, now=0)  # expiry shown, not hidden
             except confirm.TokenInvalid:
                 continue
-            words = cards.describe(
-                c,
-                home=home,
-                away=away,
-                view=view,
-                changes=session.revision_info.get((fixture_id, c.get("rev"))),
-                number=session.assessment_numbers.get((fixture_id, seq)),
-            )
+            words = cards.describe(c, home=home, away=away, view=view)
             state = session.card_state.get(c["n"])
             if state is None:  # never show a button that can no longer act
                 state = cards.current_state(c, view, latest)
@@ -492,9 +485,13 @@ class LucyService:
                 elif c["act"] == "agree":
                     r = self.judge.agree_bound(p, owner, c)
                 else:
+                    from .research import RevisionSuperseded
+
                     try:
                         self.desk.decide(owner, c["run"], c["rev"], c["dec"])
                         r = {"outcome": c["dec"]}
+                    except RevisionSuperseded:
+                        r = {"outcome": "superseded"}
                     except Exception:  # noqa: BLE001 - set once: already decided
                         r = {"outcome": "decided_already"}
         except StaleReply:
@@ -554,21 +551,9 @@ class LucyService:
         seqs = self.sessions.persist(s, fid, [turn])
         if not seqs:
             return
+        # Option B: Lucy's accepted assessment stays the selected view; an unaccepted
+        # reassessment is never selected implicitly (it is one click away, labelled)
         view = self._with_discussion(p, owner, fid)
-        d = (view or {}).get("discussion") or {}
-        if result.get("outcome") == "assessed" and d.get("active") and d.get("finals"):
-            # a valid new unconditional discussed view is selected automatically; the
-            # original research stays one click away; conditional scenarios never are
-            with s.lock:
-                s.view_choice[fid] = "discussed"
-        if result.get("revision") is not None:
-            with s.lock:
-                s.revision_info[(fid, int(result["revision"]))] = list(
-                    result.get("revision_changes") or ()
-                )
-        if result.get("number"):
-            with s.lock:
-                s.assessment_numbers[(fid, seqs[-1])] = dict(result["number"])
         for tok in cards.follow_up_tokens(view, result, user_id=p.user_id, fixture_id=fid,
                                           reply_seq=seqs[-1]):  # fmt: skip
             with s.lock:
@@ -595,15 +580,17 @@ class LucyService:
         out: dict = {"decide": {}, "agree": None}
         for r in v.get("revisions") or ():
             if not r.get("decision"):
+                # Option B (D-4): a revision Lucy proposed in conversation is superseded by
+                # her current assessment: decline only (the server refuses approval too)
+                kinds = ("declined",) if r.get("proposed_by") == "assistant" else (
+                    "approved", "declined")  # fmt: skip
                 out["decide"][r["seq"]] = {
                     d: confirm.mint(act="decide", revision=int(r["seq"]), decision=d, **common)
-                    for d in ("approved", "declined")
+                    for d in kinds
                 }
-        d = v.get("discussion") or {}
-        if d.get("active") and not d.get("agreed_current") and d.get("status") == "active":
-            out["agree"] = confirm.mint(act="agree", thread_id=d.get("thread_id"),
-                                        parent=d.get("last_hash"),
-                                        snapshot=d.get("snapshot_hash"), **common)  # fmt: skip
+        # the same scope-bound acceptance the conversation card offers
+        out["agree"] = cards.acceptance_token(v, user_id=p.user_id, fixture_id=fixture_id,
+                                              reply_seq=seq)  # fmt: skip
         return out
 
     def assessing(self, fixture_id) -> bool:
@@ -813,7 +800,44 @@ class LucyService:
             except Exception:  # noqa: BLE001 - discussion unavailable: findings still shown
                 d = None
             v = {**v, "discussion": d, "agreed": bool(d and d.get("agreed_current"))}
+        if v and v.get("available"):
+            v = {**v, **self._assessment(owner, v)}
         return v
+
+    def _assessment(self, owner, v: dict) -> dict:
+        """Option B: Lucy's one current assessment (``assessment``) and, separately, her
+        latest reassessment not yet accepted (``unaccepted``, only when accepting it would
+        change something). Every consumer reads these two; both are computed by the
+        research's own deterministic calculation from stored values."""
+        d = v.get("discussion") or {}
+        acc = d.get("accepted") if d.get("status") == "active" else None
+        anchor_values = d.get("anchor_values") or current.values_of_factors(v)
+        if acc and not current.scope(anchor_values, acc.get("values")):
+            acc = None  # an agreement that changed nothing unconditional (e.g. conditional)
+        out = {"assessment": {
+            "kind": "accepted" if acc else "research",
+            "anchor": v.get("anchor"),
+            "accepted_seq": (acc or {}).get("seq"),
+            "accepted_snapshot": (acc or {}).get("snapshot_hash"),
+            "values": (acc or {}).get("values") or anchor_values,
+            "finals": v.get("finals"),
+            "probabilities": v.get("probabilities"),
+        }, "unaccepted": None}  # fmt: skip
+        if acc and v.get("state") in ("A", "B"):
+            calc = self.desk.assessment(owner, v["run_id"], acc["values"])
+            if calc:
+                out["assessment"].update(calc)
+        scope = d.get("scope") or []
+        if scope and d.get("status") == "active" and v.get("state") in ("A", "B"):
+            calc = self.desk.assessment(owner, v["run_id"], d.get("latest_values") or {})
+            if calc:
+                out["unaccepted"] = {
+                    "values": d.get("latest_values"),
+                    "scope": scope,
+                    "snapshot_hash": d.get("snapshot_hash"),
+                    **calc,
+                }
+        return out
 
     def research_decide(self, run_id: str, seq: int, decision: str) -> str:
         _, owner = self._owner()

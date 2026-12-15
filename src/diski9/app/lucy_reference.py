@@ -96,8 +96,8 @@ def _research_goals(research: dict | None):
 def research_label(research: dict) -> str:
     """The research anchor in the same words as ``lucy.research.anchor_label`` (tested
     equal; this module imports nothing from the Lucy package)."""
-    if research.get("view_value") not in (None, "research") and research.get("view_label"):
-        return research["view_label"]  # the discussed view or a conditional scenario
+    if research.get("view_label"):
+        return research["view_label"]  # the selected view, labelled (Option B)
     a = research.get("anchor") or {}
     src = (
         f"approved revision {a.get('seq')}" if a.get("kind") == "revision" else "original research"
@@ -109,12 +109,14 @@ def _short(research: dict | None) -> str:
     """The research column's short name for the selected view."""
     v = (research or {}).get("view_value")
     if v == "discussed":
-        return "Discussed view"
+        return "Not yet accepted"
+    if v == "original":
+        return "Original research"
     if v == "own":
         return "Your scenario"  # R4: never presented as Lucy's research
     if isinstance(v, str) and v.startswith("c"):
         return "If scenario"
-    return "Lucy's research"
+    return "Lucy's assessment"
 
 
 def view_toggle(research: dict | None):

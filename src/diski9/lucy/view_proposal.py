@@ -31,9 +31,10 @@ DESCRIPTION = (
     "saved Your View for this match, only when the owner asks to use, apply or preview them "
     "(for example 'apply your research to my view', 'use the adjustments we agreed on', "
     "'only the Fitness changes'). "
-    "source: 'research' for your current research (the approved revision if any); "
-    "'original' only when the owner explicitly asks for it; 'discussed' for the view you "
-    "and the owner reached in discussion. areas: only the areas the owner named (empty for "
+    "source: 'research' for your current assessment (your research with every "
+    "reassessment the owner accepted); 'original' only when the owner explicitly asks for "
+    "the original research; 'discussed' only when the owner explicitly asks for your latest "
+    "reassessment that they haven't accepted. areas: only the areas the owner named (empty for "
     "all); side: 'home' or 'away' only if they named one team. You never supply numbers: "
     "the server takes them from the stored research or discussion, checks they still apply "
     "and shows the exact changes after your reply. 'requested' means only that: never say "
@@ -47,14 +48,14 @@ WORDS = {
     "no_research": "There's no research with numbers for this match yet, so there's "
     "nothing to apply.",
     "words_only": "This match has no numerical starting point, so there's nothing to apply.",
-    "no_discussion": "You and the owner haven't reached a discussed view for this match.",
+    "no_discussion": "You haven't reassessed anything for this match yet.",
     # CP9.7 Stage 4B C2: the same discussion states the card refuses, checked here first
     "discussion_waiting": "The owner's latest point in the discussion hasn't been answered by "
-    "a completed reassessment, so there's no settled discussed view to apply. Nothing was "
+    "a completed reassessment, so there's no settled reassessment to apply. Nothing was "
     "prepared or saved. The owner can ask you to try that point again to complete it.",
     "discussion_out_of_date": "That discussion belongs to an earlier version of the research "
     "or starting point, so it can't be applied. Nothing was prepared or saved.",
-    "discussion_conditional": "The discussed view depends on conditions that haven't been "
+    "discussion_conditional": "Your latest reassessment depends on conditions that haven't been "
     "settled, so it can't be applied. Nothing was prepared or saved.",
     # the card's own outcomes that the service gives before the desk is reached
     "invalid": "This proposal can't be used, so nothing was saved.",

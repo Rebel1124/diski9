@@ -1,12 +1,15 @@
 """Inline confirmation cards in Lucy's conversation (CP9.6 Stage 3, plan §2.1, §4A A-D).
 
 Cards are offered under a saved Lucy-side turn and carry signed tokens (:mod:`.confirm`).
-Three kinds of consequential action stay distinct:
+Consequential actions stay distinct:
 
 * **a paid reassessment** (``challenge``, and ``retry`` of an argument whose assessment
   did not complete): Lucy independently reassesses the owner's point;
-* **a proposed revision** (``decide``): approve or decline a formal change to her research;
-* **a recorded agreement** (``agree``): with the discussed view, naming every condition.
+* **accepting Lucy's reassessment** (``agree``; Option B, owner-approved 15 Dec 2026): one
+  card for any change to her current assessment, evidence-based or a judgement, binding
+  and disclosing every change it accepts (the existing agreement round);
+* **a legacy revision decision** (``decide``): only from the Research panel; a revision
+  Lucy proposed in conversation before Option B is decline-only.
 
 None of them applies anything to Your View, selections, bets or portfolios (CP9.7).
 
@@ -53,12 +56,14 @@ OUTCOMES = {
     "retry_started": "Lucy is trying the reassessment again.",
     "retry_answered": "Lucy has already answered that point.",
     "busy": "Lucy is already reassessing this.",
-    "agreed": "Your agreement with the discussed view is recorded. Nothing is applied to "
-    "Your View.",
-    "agree_returned": "Your agreement was already recorded.",
+    "agreed": "Lucy's reassessment is accepted: it is now her current assessment. Your "
+    "View is not changed.",
+    "agree_returned": "That reassessment was already accepted.",
     "approved": "Revision approved. Lucy's research now uses it.",
     "declined": "Revision declined. Lucy's research is unchanged.",
     "decided_already": "That revision has already been decided.",
+    "superseded": "That earlier revision is superseded by Lucy's current assessment; it "
+    "can only be declined.",
     "insufficient_allowance": "The AI allowance left this month can't cover a reassessment "
     "(up to US${needed:.2f}).",
     "frozen": "This discussion was based on research that has since been revised.",
@@ -115,35 +120,34 @@ NOT_STARTED = {
 
 def follow_up_tokens(view: dict, result: dict, *, user_id: str, fixture_id: int,
                      reply_seq: int) -> list[str]:  # fmt: skip
-    """The cards under a completed assessment. S6C single-card correction (owner-approved
-    15 Dec 2026): exactly ONE actionable card per reassessment, "Accept Lucy's
-    reassessment?", built on an existing approval action:
-
-    * A. the assessment proposed a research revision: the approve-revision action only
-      (no agreement card beside it; declining stays available in the Research panel);
-    * B. otherwise, a changed discussed view not yet agreed: the record-agreement action
-      (its conditions, if any, travel with it).
-
-    "Not now" writes nothing. Agreement never approves a revision, a revision is never
-    approved without its own card, and neither applies anything to Your View."""
-    out: list[str] = []
-    run_id = (view or {}).get("run_id")
-    d = (view or {}).get("discussion") or {}
-    common = {"user_id": user_id, "fixture_id": fixture_id, "reply_seq": reply_seq,
-              "run_id": run_id}  # fmt: skip
+    """The card under a completed assessment (Option B): exactly ONE "Accept Lucy's
+    reassessment?" card, and only when accepting would change her current assessment
+    (``view["unaccepted"]``: every slot that differs from her accepted values, earlier
+    unaccepted changes included). No card when she kept her position, when only a
+    conditional scenario changed, or when the discussion is not active."""
     if result.get("outcome") != "assessed":
-        # R5: no retry card; asking again in conversation retries the waiting point
-        return out
-    rev = result.get("revision")
-    if rev is not None:  # A: the revision decides the accepted position
-        out.append(confirm.mint(act="decide", revision=int(rev), decision="approved",
-                                **common))  # fmt: skip
-        return out
-    if d.get("active") and not d.get("agreed_current"):  # B
-        out.append(confirm.mint(act="agree", thread_id=d.get("thread_id"),
-                                parent=d.get("last_hash"), snapshot=d.get("snapshot_hash"),
-                                **common))  # fmt: skip
-    return out
+        return []  # R5: no retry card; asking again in conversation retries the point
+    tok = acceptance_token(view, user_id=user_id, fixture_id=fixture_id, reply_seq=reply_seq)
+    return [tok] if tok else []
+
+
+def acceptance_token(view: dict | None, *, user_id: str, fixture_id: int,
+                     reply_seq: int) -> str | None:  # fmt: skip
+    """A signed acceptance of exactly the current snapshot and its full scope (the scope
+    and its digest are bound into the token; any later round makes it stale)."""
+    from . import current
+
+    v = view or {}
+    d = v.get("discussion") or {}
+    un = v.get("unaccepted") or {}
+    scope = un.get("scope") or []
+    if not scope or d.get("status") != "active" or not d.get("thread_id"):
+        return None
+    return confirm.mint(act="agree", user_id=user_id, fixture_id=fixture_id,
+                        reply_seq=reply_seq, run_id=v.get("run_id"),
+                        thread_id=d.get("thread_id"), parent=d.get("last_hash"),
+                        snapshot=d.get("snapshot_hash"),
+                        bind={"scope": scope, "digest": current.scope_digest(scope)})  # fmt: skip
 
 
 def number_line(number: dict | None, *, home: str, away: str) -> str:
@@ -178,9 +182,6 @@ def result_turn(result: dict, *, home: str = "the home side",
         line = number_line(result.get("number"), home=home, away=away)
         if line:
             text += f"\n\n{line}"
-        if result.get("revision") is not None:
-            text += ("\n\nThis rests on evidence in my research, so I've proposed it as a "
-                     "formal revision. It only takes effect if you accept it.")  # fmt: skip
         return "lucy", text, "ok"
     if oc in ("answered", "busy"):
         return "", "", ""  # nothing to report: already answered, or in flight elsewhere
@@ -189,22 +190,6 @@ def result_turn(result: dict, *, home: str = "the home side",
     why = WHY.get(result.get("reason") or oc, "")
     text = FAILED_NOTICE.format(why=why) + (CHARGED if charged else "")
     return "notice", text, "failed"
-
-
-def revision_lines(changes, *, home: str, away: str) -> list[tuple[str, str]]:
-    """``[(team - area, before -> after), ...]`` for a revision card; empty when the
-    change is not known here (for example after a restart): the card then shows its
-    heading only, and the findings panel still lists the pending revision."""
-    out = []
-    for c in changes or ():
-        try:
-            before, after = Decimal(str(c["before"])), Decimal(str(c["after"]))
-        except Exception:  # noqa: BLE001 - not shown rather than shown wrongly
-            continue
-        team = home if c.get("side") == "home" else away
-        area = AREAS.get(c.get("category"), c.get("category"))
-        out.append((f"{team} — {area}", f"{_xg(before).removesuffix(' xG')} → {_xg(after)}"))
-    return out
 
 
 def current_state(claims: dict, view: dict | None, latest_seq: int | None) -> str | None:
@@ -227,6 +212,12 @@ def current_state(claims: dict, view: dict | None, latest_seq: int | None) -> st
         if (d.get("status") != "active" or d.get("last_hash") != claims.get("parent")
                 or d.get("snapshot_hash") != claims.get("snap")):  # fmt: skip
             return "stale"
+        from . import current
+
+        bound = (claims.get("x") or {}).get("digest")
+        now_scope = ((view or {}).get("unaccepted") or {}).get("scope") or []
+        if bound is not None and bound != current.scope_digest(now_scope):
+            return "stale"  # what acceptance would cover is no longer what was disclosed
         return None
     if act == "retry":
         w = d.get("awaiting_assessment") or {}
@@ -241,49 +232,86 @@ def current_state(claims: dict, view: dict | None, latest_seq: int | None) -> st
 
 
 ACCEPT_TITLE = "Accept Lucy's reassessment?"
-ACCEPT_GO = "Accept reassessment"
-ACCEPT_REVISION = (
-    "Accepting saves this as an approved revision of Lucy's research. Your "
-    "original sealed research stays available. Your View is not changed."
+ACCEPT_COST = (
+    "Accepting updates Lucy's current assessment. Her original sealed research stays "
+    "available. Your View is not changed."
 )
-ACCEPT_AGREEMENT = (
-    "Accepting records your agreement with Lucy's reassessed view. Lucy's "
-    "research is not changed. Your View is not changed."
+ACCEPT_CONDITIONAL = "These stay conditional and are not part of her current assessment:"
+LATER = (
+    "Not now. Nothing was saved; Lucy's current assessment is unchanged. You can accept "
+    "this later from the Research panel."
 )
-ACCEPT_CONDITIONAL = (
-    "Your agreement holds only if these conditions hold; while they're "
-    "open, this view can't be applied to Your View."
-)
-LATER_REVISION = (
-    "Not now. Nothing was saved; you can still approve or decline this "
-    "revision in the Research panel."
-)
-LATER_AGREEMENT = "Not now. Nothing was recorded."
+BASIS_WORDS = {
+    "verified_fact": "verified evidence",
+    "credible_observation": "a credible report (not verified)",
+    "owner_observation": "your observation, judged by Lucy (not a verified fact)",
+    "subjective_judgement": "a football judgement (not a verified fact)",
+    "inference": "reasoning from the evidence",
+    "assumption": "an assumption (not a verified fact)",
+}
 
 
-def assessment_lines(number: dict | None, *, home: str, away: str) -> list[tuple[str, str]]:
-    """``[(team - area, "Before … · You suggested … · Lucy now …")]`` for a reassessment
-    card, from the assessment's own figures; empty when they are not known here (after a
-    restart): the card then falls back to the revision's change, or its heading."""
-    try:
-        before, after = Decimal(str(number["before"])), Decimal(str(number["after"]))
-    except Exception:  # noqa: BLE001 - not shown rather than shown wrongly
+def go_words(n: int) -> str:
+    """The Accept button: one change, both changes, or all N."""
+    return "Accept reassessment" if n <= 1 else (
+        "Accept both changes" if n == 2 else f"Accept all {n} changes")  # fmt: skip
+
+
+def basis_line(view: dict | None) -> str | None:
+    """The basis of Lucy's latest reassessment, in plain words (internal classification
+    kept; a judgement is never presented as a verified fact)."""
+    d = (view or {}).get("discussion") or {}
+    last = next((r for r in reversed(d.get("rounds") or ()) if r.get("who") == "lucy"), None)
+    kinds = [k for k in (last or {}).get("kinds") or () if k in BASIS_WORDS]
+    if not kinds:
+        return None
+    words = list(dict.fromkeys(BASIS_WORDS[k] for k in kinds))
+    return "Basis: " + "; ".join(words) + "."
+
+
+def _primary(view: dict | None, scope: list[dict]) -> tuple[int, str | None]:
+    """The index in ``scope`` of the owner's latest point (shown first), and the value
+    the owner suggested for it, both read from the stored discussion."""
+    d = (view or {}).get("discussion") or {}
+    last = next((r for r in reversed(d.get("rounds") or ()) if r.get("who") == "owner"
+                 and (r.get("target") or {}).get("category")), None)  # fmt: skip
+    t = (last or {}).get("target") or {}
+    for i, sl in enumerate(scope):
+        if sl["category"] == t.get("category") and sl["side"] == t.get("side"):
+            return i, (last or {}).get("suggested")
+    return 0, None
+
+
+def scope_lines(scope: list[dict], view: dict | None, *, home: str,
+                away: str) -> list[tuple[str, str]]:  # fmt: skip
+    """``[(team - area, figures)]`` for every change the acceptance covers: the owner's
+    latest point first ("Before … · You suggested … · Lucy now …"), then each earlier
+    unaccepted change ("Also included, not yet accepted: …"). Everything comes from
+    stored records (the bound scope and the saved discussion), so it is the same after a
+    restart."""
+    if not scope:
         return []
-    team = home if number.get("side") == "home" else away
-    area = AREAS.get(number.get("category"), number.get("category"))
-    parts = [f"Before {_xg(before)}"]
-    sug = number.get("suggested")
-    if sug not in (None, ""):
-        with suppress(ArithmeticError):
-            parts.append(f"You suggested {_xg(Decimal(str(sug)))}")
-    parts.append(f"Lucy now {_xg(after)}")
-    return [(f"{team} — {area}", " · ".join(parts))]
+    first, suggested = _primary(view, scope)
+    out = []
+    for i, sl in enumerate([scope[first], *[x for j, x in enumerate(scope) if j != first]]):
+        try:
+            before, after = Decimal(str(sl["before"])), Decimal(str(sl["after"]))
+        except Exception:  # noqa: BLE001 - not shown rather than shown wrongly
+            continue
+        team = home if sl.get("side") == "home" else away
+        where = f"{team} — {AREAS.get(sl.get('category'), sl.get('category'))}"
+        parts = [f"Before {_xg(before)}"]
+        if i == 0 and suggested not in (None, ""):
+            with suppress(ArithmeticError):
+                parts.append(f"You suggested {_xg(Decimal(str(suggested)))}")
+        parts.append(f"Lucy now {_xg(after)}")
+        text = " · ".join(parts)
+        out.append((where, text if i == 0 else f"Also included, not yet accepted: {text}"))
+    return out
 
 
-def describe(claims: dict, *, home: str, away: str, view: dict | None,
-             changes=None, number: dict | None = None) -> dict:  # fmt: skip
-    """The card's words for rendering (from the verified token's claims). A ``decide`` or
-    ``agree`` card in the conversation is the single reassessment card."""
+def describe(claims: dict, *, home: str, away: str, view: dict | None) -> dict:
+    """The card's words for rendering (from the verified token's claims)."""
     act = claims["act"]
     if act == "challenge":
         return {"act": act, **card_lines(claims["draft"], home=home, away=away),
@@ -293,18 +321,20 @@ def describe(claims: dict, *, home: str, away: str, view: dict | None,
                 "change": "Your point stays as it is; it isn't recorded twice.",
                 "cost": f"Paid check, about US${_up(assessment_reserved_usd())}. Lucy decides "
                 "independently.", "go": "Try again", "no": "Not now"}  # fmt: skip
-    lines = assessment_lines(number, home=home, away=away)
-    if act == "decide":  # A: an evidence-based reassessment proposed a revision
-        return {"act": act, "title": ACCEPT_TITLE, "go": ACCEPT_GO, "no": "Not now",
-                "decision": claims["dec"], "kind": "revision",
-                "changes": lines or revision_lines(changes, home=home, away=away),
-                "cost": "Free. " + ACCEPT_REVISION, "later": LATER_REVISION}  # fmt: skip
-    d = (view or {}).get("discussion") or {}  # B: a collaborative judgement
+    if act == "decide":  # legacy, Research panel only
+        return {"act": act, "title": "Lucy's earlier proposed revision",
+                "decision": claims["dec"], "kind": "revision", "changes": [],
+                "cost": "Superseded by Lucy's current assessment; it can only be declined.",
+                "go": "Decline", "no": "Not now"}  # fmt: skip
+    scope = (claims.get("x") or {}).get("scope") or []
+    d = (view or {}).get("discussion") or {}
     conds = [c.get("text") or c.get("id") for c in d.get("open_conditions") or ()]
-    cost = "Free. " + ACCEPT_AGREEMENT + (" " + ACCEPT_CONDITIONAL if conds else "")
-    return {"act": act, "title": ACCEPT_TITLE, "conditions": conds, "go": ACCEPT_GO,
-            "no": "Not now", "kind": "agreement", "changes": lines, "cost": cost,
-            "later": LATER_AGREEMENT}  # fmt: skip
+    basis = basis_line(view)
+    return {"act": act, "title": ACCEPT_TITLE, "kind": "acceptance",
+            "changes": scope_lines(scope, view, home=home, away=away),
+            "count": len(scope), "go": go_words(len(scope)), "no": "Not now",
+            "conditions": conds, "conditions_note": ACCEPT_CONDITIONAL if conds else None,
+            "extra": basis, "cost": "Free. " + ACCEPT_COST, "later": LATER}  # fmt: skip
 
 
 __all__ = [
@@ -314,10 +344,11 @@ __all__ = [
     "follow_up_tokens",
     "NOT_STARTED",
     "ACCEPT_TITLE",
+    "acceptance_token",
     "action_token",
-    "assessment_lines",
+    "go_words",
+    "scope_lines",
     "current_state",
     "number_line",
     "result_turn",
-    "revision_lines",
 ]

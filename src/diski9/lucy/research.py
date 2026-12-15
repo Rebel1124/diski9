@@ -50,6 +50,12 @@ from diski9.research_service.settings import TrustedOwner
 from . import recovery_view
 
 ALL_KEYS = (CONTEXT_KEY, *CATEGORY_KEYS)
+
+
+class RevisionSuperseded(LifecycleError):
+    """A legacy conversation revision: decline-only (Option B, D-4)."""
+
+
 AREAS = {
     "squad": "Squad & Availability",
     "fitness": "Fitness & Scheduling",
@@ -413,10 +419,31 @@ class ResearchDesk:
         p = calculation.preview(run.context.baseline, values)
         return {"baseline": p.baseline_probabilities, "research": p.probabilities}
 
+    def assessment(self, owner, run_id: str, values: dict) -> dict | None:
+        """Lucy's assessment for ``values`` ``{category: {side: "x.xx"}}`` on this sealed
+        run: estimated goals (the same breakdown as the findings) and probabilities through
+        ``calculation.preview`` - the research's own deterministic calculation, so with no
+        accepted change it reproduces the research exactly. None in State C."""
+        owner = self._check(owner)
+        run = self._own_run(owner, run_id)
+        base = run.context.baseline
+        if base.state == "C" or base.estimated_goals is None or not values:
+            return None
+        vals = {k: {s: Decimal(str((values.get(k) or {}).get(s, "0")))
+                    for s in ("home", "away")} for k in ALL_KEYS}  # fmt: skip
+        p = calculation.preview(base, vals)
+        finals = {s: {"baseline": f"{x.base:.2f}", "context": f"{x.context:.2f}",
+                      "categories": f"{x.categories:.2f}", "final": f"{x.final:.2f}"}
+                  for s, x in p.sides.items()}  # fmt: skip
+        return {"finals": finals,
+                "probabilities": {"baseline": p.baseline_probabilities,
+                                  "research": p.probabilities}}  # fmt: skip
+
     # ------------------------------------------------------------ collaboration
     def propose_revision(self, owner, run_id: str, raw, *, reason: str, at=None) -> int:
-        """Lucy's revision proposal (validated like research). Pending until the owner
-        decides; never applied anywhere."""
+        """Lucy's revision proposal (validated like research). Retired from every
+        application path (Option B: conversation reassessments stay collaborative); kept
+        for tests of legacy records, which are decline-only (:meth:`decide`)."""
         owner = self._check(owner)
         self._own_run(owner, run_id)
         try:
@@ -429,9 +456,16 @@ class ResearchDesk:
         return rev.seq
 
     def decide(self, owner, run_id: str, seq: int, decision: str) -> str:
-        """The owner's approve/decline of a revision (owner only, once)."""
+        """The owner's approve/decline of a revision (owner only, once). Option B (D-4):
+        a pending revision Lucy proposed in conversation (the retired path) is superseded
+        by her current assessment and can only be declined - enforced here, server-side,
+        whatever a screen offers."""
         owner = self._check(owner)
-        self._own_run(owner, run_id)
+        run = self._own_run(owner, run_id)
+        if decision == "approved" and 1 <= int(seq) <= len(run.revisions):
+            rev = run.revisions[int(seq) - 1]
+            if rev.decision is None and rev.content.get("proposed_by_kind") == "assistant":
+                raise RevisionSuperseded("superseded by Lucy's current assessment")
         self._svc(owner).decide_revision(run_id, int(seq), user_id=owner.user_id,
                                          decision=decision, at=self.rt.clock())  # fmt: skip
         return decision
@@ -440,4 +474,4 @@ class ResearchDesk:
     # persisted through the accepted collaboration service).
 
 
-__all__ = ["AREAS", "MESSAGES", "ResearchDesk", "reserved_usd"]
+__all__ = ["AREAS", "MESSAGES", "ResearchDesk", "RevisionSuperseded", "reserved_usd"]

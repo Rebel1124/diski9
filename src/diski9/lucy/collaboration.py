@@ -15,12 +15,12 @@ Connects the accepted CP9.5 engine to the workspace; it adds no judgement logic:
   argument; never market data). Her answer passes ``c2b.normalise`` (representation
   only) and then the F3 validators inside ``scenario.append``; anything inconsistent is
   refused and nothing changes.
-* **Formal revisions.** A reassessment that rests on research evidence (an override of
-  a research effect, or an addition whose basis cites research evidence) is offered as a
-  formal revision through ``ResearchService.propose_revision`` - validated exactly like
-  research - and becomes active only when the owner approves it. A change that rests on
-  the owner's own observation stays in the discussion (it can be agreed with, never
-  turned into research).
+* **No formal revisions from conversation (Option B, owner-approved 15 Dec 2026).** A
+  reassessment - evidence-based or a subjective judgement - stays in the validated
+  collaborative layer (its element kinds, standings, bands and limits are its
+  provenance). The owner's acceptance (an agreement round on the snapshot) makes its
+  unconditional values Lucy's current assessment (``lucy.current``); nothing is written
+  to the sealed research. Pending revisions Lucy proposed earlier are decline-only.
 * **Three distinct actions:** approving a revision (``decide_revision``), recording
   agreement with the discussed scenario (an ``agreement`` round), and applying a view
   to Your View (CP9.7; not here). Conditional scenarios are kept apart from the active
@@ -32,7 +32,6 @@ only path is this desk, behind the owner's explicit actions.
 
 from __future__ import annotations
 
-import copy
 import logging
 import re
 import threading
@@ -49,11 +48,13 @@ from diski9.backend.services.collaboration import (
 )
 from diski9.match_research import effect_history
 from diski9.match_research import scenario as sc
-from diski9.match_research.lifecycle import ResearchService, RevisionRejected
+from diski9.match_research.lifecycle import ResearchService
 from diski9.research_eval import c2b
 from diski9.research_providers import pricing
 from diski9.research_service.collab_assess import assess_once
 from diski9.research_service.settings import TrustedOwner
+
+from . import current
 
 OUTCOME_WORDS = {
     "full_agreement": "Agrees",
@@ -356,11 +357,10 @@ class JudgementDesk:
                     "thread_id": t["thread_id"],
                     "rejection": rejection(exc),
                 }
-            revision = self._offer_revision(svc, run, own.repo.load(t["thread_id"]).thread, content)
-            return {
+            return {  # Option B: never a formal revision (see _assess)
                 "outcome": "assessed",
                 "thread_id": t["thread_id"],
-                "revision": revision,
+                "revision": None,
                 "charged_usd": call.cap_relevant_usd,
             }
         except CollaborationError as exc:
@@ -368,85 +368,6 @@ class JudgementDesk:
                 "outcome": "frozen" if "superseded" in str(exc) else "refused",
                 "reason": str(exc),
             }
-
-    # -------------------------------------------------- formal revision offer
-    def _offer_revision(self, svc, run, thread, assessment: dict,
-                        changes: list | None = None) -> int | None:  # fmt: skip
-        """Propose a formal revision when Lucy's reassessment rests on research evidence
-        (validated like research); otherwise the change stays in the discussion.
-        ``changes``, when given, receives what the revision changes (category, side, the
-        research value before and after) for the card's words; nothing else uses it."""
-        ops = (assessment.get("proposal") or {}).get("ops") or []
-        if not ops or run.outcome is None:
-            return None
-        evidence = {e["id"] for e in (run.record["proposal"].get("evidence") or [])}
-        # Lucy's own verified-fact elements citing sealed research evidence: the only basis
-        # a formal revision (validated like research) can rest on. Owner observations,
-        # credible but unverified reports, inferences and judgements stay in the discussion
-        # (where the accepted collaborative bands apply) until research verifies them.
-        lucy = {
-            e["id"]: set(e.get("evidence_ids") or ())
-            for e in assessment.get("elements") or ()
-            if e.get("kind") == "verified_fact"
-        }
-        raw = copy.deepcopy(run.record["proposal"])
-        cats = {c["key"]: c for c in raw["categories"]}
-        changed = False
-        for op in ops:
-            adj = op.get("adj") or {}
-            if op.get("op") not in ("add", "replace", "override") or adj.get("conditional"):
-                continue  # conditional scenarios never become formal revisions
-            cited = set().union(*(lucy.get(b, set()) for b in adj.get("basis") or ())) & evidence
-            cat = cats.get(adj.get("category"))
-            if cat is None:
-                continue
-            if not cited:
-                continue  # not resting on sealed research evidence: discussion only
-            if adj.get("relation") == "overrides_research_effect" and adj.get("research_ref"):
-                idx = int(adj["research_ref"].rsplit("[", 1)[1].rstrip("]"))
-                eff = cat["effects"][idx]
-                eff["value"] = adj["value"]
-                changed = True
-            else:
-                cat["effects"].append(
-                    {
-                        "side": adj["side"],
-                        "value": adj["value"],
-                        "mechanism": adj["mechanism"],
-                        "evidence_ids": sorted(cited),
-                        "relation": "primary",
-                        "incremental_justification": adj.get("incremental_rationale")
-                        or "reassessed in discussion with the owner",
-                    }
-                )
-                changed = True
-            side = adj["side"]
-            total = sum(Decimal(str(e["value"])) for e in cat["effects"] if e["side"] == side)
-            cat[side] = f"{total:.2f}"
-            cat[f"direction_{side}"] = "none" if total == 0 else ("up" if total > 0 else "down")
-            cat[f"zero_reason_{side}"] = "insufficient_evidence" if total == 0 else None
-        if not changed:
-            return None
-        try:
-            rev = svc.propose_revision(
-                run.id,
-                raw,
-                reason=(assessment.get("rationale") or "Reassessed with the owner")[:1000],
-                proposed_by_kind="assistant",
-                proposed_by="lucy",
-                at=self.rt.clock(),
-            )
-        except (RevisionRejected, Exception):  # noqa: BLE001 - stays in the discussion
-            return None
-        if changes is not None:
-            before = {c["key"]: c for c in run.record["proposal"]["categories"]}
-            for c in raw["categories"]:
-                for side in ("home", "away"):
-                    was = str((before.get(c["key"]) or {}).get(side))
-                    if was != str(c.get(side)):
-                        changes.append({"category": c["key"], "side": side, "before": was,
-                                        "after": str(c.get(side))})  # fmt: skip
-        return rev.seq
 
     # ------------------------------------------------------------ agreement
     def agree(self, principal, owner, run_id: str) -> dict:
@@ -528,6 +449,33 @@ class JudgementDesk:
             return {"outcome": "answered", "thread_id": t["thread_id"]}
         return {"outcome": "pending", "thread_id": t["thread_id"], "argument_id": claims["arg"]}
 
+    def accepted_position(self, principal, owner, run_id: str) -> dict | None:
+        """Option B: the accepted part of Lucy's current assessment on the run's active
+        discussion - ``{thread_id, snapshot_hash, values, anchor}`` (unconditional values
+        only) - or None when nothing accepted changes her research (Your View's
+        "research" source then stays the research itself)."""
+        t = self.thread(principal, owner, run_id)
+        if t is None:
+            return None
+        _, own, _ = self._handles(principal, owner)
+        thread = own.repo.load(t["thread_id"]).thread
+        acc = current.accepted(thread)
+        if acc is None:
+            return None
+        vals = current.unconditional_values(acc["snapshot"])
+        if not current.scope(current.unconditional_values(thread.initial_snapshot), vals):
+            return None
+        return {"thread_id": t["thread_id"], "snapshot_hash": acc["snapshot_hash"],
+                "values": vals, "anchor": t.get("anchor")}  # fmt: skip
+
+    @staticmethod
+    def acceptance_scope(thread) -> list[dict]:
+        """Option B: what accepting now would change in Lucy's current assessment (every
+        unconditional slot of the latest snapshot that differs from her accepted value)."""
+        acc = current.accepted(thread)
+        before = current.unconditional_values(acc["snapshot"] if acc else thread.initial_snapshot)
+        return current.scope(before, current.unconditional_values(sc.current_snapshot(thread)))
+
     def agree_bound(self, principal, owner, claims: dict) -> dict:
         """The owner's agreement with exactly the snapshot shown (D6): the token's
         displayed parent and snapshot, its nonce as the idempotency key."""
@@ -540,6 +488,9 @@ class JudgementDesk:
             if existing is not None:
                 return {"outcome": "returned"}
             return {"outcome": "stale"}
+        bound = (claims.get("x") or {}).get("digest")
+        if bound is not None and bound != current.scope_digest(self.acceptance_scope(thread)):
+            return {"outcome": "stale"}  # Option B: never accept more than was disclosed
         conds = sorted(open_conditions(t, snap))
         done: dict = {}
         try:
@@ -627,10 +578,11 @@ class JudgementDesk:
                                 ",".join(why.get("refs") or ()) or "-")  # fmt: skip
                     return {"outcome": "rejected", "charged_usd": call.cap_relevant_usd,
                             "rejection": why, **base}  # fmt: skip
-                changes: list = []
+                # Option B: a reassessment never becomes a formal research revision; it
+                # stays in the validated collaborative layer, and the owner's acceptance
+                # (an agreement round) makes it part of Lucy's current assessment
                 thread_now = own.repo.load(thread_id).thread
-                revision = self._offer_revision(svc, run, thread_now, content,
-                                                changes)  # fmt: skip
+                revision, changes = None, []
                 number = None
                 after = _target_value(sc.current_snapshot(thread_now), arg)
                 if before is not None and after is not None:
@@ -666,7 +618,8 @@ class JudgementDesk:
             c = r["content"]
             if r["kind"] == "argument":
                 rounds.append({"who": "owner", "text": c["elements"][0]["text"],
-                               "id": c.get("id")})  # fmt: skip
+                               "id": c.get("id"), "target": c.get("target"),
+                               "suggested": c.get("suggested_value")})  # fmt: skip
             elif r["kind"] == "assessment":
                 rounds.append(
                     {
@@ -678,6 +631,8 @@ class JudgementDesk:
                             STANDING_WORDS.get(e["standing"], e["standing"])
                             for e in c.get("element_assessments") or ()
                         ],
+                        # the basis Lucy judged (element kinds): provenance for the card
+                        "kinds": [e.get("kind") for e in c.get("element_assessments") or ()],
                         "conditions": [x.get("text") for x in c.get("conditions") or ()],
                     }
                 )
@@ -711,9 +666,14 @@ class JudgementDesk:
             probabilities = (an.get("scenario") or {}).get("probabilities")
             conditional = []
         agreements = [r for r in t["rounds"] if r["kind"] == "agreement"]
-        agreed_current = any(
-            r["content"]["snapshot_hash"] == snap["snapshot_hash"] for r in agreements
-        )
+        # Option B: the acceptance in force (latest agreement not withdrawn) and what an
+        # acceptance of the current snapshot would change against it (every slot)
+        acc = current.accepted(thread)
+        anchor_values = current.unconditional_values(thread.initial_snapshot)
+        accepted_values = (current.unconditional_values(acc["snapshot"]) if acc
+                           else anchor_values)  # fmt: skip
+        latest_values = current.unconditional_values(snap)
+        agreed_current = acc is not None and acc["snapshot_hash"] == snap["snapshot_hash"]
         last = t["rounds"][-1] if t["rounds"] else None
         waiting = last if last is not None and last["kind"] == "argument" else None
         return {
@@ -746,6 +706,18 @@ class JudgementDesk:
             "conditional": conditional,
             "agreed_current": agreed_current,
             "agreements": len(agreements),
+            "anchor_values": anchor_values,
+            "accepted": None
+            if acc is None
+            else {
+                "seq": acc["seq"],
+                "snapshot_hash": acc["snapshot_hash"],
+                "values": accepted_values,
+                "finals": current.unconditional_finals(acc["snapshot"]),
+            },  # fmt: skip
+            "latest_values": latest_values,
+            # the acceptance scope of the current snapshot (empty: nothing to accept)
+            "scope": current.scope(accepted_values, latest_values),
             "open_conditions": [
                 {"id": k, "text": v} for k, v in sorted(open_conditions(t, snap).items())
             ],  # fmt: skip

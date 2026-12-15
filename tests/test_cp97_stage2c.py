@@ -312,11 +312,12 @@ def test_state_b_compatibility_follows_the_fit_identity_only():
 
 
 # ------------------------------------------------------------- the approval token
-def test_only_a_your_view_approval_carries_a_binding_and_others_are_unchanged():
+def test_only_a_your_view_approval_or_acceptance_carries_a_binding_and_others_are_unchanged():
     tok = confirm.mint(act="agree", user_id="u", fixture_id=1, reply_seq=1, run_id="r")
     assert "x" not in confirm.verify(tok, user_id="u")
     with pytest.raises(ValueError):
-        confirm.mint(act="agree", user_id="u", fixture_id=1, reply_seq=1, run_id="r", bind={})
+        confirm.mint(act="decide", user_id="u", fixture_id=1, reply_seq=1, run_id="r", bind={})
+    # Option B: an acceptance binds the scope it shows (tested in test_cp97_current_assessment)
     yvt_ = confirm.mint(act="your_view", user_id="u", fixture_id=1, reply_seq=1, run_id="r",
                         bind={"pv": "x"})  # fmt: skip
     assert confirm.verify(yvt_, user_id="u")["x"] == {"pv": "x"}

@@ -16,6 +16,7 @@ CP9.7. State C shows words only.
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 
 from dash import ALL, Input, Output, State, ctx, html, no_update
 from dash.exceptions import PreventUpdate
@@ -442,25 +443,34 @@ def _go(label: str, token: str, cls: str = "ch-btn small") -> html.Button:
 
 
 def _revisions(v: dict, toks: dict | None = None, rf: Refs | None = None) -> list:
+    """Formal revisions. Option B: a revision Lucy proposed in conversation before her
+    reassessments became her current assessment is superseded and can only be declined
+    (the server refuses approval too)."""
     out = []
     for r in v.get("revisions", []):
         if r.get("decision"):
             out.append(html.P(f"Revision {r['seq']} {r['decision']}.", className="muted small"))
             continue
-        pair = ((toks or {}).get("decide") or {}).get(r["seq"])
+        pair = ((toks or {}).get("decide") or {}).get(r["seq"]) or {}
+        legacy = r.get("proposed_by") == "assistant"
+        buttons = [
+            _go("Approve revision", pair["approved"], "ch-btn small lucy-r-go")
+            if pair.get("approved")
+            else None,
+            _go("Decline", pair["declined"]) if pair.get("declined") else None,
+        ]
         out.append(
             html.Div(
                 [
-                    html.B("Update Lucy's research?"),
+                    html.B("Lucy's earlier proposed revision" if legacy
+                           else "Update Lucy's research?"),
                     html.P(prose(r.get("reason"), rf), className="small lucy-f-text"),
-                    html.Div([_go("Approve revision", pair["approved"], "ch-btn small lucy-r-go"),
-                              _go("Decline", pair["declined"])],
-                             className="lucy-r-actions") if pair else
-                    html.P("Ask Lucy about it in the chat to approve or decline it.",
-                           className="muted small"),
-                    html.P("Free. Saves this as an approved revision. Your original research "
-                           "remains available. Nothing is applied to Your View.",
-                           className="muted small"),
+                    html.Div([b for b in buttons if b], className="lucy-r-actions")
+                    if any(buttons) else None,
+                    html.P("Superseded by Lucy's current assessment: it can only be declined."
+                           if legacy else "Free. Saves this as an approved revision. Your "
+                           "original research remains available. Nothing is applied to Your "
+                           "View.", className="muted small"),
                 ],
                 className="lucy-rev",
             )
@@ -527,9 +537,32 @@ def _discussed_factors(v: dict, sel: dict, c, numbers: bool) -> list:
             [html.H4([f"{_team(c, a['side'])} {area}: ",
                       html.Span(_effect_words(line, c, numbers), className="lucy-f-amt")],
                      className=f"lucy-f-head lucy-f-{_direction(line, numbers)}"),
-             html.P(f"Discussed{was} (not approved)." + (" Applies only if its conditions "
-                    "hold." if a.get("conditional") else ""), className="lucy-f-why")],
+             html.P(f"Reassessed{was} (not yet accepted)." + (" Applies only if its "
+                    "conditions hold." if a.get("conditional") else ""), className="lucy-f-why")],
             className="lucy-f lucy-f-discussed"))  # fmt: skip
+    return out
+
+
+def _accepted_factors(v: dict, c) -> list:
+    """Option B: every accepted reassessment in Lucy's current assessment, against her
+    original research value (from stored records: the anchor and the accepted values)."""
+    from diski9.lucy import current
+    from diski9.lucy.challenges import _xg
+
+    a = v.get("assessment") or {}
+    if a.get("kind") != "accepted":
+        return []
+    anchor = (v.get("discussion") or {}).get("anchor_values") or current.values_of_factors(v)
+    out = []
+    for sl in current.scope(anchor, a.get("values")):
+        area = AREAS.get(sl["category"], sl["category"])
+        out.append(html.Div(
+            [html.H4([f"{_team(c, sl['side'])} {area}: ",
+                      html.Span(_xg(Decimal(sl["after"])), className="lucy-f-amt")],
+                     className="lucy-f-head"),
+             html.P(f"Accepted reassessment (her original research: "
+                    f"{_xg(Decimal(sl['before']))}).", className="lucy-f-why")],
+            className="lucy-f lucy-f-accepted"))  # fmt: skip
     return out
 
 
@@ -565,16 +598,17 @@ def findings(svc, c, *, confirm: dict | None = None) -> list:
     factors = v.get("factors") or []
     showing = (sel or {}).get("view_value") or "research"
     banner = None
-    if showing != "research":
+    if showing not in ("research", "original"):
         banner = html.P([html.B(sel.get("view_badge") or ""), " \u00b7 Shown with the Match "
-                         "Reference below. Lucy's original research is one click away there."],
+                         "Reference below. Lucy's current assessment is one click away there."],
                         className="small lucy-view-note")  # fmt: skip
     elif sel and sel.get("view_note"):
         banner = html.P(sel["view_note"], className="small muted lucy-view-note")
     rf = refs(v, c)
     adjustments = (
-        _discussed_factors(v, sel, c, numbers) if showing != "research"
-        else [_factor(f, c, numbers, v.get("recovery"), rf) for f in factors]
+        _discussed_factors(v, sel, c, numbers) if showing not in ("research", "original")
+        else [*(_accepted_factors(v, c) if showing == "research" else []),
+              *[_factor(f, c, numbers, v.get("recovery"), rf) for f in factors]]
     )  # fmt: skip
     body = [
         html.Div(
@@ -607,17 +641,28 @@ def findings(svc, c, *, confirm: dict | None = None) -> list:
     if assessing:
         collab.append(html.P([html.Span(className="lucy-dots"), " Lucy is reassessing your point."],
                              className="small lucy-j-running", role="status"))  # fmt: skip
-    conds = (v.get("discussion") or {}).get("open_conditions") or []
-    if v.get("agreed"):
-        collab.append(html.Span([icon("check", "ic-sm"), " You agreed with the discussed view"
-                                 + (" (on its conditions)" if conds else "")],
+    # Option B: one acceptance, the same scope-bound card the conversation offers
+    un = v.get("unaccepted") or {}
+    if (v.get("assessment") or {}).get("kind") == "accepted":
+        collab.append(html.Span([icon("check", "ic-sm"), " Lucy's current assessment "
+                                 "includes your accepted reassessments."],
                                 className="lucy-agreed"))  # fmt: skip
-    elif toks.get("agree"):
-        collab.append(_go("I agree, if these conditions hold" if conds else
-                          "I agree with the discussed view", toks["agree"]))  # fmt: skip
-        if conds:
-            collab.append(html.Ul([html.Li(x.get("text") or x["id"]) for x in conds],
-                                  className="small lucy-j-cond"))  # fmt: skip
+    elif v.get("agreed") and (v.get("discussion") or {}).get("open_conditions"):
+        collab.append(html.Span([icon("check", "ic-sm"), " You agreed with Lucy's conditional "
+                                 "scenario. It stays conditional and is not part of her "
+                                 "current assessment."], className="lucy-agreed"))  # fmt: skip
+    if toks.get("agree") and un.get("scope"):
+        from diski9.lucy.cards import ACCEPT_COST, go_words, scope_lines
+
+        lines = scope_lines(un["scope"], v, home=_team(c, "home"), away=_team(c, "away"))
+        collab.append(html.Div(
+            [html.B("Lucy's latest reassessment is not accepted yet"),
+             *[html.Div([html.Span(w, className="lucy-cc-where"), " ",
+                         html.Span(t, className="lucy-cc-delta")], className="lucy-cc-rev")
+               for w, t in lines],
+             _go(go_words(len(un["scope"])), toks["agree"], "ch-btn small lucy-r-go"),
+             html.P(ACCEPT_COST, className="muted small")],
+            className="lucy-accept"))  # fmt: skip
     body += [
         html.Div(_revisions(v, toks, rf), className="lucy-revs"),
         html.Div(collab, className="lucy-r-actions lucy-collab") if collab else None,

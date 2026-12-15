@@ -145,23 +145,14 @@ def test_recovered_request_is_deterministic_and_carries_the_validated_brief():
     assert MARK not in a["input"] and a["instructions"] == c2b.INSTRUCTIONS
 
 
-# ------------------------------------------------------------------ revision card
-def test_revision_card_names_the_team_area_and_change():
-    words = cards.describe(
-        {"act": "decide", "dec": "approved", "rev": 1},
-        home="Brookvale", away="Ashford", view=None,
-        changes=[{"category": "squad", "side": "home", "before": "-0.15", "after": "-0.20"}],
-    )  # fmt: skip
-    # S6C single card: the revision variant of "Accept Lucy's reassessment?"
-    assert words["title"] == "Accept Lucy's reassessment?" and words["kind"] == "revision"
-    assert words["changes"] == [("Brookvale — Squad & Availability", "−0.15 → −0.20 xG")]
-    assert words["go"] == "Accept reassessment" and words["no"] == "Not now"
-    assert words["cost"].startswith("Free. Accepting saves this as an approved revision")
-    assert "original sealed research stays available" in words["cost"]
-    assert "Your View is not changed" in words["cost"]
-    plain = cards.describe({"act": "decide", "dec": "approved", "rev": 1}, home="H",
-                           away="A", view=None)  # fmt: skip
-    assert plain["changes"] == []  # heading only if unknown
+# ------------------------------------------------------------------ legacy revision card
+def test_legacy_revision_card_is_decline_only():
+    """Option B: conversation reassessments no longer propose formal revisions; a legacy
+    pending one is shown superseded and can only be declined."""
+    words = cards.describe({"act": "decide", "dec": "declined", "rev": 1},
+                           home="Brookvale", away="Ashford", view=None)  # fmt: skip
+    assert words["title"] == "Lucy's earlier proposed revision"
+    assert words["go"] == "Decline" and "can only be declined" in words["cost"]
 
 
 @pytest.fixture(scope="module")
@@ -183,42 +174,37 @@ def _assessed(store):
     return svc
 
 
-def test_demo_revision_card_shows_the_real_change(env):
+def test_demo_acceptance_card_shows_the_real_change(env):
     svc = _assessed(env[1])
-    (dec,) = [w for _, c, w, _ in _cards(svc) if c["act"] == "decide"]  # exactly one
-    assert dec["title"] == "Accept Lucy's reassessment?"
-    ((where, figures),) = dec["changes"]  # the assessment's own before / suggestion / now
+    (acc,) = [w for _, c, w, _ in _cards(svc) if c["act"] == "agree"]  # exactly one
+    assert not [c for _, c, _, _ in _cards(svc) if c["act"] == "decide"]
+    assert acc["title"] == "Accept Lucy's reassessment?" and acc["go"] == "Accept reassessment"
+    ((where, figures),) = acc["changes"]  # the assessment's own before / suggestion / now
     assert where == "Brookvale — Squad & Availability"
     assert figures.startswith("Before −0.15 xG") and figures.endswith("Lucy now −0.20 xG")
 
 
-@pytest.mark.parametrize("first", ["agree", "approved", "declined"])
+@pytest.mark.parametrize("first", ["card", "panel"])
 def test_every_card_shown_actionable_can_act_and_no_other(env, first):
-    """After one action, every other card's displayed state matches what confirming it
-    would do: actionable cards act; cards shown as done or out of date do nothing."""
+    """After accepting from either place, every other card's displayed state matches what
+    confirming it would do: actionable cards act; cards shown as done or out of date do
+    nothing."""
     svc = _assessed(env[1])
-    # S6C: the conversation offers the single Accept card; agreement and decline come
-    # from the Research panel (the same confirmation path)
-    toks = {("decide", c["dec"]): t for t, c, _, _ in _cards(svc) if c["act"] == "decide"}
-    panel = svc.panel_tokens(D.MAIN)
-    toks[("agree", None)] = panel["agree"]
-    toks[("decide", "declined")] = panel["decide"][1]["declined"]
-    key = ("agree", None) if first == "agree" else ("decide", first)
-    out = svc.confirm_card(toks[key], bound=svc.binding())["outcome"]
-    assert out in ("agreed", "approved", "declined")
+    (card,) = [t for t, c, _, _ in _cards(svc) if c["act"] == "agree"]
+    panel = svc.panel_tokens(D.MAIN)["agree"]
+    used, other = (card, panel) if first == "card" else (panel, card)
+    assert svc.confirm_card(used, bound=svc.binding())["outcome"] == "agreed"
     acting = {"agreed", "approved", "declined", "challenge_started", "retry_started"}
     for t in [t for t, _, _, _ in _cards(svc)]:
         c, state = next((c, s) for x, c, _, s in _cards(svc) if x == t)  # as displayed now
-        if t == toks[key]:
-            assert state in ("agreed", "approved", "declined")
-            continue
         fresh = svc.confirm_card(t, bound=svc.binding())["outcome"]
         if state is None:
             assert fresh in acting, (c["act"], fresh)
         else:
             assert fresh not in acting, (c["act"], state, fresh)
-    if first == "agree":  # agreement and a revision decision stay independent
-        assert svc.research_view(D.MAIN)["revisions"][0]["decision"] is not None
+    assert svc.confirm_card(other, bound=svc.binding())["outcome"] not in acting
+    v = svc.research_view(D.MAIN)
+    assert v["assessment"]["kind"] == "accepted" and v["revisions"] == []
 
 
 def test_a_newer_reply_shows_older_cards_as_out_of_date(env):
