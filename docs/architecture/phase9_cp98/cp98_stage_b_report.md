@@ -1,5 +1,7 @@
 # Diski 9 Phase 9 — CP9.8 Stage B: Voice Foundation
 
+> **Amended by the targeted corrections (15 Dec 2026; [`cp98_stage_b_corrections.md`](cp98_stage_b_corrections.md)).** Where this report says 64,000 input tokens and US$0.19 per turn, the owner-approved values are now **108,000 and US$0.30** (P9-CP98-B3-CAPACITY). Limitation 7 (cross-room sessions) is resolved by B1 and limitation 8 (spoken reassessment) by B2. Recognition coverage is now enforced on admitted audio at the dispatch point, synthesis is never retried, and the latency measures are renamed. Stage B had **seven** local commits after `881a341`, not eight. The full-suite run recorded here was not entirely green (2 environment-caused failures, both passing in targeted reruns).
+
 ## Implementation and evidence report
 
 - **Date:** 15 December 2026
