@@ -1641,3 +1641,9 @@ The proposed live rehearsal (`docs/evaluation/cp97_ca_rehearsal_guide.md`, check
 - **Skips:** the five skips are environment-dependent.
 - **Unchanged:** application code, dependencies, migrations and configuration.
 - **Next:** one further integrated CI run is authorised. Closure needs the owner's explicit approval.
+
+### 31.9 Integrated CI 245 (15 Dec 2026): passed
+
+- **CI 245** (run 49543970672, a35088b): 6,401 passed, 0 failed, 0 errors, 4 environment-dependent skips, in 1 h 04 min.
+- All four earlier failures passed (record §13).
+- The integrated-CI condition of the acceptance is met. Formal closure needs the owner's explicit approval.

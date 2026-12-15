@@ -662,3 +662,21 @@ The original and corrected tests were run at simulated dates with `faketime`, in
 - Application code, dependencies, migrations, runtime configuration, CI workflow and tooling, and all safeguards are unchanged.
 - The collected count is unchanged at 6,405.
 - **Authorised next step:** one further integrated CI run. Closure and CP9.8 still need explicit owner approval.
+
+## 13. Integrated CI 245 (15 Dec 2026): passed
+
+- **Run:** 49543970672 (manual run), commit a35088b. The application code is identical to eb82ac9.
+- **Result:** **6,401 passed, 0 failed, 0 errors, 4 skipped**, of 6,405 collected. The tests took 1 h 04 min, inside the 90-minute limit.
+- **Every step succeeded:** lint, formatting, the competition schema migrating from an empty database through `app_0016`, the real Supabase Auth server, the browser tooling and the test suite, including the PostgreSQL, Supabase Auth and browser tests.
+- **All four earlier failures passed:**
+  - the grant test;
+  - the change-scope guard;
+  - the browser picker test (`test_cp96s1_context`): its CI 243 timeout did not recur in CI 244 or CI 245;
+  - the ingest write-lock test, together with the strengthened paired-stores test.
+- **Skips (environment-dependent):**
+  - saved research rows are not available in CI;
+  - `livekit-api` is not installed (×2);
+  - the football copy exists only on the owner's Mac.
+  - The CI 244 AVX-512 skip did not occur on this runner.
+- **Warnings:** only GitHub Actions and Node.js platform deprecation notices, also present in CI 243 and CI 244. None came from the application or the tests.
+- **Status:** the integrated-CI condition of the owner's acceptance (§10) is met. Formal CP9.7 closure still needs the owner's explicit approval.
