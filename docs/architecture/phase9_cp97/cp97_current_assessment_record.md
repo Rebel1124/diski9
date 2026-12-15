@@ -357,3 +357,67 @@ freshness and source disclosures are unchanged.
 
 - **Not exercised live:** reassessment, the single acceptance card, and Lucy's assessment changing without Your View. Lucy did not find the owner's points persuasive, and the 7-message allowance was used.
 - **Status unchanged:** these remain offline-validated only (§2, §5.2).
+
+## 7. Final corrections after the rehearsal (owner-authorised 15 Dec 2026)
+
+The owner accepted the live behaviour exercised in §6. They authorised three narrow corrections and the preparation of one final rehearsal.
+
+### 7.1 Market consistency (correction 1)
+
+- **What Lucy now has.** `research_findings` carries `stored_market` for the match in context. These are the Match Reference's stored market figures:
+  - the margin-removed probabilities for Match Result, Both Teams to Score and Over/Under 2.5;
+  - the market-implied estimated goals;
+  - when the prices were seen, the provider update time, their age in hours, whether they are current or stale (historical), and the page's own freshness sentence.
+- **Same computation, same answer.** Both the page and Lucy compute them through the same functions:
+  - `lucy_reference.market_probabilities`, a new shared helper that `probabilities_block` now uses as well;
+  - `_market_goals`;
+  - `views.freshness_text`.
+
+  The Weekly Challenge plays no part. The worker reads the same football store through `ScreenerData`, built once on the store's clock (`production.stored_market`).
+- **Separation of sources.**
+  - The figures name their source ("Stored Match Lab market data … not a Weekly Challenge reference price … a price the owner quotes is separate").
+  - They carry no odds, edge, EV or round price.
+  - Fitted market-implied goals are labelled as distinct from the margin-removed probabilities.
+  - When `selection_value` has no round price, it adds a pointer to the stored figures and never the figures themselves. Inside a round its output is unchanged.
+- **States.** The figures are included only where numbers are permitted (State A and B), never in State C.
+- **Read-only.** No provider call, no API-Football call, no refresh, no new probability engine, no migration and no dependency change.
+- **Why not a new tool.** A separate `stored_market` tool was built first. Its schema, sent on every model call, cut turn capacity from 4,182 to 3,786 tokens. Carrying the figures in an existing tool's output costs nothing on the busiest turn.
+
+### 7.2 Terminology (correction 2)
+
+- **The wording.** "Say goals ("+0.05 goals"), not xG, for Diski 9 estimates and adjustments; xG is only for actual expected-goals statistics."
+- **Where it lives.** It is carried in the data Lucy reads in every match conversation (`research_findings.wording`, with or without research). Her approved instructions are unchanged.
+- **Why there.** Putting the same sentence into the per-call instructions measured as follows:
+  - room fell to 4,002;
+  - the busiest turn's total input reached 64,106 tokens, above the 64,000-token turn reservation, which an existing test pins.
+
+### 7.3 Owner-sourced card heading (correction 3)
+
+An owner-sourced Your View card now heads its rows "Your requested changes". Lucy-sourced cards keep "What Lucy proposes changing". There was no other change to the card.
+
+### 7.4 Validation (offline and disposable cluster; no provider call, no live session)
+
+| Check | Result |
+|---|---|
+| New offline tests (`test_cp97_stored_market.py`) | 17 passed. Covered: parity with the page for all three markets and the market-implied goals; current, stale (historical) and unpriced matches; unknown match; source disclosure; no round price, odds or EV; independent of any round; State A/B/C; pinned to the match in context; fails closed; production source on the same store; no new tool schema; wording with and without research; instructions unchanged |
+| New PostgreSQL tests (`test_backend_cp97_stored_market.py`) | 3 passed. Outside a round: no round price, the pointer, and the stored figures. Inside a round: `selection_value` unchanged (only its per-read `edition_snapshot.as_of` differs, as it does between any two reads) and the stored figures separate. State B and unpriced matches |
+| Card heading (`test_cp97_stage2c.py`) | 1 new test passed |
+| Deliberate breakages | 9 new, **9 of 9 caught** (31 of 31 for the enhancement): figures not attached; offered in State C; Lucy's figures differ from the page; historical prices labelled current; source disclosure removed; round tool substitutes figures; round output altered inside a round; wording missing; owner card keeps Lucy's heading |
+| Turn capacity | **4,182** (unchanged; minimum 4,000). The busiest turn's total input is within the 64,000-token reservation. The capacity test now also passes the market source, as the live registry does |
+| Lint | ruff check and format clean |
+
+**Regression and capacity:**
+- offline list (99 files): **2,822 passed, 2 skipped**;
+- PostgreSQL and browser list (63 files): **764 passed, 30 skipped**;
+- the same skips as before (livekit-api not installed here; the Mac-only football copy; real Supabase Auth);
+- busiest turn: room 4,182 and total input 63,966 tokens, identical to fd706e9.
+
+### 7.5 Remaining limitations
+
+- **Acceptance not live-tested.** The reassessment-acceptance pathway is still offline-validated only, until the final rehearsal (`docs/evaluation/cp97_ca_final_rehearsal_guide.md`).
+- **Wording is guidance, not a filter.** It reaches Lucy through tool data, so an occasional "xG" in a reply remains possible. Tool texts such as `draft_challenge` still describe values as "xG changes" (unchanged here).
+- **Headroom (CP9.8/CP9.9).** Two capacity limits apply to the busiest turn:
+  - room before the fourth call: 4,182 against 4,000;
+  - total input: 63,966 tokens, 34 under the 64,000-token reservation.
+
+  Any per-call instruction or schema growth breaches one of them. This adds to the §5.3 consideration.

@@ -171,10 +171,21 @@ def turn(store, st, provider, *, history=False, question="How does my portfolio 
     if history:
         full_history(s)
     # every tool the live registry offers (twenty), so the schemas sent are the real ones
-    res = eng.run_turn(rt, owner, s, question, model=svc.model, store=store,
-                       research=lambda fid: None, owner_tools=_Tools(st),
-                       drafts=lambda *a: {}, scenarios=lambda *a: {},
-                       fact_check=lambda a: {}, your_view=lambda *a: {})  # fmt: skip
+    res = eng.run_turn(
+        rt,
+        owner,
+        s,
+        question,
+        model=svc.model,
+        store=store,
+        research=lambda fid: None,
+        owner_tools=_Tools(st),
+        drafts=lambda *a: {},
+        scenarios=lambda *a: {},
+        fact_check=lambda a: {},
+        your_view=lambda *a: {},
+        market=lambda fid: {},
+    )  # fmt: skip (CP9.7: the market source, as live)
     rows = [r for r in repo.ledger if r["operation"] == "lookup"]
     return res, rows
 

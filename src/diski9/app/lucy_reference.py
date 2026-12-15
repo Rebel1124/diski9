@@ -357,6 +357,18 @@ def _two_by_two(perspectives: list, keys, labels) -> html.Div:
     return html.Div(blocks, className="ref-2x2")
 
 
+def market_probabilities(ov, market: str, probs: dict | None):
+    """``(MarketValue | None, {outcome: margin-removed probability})`` for one market: the
+    stored bookmaker consensus with the margin removed (``odds.value.compare``). The one
+    definition the Match Reference and Lucy's ``stored_market`` tool share. ``probs``
+    only satisfies ``compare``; placeholder values are never reported."""
+    from .lab import market_value
+
+    keys = MARKET_KEYS[market]
+    mv = market_value(market, ov, probs or {k: 0.0 for k, _ in keys})
+    return mv, ({o.key: o.market_probability for o in mv.outcomes} if mv is not None else {})
+
+
 def probabilities_block(data, r: dict, ov, market: str, research: dict | None = None,
                         your_view: dict | None = None) -> list:  # fmt: skip
     """Model (or market-implied fit), the selected research view and the margin-removed
@@ -364,7 +376,7 @@ def probabilities_block(data, r: dict, ov, market: str, research: dict | None = 
     enhancement B; the Match Lab and Home keep theirs), no edge, EV or recommendation."""
     from diski9.screener.starting_point import starting_point
 
-    from .lab import displayed_market, is_market_implied, market_value
+    from .lab import displayed_market, is_market_implied
     from .views import freshness_text
 
     keys = MARKET_KEYS[market]
@@ -373,8 +385,9 @@ def probabilities_block(data, r: dict, ov, market: str, research: dict | None = 
     probs = sp["probabilities"] if sp else None
     dm = displayed_market(ov, market)
     # State C: market only. ``compare`` is reused for the margin removal; the placeholder
-    # model values are never displayed.
-    mv = market_value(market, ov, probs or {k: 0.0 for k, _ in keys})
+    # model values are never displayed (``market_probabilities``, shared with Lucy's
+    # ``stored_market`` tool so both always report the same figures).
+    mv, mkt = market_probabilities(ov, market, probs)
     model_head = "Market-implied (fitted)" if implied else "Diski 9 model"
     show_model = probs is not None
     lucy = ((research or {}).get("probabilities") or {}).get("research") if (
@@ -382,7 +395,6 @@ def probabilities_block(data, r: dict, ov, market: str, research: dict | None = 
     yvp = (your_view or {}).get("probabilities") if your_view is not None else None
     show_yv = your_view is not None
     labels = dict(keys)
-    mkt = {o.key: o.market_probability for o in mv.outcomes} if mv is not None else {}
     # CP9.7 (owner refinement): one order everywhere - Diski 9 model, Lucy, Your View,
     # then the market-derived perspectives (a market-implied fit, then the market)
     cols = []  # (heading, class, probabilities, title)
@@ -530,9 +542,95 @@ def reference(data, fixture_id, market: str = "1X2", research: dict | None = Non
     ]  # fmt: skip
 
 
+# ------------------------------------------------------------- Lucy: stored market
+MARKET_SOURCE = (
+    "Stored Match Lab market data: the bookmaker consensus Diski 9 last observed for this "
+    "match, exactly as the Match Reference shows it. It is not a Weekly Challenge reference "
+    "price and not an offer that can be taken now; a price the owner quotes is separate."
+)
+MARKET_IMPLIED_NOTE = (
+    "Market-implied estimated goals are fitted to the same stored prices: a way of reading "
+    "the market, not an independent prediction. Probabilities calculated from them are not "
+    "the margin-removed probabilities above; never present one as the other."
+)
+
+
+def _iso(t) -> str | None:
+    return t.isoformat() if t is not None else None
+
+
+def market_reference(data, fixture_id) -> dict:
+    """Lucy's read-only view of the Match Reference market figures for one match (CP9.7
+    owner correction 1): the margin-removed probabilities of each market and the
+    market-implied estimated goals, with source, observation times and freshness. It
+    reuses the Match Reference computations (``market_probabilities``,
+    ``_market_goals``, ``views.freshness_text``) so both report identical figures, and
+    calls no provider and writes nothing. Whether the match is in a Weekly Challenge
+    round plays no part."""
+    from diski9.screener.starting_point import starting_point
+
+    from .lab import displayed_market
+    from .views import freshness_text
+
+    try:
+        r, ov, _ = _context(data, fixture_id)
+    except Exception:  # noqa: BLE001 - informative only: say so, never guess
+        r = None
+    if r is None:
+        return {"status": "unavailable", "reason": "no_reference",
+                "message": "The Match Reference has no figures for this match."}  # fmt: skip
+    sp = starting_point(r)
+    probs = sp["probabilities"] if sp else None
+    markets = {}
+    for market, name in MARKETS:
+        mv, mkt = market_probabilities(ov, market, probs)
+        dm = displayed_market(ov, market) if mv is not None else None
+        if not mkt or dm is None:
+            markets[name] = {"status": "unavailable",
+                             "message": "No bookmaker prices stored for this market."}  # fmt: skip
+            continue
+        labels = dict(MARKET_KEYS[market])
+        mc = dm.consensus
+        markets[name] = {
+            "freshness": "current" if dm.status == "fresh" else "stale (historical prices)",
+            "margin_removed": {labels[k]: pct1(v) for k, v in mkt.items()},
+            "seen_by_diski9_utc": _iso(mc.latest_observation),
+            "provider_updated_utc": _iso(getattr(mc, "provider_updated_at", None)),
+            "age_hours": None if dm.age_hours is None else round(float(dm.age_hours), 1),
+            "as_shown": f"Market: margin removed; prices {freshness_text(dm, data)} "
+            f"(times {data.tz_label}).",
+        }  # fmt: skip
+    goals, fresh, seen, why = _market_goals(data, r)
+    implied = (
+        {"status": "unavailable", "message": why or "No market-implied estimate."}
+        if goals is None
+        else {
+            "estimated_goals": {"home": goals2(goals["home"]), "away": goals2(goals["away"]),
+                                "total": goals2(goals["home"] + goals["away"])},
+            "freshness": fresh,
+            "prices_seen_latest_utc": seen,
+            "note": MARKET_IMPLIED_NOTE,
+        }
+    )  # fmt: skip
+    f = r["fixture"]
+    return {
+        "status": "ok",
+        "match": f"{f['home']} v {f['away']}",
+        "source": MARKET_SOURCE,
+        "markets": markets,
+        "market_implied": implied,
+        "starting_point_is_market": bool(sp) and sp["source"] == "market",
+        "note": "Report these as stored prices with their age; if they are stale, say they "
+        "may have changed and are not current bookmaker prices. Weekly Challenge reference "
+        "prices come only from selection_value.",
+    }
+
+
 __all__ = [
     "MARKETS",
     "column_for",
+    "market_probabilities",
+    "market_reference",
     "standing",
     "probabilities_block",
     "reference",

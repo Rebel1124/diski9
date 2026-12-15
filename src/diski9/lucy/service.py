@@ -94,6 +94,8 @@ class LucyService:
     # CP9.7 Stage 2c: Your View proposals (``app.lucy_proposal_desk.YourViewDesk``), built by
     # the server where the competition database exists; ``None`` leaves the tool out
     your_view: object = None
+    # CP9.7 owner correction 1: the Match Reference's stored market figures (read-only)
+    market_reference: Callable[[int], dict] | None = None
 
     def __post_init__(self):
         if self.desk is None:
@@ -261,6 +263,7 @@ class LucyService:
             scenarios=scenarios,
             fact_check=self._fact_check_tool(owner),
             your_view=yv_req,
+            market=self.market_reference,
         )
         if result.status == "refused" and result.reason not in ("empty_message",):
             text = owner_message(result.reason)

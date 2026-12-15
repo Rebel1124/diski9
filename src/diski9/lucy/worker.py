@@ -64,6 +64,8 @@ class TextHandler:
     judge: object = None  # lucy.collaboration.JudgementDesk (the discussion); optional
     principal_for: Callable[[str], object] | None = None  # user id -> Principal
     owner_tools_factory: Callable[[object], object] | None = None
+    # CP9.7 owner correction 1: the Match Reference's stored market figures (read-only)
+    market_reference: Callable[[int], dict] | None = None
 
     def verify(self, metadata: str) -> dict | TurnResult:
         try:
@@ -157,6 +159,7 @@ class TextHandler:
             scenarios=scenarios,
             fact_check=self._fact_check_tool(owner),
             your_view=yv_req,
+            market=self.market_reference,
         )
         if result.status == "refused" and result.reason not in ("empty_message",):
             session.thread(fid).add(

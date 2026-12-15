@@ -538,3 +538,24 @@ def test_the_application_record_hash_is_canonical_and_covers_every_authorised_fi
     assert ap.record_hash(moved) != row["record_hash"]
     original = ap.application_row(uid, {**rec, "source": {**rec["source"], "origin": "original"}})
     assert original["source_kind"] == "research" and original["revision_seq"] is None
+
+
+def test_owner_sourced_card_says_your_requested_changes(env):
+    # CP9.7 owner correction 3: an owner-sourced card names the rows as the owner's
+    # request; a Lucy-sourced card keeps its wording (no broader redesign)
+    svc = _yv_service(env, available=True)
+    card = svc.propose_your_view({"source": "research", "areas": [], "side": None}, D.MAIN,
+                                 reply_seq=9)  # fmt: skip
+    lucy_text = _text(lucy_your_view_ui.card(card, "ws"))
+    assert lucy_your_view_ui.LUCY_ROWS in lucy_text
+    assert lucy_your_view_ui.OWNER_ROWS not in lucy_text
+    owner = {
+        **card,
+        "proposal": {
+            **card["proposal"],
+            "source": {**card["proposal"]["source"], "origin": "owner", "label": yp.OWNER_LABEL},
+        },
+    }
+    text = _text(lucy_your_view_ui.card(owner, "ws"))
+    assert "Your requested changes" in text and "What Lucy proposes changing" not in text
+    assert yp.OWNER_LABEL in text and "Apply to Your View" in text

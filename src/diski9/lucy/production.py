@@ -32,6 +32,30 @@ class LivePieces:
     sessions: object
     principal_for: object
     owner_tools_factory: object
+    market_reference: object = None
+
+
+def stored_market(store, tz: str = "Africa/Johannesburg"):
+    """CP9.7 owner correction 1: the Match Reference's stored market figures for one
+    fixture (``app.lucy_reference.market_reference``), read from the same football store
+    through the same ``ScreenerData`` the Match Reference uses (built once, on first use,
+    on the store's clock; its snapshot refreshes on the usual five-minute TTL). Read-only;
+    no provider call."""
+    import threading
+
+    held: dict = {}
+    lock = threading.Lock()
+
+    def market(fixture_id: int) -> dict:
+        from diski9.app.data import ScreenerData
+        from diski9.app.lucy_reference import market_reference
+
+        with lock:
+            if "data" not in held:
+                held["data"] = ScreenerData(store.engine, tz=tz, clock=store.now)
+        return market_reference(held["data"], int(fixture_id))
+
+    return market
 
 
 def require_enabled() -> None:
@@ -128,6 +152,7 @@ def live_pieces(*, engine=None, store=None, client=None) -> LivePieces:
             store=store,
             include_development=show_dev,
         ),
+        market_reference=stored_market(store),
     )
 
 
@@ -182,8 +207,9 @@ def worker_handler(**kw):
         judge=p.judge,
         principal_for=p.principal_for,
         owner_tools_factory=p.owner_tools_factory,
+        market_reference=p.market_reference,
     )
 
 
 __all__ = ["LivePieces", "live_pieces", "maybe_web_service", "principal_loader",
-           "require_enabled", "web_service", "worker_handler"]  # fmt: skip
+           "require_enabled", "stored_market", "web_service", "worker_handler"]  # fmt: skip

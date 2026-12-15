@@ -1597,3 +1597,13 @@ Detail: record §5. Register: P9-CP97-CA-R.
 Turn capacity is still 4,182 against the 4,000 minimum. The narrow headroom is recorded as a CP9.8/CP9.9 consideration.
 
 The proposed live rehearsal (`docs/evaluation/cp97_ca_rehearsal_guide.md`, checks in `ca_checks/`) needs separate authorisation. Status is unchanged: implemented and tested offline; not owner-accepted, not live-validated, no integrated CI.
+
+### 31.5 Live rehearsal and final corrections (15 Dec 2026)
+
+- **Rehearsal (record §6).** 7 messages, US$0.261893, every exchange saved. The ledger matches the reported usage exactly. Your View went to version 3 through the owner's Apply only. The research, revision and portfolio are unchanged.
+- **Corrections (record §7, register P9-CP97-CA-F).**
+  - Stored market figures for Lucy, independent of the Weekly Challenge.
+  - "Goals, not xG" wording carried in her findings data.
+  - Owner card heading.
+  - Capacity unchanged.
+- **Final rehearsal R2** (`docs/evaluation/cp97_ca_final_rehearsal_guide.md`): proposed, needs authorisation.

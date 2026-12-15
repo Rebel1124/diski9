@@ -355,7 +355,7 @@ def _research_view(view: dict | None, numbers: bool) -> dict:
     """The owner's research for the match in context, as the model sees it: the
     football-first findings; numbers only where the research state permits them."""
     if not view:
-        return {"status": "unavailable", "reason": "no_research",
+        return {"status": "unavailable", "reason": "no_research", "wording": WORDING,
                 "message": "No research has been run for this match yet. The owner can "
                 "start it with Analyse Match (a paid investigation needs their "
                 "confirmation)."}  # fmt: skip
@@ -384,6 +384,7 @@ def _research_view(view: dict | None, numbers: bool) -> dict:
 
     out = {
         "status": "ok",
+        "wording": WORDING,
         # the explicit anchor: the same research the findings panel and the Match
         # Reference show (original sealed research, or the latest approved revision)
         "based_on": {"research": anchor_label(view), "run": view.get("run_id"),
@@ -515,9 +516,42 @@ def _research_view(view: dict | None, numbers: bool) -> dict:
     return out
 
 
+# CP9.7 owner correction 2: Lucy's wording for Diski 9 figures. Carried in the data she
+# reads in every match conversation (research_findings), not in the per-call instructions,
+# so the turn reservation is unchanged; her approved instructions are untouched.
+WORDING = (
+    'Say goals ("+0.05 goals"), not xG, for Diski 9 estimates and adjustments; xG '
+    "is only for actual expected-goals statistics."
+)
+STORED_MARKET_HINT = (
+    "This match's stored market figures (as the Match Reference shows them, with their "
+    "age) are in research_findings under stored_market; they are not a round price."
+)
+
+
+def _with_market(out: dict, market, fixture_id: int) -> dict:
+    """CP9.7 owner correction 1: the Match Reference's stored market figures for the
+    match in context, whether or not it is in a Weekly Challenge round (read-only; only
+    where numbers are permitted). Carried by research_findings, so no new tool schema is
+    sent on every call (turn capacity)."""
+    if market is None:
+        return out
+    return {**out, "stored_market": _stored_market(market, fixture_id)}
+
+
+def _stored_market(market, fixture_id: int) -> dict:
+    try:
+        return market(int(fixture_id))
+    except Exception:  # noqa: BLE001 - informative only: say so, never guess
+        return {"status": "unavailable", "reason": "market_reference_unavailable",
+                "message": "The stored market figures can't be read right now."}  # fmt: skip
+
+
 def _selection_value(owner_tools, research, a: dict) -> dict:
     out = _view(owner_tools.selection_value(a["fixture_id"], a["market"], a["outcome"],
                                             a["quoted_odds"], a["round_code"]))  # fmt: skip
+    if any(w in str(out) for w in ("not_in_edition", "fixture_not_in_round")):
+        out = {**out, "stored_market": STORED_MARKET_HINT}  # never a substitute price
     if not a.get("lucy_perspective"):
         return out
     try:
@@ -537,6 +571,7 @@ def build_registry(
     scenarios: Callable[[int, dict], dict] | None = None,
     fact_check: Callable[[dict], dict] | None = None,
     your_view: Callable[[int, dict], dict] | None = None,
+    market: Callable[[int], dict] | None = None,
 ) -> Registry:
     """The tools the model may use for this turn, decided by the server.
 
@@ -645,7 +680,11 @@ def build_registry(
                     "proposed estimated-goal changes), if any has been run."
                     + ("" if c.numbers_permitted else " Words only for this match."),
                     _schema({}),
-                    lambda a: _research_view(research(c.fixture_id), c.numbers_permitted),
+                    lambda a: _with_market(
+                        _research_view(research(c.fixture_id), c.numbers_permitted),
+                        market if c.numbers_permitted else None,
+                        c.fixture_id,
+                    ),
                 )
             )
         if drafts is not None and research is not None:
@@ -766,6 +805,8 @@ def build_registry(
 
 __all__ = [
     "CHECKED",
+    "STORED_MARKET_HINT",
+    "WORDING",
     "PORTFOLIO_SNAPSHOT_DESCRIPTION",
     "PORTFOLIO_WHAT_IF_DESCRIPTION",
     "Registry",

@@ -297,6 +297,7 @@ def run_turn(
     scenarios=None,
     fact_check=None,
     your_view=None,
+    market=None,
 ) -> TurnResult:
     """Run one turn and record it in the session's current thread. ``research`` and
     ``owner_tools`` (CP9.6-E) are supplied by the trusted service for this owner;
@@ -331,12 +332,13 @@ def run_turn(
             scenarios,
             fact_check,
             your_view,
+            market,
         )
 
 
 def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
                  research=None, owner_tools=None, drafts=None, scenarios=None,
-                 fact_check=None, your_view=None) -> TurnResult:  # fmt: skip
+                 fact_check=None, your_view=None, market=None) -> TurnResult:  # fmt: skip
     context = None
     if session.active is not None:
         try:
@@ -345,7 +347,8 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
             context = None  # e.g. the match kicked off: facts-only conversation
     registry = build_registry(store, context, research=research, owner_tools=owner_tools,
                               drafts=drafts, scenarios=scenarios,
-                              fact_check=fact_check, your_view=your_view)  # fmt: skip
+                              fact_check=fact_check, your_view=your_view,
+                              market=market)  # fmt: skip
     tools = registry.describe()
     thread = session.thread()
     items = _items(assistant, context, session, text, registry)

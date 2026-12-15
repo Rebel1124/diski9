@@ -71,6 +71,14 @@ def _team(card: dict, side: str) -> str:
     return (card.get("teams") or {}).get(side) or ("Home" if side == "home" else "Away")
 
 
+LUCY_ROWS = "What Lucy proposes changing"
+OWNER_ROWS = "Your requested changes"  # CP9.7 owner correction 3: owner-sourced values
+
+
+def _owner_sourced(card: dict) -> bool:
+    return ((card.get("proposal") or {}).get("source") or {}).get("origin") == "owner"
+
+
 def _rows(card: dict, key: dict, locked: bool) -> html.Div:
     p = card["proposal"]
     options, value = [], []
@@ -92,7 +100,7 @@ def _rows(card: dict, key: dict, locked: bool) -> html.Div:
             value.append(v)
     return html.Div(
         [
-            html.Div("What Lucy proposes changing", className="lucy-yv-k"),
+            html.Div(OWNER_ROWS if _owner_sourced(card) else LUCY_ROWS, className="lucy-yv-k"),
             dcc.Checklist(
                 id={"type": "lucy-yv-rows", **key},
                 options=options,
