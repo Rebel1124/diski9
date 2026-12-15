@@ -42,7 +42,10 @@ def _accepted(v: dict) -> dict | None:
 
 
 def _anchor_words(v: dict) -> str:
-    return "Approved revision" if v.get("source") == "revision" else ORIGINAL
+    if v.get("source") == "revision":
+        seq = (v.get("anchor") or {}).get("seq")
+        return f"Approved revision {seq}" if seq else "Approved revision"
+    return ORIGINAL
 
 
 def options(v: dict | None) -> list[tuple[str, str]]:
@@ -88,7 +91,8 @@ def select(v: dict | None, choice: str | None) -> dict | None:
         if acc:
             return {**v, **meta, "finals": acc["finals"], "probabilities": acc["probabilities"],
                     "view_badge": "Current assessment", "view_note": note,
-                    "view_label": f"{ASSESSMENT} (includes accepted reassessments)"}  # fmt: skip
+                    "view_label": f"{ASSESSMENT} ({anchor.lower()} with your accepted "
+                                  "reassessments)"}  # fmt: skip
         return {**v, **meta, "view_badge": anchor, "view_note": note,
                 "view_label": f"{ASSESSMENT} ({anchor.lower()})"}  # fmt: skip
     if choice == "original":

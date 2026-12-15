@@ -106,3 +106,31 @@ def test_lucy_sourced_proposals_still_record_an_application(world, monkeypatch):
     assert svc.apply_your_view(D.MAIN, reply, bound=svc.binding())["outcome"] == "applied"
     [row] = _apps(engine, uid)
     assert row["source_kind"] == "judgement"
+
+
+def test_original_research_over_an_accepted_assessment_needs_acknowledgement(world):  # noqa: F811
+    """4B: asking explicitly for the original research while Lucy's current assessment
+    includes accepted reassessments needs the explicit acknowledgement; it names the newer
+    position, nothing is substituted, and the record keeps the acknowledgement."""
+    from diski9.app.lucy_your_view_ui import ACCEPTED_ACK, _ack_text
+
+    svc, engine, uid, p, ctx = (world[k] for k in ("svc", "engine", "uid", "p", "ctx"))
+    _reassess(svc)
+    tok = [t for t, c, _, _ in
+           [x for v in svc.cards_for(svc.open(), D.MAIN).values() for x in v]][0]  # fmt: skip
+    assert svc.confirm_card(tok, bound=svc.binding())["outcome"] == "agreed"
+    reply = svc.sessions.history.bind(svc._owner()[0].user_id).latest_reply_seq(D.MAIN)
+    args = {"source": "original", "areas": ["squad"], "side": None, "values": None}
+    card = svc.propose_your_view(args, D.MAIN, reply_seq=reply)
+    src = card["proposal"]["source"]
+    assert (src["origin"], src["newer"]) == ("original", None) and src["accepted"]
+    assert card["proposal"]["needs"]["superseded_original"]
+    assert _ack_text(card, "superseded_original") == ACCEPTED_ACK
+    assert svc.apply_your_view(D.MAIN, reply, bound=svc.binding())["outcome"] == "acknowledge"
+    assert _apps(engine, uid) == [] and yv.get_your_view(engine, p, ctx).version == 1
+    svc.reselect_your_view(D.MAIN, reply, [("squad", "home")], {"superseded_original": True})
+    assert svc.apply_your_view(D.MAIN, reply, bound=svc.binding())["outcome"] == "applied"
+    [row] = _apps(engine, uid)
+    assert row["source_kind"] == "research" and row["superseded_original_acknowledged"]
+    assert yv.get_your_view(engine, p, ctx).state["cats"]["squad"]["home"] == -0.15  # original
+    # without an accepted reassessment, "original" needs no acknowledgement (unchanged)

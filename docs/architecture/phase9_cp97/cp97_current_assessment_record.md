@@ -222,12 +222,90 @@ So no historical record changes meaning under Option B.
 
 ## 4. Limitations
 
-- When new research or a revision becomes the anchor, the earlier discussion (and any
-  acceptance on it) is anchored to superseded research. It stays in history, but no
-  "earlier accepted reassessments are in history" note is shown yet.
-- A Your View proposal from the explicit "original" source does not ask for an
-  acknowledgement that accepted reassessments exist. The card label says "original
-  research".
+- ~~No "earlier accepted reassessments are in history" note when newer research or a revision becomes the anchor.~~ **Resolved in §5.**
+- ~~No acknowledgement for the explicit "original" source while accepted reassessments exist.~~ **Resolved in §5.**
 - In the offline demonstration (no competition database) the Your View column reads
-  "Your View isn't available here".
-- Collaborative acceptance and C1 are **offline-validated, not live-validated**.
+  "Your View isn't available here". **Accepted by the owner** (15 Dec 2026).
+- Collaborative acceptance and C1 are **offline-validated, not live-validated**. The
+  proposed live rehearsal is `docs/evaluation/cp97_ca_rehearsal_guide.md`.
+- Turn capacity headroom is narrow (§5.3).
+
+## 5. Owner refinements before live acceptance (authorised 15 Dec 2026)
+
+The owner approved the implementation and the screenshots, and authorised narrow
+corrections, targeted offline validation and preparation of the live rehearsal.
+
+### 5.1 What changed
+
+**One order everywhere.** Estimated Goals and Probabilities show, in this order:
+
+1. Diski 9 model;
+2. Lucy's assessment;
+3. Your View;
+4. Market-implied (goals) or Market, margin removed (probabilities).
+
+In State B, the implied fit sits just before Market. The table and the two-by-two
+mobile grid use the same list, so they cannot diverge. Colours are unchanged.
+
+**What each Lucy view is.** "A proposal only" is gone. Every selected view now states
+its standing (`lucy_reference.standing`):
+
+| View | Statement |
+|---|---|
+| Current assessment (anchor, or anchor with accepted reassessments) | her current analytical position; Your View changes only when you apply it |
+| Original research or approved revision, before acceptances | not her current assessment |
+| Latest reassessment, not yet accepted | not part of her current assessment unless you accept it |
+| Your own what-if | not endorsed by Lucy and saved nowhere |
+| Conditional scenario | applies only if its conditions hold; never part of her current assessment |
+
+The current-assessment label names the anchor, for example "Lucy's assessment
+(approved revision 1 with your accepted reassessments)". Baseline, methodology,
+freshness and source disclosures are unchanged.
+
+**Card.**
+- The standalone "Free." is removed.
+- Figures read in goals ("+0.05 goals") instead of xG.
+- Unchanged: scope lines, basis line, dynamic button ("Accept reassessment", "Accept both changes", "Accept all N changes"), "Not now", the token-bound scope digest.
+
+**(A) Superseded acceptances.**
+- When newer research or an approved revision replaces the research that earlier acceptances were made on, the findings panel says so: "Newer research or an approved revision replaced the research your earlier accepted reassessments were made on. They remain in history but are no longer part of Lucy's current assessment."
+- Lucy's tool data carries the same fact (`earlier_accepted_reassessments`).
+- Nothing is deleted. The earlier threads are read only to detect this (`collaboration.earlier_acceptances`, owner-filtered).
+
+**(B) Original research over an accepted assessment.**
+- A Your View proposal from the explicit "original" source, while a newer accepted assessment exists, now requires an explicit acknowledgement: "Lucy's current assessment includes your accepted reassessments. I want her original research instead."
+- Apply without it returns "acknowledge".
+- The existing `superseded_original` acknowledgement column records it, so no migration is needed.
+- The source is never substituted silently, and the binding records which accepted snapshot was acknowledged.
+
+### 5.2 Validation (offline and disposable cluster; no provider call, no live session)
+
+| Check | Result |
+|---|---|
+| New tests | **Order:** the same order in both sections, States A and B. **Standing:** each view states what it is, and none says "proposal" (`test_cp97_four_perspectives.py`). **History note:** a newer anchor leaves earlier acceptances in history (`test_cp97_current_assessment.py`). **Acknowledgement:** original research over an accepted assessment needs it, on PostgreSQL (`test_backend_cp97_c1_owner_view.py`) |
+| Updated expectations | `test_cp97_s6c_card.py`, `test_cp96s3.py`, `test_cp96s3_refine.py` (goals, no "Free."); `test_cp96e_research.py`, `test_cp96_enh_lucy.py` (no "a proposal only") |
+| Offline Lucy and Challenge list (98 of 335 test files) | **2,804 passed, 2 skipped** |
+| Disposable PostgreSQL and browser list (62 files) | **761 passed, 30 skipped** |
+| Deliberate breakages | **22 of 22 caught**: the 19 earlier, plus three new: history note never shown; earlier acceptances never reported; acknowledgement not required for original over accepted |
+| Ruff check and format | clean |
+
+**Skips and exclusions.** The earlier 2,797/760 runs had the same skips and the same lists.
+
+- **Offline skips (2):**
+  - `test_cp96s1_session_boundary.py`: livekit-api is not installed here;
+  - `test_cp97_stage4b_picker.py`: the owner's football copy exists only on the Mac.
+- **PostgreSQL skips (30):**
+  - 28 need a real Supabase Auth server: 26 in `test_backend_s07_remediation.py`, 2 in `test_backend_stage_e_admin.py`;
+  - 1 needs Supabase Auth in `test_backend_phase8_cp3a5.py`;
+  - 1 is the picker test above, which appears in both lists.
+- **Exclusions:** the two lists are targeted subsets: 160 of 335 test files, chosen for Lucy, the Challenge and the PostgreSQL paths. The remaining files were not run here. They are covered by the full suite and integrated CI, which were not authorised for this step.
+
+### 5.3 Turn capacity and headroom for CP9.8 and CP9.9
+
+- **Measured after the refinements:** 4,182 tokens of room before the fourth model call on the busiest supported turn. This is unchanged: the approved behavioural instructions were not edited, and the new tool fields are small.
+- **Minimum:** 4,000. This leaves a margin of 182 tokens (about 4.5%).
+- **Not done to gain room:** no instruction, safeguard or limit was weakened or changed.
+- **Consideration for CP9.8 and CP9.9.** Any new tool data or instruction text that Lucy reads on the busiest turn will breach the 4,000 minimum unless room is found. Options for the owner, none taken now:
+  - compact tool payloads (the largest are the portfolio snapshot and what-if);
+  - move rarely needed reference text behind a tool;
+  - review the 64,000-token turn reservation and the history window together.

@@ -202,6 +202,8 @@ class Source:
     values: dict  # key -> side -> Decimal
     newer_revision: int | None = None  # an approved revision newer than this original
     only: tuple | None = None  # owner source (C1): exactly the (area, team) slots named
+    # 4B: the accepted snapshot of a current assessment newer than this original research
+    newer_accepted: str | None = None
 
     @property
     def label(self) -> str:
@@ -218,7 +220,8 @@ class Source:
     def ident(self) -> dict:
         return {"kind": self.kind, "origin": self.origin, "run": self.run_id,
                 "seq": self.seq, "thread": self.thread_id, "hash": self.hash,
-                "newer": self.newer_revision}  # fmt: skip
+                "newer": self.newer_revision,
+                **({"accepted": self.newer_accepted} if self.newer_accepted else {})}  # fmt: skip
 
 
 def _values(values) -> dict:
@@ -256,8 +259,12 @@ def research_source(kind: str, run, problems: list, accepted: dict | None = None
         return Source("research", "revision", run.id, rev.seq, None, rev.revision_hash,
                       _values(rev.proposal.values()))  # fmt: skip
     newer = approved[-1].seq if approved else None
+    # 4B: an explicit "original" request while Lucy's current assessment includes accepted
+    # reassessments needs the same acknowledgement as a newer approved revision
+    acc = (accepted or {}).get("snapshot_hash") if kind == "original" else None
     return Source(kind, "original", run.id, None, None, run.record_hash,
-                  _values(run.outcome.proposal.values()), newer_revision=newer)  # fmt: skip
+                  _values(run.outcome.proposal.values()), newer_revision=newer,
+                  newer_accepted=acc)  # fmt: skip
 
 
 def judgement_source(run, problems: list, thread: dict | None, *, running: bool) -> Source:
@@ -553,7 +560,8 @@ def build(
     markets = {"before": _markets(live, _clip(before_g)), "after": _markets(live, after_g)}
     agg = aggregate(target)
     exceptional = [s for s in SIDES if abs(agg[s]) > EXCEPTIONAL]
-    needs = {"superseded_original": source.newer_revision is not None,
+    needs = {"superseded_original": source.newer_revision is not None
+             or source.newer_accepted is not None,
              "exceptional": bool(exceptional)}  # fmt: skip
     acks = {k: bool((acks or {}).get(k)) for k in needs if needs[k]}
     noop = not any(r["selected"] and r["change"] != ZERO for r in rows)

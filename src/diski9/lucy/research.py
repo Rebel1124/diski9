@@ -175,6 +175,15 @@ class ResearchDesk:
         runs.sort(key=lambda r: r.completed_at or r.requested_at, reverse=True)
         return runs[0] if runs else None
 
+    def sealed_run_ids(self, owner, fixture_id: int) -> list[str]:
+        """Every sealed research run of this owner for the fixture (newest first)."""
+        owner = self._check(owner)
+        repo = self.rt.repo_for(owner)
+        runs = [r for r in repo.runs_for_fixture(owner.user_id, ASSISTANT, int(fixture_id))
+                if r.sealed]  # fmt: skip
+        runs.sort(key=lambda r: r.completed_at or r.requested_at, reverse=True)
+        return [r.id for r in runs]
+
     def researched_since(self, owner, since) -> dict[int, datetime]:
         """Fixtures with completed research since ``since`` (fixture -> completion time);
         a light read, no records loaded, no charge."""

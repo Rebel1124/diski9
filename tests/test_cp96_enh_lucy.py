@@ -428,7 +428,12 @@ def test_probabilities_card_has_no_odds_and_equal_fixed_columns(env):
                 notes = [p for p in block[1:] if isinstance(p, html.P)]
                 assert 1 <= len(notes) <= 2
                 t = _text(block)
-                assert "a proposal only" in t and "margin removed" in t and "SAST" in t
+                assert (
+                    "the Goal Model applied to these estimated goals" in t
+                    and "proposal only" not in t
+                    and "margin removed" in t
+                    and "SAST" in t
+                )
                 label = research.get("view_label")  # Option B: always the selected label
                 assert label in t
         # without research: two numeric columns, still equal

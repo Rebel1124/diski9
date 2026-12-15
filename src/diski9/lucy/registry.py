@@ -422,9 +422,10 @@ def _research_view(view: dict | None, numbers: bool) -> dict:
             "research: never cite withdrawn reasoning or excluded evidence, and where a factor "
             "is partly_withdrawn, say its remaining reasoning was partly withdrawn rather than "
             "presenting it as fully supported."} if rec else {}),
-        "note": "Research is a proposal only: nothing has been applied to Your View, "
-        "selections or portfolios, and only the owner can approve a revision or record "
-        "agreement. If the owner disagrees with a finding, discuss it with them here; when "
+        "note": "Your current assessment is your analytical position; nothing in it has "
+        "been applied to Your View, "
+        "selections or portfolios, and only the owner can accept a reassessment. If the "
+        "owner disagrees with a finding, discuss it with them here; when "
         "they make a concrete point they want reconsidered, offer a formal reassessment "
         "with draft_challenge (it starts automatically after your reply, as a separate paid "
         "check; there is no card to confirm).",
@@ -483,6 +484,10 @@ def _research_view(view: dict | None, numbers: bool) -> dict:
             | ({"original": c["before"], "now": c["after"]} if numbers else {})
             for c in current.scope(d["anchor_values"], a.get("values"))
         ]  # fmt: skip
+    if view.get("earlier_acceptances"):
+        out["lucy_assessment"]["earlier_accepted_reassessments"] = (
+            "Accepted on research since replaced: in history, not part of your current "
+            "assessment.")  # fmt: skip
     finals = a.get("finals") or view.get("finals")
     if numbers and finals:
         out["estimated_goals"] = {

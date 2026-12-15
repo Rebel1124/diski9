@@ -155,6 +155,22 @@ def column_for(r: dict, research: dict | None, saved) -> dict | None:
     return your_view_column(r, saved, model=_model_goals(r), lucy=_research_goals(research))
 
 
+def standing(research: dict) -> str:
+    """What the selected view IS (CP9.7 owner refinement): Lucy's current assessment is
+    her actual analytical position, whether or not it is in Your View; an unaccepted
+    reassessment and a conditional scenario are not part of it."""
+    v = research.get("view_value") or "research"
+    if v == "research":
+        return "her current analytical position. Your View changes only when you apply it."
+    if v == "original":
+        return "before your accepted reassessments; not her current assessment."
+    if v == "discussed":
+        return "not part of her current assessment unless you accept it."
+    if v == "own":
+        return "your own what-if, not endorsed by Lucy and saved nowhere."
+    return "applies only if its conditions hold; never part of her current assessment."
+
+
 def research_label(research: dict) -> str:
     """The research anchor in the same words as ``lucy.research.anchor_label`` (tested
     equal; this module imports nothing from the Lucy package)."""
@@ -245,7 +261,6 @@ def goals_card(
             html.Tbody(
                 [
                     row("Diski 9 model", role_tag("Model", "model"), model, no_model + "."),
-                    row("Market-implied", role_tag("Market", "market"), market, why or ""),
                     *(
                         [
                             row(
@@ -276,6 +291,8 @@ def goals_card(
                         if your_view is not None
                         else []
                     ),
+                    # CP9.7 (owner refinement): the market-derived perspective last
+                    row("Market-implied", role_tag("Market", "market"), market, why or ""),
                 ]
             ),
         ],
@@ -298,9 +315,8 @@ def goals_card(
         toggle = view_toggle(research)
         if toggle is not None:
             notes.insert(0, toggle)
-        notes.append(html.P(
-            f"{research_label(research)}: a proposal only, not applied to Your View.",
-            className="muted small ref-research-note"))  # fmt: skip
+        notes.append(html.P(f"{research_label(research)}: {standing(research)}",
+                            className="muted small ref-research-note"))  # fmt: skip
     if model is not None and market is not None:
         dm, dk = model["home"] + model["away"], market["home"] + market["away"]
         word = (
@@ -365,47 +381,28 @@ def probabilities_block(data, r: dict, ov, market: str, research: dict | None = 
         research and research.get("available")) else None  # fmt: skip
     yvp = (your_view or {}).get("probabilities") if your_view is not None else None
     show_yv = your_view is not None
-    head = [html.Th("")]
-    if show_model:
-        head.append(html.Th(model_head, className="num col-model"))
-    if lucy:
-        head.append(html.Th(_short(research), className="num col-view"))
-    if show_yv:
-        head.append(html.Th("Your View", className="num col-yv"))
-    head.append(html.Th("Market", className="num", title="Margin removed"))
-
-    def yv_cell(k):
-        v = (yvp or {}).get(k)
-        return html.Td(pct1(v) if v is not None else "—", className="num col-yv")
-
-    rows = []
     labels = dict(keys)
-    if mv is not None:
-        for o in mv.outcomes:
-            cells = [html.Th(labels[o.key], scope="row")]
-            if show_model:
-                cells.append(html.Td(pct1(o.probability), className="num col-model"))
-            if lucy:
-                cells.append(html.Td(pct1(lucy[o.key]), className="num col-view"))
-            if show_yv:
-                cells.append(yv_cell(o.key))
-            cells.append(
-                html.Td(pct1(o.market_probability) if o.market_probability is not None else "—",
-                        className="num"))  # fmt: skip
-            rows.append(html.Tr(cells))
-    elif show_model:
+    mkt = {o.key: o.market_probability for o in mv.outcomes} if mv is not None else {}
+    # CP9.7 (owner refinement): one order everywhere - Diski 9 model, Lucy, Your View,
+    # then the market-derived perspectives (a market-implied fit, then the market)
+    cols = []  # (heading, class, probabilities, title)
+    if show_model and not implied:
+        cols.append((model_head, "col-model", probs, None))
+    if lucy:
+        cols.append((_short(research), "col-view", lucy, None))
+    if show_yv:
+        cols.append(("Your View", "col-yv", yvp, None))
+    if show_model and implied:
+        cols.append((model_head, "col-model", probs, None))
+    cols.append(("Market", "col-market", mkt, "Margin removed"))
+    head = [html.Th("")] + [html.Th(h, className=f"num {c}", **({"title": t} if t else {}))
+                           for h, c, _, t in cols]  # fmt: skip
+    rows = []
+    if mv is not None or show_model:
         for k, label in keys:
-            rows.append(
-                html.Tr(
-                    [
-                        html.Th(label, scope="row"),
-                        html.Td(pct1(probs[k]), className="num col-model"),
-                        *([html.Td(pct1(lucy[k]), className="num col-view")] if lucy else []),
-                        *([yv_cell(k)] if show_yv else []),
-                        html.Td("—", className="num"),
-                    ]
-                )  # fmt: skip
-            )
+            rows.append(html.Tr([html.Th(label, scope="row")] + [
+                html.Td(pct1(pr[k]) if pr and pr.get(k) is not None else "—",
+                        className=f"num {c}") for _, c, pr, _ in cols]))  # fmt: skip
     out = []
     if rows:
         out.append(
@@ -415,17 +412,9 @@ def probabilities_block(data, r: dict, ov, market: str, research: dict | None = 
                 + (" ref-probs-wide" if show_yv else ""),
             )  # fmt: skip
         )
-        if show_yv:  # phones: the same four perspectives, two by two
-            mkt = ({o.key: o.market_probability for o in mv.outcomes} if mv is not None
-                   else {})  # fmt: skip
-            persp = []
-            if show_model:
-                persp.append((model_head, "col-model", probs))
-            if lucy:
-                persp.append((_short(research), "col-view", lucy))
-            persp.append(("Your View", "col-yv", yvp))
-            persp.append(("Market", "col-market", mkt))
-            out.append(_two_by_two(persp, [k for k, _ in keys], labels))
+        if show_yv:  # phones: the same four perspectives, two by two, in the same order
+            out.append(_two_by_two([(h, c, pr) for h, c, pr, _ in cols],
+                                   [k for k, _ in keys], labels))  # fmt: skip
     else:
         out.append(_unavailable("No model estimate and no bookmaker prices for this market."))
     # footnotes: at most two short lines - the market's freshness, then the caveats
@@ -446,8 +435,7 @@ def probabilities_block(data, r: dict, ov, market: str, research: dict | None = 
         caveats.append("No model or market-implied estimate for this match.")
     if lucy:
         caveats.append(
-            f"{research_label(research)}: the Goal Model applied to her estimated goals; "
-            "a proposal only."
+            f"{research_label(research)}: the Goal Model applied to these estimated goals."
         )
     if show_yv and (your_view or {}).get("note"):
         caveats.append(f"Your View: {your_view['note']}")
@@ -542,4 +530,11 @@ def reference(data, fixture_id, market: str = "1X2", research: dict | None = Non
     ]  # fmt: skip
 
 
-__all__ = ["MARKETS", "column_for", "probabilities_block", "reference", "your_view_column"]
+__all__ = [
+    "MARKETS",
+    "column_for",
+    "standing",
+    "probabilities_block",
+    "reference",
+    "your_view_column",
+]

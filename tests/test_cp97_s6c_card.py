@@ -113,10 +113,11 @@ def test_s6c_replay_newcastle_acceptance_card():
     assert w["changes"] == [
         (
             "Newcastle — Squad & Availability",
-            "Before +0.10 xG · You suggested 0.00 xG · Lucy now +0.05 xG",
+            "Before +0.10 goals · You suggested 0.00 goals · Lucy now +0.05 goals",
         )
     ]
-    assert w["cost"] == "Free. " + cards.ACCEPT_COST
+    assert w["cost"] == cards.ACCEPT_COST
+    assert "Free" not in w["cost"] and "xG" not in str(w["changes"])
     assert "original sealed research stays available" in w["cost"]
     assert "Your View is not changed" in w["cost"]
     assert w["extra"] == "Basis: your observation, judged by Lucy (not a verified fact)."
@@ -136,9 +137,9 @@ def test_both_changes_are_disclosed_latest_point_first():
     assert w["go"] == "Accept both changes" and w["count"] == 2
     assert w["changes"] == [
         ("Brookvale — Fitness & Scheduling",
-         "Before 0.00 xG · You suggested −0.15 xG · Lucy now −0.10 xG"),
+         "Before 0.00 goals · You suggested −0.15 goals · Lucy now −0.10 goals"),
         ("Brookvale — Squad & Availability",
-         "Also included, not yet accepted: Before −0.15 xG · Lucy now −0.25 xG"),
+         "Also included, not yet accepted: Before −0.15 goals · Lucy now −0.25 goals"),
     ]  # fmt: skip
 
 
@@ -159,7 +160,7 @@ def test_the_card_is_rebuilt_from_its_token_alone():
     [c] = _claims(_view(), ASSESSED)
     w = cards.describe(c, home="H", away="Newcastle", view=None)
     assert w["changes"] == [("Newcastle — Squad & Availability",
-                             "Before +0.10 xG · Lucy now +0.05 xG")]  # fmt: skip
+                             "Before +0.10 goals · Lucy now +0.05 goals")]  # fmt: skip
 
 
 def test_not_now_says_what_was_left_and_offers_nothing_to_click():
@@ -384,7 +385,7 @@ def test_browser_single_card_three_widths(variant, tmp_path, monkeypatch):
         assert "Accept Lucy's reassessment?" in r["card"], w
         assert r["buttons"] == ["Accept reassessment", "Not now"], (w, r["buttons"])
         assert "Brookvale — Squad & Availability" in r["card"], w
-        assert "Lucy now −0.20 xG" in r["card"] and "Your View is not changed" in r["card"], w
+        assert "Lucy now −0.20 goals" in r["card"] and "Your View is not changed" in r["card"], w
         assert "lucy-cc-agree" in r["cls"], w
         if variant == "evidence_not_now":
             assert "Nothing was saved" in r["after"] and "Research panel" in r["after"], w

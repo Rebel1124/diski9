@@ -280,7 +280,8 @@ def test_card_states_confirmation_and_reuse(env):
         assert "Discuss further" not in f and "Lucy's recommendation" in f and "Impact" not in f
         assert "What changed" not in f and "Supporting evidence" in f
         ref = _text(reference(data, D.MAIN, research=svc.research_view(D.MAIN)))
-        assert "Lucy's research (original research)" in ref and "a proposal only" in ref
+        assert "Lucy's research (original research)" in ref
+        assert "her current analytical position" in ref and "a proposal only" not in ref
 
 
 def test_guests_and_other_accounts_are_refused(env):

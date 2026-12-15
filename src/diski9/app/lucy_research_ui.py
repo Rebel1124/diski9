@@ -34,6 +34,11 @@ WORKSPACE = "lw"
 DISCUSS_INDEX = 99  # the "Discuss further" chip (sent as a conversation turn)
 DISCUSS_TEXT = "Let's discuss your research findings."
 NOT_APPLIED = "Not applied to Your View, selections or portfolios"
+HISTORY_NOTE = (
+    "Newer research or an approved revision replaced the research your earlier accepted "
+    "reassessments were made on. They remain in history but are no longer part of Lucy's "
+    "current assessment."
+)
 
 
 def _local(dt) -> str:
@@ -547,7 +552,7 @@ def _accepted_factors(v: dict, c) -> list:
     """Option B: every accepted reassessment in Lucy's current assessment, against her
     original research value (from stored records: the anchor and the accepted values)."""
     from diski9.lucy import current
-    from diski9.lucy.challenges import _xg
+    from diski9.lucy.cards import goals_text as _xg
 
     a = v.get("assessment") or {}
     if a.get("kind") != "accepted":
@@ -641,6 +646,9 @@ def findings(svc, c, *, confirm: dict | None = None) -> list:
     if assessing:
         collab.append(html.P([html.Span(className="lucy-dots"), " Lucy is reassessing your point."],
                              className="small lucy-j-running", role="status"))  # fmt: skip
+    # Option B (4A): accepted reassessments made on research that has since been replaced
+    if v.get("earlier_acceptances"):
+        collab.append(html.P(HISTORY_NOTE, className="small lucy-history-note"))
     # Option B: one acceptance, the same scope-bound card the conversation offers
     un = v.get("unaccepted") or {}
     if (v.get("assessment") or {}).get("kind") == "accepted":

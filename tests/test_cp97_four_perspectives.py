@@ -205,3 +205,45 @@ def test_browser_four_perspectives_three_widths(env, monkeypatch):  # noqa: F811
         assert r["cells"] == 4, (w, r)
         assert "Your View" in r["goals"] and "Lucy's assessment" in r["goals"], (w, r)
         assert r["overflow"] <= 0 and r["cardOverflow"] <= 1, (w, r)
+
+
+# ------------------------------------------- owner refinements (order and standing)
+def test_the_same_order_in_goals_and_probabilities(env):  # noqa: F811
+    """Diski 9 model, Lucy's assessment, Your View, then the market-derived perspective."""
+    from diski9.app.lucy_reference import goals_card
+
+    data, store = env
+    svc = _researched(store)
+    r, ov = _r(data)
+    research = select(svc.research_view(D.MAIN), "research")
+    col = your_view_column(r, saved(yv.ACTIVE, _state()))
+    with create_app(data, lucy=svc).server.test_request_context("/lucy"):
+        g = goals_card(data, r, research, col)
+        rows = [_text(tr.children[0]) for tr in g.children[1].children[1].children]
+        assert [x.split(" ")[0] for x in rows] == ["Diski", "Lucy's", "Your", "Market-implied"]
+        block = probabilities_block(data, r, ov, "1X2", research=research, your_view=col)
+        head = [_text(th) for th in block[0].children[1].children.children][1:]
+        cells = [_text(c.children[0]) for c in block[1].children]
+        assert head == cells == ["Diski 9 model", "Lucy's assessment", "Your View", "Market"]
+        mp = pytest.MonkeyPatch()  # State B: the market-implied fit moves next to the market
+        mp.setattr(lab, "is_market_implied", lambda _r: True)
+        try:
+            b = probabilities_block(data, r, ov, "1X2", research=research, your_view=col)
+        finally:
+            mp.undo()
+        head = [_text(th) for th in b[0].children[1].children.children][1:]
+        assert head == ["Lucy's assessment", "Your View", "Market-implied (fitted)", "Market"]
+
+
+@pytest.mark.parametrize("value,phrase", [
+    ("research", "her current analytical position"),
+    ("original", "before your accepted reassessments; not her current assessment"),
+    ("discussed", "not part of her current assessment unless you accept it"),
+    ("c0", "applies only if its conditions hold; never part of her current assessment"),
+    ("own", "not endorsed by Lucy"),
+])  # fmt: skip
+def test_each_view_says_what_it_is_and_none_is_a_proposal(value, phrase):
+    from diski9.app.lucy_reference import standing
+
+    assert phrase in standing({"view_value": value})
+    assert "proposal" not in standing({"view_value": value})

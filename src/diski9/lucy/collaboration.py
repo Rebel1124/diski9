@@ -468,6 +468,28 @@ class JudgementDesk:
         return {"thread_id": t["thread_id"], "snapshot_hash": acc["snapshot_hash"],
                 "values": vals, "anchor": t.get("anchor")}  # fmt: skip
 
+    def earlier_acceptances(self, principal, owner, run_ids, current_thread_id) -> list[dict]:
+        """Option B (4A): accepted reassessments that are no longer part of Lucy's current
+        assessment because new research or an approved revision replaced the anchor they
+        were made on. They stay in history: ``[{run_id, thread_id, anchor, changes}]``."""
+        _, own, _ = self._handles(principal, owner)
+        out = []
+        for run_id in run_ids:
+            for tid in own.threads_for_run(run_id):
+                if tid == current_thread_id:
+                    continue
+                thread = own.repo.load(tid).thread
+                acc = current.accepted(thread)
+                if acc is None:
+                    continue
+                changes = current.scope(current.unconditional_values(thread.initial_snapshot),
+                                        current.unconditional_values(acc["snapshot"]))  # fmt: skip
+                if changes:
+                    anchor = own.read(tid).get("anchor")
+                    out.append({"run_id": run_id, "thread_id": tid, "anchor": anchor,
+                                "changes": changes})  # fmt: skip
+        return out
+
     @staticmethod
     def acceptance_scope(thread) -> list[dict]:
         """Option B: what accepting now would change in Lucy's current assessment (every

@@ -839,7 +839,15 @@ class LucyService:
                 d = None
             v = {**v, "discussion": d, "agreed": bool(d and d.get("agreed_current"))}
         if v and v.get("available"):
-            v = {**v, **self._assessment(owner, v)}
+            v = {**v, **self._assessment(owner, v), "earlier_acceptances": []}
+            if self.judge is not None:
+                try:  # 4A: accepted reassessments left behind by a newer anchor
+                    runs = self.desk.sealed_run_ids(owner, fixture_id)
+                    v["earlier_acceptances"] = self.judge.earlier_acceptances(
+                        p, owner, runs, (v.get("discussion") or {}).get("thread_id")
+                    )
+                except Exception:  # noqa: BLE001 - history is informative, never blocking
+                    v["earlier_acceptances"] = []
         return v
 
     def _assessment(self, owner, v: dict) -> dict:

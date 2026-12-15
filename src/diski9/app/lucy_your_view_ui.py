@@ -35,12 +35,24 @@ UNAVAILABLE_NOTE = (
     "Applying from Lucy isn't switched on yet. You can enter these values in the Match "
     "Lab yourself."
 )
+ACCEPTED_ACK = (
+    "Lucy's current assessment includes your accepted reassessments. I want her original "
+    "research instead."
+)
 ACKS = {
     "superseded_original": "A newer approved revision of Lucy's research exists. I want "
     "the original research.",
     "exceptional": "This takes a team's total adjustment above 1.00 estimated goals. I've "
     "checked it's intended.",
 }
+
+
+def _ack_text(card: dict, key: str) -> str:
+    """4B: say which newer position the original research is being chosen over."""
+    src = ((card.get("proposal") or {}).get("source")) or {}
+    if key == "superseded_original" and src.get("accepted") and src.get("newer") is None:
+        return ACCEPTED_ACK
+    return ACKS[key]
 
 
 def _pct(p) -> str:
@@ -234,7 +246,9 @@ def _acks(card: dict, key: dict, locked: bool) -> html.Div | None:
     return html.Div(
         dcc.Checklist(
             id={"type": "lucy-yv-acks", **key},
-            options=[{"label": ACKS[k], "value": k, "disabled": locked} for k in needs],
+            options=[
+                {"label": _ack_text(card, k), "value": k, "disabled": locked} for k in needs
+            ],  # fmt: skip
             value=[k for k in needs if acks.get(k)],
             className="lucy-yv-acks",
             inputClassName="lucy-yv-tick",
@@ -286,13 +300,11 @@ def card(card: dict, w: str) -> html.Div:
                             className="lucy-yv-sub" + (" lucy-yv-owner" if owner_src
                                                        else ""))]  # fmt: skip
     if (p.get("needs") or {}).get("superseded_original"):
-        kids.append(
-            html.Div(
-                "A newer approved revision of Lucy's research exists; this uses "
-                "the original research, as you asked.",
-                className="stale-note",
-            )
-        )
+        newer = ("Lucy's current assessment includes your accepted reassessments"
+                 if (p["source"].get("accepted") and p["source"].get("newer") is None)
+                 else "A newer approved revision of Lucy's research exists")  # fmt: skip
+        kids.append(html.Div(f"{newer}; this uses her original research, as you asked.",
+                             className="stale-note"))  # fmt: skip
     rows = _rows(card, key, locked) if p["rows"] else None  # none when nothing changes
     kids += [rows, _untouched(card), _effect(card), _more(card),
              _acks(card, key, locked)]  # fmt: skip

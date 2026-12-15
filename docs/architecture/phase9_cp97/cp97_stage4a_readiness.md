@@ -1583,3 +1583,17 @@ Record: [`cp97_current_assessment_record.md`](cp97_current_assessment_record.md)
 - Implemented and tested offline and on the disposable cluster.
 - Not owner-accepted, not live-validated, no integrated CI.
 - Production Your View applying stays disabled.
+
+### 31.4 Owner refinements before live acceptance (15 Dec 2026)
+
+Detail: record §5. Register: P9-CP97-CA-R.
+
+- **One order:** Diski 9 model, Lucy's assessment, Your View, then Market in both Match Reference sections.
+- **Views:** each of Lucy's views states its standing; "a proposal only" is removed.
+- **Card:** no "Free."; figures in goals.
+- **Superseded acceptances:** the history note when newer research or a revision supersedes earlier acceptances.
+- **Acknowledgement:** required for the explicit original source over an accepted assessment.
+
+Turn capacity is still 4,182 against the 4,000 minimum. The narrow headroom is recorded as a CP9.8/CP9.9 consideration.
+
+The proposed live rehearsal (`docs/evaluation/cp97_ca_rehearsal_guide.md`, checks in `ca_checks/`) needs separate authorisation. Status is unchanged: implemented and tested offline; not owner-accepted, not live-validated, no integrated CI.

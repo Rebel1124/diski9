@@ -775,7 +775,9 @@ def test_browser_conversation_journey(env):
         assert r["cardCount"] == 1 and r["decideCards"] == 0, (w, r["cardCount"])
         assert "Accept Lucy's reassessment?" in r["acceptCard"], w
         assert "Brookvale — Squad & Availability" in r["acceptCard"], w
-        assert "Before −0.15 xG" in r["acceptCard"] and "Lucy now −0.20 xG" in r["acceptCard"], w
+        assert (
+            "Before −0.15 goals" in r["acceptCard"] and "Lucy now −0.20 goals" in r["acceptCard"]
+        ), w
         assert "Accept reassessment" in r["acceptCard"] and "Not now" in r["acceptCard"], w
         assert "Your View is not changed" in r["acceptCard"], w
         assert "Accepted. This is now Lucy's current assessment." in r["accepted"], w

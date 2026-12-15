@@ -293,3 +293,40 @@ def test_lucy_price_perspective_refuses_without_numbers():
     assert out["data"]["lucy_perspective"] == {"available": False,
                                                "reason": "no_numerical_research"}  # fmt: skip
     assert with_lucy_perspective({"status": "unavailable"}, None) == {"status": "unavailable"}
+
+
+# ------------------------------------------ 4A: a newer anchor and earlier acceptances
+def test_a_newer_anchor_leaves_earlier_acceptances_in_history(store):
+    """Accepted reassessments made on the original research are no longer part of Lucy's
+    assessment once an approved revision replaces it; they stay in history and the owner
+    is told so (panel and conversation tool)."""
+    import json
+
+    from diski9.app.lucy_research_ui import HISTORY_NOTE, findings
+    from diski9.lucy.context import resolve_context
+    from diski9.lucy.registry import build_registry
+
+    from .test_app import _text
+
+    svc, run_id, _ = researched(store, [judged("-0.05")])
+    challenge(svc, run_id)
+    svc.research_agree(run_id)  # accepted on the original research
+    assert view(svc)["earlier_acceptances"] == []
+    _, owner = svc._owner()
+    o = svc.desk._check(owner)
+    raw = svc.desk._own_run(o, run_id).record["proposal"]
+    raw = json.loads(json.dumps(raw).replace('"-0.15"', '"-0.10"'))
+    seq = svc.desk.propose_revision(owner, run_id, raw, reason="new evidence")
+    svc.desk._svc(o).decide_revision(run_id, seq, user_id=o.user_id, decision="approved",
+                                     at=svc.runtime.clock())  # fmt: skip
+    v = view(svc)
+    assert v["anchor"]["kind"] == "revision" and v["assessment"]["kind"] == "research"
+    assert v["assessment"]["finals"]["home"]["final"] == "1.41"  # the revision, not -0.20
+    [h] = v["earlier_acceptances"]
+    assert h["anchor"]["kind"] == "original" and h["changes"][0]["after"] == "-0.20"
+    c = resolve_context(store, D.MAIN)
+    assert HISTORY_NOTE in _text(findings(svc, c))
+    tool = build_registry(store, c, research=lambda f: svc.research_view(f)).call(
+        "research_findings", {}
+    )
+    assert "earlier_accepted_reassessments" in tool["lucy_assessment"]

@@ -181,7 +181,7 @@ def test_demo_acceptance_card_shows_the_real_change(env):
     assert acc["title"] == "Accept Lucy's reassessment?" and acc["go"] == "Accept reassessment"
     ((where, figures),) = acc["changes"]  # the assessment's own before / suggestion / now
     assert where == "Brookvale — Squad & Availability"
-    assert figures.startswith("Before −0.15 xG") and figures.endswith("Lucy now −0.20 xG")
+    assert figures.startswith("Before −0.15 goals") and figures.endswith("Lucy now −0.20 goals")
 
 
 @pytest.mark.parametrize("first", ["card", "panel"])

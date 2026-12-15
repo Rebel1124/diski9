@@ -134,7 +134,7 @@ class YourViewDesk:
                     raise yp.Refused("not_verified") from None
             st = judge.status(owner, run.id) if run is not None else None
             running = bool(st and st.get("running"))
-            if kind == "research" and thread is not None:
+            if kind in ("research", "original") and thread is not None:
                 try:  # Option B: Lucy's current assessment includes accepted reassessments
                     accepted = judge.accepted_position(principal, owner, run.id)
                 except Exception:  # noqa: BLE001 - never apply an unverifiable position

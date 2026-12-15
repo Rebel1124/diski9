@@ -282,6 +282,11 @@ def _primary(view: dict | None, scope: list[dict]) -> tuple[int, str | None]:
     return 0, None
 
 
+def goals_text(v: Decimal) -> str:
+    """A goal adjustment in the Match Lab's words ("−0.20 goals"), never "xG"."""
+    return _xg(v).replace(" xG", " goals")
+
+
 def scope_lines(scope: list[dict], view: dict | None, *, home: str,
                 away: str) -> list[tuple[str, str]]:  # fmt: skip
     """``[(team - area, figures)]`` for every change the acceptance covers: the owner's
@@ -300,11 +305,11 @@ def scope_lines(scope: list[dict], view: dict | None, *, home: str,
             continue
         team = home if sl.get("side") == "home" else away
         where = f"{team} — {AREAS.get(sl.get('category'), sl.get('category'))}"
-        parts = [f"Before {_xg(before)}"]
+        parts = [f"Before {goals_text(before)}"]
         if i == 0 and suggested not in (None, ""):
             with suppress(ArithmeticError):
-                parts.append(f"You suggested {_xg(Decimal(str(suggested)))}")
-        parts.append(f"Lucy now {_xg(after)}")
+                parts.append(f"You suggested {goals_text(Decimal(str(suggested)))}")
+        parts.append(f"Lucy now {goals_text(after)}")
         text = " · ".join(parts)
         out.append((where, text if i == 0 else f"Also included, not yet accepted: {text}"))
     return out
@@ -334,7 +339,7 @@ def describe(claims: dict, *, home: str, away: str, view: dict | None) -> dict:
             "changes": scope_lines(scope, view, home=home, away=away),
             "count": len(scope), "go": go_words(len(scope)), "no": "Not now",
             "conditions": conds, "conditions_note": ACCEPT_CONDITIONAL if conds else None,
-            "extra": basis, "cost": "Free. " + ACCEPT_COST, "later": LATER}  # fmt: skip
+            "extra": basis, "cost": ACCEPT_COST, "later": LATER}  # fmt: skip
 
 
 __all__ = [
@@ -347,6 +352,7 @@ __all__ = [
     "acceptance_token",
     "action_token",
     "go_words",
+    "goals_text",
     "scope_lines",
     "current_state",
     "number_line",
