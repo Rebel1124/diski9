@@ -1561,3 +1561,25 @@ The test harness needed one change. `runs_for_fixture` relies on row-level secur
 - **Figures on the card:** they come from the assessment held in memory per reply. After an application restart, a card still on screen shows the revision's change (A) or its heading only (B).
 - **Percentage points:** the minor reporting limitation is accepted as logged.
 - **Defence in depth:** `runs_for_fixture` has no explicit owner predicate, so it relies on row-level security under the runtime role.
+
+## 31. Current assessment enhancement (Option B; owner-authorised 15 Dec 2026)
+
+Record: [`cp97_current_assessment_record.md`](cp97_current_assessment_record.md). Register: P9-CP97-CA, P9-CP97-CA-SEC, P9-CP910-LEAST-PRIV.
+
+### 31.1 What it supersedes
+
+- **§30.11 (single card) is revised.** There is now one acceptance card over the existing agreement action, for evidence-based and subjective reassessments alike. Conversation reassessments no longer propose formal revisions; legacy pending ones are decline-only.
+- **§30.13 "Figures on the card" is resolved.** The figures are rebuilt from the bound scope and the stored discussion after a restart.
+- **§30.13 "Defence in depth" is resolved.** `runs_for_fixture` and six other reads now carry explicit owner filters.
+
+### 31.2 S6V compatibility
+
+- An application from the `research` source after an accepted reassessment is recorded as `source_kind = judgement`. It is bound to the accepted snapshot, and S6V section 2 passes it.
+- A historical approved revision applied from `research` is still recorded as `revision`.
+- Owner-sourced (C1) values write no application row.
+
+### 31.3 Status
+
+- Implemented and tested offline and on the disposable cluster.
+- Not owner-accepted, not live-validated, no integrated CI.
+- Production Your View applying stays disabled.

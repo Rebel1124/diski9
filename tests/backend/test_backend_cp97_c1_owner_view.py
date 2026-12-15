@@ -48,6 +48,22 @@ def test_owner_value_preview_apply_without_an_application_row(world):  # noqa: F
     assert again["outcome"] == "repeated" and yv.get_your_view(engine, p, ctx).version == 2
 
 
+def test_owner_value_changes_only_the_named_slot(world):  # noqa: F811
+    svc, engine, uid, p, ctx = (world[k] for k in ("svc", "engine", "uid", "p", "ctx"))
+    st = yv.zero_state()
+    st["cats"]["tactics"]["home"] = 0.05
+    st["cats"]["squad"]["away"] = -0.10
+    yv.save_your_view(engine, p, ctx, st, expected_version=1)  # saved in the Match Lab
+    _ask(svc)
+    card, reply = _owner_card(svc, "squad home -0.30")
+    assert [(r["key"], r["side"]) for r in card["proposal"]["rows"]] == [("squad", "home")]
+    assert svc.apply_your_view(D.MAIN, reply, bound=svc.binding())["outcome"] == "applied"
+    cats = yv.get_your_view(engine, p, ctx).state["cats"]
+    assert (cats["squad"]["home"], cats["squad"]["away"], cats["tactics"]["home"]) == (
+        -0.30, -0.10, 0.05)  # fmt: skip
+    assert _apps(engine, uid) == []
+
+
 def test_owner_value_is_stale_after_a_version_change(world):  # noqa: F811
     svc, engine, uid, p, ctx = (world[k] for k in ("svc", "engine", "uid", "p", "ctx"))
     _ask(svc)

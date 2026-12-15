@@ -248,7 +248,11 @@ def test_owner_scenario_starts_from_the_current_assessment(store):
     assert out.record["before"] == "-0.20" and out.record["after"] == "-0.30"
     assert out.record["finals"]["home"]["research"] == "1.31"  # her current figure
     assert out.model_view()["based_on"].startswith("Lucy's assessment (her current")
-    assert scenario_base(view(researched(store, [judged("-0.05")])[0])) is not None
+    svc.set_context(None, D.MAIN)  # the service path the owner's what-if takes
+    rec = svc.keep_scenario({"area": "squad", "side": "home", "semantics": "replace",
+                             "value": "-0.30"}, D.MAIN)  # fmt: skip
+    assert rec["before"] == "-0.20" and rec["finals"]["home"]["research"] == "1.31"
+    assert rec["accepted_snapshot"] == v["assessment"]["accepted_snapshot"]
 
 
 # ----------------------------------------------------- D-6: Lucy's price perspective

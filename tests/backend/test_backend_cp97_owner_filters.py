@@ -95,6 +95,11 @@ def test_ledger_lookups_are_isolated_by_the_explicit_owner_filter(two, engine, m
     # the owner's id is still refused
     with pytest.raises(LifecycleError):
         mine.reserve_lookup(lid, res(c), user_id=a.uid, assistant="lucy", reconcile=None)
+    # ... and another owner's identical id is not seen as already used (filter 4)
+    try:
+        theirs.reserve_lookup(lid, res(c), user_id=b.uid, assistant="lucy", reconcile=None)
+    except LifecycleError as exc:
+        assert "already used" not in str(exc), exc
 
 
 def test_the_source_lock_never_locks_another_owners_run(two, engine):
