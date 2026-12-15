@@ -595,3 +595,70 @@ None of the three failures was a defect in CP9.7 application code.
 
 - **Authorised:** one further full integrated CI run.
 - **Still unauthorised:** formal closure, merging, deployment, paid activity and CP9.8.
+
+## 12. Integrated CI 244 and the date-dependent ingest test (15 Dec 2026)
+
+### 12.1 CI 244 result
+
+- **Run:** 49529736363 (manual run), commit aadd76d.
+- **Result:** 6,399 passed, **1 failed**, 5 skipped, 0 errors, of 6,405 collected. The tests took 1 h 14 min, inside the 90-minute limit.
+- **Passed steps:** lint, formatting, the competition schema migrating from an empty database, the real Supabase Auth server and the browser tooling. The PostgreSQL, Supabase Auth and browser tests are among the passes.
+- **All three CI 243 failures are resolved:**
+  - the grant test passed;
+  - the change-scope guard passed;
+  - the browser picker test (`test_cp96s1_context`) passed, at the same point in the run where it had timed out.
+
+### 12.2 Failure: `tests/test_ingest_split.py::test_no_store_write_lock_during_provider_requests`
+
+- **Origin:** a historical Phase 6C.6 test defect (Stage E.1b, 22 Nov), not a CP9.7 regression.
+- **Root cause: a clock inconsistency in the test.**
+  - The test runs every clock at its fixed `T0` (15 Nov 2026, 12:00 UTC), and its fixtures kick off at `T0 + 30 days`, which is 15 Dec 2026, 12:00 UTC.
+  - The API-Football client stamps each response with the *real* time (`datetime.now(UTC)`), and odds reconciliation skips fixtures whose kickoff is at or before that stamp.
+  - From 12:00 UTC on 15 Dec, every fixture therefore counted as kicked off and no odds were stored.
+  - CI 243 ran the test at 11:10 UTC and it passed. CI 244 ran it at 12:34 UTC and it failed. It then failed on every local run.
+- **A second, silent effect:** `test_split_odds_collection_stores_the_same_quotes` kept passing only because it compared two empty stores.
+
+### 12.3 Correction (test only, owner-authorised)
+
+- An automatic fixture in `tests/test_ingest_split.py` pins the client's response timestamp to `T0`, so every timestamp in the three tests is consistent and none depends on the execution date.
+  - The kickoff date was **not** moved.
+  - The write-lock and provider-request assertions are unchanged.
+  - Production ingestion code is unchanged.
+- `test_split_odds_collection_stores_the_same_quotes` now asserts that both stores hold odds, and that the inserted count matches the stored rows, before comparing them.
+
+### 12.4 Clock-consistency review (scoped to `tests/test_ingest_split.py`)
+
+- The only real-clock source these tests reach is the client's response stamp. Ingestion, odds collection and run records all take the test's `T0` clock, and the write-lock probe uses no clock.
+- `test_split_fixture_ingestion_stores_the_same_rows` asserts real counts (3 inserted, 1 request), so it cannot pass on empty data.
+- No other defect was found. The neighbouring odds and ingestion tests passed in CI 244 and pass locally.
+- As authorised, this review did not extend beyond this file.
+
+### 12.5 Local validation
+
+The original and corrected tests were run at simulated dates with `faketime`, installed in the container only:
+
+| Execution date (UTC) | Original | Corrected |
+|---|---|---|
+| 20 Nov 2026 08:00 (earlier) | 3 passed | 3 passed |
+| 15 Dec 2026 11:00 (before kickoff) | 3 passed | 3 passed |
+| 15 Dec 2026 12:49 (real clock, after kickoff) | **1 failed** (reproduces CI 244) | 3 passed |
+| 1 Jun 2027 12:00 (future) | **1 failed** | 3 passed |
+
+- **Empty-data regression:** with the pinned time set after kickoff, which is the CI 244 condition, the new assertion fails. Without it, the comparison passes on empty stores.
+- **Differences between the stores:** an altered price is still detected by the row comparison, and a missing fixture's odds by the statistics comparison.
+- Neighbouring client, odds and ingestion tests: 77 passed.
+- Lint and formatting are clean.
+
+### 12.6 Skipped tests in CI 244 (environment-dependent, not failures)
+
+1. `test_cp2b1_fit_v11`: the runner's processor lacks AVX-512 (SkylakeX kernel). This depends on the runner's hardware; it was absent from CI 243.
+2. `test_cp96_model_signal`: saved research rows are not available in CI.
+3. `test_cp96f_worker`: the optional `livekit-api` package is not installed (CP9.8 voice).
+4. `test_cp96s1_session_boundary`: the optional `livekit-api` package is not installed.
+5. `test_cp97_stage4b_picker`: the owner's evaluation football copy exists only on the owner's Mac.
+
+### 12.7 Unchanged
+
+- Application code, dependencies, migrations, runtime configuration, CI workflow and tooling, and all safeguards are unchanged.
+- The collected count is unchanged at 6,405.
+- **Authorised next step:** one further integrated CI run. Closure and CP9.8 still need explicit owner approval.

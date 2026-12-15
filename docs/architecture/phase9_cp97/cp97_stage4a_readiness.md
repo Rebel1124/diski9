@@ -1629,3 +1629,15 @@ The proposed live rehearsal (`docs/evaluation/cp97_ca_rehearsal_guide.md`, check
 - **Browser timeout:** recorded as likely intermittent, with no change. It is monitored in the next run.
 - **Unchanged:** application code, dependencies, migrations, configuration and safeguards. The expected count is 6,405 and the timeout is 90 minutes.
 - **Next:** one further integrated CI run is authorised. Closure needs the owner's explicit approval.
+
+### 31.8 Integrated CI 244 and the ingest test correction (15 Dec 2026)
+
+- **CI 244** (run 49529736363, aadd76d): 6,399 passed, 1 failed, 5 skipped, 0 errors. All three CI 243 failures are resolved (record §12).
+- **The failure** was a historical Phase 6C.6 date dependence in `tests/test_ingest_split.py`. The client stamped responses with the real time, while the fixtures kicked off at a fixed date of 15 Dec 2026, 12:00 UTC.
+- **Correction (test only):**
+  - the client's response time is pinned to the test clock;
+  - a non-empty odds assertion is added, so the paired-stores test cannot pass on empty data.
+- **Validation:** the corrected tests pass at earlier, current and future simulated dates, and the empty-data regression is caught.
+- **Skips:** the five skips are environment-dependent.
+- **Unchanged:** application code, dependencies, migrations and configuration.
+- **Next:** one further integrated CI run is authorised. Closure needs the owner's explicit approval.

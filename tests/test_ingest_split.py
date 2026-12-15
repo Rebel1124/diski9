@@ -7,8 +7,9 @@ only."""
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 
+import pytest
 from sqlalchemy import create_engine, select, text
 
 from diski9.db import make_engine, upgrade
@@ -26,6 +27,22 @@ from .factories import T0, fixture_item, full_book, odds_item, seed_competition
 KICK = T0 + timedelta(days=30)
 ITEMS = [fixture_item(i, 10 + i, 20 + i, status="NS", kickoff=KICK) for i in range(1, 4)]
 ODDS = [odds_item(i, {8: full_book(), 11: full_book(home="2.10")}) for i in range(1, 4)]
+
+
+class _PinnedDatetime(datetime):
+    """The API client stamps each response with ``datetime.now(UTC)``; these tests run
+    every other clock at T0, so the stamp is pinned to T0 as well."""
+
+    @classmethod
+    def now(cls, tz=None):
+        return T0 if tz is None else T0.astimezone(tz)
+
+
+@pytest.fixture(autouse=True)
+def _client_observes_at_t0(monkeypatch):
+    # without this, odds pages were observed at the real date, and from KICK
+    # (T0 + 30 days) onwards every fixture counted as kicked off and no odds were stored
+    monkeypatch.setattr("diski9.api_football.client.datetime", _PinnedDatetime)
 
 
 def _store(tmp_path, name):
@@ -102,7 +119,10 @@ def test_split_odds_collection_stores_the_same_quotes(tmp_path, make_client):
     assert (st_a.pages, st_a.fixtures_collected, st_a.quotes_inserted) == (
         st_b.pages, st_b.fixtures_collected, st_b.quotes_inserted)  # fmt: skip
     cols = ("fixture_id", "bookmaker_id", "market", "outcome", "decimal_odds")
-    assert _rows(a, odds_quotes, *cols) == _rows(b, odds_quotes, *cols)
+    rows_a, rows_b = _rows(a, odds_quotes, *cols), _rows(b, odds_quotes, *cols)
+    assert rows_a and rows_b, "both stores must hold odds before they are compared"
+    assert st_a.quotes_inserted == len(rows_a) > 0
+    assert rows_a == rows_b
     with a.connect() as c:
         fetch = c.execute(select(odds_fetches.c.retrieved_at, odds_fetches.c.status)).one()
     assert fetch.status == "complete"
