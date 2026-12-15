@@ -89,7 +89,7 @@ def test_one_full_journey_reserves_and_settles_everything_once(store):
     # correction) and an assessment (US$0.085)
     assert {r["units"].get("activity") for r in reserved.values()} == {"conversation"}
     amounts = sorted(r["units"]["reserved_usd"] for r in reserved.values())
-    assert amounts == ["0.085000", "0.190000"], amounts
+    assert amounts == ["0.085000", "0.300000"], amounts  # CP9.8: turn 0.19 -> 0.30
     for lid, st in settled.items():
         assert st["units"]["exceeded_reservation"] is False, lid
     research = [r for r in rows if r["operation"] == "research"]

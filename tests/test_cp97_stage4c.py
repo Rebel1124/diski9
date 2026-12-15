@@ -43,7 +43,8 @@ def resolve(query):
 
 def test_limits_are_unchanged():
     assert (eng.MAX_MODEL_CALLS, eng.MAX_TOOL_CALLS) == (4, 6)
-    assert eng.TURN_RESERVATION == {"openai_input": 64_000, "openai_output": 2_400}
+    # CP9.8 Stage B: input 64,000 -> 108,000 (owner decision); other limits unchanged
+    assert eng.TURN_RESERVATION == {"openai_input": 108_000, "openai_output": 2_400}
 
 
 def test_s3b_sequence_now_ends_with_a_reply_from_the_final_call(store, world):  # noqa: F811

@@ -132,7 +132,7 @@ def test_busiest_turn_payloads_are_identical_in_text_and_talk(store, world):  # 
 
 def test_limits_are_unchanged():
     assert eng.MAX_MODEL_CALLS == 4 and eng.MAX_TOOL_CALLS == 6
-    assert eng.TURN_RESERVATION == {"openai_input": 64_000, "openai_output": 2_400}
+    assert eng.TURN_RESERVATION == {"openai_input": 108_000, "openai_output": 2_400}
 
 
 @pytest.mark.parametrize("heard", [0, 200, 900])
@@ -163,3 +163,160 @@ def test_an_interrupted_reply_in_the_window_never_increases_the_input(store, wor
         assert res.status == "completed"
         sizes.append(p.seen[0]["input"])
     assert sizes[1] <= sizes[0], sizes
+
+
+# ------------------------------------------------------------------ CP9.8 B3: 108,000
+from decimal import Decimal  # noqa: E402
+
+from diski9.lucy.model import FunctionCall, ModelFailure, ModelStep, ScriptedModel  # noqa: E402
+from diski9.research_providers import pricing  # noqa: E402
+
+PER = eng.TURN_RESERVATION["openai_input"] // eng.MAX_MODEL_CALLS  # 27,000
+
+
+def scripted_turn(store, steps, *, ceiling=None, talk=False, repo=None):  # noqa: F811
+    from diski9.lucy.demo import demo_owner, demo_runtime
+    from diski9.lucy.service import LucyService
+    from diski9.match_research.lifecycle import InMemoryRepository
+
+    from . import demo_store as D
+
+    repo = repo if repo is not None else InMemoryRepository()
+    rt = demo_runtime(store, lambda: D.NOW, repo)
+    if ceiling is not None:
+        import dataclasses
+
+        rt.config = dataclasses.replace(rt.config, monthly_ceiling_usd=Decimal(ceiling))
+    model = ScriptedModel(list(steps))
+    svc = LucyService(store=store, runtime=rt, model=model, principal=lambda: demo_owner(D.NOW))
+    _, owner = svc._owner()
+    s = svc.open()
+    svc.set_context(s.session_id, D.MAIN)
+    kw = {"sink": Sink(), "superseded": lambda: False, "owner_marks": (eng.SPOKEN_MARK,)} \
+        if talk else {}  # fmt: skip
+    res = eng.run_turn(rt, owner, s, "Who is stronger?", model=model, store=store, **kw)
+    return res, [r for r in repo.ledger if r["operation"] == "lookup"], model, repo
+
+
+def tool_step(inp):
+    return ModelStep(calls=(FunctionCall("c1", "team_ratings", {}),),
+                     usage={"openai_input": inp, "openai_output": 50})  # fmt: skip
+
+
+def reply(inp=1_000):
+    return ModelStep(text="Arsenal.", usage={"openai_input": inp, "openai_output": 50})
+
+
+def test_the_revised_reservation_is_one_authority_for_chat_and_talk(store):  # noqa: F811
+    assert pricing.reservation_amounts(eng.TURN_RESERVATION) == (Decimal("0.240000"),
+                                                                Decimal("0.300000"))  # fmt: skip
+    for talk in (False, True):
+        res, rows, *_ = scripted_turn(store, [reply()], talk=talk)
+        (r,) = [x for x in rows if x["units"]["kind"] == "reservation"]
+        assert r["units"]["reserved"] == {"openai_input": 108_000, "openai_output": 2_400}
+        assert r["units"]["reserved_usd"] == "0.300000" and res.status == "completed"
+
+
+def test_the_exact_boundary_dispatches_and_one_token_over_is_refused_before_dispatch(store):  # noqa: F811
+    at = eng.TURN_RESERVATION["openai_input"] - PER  # 81,000 used + 27,000 = 108,000
+    res, rows, model, _ = scripted_turn(store, [tool_step(at), reply()])
+    assert res.status == "completed" and len(model.calls) == 2
+    res, rows, model, _ = scripted_turn(store, [tool_step(at + 1), reply()])
+    assert res.reason == "turn_limit" and res.detail == "turn_limit:reserved_room_call_2"
+    assert len(model.calls) == 1  # the over-limit call was never sent
+    st = [x for x in rows if x["units"]["kind"] == "settlement"][0]
+    assert st["units"]["charge_basis"] == "reported"  # charged on usage, not 0.30
+
+
+def test_settlement_is_on_usage_not_the_reservation(store):  # noqa: F811
+    res, rows, *_ = scripted_turn(store, [reply(2_000)])
+    st = [x for x in rows if x["units"]["kind"] == "settlement"][0]
+    want = (pricing.estimate({"openai_input": 2_000, "openai_output": 50})
+            * pricing.SAFETY_FACTOR).quantize(Decimal("0.000001"))  # fmt: skip
+    assert Decimal(str(st["cap_relevant_usd"])) == want < Decimal("0.01")
+
+
+def test_unknown_usage_after_dispatch_is_charged_the_full_revised_reservation(store):  # noqa: F811
+    res, rows, *_ = scripted_turn(store, [ModelFailure("provider_error:Timeout")])
+    st = [x for x in rows if x["units"]["kind"] == "settlement"][0]
+    assert st["units"]["charge_basis"] == "unreported_reservation"
+    assert Decimal(str(st["cap_relevant_usd"])) == Decimal("0.300000")
+
+
+def test_insufficient_headroom_refuses_before_any_dispatch(store):  # noqa: F811
+    res, rows, model, _ = scripted_turn(store, [reply()], ceiling="0.29")
+    assert res.status == "refused" and res.reason == "budget" and model.calls == []
+    assert rows == []
+
+
+def test_open_voice_reservations_and_a_revised_turn_share_the_one_ceiling(store):  # noqa: F811
+    from diski9.lucy.demo import demo_owner
+    from diski9.lucy.voice_budget import VoiceMeter
+    from diski9.match_research import budget
+    from diski9.match_research.lifecycle import InMemoryRepository
+    from diski9.research_providers import voice_pricing as vp
+
+    from . import demo_store as D
+
+    repo = InMemoryRepository()
+    owner = demo_owner(D.NOW).user_id
+    m = VoiceMeter(repo=repo, config=budget.BudgetConfig(monthly_ceiling_usd=Decimal("0.40")),
+                   clock=lambda: D.NOW, monotonic=lambda: 0.0, owner_id=owner, assistant="lucy",
+                   pricing=vp.VoicePricing(vp.TEST_FIXTURE), authorise=lambda: None)  # fmt: skip
+    m.start_listening()
+    assert m.authorise_tts(100)  # 0.01525 + 0.0975 open
+    res, rows, model, _ = scripted_turn(store, [reply()], ceiling="0.40", repo=repo)
+    assert res.reason == "budget" and model.calls == []  # 0.11275 + 0.30 > 0.40
+    m.close()
+    res, *_ = scripted_turn(store, [reply()], ceiling="0.40", repo=repo)
+    assert res.status == "completed"  # settled voice leaves room for the turn
+
+
+def test_an_abandoned_revised_reservation_is_swept_at_its_full_amount():
+    from datetime import UTC, datetime, timedelta
+
+    from diski9.match_research import budget
+    from diski9.match_research.lifecycle import InMemoryRepository
+
+    repo = InMemoryRepository()
+    cfg = budget.BudgetConfig(monthly_ceiling_usd=Decimal("20"))
+    t0 = datetime(2026, 12, 16, 10, tzinfo=UTC)
+    est, res = pricing.reservation_amounts(eng.TURN_RESERVATION)
+
+    def r(at):
+        return budget.Reservation("lookup", res, est, at, cfg, pricing.PRICING_VERSION, "openai",
+                                  "gpt-6.2-sol", dict(eng.TURN_RESERVATION),
+                                  activity="conversation", charge_model=budget.USAGE_V2)  # fmt: skip
+
+    repo.reserve_lookup("t1", r(t0), user_id="u", assistant="lucy", reconcile=None)
+    repo.reserve_lookup("t2", r(t0 + timedelta(seconds=400)), user_id="u", assistant="lucy",
+                        reconcile=None)  # fmt: skip
+    (swept,) = [x for x in repo.ledger if x["units"].get("charge_basis") == "abandoned"]
+    assert swept["units"]["lookup_id"] == "t1" and swept["cap_relevant_usd"] == Decimal("0.3")
+
+
+def test_existing_ledger_rows_are_classified_as_before_and_no_migration_is_added():
+    from pathlib import Path
+
+    from diski9.lucy import accounting
+
+    old = {"kind": "reservation", "reserved": {"openai_input": 64000, "openai_output": 2400}}
+    new = {"kind": "reservation", "reserved": dict(eng.TURN_RESERVATION)}
+    assert accounting.classify(old) == accounting.classify(new) == "conversation"
+    versions = sorted(p.name for p in (Path(__file__).resolve().parents[1] / "migrations_app"
+                                       / "versions").glob("app_*.py"))  # fmt: skip
+    assert versions[-1] == "app_0016_your_view_applications.py"
+
+
+def test_the_busiest_turn_fits_with_the_revised_room(store, world):  # noqa: F811
+    p = T.Provider([T.snapshot()], [T.what_if(world, 1)], [T.what_if(world, 2)], "Both.")
+    res, rows = T.turn(store, world, p, history=True, question="Compare both swaps.")
+    seen = [x["input"] for x in p.seen]
+    room = eng.TURN_RESERVATION["openai_input"] - PER - sum(seen[:3])
+    assert res.status == "completed" and len(seen) == 4
+    assert room > 4_000 and sum(seen) <= eng.TURN_RESERVATION["openai_input"]
+    print(
+        f"\nRevised busiest turn: per-call {seen}; room before the fourth call {room}; total "
+        f"{sum(seen)} of {eng.TURN_RESERVATION['openai_input']} "
+        f"({sum(seen) / eng.TURN_RESERVATION['openai_input']:.2%})"
+    )

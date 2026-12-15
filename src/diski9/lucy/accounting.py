@@ -27,7 +27,7 @@ from decimal import Decimal
 
 from diski9.research_providers import pricing
 
-from .engine import LOOKUP_MARK, TURN_RESERVATION
+from .engine import LOOKUP_MARK, PREVIOUS_TURN_RESERVATIONS, TURN_RESERVATION
 
 TIME_MATCH = timedelta(seconds=15)  # settlement -> saved owner turn (unmarked, pre-S6-R)
 REFUSED = "a message was refused before any turn"
@@ -49,7 +49,8 @@ def classify(units: dict) -> str:
     if units.get("activity") == "fact_check":
         return "fact_check"
     reserved = {k: int(v) for k, v in (units.get("reserved") or {}).items()}
-    if reserved == {k: int(v) for k, v in TURN_RESERVATION.items()}:
+    turns = (TURN_RESERVATION, *PREVIOUS_TURN_RESERVATIONS)  # CP9.8: history kept
+    if any(reserved == {k: int(v) for k, v in t.items()} for t in turns):
         return "conversation"
     if reserved == {k: int(v) for k, v in pricing.ASSESSMENT_RESERVATION.items()}:
         return "reassessment"

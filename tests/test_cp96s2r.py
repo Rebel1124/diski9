@@ -132,7 +132,8 @@ def test_cached_input_counted_once_and_settled_at_its_own_price(store):
     assert eng._budget_units(units) == {"openai_input": 5084, "openai_output": 30}
     assert units["openai_cached_input"] == 3584  # the settlement usage is not altered
     # input 24,000 -> 64,000: owner-approved CP9.7 Stage 4A correction (output unchanged)
-    assert eng.TURN_RESERVATION == {"openai_input": 64_000, "openai_output": 2_400}
+    # CP9.8 Stage B: 64,000 -> 108,000 (owner decision P9-CP98-B3-CAPACITY)
+    assert eng.TURN_RESERVATION == {"openai_input": 108_000, "openai_output": 2_400}
     assert (eng.MAX_MODEL_CALLS, eng.MAX_TOOL_CALLS) == (4, 6)
     repo = InMemoryRepository()
     svc = service(store, FakeClient(tool_call("team_ratings", inp=1500, cached=3584),
@@ -175,11 +176,19 @@ def test_a_first_call_without_cache_hit_succeeded_before_and_after(store, monkey
     assert res.status == "completed"
 
 
+# uncached input that, with 20,000 cached, leaves less than one call's allowance: 29,000 at
+# the CP9.7 64,000 reservation (49,000 > 48,000); derived from the reservation so the
+# boundary follows CP9.8's owner-approved 108,000 (62,000 + 20,000 > 81,000)
+OVER = (eng.TURN_RESERVATION["openai_input"]
+        - eng.TURN_RESERVATION["openai_input"] // eng.MAX_MODEL_CALLS - 20_000 + 1_000)  # fmt: skip
+
+
 def test_the_reserved_room_still_limits_a_turn(store):
     """The correction does not widen the turn: input beyond the reservation still stops
     the next call before it is sent. (Stage 4A: scaled with the owner-approved 64,000-token
-    input reservation; 49,000 used leaves less than one call's 16,000.)"""
-    svc = service(store, FakeClient(tool_call("team_ratings", inp=29_000, cached=20_000),
+    input reservation; 49,000 used leaves less than one call's 16,000. CP9.8 Stage B: the
+    same boundary at 108,000 - 82,000 used leaves less than one call's 27,000.)"""
+    svc = service(store, FakeClient(tool_call("team_ratings", inp=OVER, cached=20_000),
                                     ranks_from_tool))  # fmt: skip
     s = svc.open()
     svc.set_context(s.session_id, D.MAIN)
@@ -189,7 +198,7 @@ def test_the_reserved_room_still_limits_a_turn(store):
 
 
 def test_failure_wording_and_charge_note(store):
-    svc = service(store, FakeClient(tool_call("team_ratings", inp=29_000, cached=20_000)))
+    svc = service(store, FakeClient(tool_call("team_ratings", inp=OVER, cached=20_000)))
     s = svc.open()
     svc.set_context(s.session_id, D.MAIN)
     _, res = svc.send(s.session_id, QUESTION)
@@ -203,7 +212,7 @@ def test_failure_wording_and_charge_note(store):
 
 
 def test_diagnostics_are_structured_and_content_free(store, caplog):
-    svc = service(store, FakeClient(tool_call("team_ratings", inp=29_000, cached=20_000)))
+    svc = service(store, FakeClient(tool_call("team_ratings", inp=OVER, cached=20_000)))
     s = svc.open()
     svc.set_context(s.session_id, D.MAIN)
     with caplog.at_level(logging.INFO, logger="diski9.lucy.engine"):

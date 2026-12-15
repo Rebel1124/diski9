@@ -48,6 +48,9 @@ from .research_fakes import FakeClient
 CALIBRATED = {"instructions": 4.75, "tools": 3.8, "output": 2.5, "other": 4.25}
 STRESS = {"instructions": 4.15, "tools": 3.35, "output": 2.2, "other": 3.75}
 PER_CALL = {k: v // eng.MAX_MODEL_CALLS for k, v in eng.TURN_RESERVATION.items()}
+# the CP9.7 reservation, where the guard-boundary tests below are demonstrated
+CP97_RESERVATION = {"openai_input": 64_000, "openai_output": 2_400}
+CP97_PER_CALL = CP97_RESERVATION["openai_input"] // eng.MAX_MODEL_CALLS
 
 
 # ------------------------------------------------------------------ the world
@@ -191,28 +194,32 @@ def turn(store, st, provider, *, history=False, question="How does my portfolio 
 
 
 def _check_settlement(res, rows):
-    """Reserved US$0.19 before dispatch; charged on reported usage x 1.25, never the
-    reservation; exactly one reservation and one settlement."""
+    """Reserved the turn's amount before dispatch (US$0.30 since CP9.8 Stage B; US$0.19 in
+    CP9.7); charged on reported usage x 1.25, never the reservation; exactly one
+    reservation and one settlement."""
     (reserved,) = [r for r in rows if r["units"]["kind"] == "reservation"]
     (settled,) = [r for r in rows if r["units"]["kind"] == "settlement"]
-    assert reserved["units"]["reserved_usd"] == "0.190000"
+    want = pricing.reservation_amounts(eng.TURN_RESERVATION)[1]
+    assert reserved["units"]["reserved_usd"] == str(want)
     expect = (pricing.estimate(res.usage) * pricing.SAFETY_FACTOR).quantize(Decimal("0.000001"))
     assert Decimal(str(settled["cap_relevant_usd"])) == expect
-    assert expect < Decimal("0.19")
+    assert expect < want
     assert settled["units"]["exceeded_reservation"] is False
     return expect
 
 
 # ------------------------------------------------------------------ the reservation
 def test_the_corrected_reservation_and_its_unchanged_limits():
-    assert eng.TURN_RESERVATION == {"openai_input": 64_000, "openai_output": 2_400}
+    # CP9.8 Stage B (owner decision P9-CP98-B3-CAPACITY): input 64,000 -> 108,000
+    assert eng.TURN_RESERVATION == {"openai_input": 108_000, "openai_output": 2_400}
     assert (eng.MAX_MODEL_CALLS, eng.MAX_TOOL_CALLS) == (4, 6)
     assert pricing.reservation_amounts(eng.TURN_RESERVATION) == (
-        Decimal("0.152000"),
-        Decimal("0.190000"),
-    )  # 64k x $2/M + 2.4k x $10/M, x 1.25
+        Decimal("0.240000"),
+        Decimal("0.300000"),
+    )  # 108k x $2/M + 2.4k x $10/M, x 1.25
     assert Decimal("1.25") == pricing.SAFETY_FACTOR
-    assert PER_CALL == {"openai_input": 16_000, "openai_output": 600}
+    assert PER_CALL == {"openai_input": 27_000, "openai_output": 600}
+    assert pricing.reservation_amounts(CP97_RESERVATION)[1] == Decimal("0.190000")
 
 
 # ------------------------------------------------------------------ supported turns
@@ -265,11 +272,15 @@ def test_a_full_history_window_with_the_maximum_call_sequence_still_fits(store, 
     _check_settlement(res, rows)
 
 
-def test_genuinely_insufficient_room_still_refuses_before_sending_and_charges_usage(store, world):
+def test_genuinely_insufficient_room_still_refuses_before_sending_and_charges_usage(
+        store, world, monkeypatch):  # fmt: skip
     """The guard is unchanged: with the window at its limits and the per-turn maximum of
     six tool results already read, the reserved room cannot cover a fourth call, so it is
     never sent; the three calls made are charged on their reported usage (x 1.25), not the
-    reservation, and the owner is told."""
+    reservation, and the owner is told. Demonstrated at the CP9.7 reservation, where this
+    turn reaches the boundary (CP9.8: the same guard at 108,000 is tested in
+    ``test_cp98b_capacity``)."""
+    monkeypatch.setattr(eng, "TURN_RESERVATION", CP97_RESERVATION)
     p = Provider([snapshot(), snapshot("draft_detail")],
                  [what_if(world, 1), what_if(world, 2)],
                  [snapshot(), snapshot("draft_detail")], "never sent")  # fmt: skip
@@ -277,17 +288,20 @@ def test_genuinely_insufficient_room_still_refuses_before_sending_and_charges_us
     assert res.status == "failed" and res.reason == "turn_limit"
     assert res.detail == "turn_limit:reserved_room_call_4"
     assert res.model_calls == 3 and len(p.seen) == 3  # the fourth call never left
-    assert sum(x["input"] for x in p.seen) + PER_CALL["openai_input"] > 64_000
+    assert sum(x["input"] for x in p.seen) + CP97_PER_CALL > 64_000
     charged = _check_settlement(res, rows)
     assert charged > Decimal("0.05")  # usage was real; it is not waived
     assert res.message.endswith(eng.CHARGED_NOTE)
 
 
-def test_at_stress_ratios_the_same_demanding_turn_reaches_the_boundary_cleanly(store, world):
+def test_at_stress_ratios_the_same_demanding_turn_reaches_the_boundary_cleanly(
+        store, world, monkeypatch):  # fmt: skip
     """Not a guarantee: if the live tokeniser counted ~20% more than o200k, the fullest
     window with two comparisons would reach the reserved room before the fourth call. It
     stops before sending, charges the three calls on usage and tells the owner - the
-    accepted behaviour, recorded as a remaining limitation (readiness record §4.1)."""
+    accepted behaviour, recorded as a remaining limitation (readiness record §4.1). At the
+    CP9.7 reservation; at 108,000 the same turn completes (``test_cp98b_capacity``)."""
+    monkeypatch.setattr(eng, "TURN_RESERVATION", CP97_RESERVATION)
     p = Provider([snapshot()], [what_if(world, 1)], [what_if(world, 2)], "never sent",
                  ratio=STRESS)  # fmt: skip
     res, rows = turn(store, world, p, history=True,

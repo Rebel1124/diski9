@@ -81,11 +81,16 @@ def _lookup_hint(name: str, outcome: str, args) -> str:
 
 TURN_DEADLINE_S = 60.0
 # the turn's reservation: four calls' worth of input (the window, the tool results) and
-# output. 0.152 estimated, 0.19 reserved; settled on reported usage under usage_v2 (the
-# reservation is a ceiling, never the charge). Input raised from 24,000 by the owner's
-# CP9.7 Stage 4A decision: the instructions, the twenty tool schemas and a portfolio
-# snapshot alone fill most of 24,000 by a third call (see the Stage 4A readiness record).
-TURN_RESERVATION = {"openai_input": 64_000, "openai_output": 2_400}
+# output, settled on reported usage under usage_v2 (the reservation is a ceiling, never
+# the charge). History: 24,000 input until CP9.7 Stage 4A (the instructions, the tool
+# schemas and a portfolio snapshot filled it by a third call); 64,000 (US$0.19 reserved)
+# until CP9.8 Stage B; now 108,000 (owner decision P9-CP98-B3-CAPACITY, 15 Dec 2026):
+# 0.24 estimated, 0.30 reserved. Engineering headroom only - the window, tool result and
+# prompt sizes, the call and tool limits and the output reservation are unchanged.
+TURN_RESERVATION = {"openai_input": 108_000, "openai_output": 2_400}
+# earlier turn reservations, recognised when existing ledger rows are classified (the
+# rows themselves are never rewritten)
+PREVIOUS_TURN_RESERVATIONS = ({"openai_input": 64_000, "openai_output": 2_400},)
 # CP9.7 Stage 4C (R-4C-5): sent only with the turn's last permitted call
 FINAL_CALL_NOTE = {
     "role": "developer",
