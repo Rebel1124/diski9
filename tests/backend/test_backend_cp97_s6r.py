@@ -168,3 +168,21 @@ def test_session_accounting_query_runs_on_postgres(conv, engine, tmp_path):
                           marker, rows)  # fmt: skip
     assert acc["saved_exchanges"] == 1 and acc["missing_or_partial"] == []
     assert acc["rejected_or_expired_sends"] == 1 and acc["owner_messages_attempted"] == 2
+
+
+def test_session_accounting_is_bounded_by_its_own_stop(conv, engine, tmp_path):
+    """A later session's turns never count towards an earlier session's accounting (the
+    historical S6 lost exchanges stay exactly as recorded after the continuation)."""
+    from diski9.lucy.live_session import _accounting
+
+    uid = user(engine)
+    conv.bind(uid).append(FIX, [Turn("owner", "later", NOW, (lookup_mark("LATER"),)),
+                                Turn("lucy", "later reply", NOW)])  # fmt: skip
+    marker = tmp_path / "session-20000101T000000Z.json"
+    marker.write_text("{}")
+    m = {"owner": uid, "started_at": "2000-01-01T00:00:00+00:00",
+         "stopped_at": "2000-01-01T01:00:00+00:00"}  # fmt: skip
+    with engine.connect() as c:
+        bounded = _accounting(c, m, marker, [])
+        open_ended = _accounting(c, {**m, "stopped_at": None}, marker, [])
+    assert bounded["saved_owner_turns"] == 0 and open_ended["saved_owner_turns"] == 1

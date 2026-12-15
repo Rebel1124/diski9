@@ -686,8 +686,9 @@ def _accounting(conn, m: dict, marker: Path, rows: list[dict]) -> dict:
     turns = [dict(r) for r in conn.execute(text(
         "SELECT fixture_id, seq, role, checked, created_at FROM "
         "match_research.conversation_turns WHERE user_id = :u AND created_at >= :t "
+        "AND (CAST(:e AS timestamptz) IS NULL OR created_at <= CAST(:e AS timestamptz)) "
         "ORDER BY fixture_id, seq"),
-        {"u": m["owner"], "t": m["started_at"]}).mappings()]  # fmt: skip
+        {"u": m["owner"], "t": m["started_at"], "e": m.get("stopped_at")}).mappings()]  # fmt: skip
     log = marker.with_name(marker.stem + "-worker.log")
     text_ = log.read_text(errors="replace") if log.is_file() else None
     return conversation_accounting(rows, turns, text_)
@@ -707,13 +708,19 @@ def cmd_account(args) -> int:
     try:
         with eng.connect() as conn:
             conn.execute(text("SET TRANSACTION READ ONLY"))
+            # S6-R: this session only, from its start to its stop (a later session's
+            # lookups and turns never count towards an earlier one)
             rows = [dict(r) for r in conn.execute(text(
                 "SELECT operation, units, cap_relevant_usd, at FROM match_research.usage_ledger "
-                "WHERE user_id = :u AND at >= :t ORDER BY id"),
-                {"u": m["owner"], "t": m["started_at"]}).mappings()]  # fmt: skip
+                "WHERE user_id = :u AND at >= :t AND (CAST(:e AS timestamptz) IS NULL "
+                "OR at <= CAST(:e AS timestamptz)) ORDER BY id"),
+                {"u": m["owner"], "t": m["started_at"],
+                 "e": m.get("stopped_at")}).mappings()]  # fmt: skip
             acc = _accounting(conn, m, marker, rows)
     finally:
         eng.dispose()
+    end = m.get("stopped_at") or "not stopped"
+    print(f"INFO  session {marker.name}: {m['started_at']} to {end}")
     return print_accounting(acc, args.authorised)
 
 
