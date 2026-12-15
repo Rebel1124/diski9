@@ -96,6 +96,23 @@ class _Bound:
                 })  # fmt: skip
         return out
 
+    def append_once(self, fixture_id: int, turns, mark: str) -> list[int] | None:
+        """S6-R: append an exchange unless this week's thread already holds an owner turn
+        carrying ``mark`` (its lookup id); ``None`` when it does. When that owner turn is
+        the thread's last turn (its reply was never saved), only the rest is appended.
+        Check and write hold the same writer lock, so a repeated delivery never saves an
+        exchange twice."""
+        with self.store._lock:
+            rows = self._mine(fixture_id, week_start(self.store.clock()))
+            owner = next((r for r in rows if r["role"] == "owner"
+                          and mark in (r["checked"] or ())), None)  # fmt: skip
+            if owner is None:
+                return self.append(fixture_id, turns)
+            # a partly saved exchange (its owner turn only, nothing after it) is completed
+            if max(r["seq"] for r in rows) == owner["seq"]:
+                return self.append(fixture_id, list(turns)[1:])
+            return None
+
     def latest_reply_seq(self, fixture_id: int) -> int | None:
         """The newest Lucy-side turn (a reply or a notice) of this week's thread."""
         with self.store._lock:

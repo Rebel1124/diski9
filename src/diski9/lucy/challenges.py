@@ -394,9 +394,9 @@ def rejected_in(session):
     conversation's notices (their owner-invisible diagnostic marks, R-4C-2)."""
 
     def rejected(fixture_id, argument_id) -> bool:
-        mark = f"diagnostic:argument:{argument_id}"
-        return any(t.role == "notice" and mark in (t.checked or ())
-                   for t in session.thread(fixture_id).turns)  # fmt: skip
+        # S6-R: every notice of the week's thread, not only the working window (a
+        # rejection older than the latest 80 turns still requires an explicit retry)
+        return f"diagnostic:argument:{argument_id}" in session.thread(fixture_id).marks
 
     return rejected
 

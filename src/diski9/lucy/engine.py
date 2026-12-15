@@ -124,9 +124,30 @@ class TurnResult:
     # CP9.7 Stage 2c: the owner's Your View proposal request (source and areas only; the
     # web process resolves, checks and previews it)
     your_view: dict | None = None
+    # S6-R: whether the exchange was saved to the week's history (None: nothing ran), and
+    # when it was not, the sealed exchange for the web process (``lucy.unsaved``)
+    saved: bool | None = None
+    unsaved: str | None = None
 
 
 _log = logging.getLogger(__name__)
+
+# S6-R: the owner turn of a charged exchange carries its lookup id in ``checked`` (the
+# owner bubble never shows it), so a saved exchange can be matched to its ledger lookup
+# exactly, and an exchange is never saved twice. An internal identifier, not content.
+LOOKUP_MARK = "lookup:"
+
+
+def lookup_mark(lookup_id) -> str:
+    return f"{LOOKUP_MARK}{lookup_id}"
+
+
+def lookup_of(turn) -> str | None:
+    """The lookup id an owner turn was charged under, or None."""
+    for x in getattr(turn, "checked", None) or ():
+        if isinstance(x, str) and x.startswith(LOOKUP_MARK):
+            return x[len(LOOKUP_MARK):]
+    return None
 
 
 # owner-facing wording for refusals and failures (no codes, no diagnostics). Failure
@@ -504,11 +525,11 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
         message = owner_message(reason, charged=charged)
         _log.warning("lucy turn failed reason=%s detail=%s %s", reason, detail,
                      json.dumps(diag, default=str, sort_keys=True))  # fmt: skip
-        thread.add(Turn("owner", text, now))
+        thread.add(Turn("owner", text, now, checked=(lookup_mark(lookup_id),)))
         thread.add(Turn("notice", message, now, status="failed"))
         return TurnResult("failed", reason=reason, detail=detail, message=message, **common)
     _log.info("lucy turn completed %s", json.dumps(diag, default=str, sort_keys=True))
-    thread.add(Turn("owner", text, now))
+    thread.add(Turn("owner", text, now, checked=(lookup_mark(lookup_id),)))
     thread.add(Turn("lucy", out.value, now, checked=tuple(state["checked"])))
     return TurnResult("completed", reply=out.value, **common)
 

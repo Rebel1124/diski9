@@ -25,9 +25,22 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 IDLE_TTL = timedelta(hours=12)
-MAX_TURNS_PER_THREAD = 80  # the thread shown to the owner
+# Three separate limits (S6-R): none of them limits what is saved.
+# * Saved history: every turn is written to the week's history (``lucy.history``;
+#   ``app_0015``), kept for the current research week only and bounded there by the
+#   application's daily allowance; there is no count limit on what is saved.
+# * Working window: the most recent turns of a match thread held in memory and shown to
+#   the owner (``MAX_TURNS_PER_THREAD``); older turns stay saved but are not loaded.
+# * Model context: the most recent owner/Lucy exchanges sent to the model
+#   (``HISTORY_TURNS`` / ``HISTORY_CHARS``, ``Thread.history``).
+# New turns are identified by ``Thread.mark``/``Thread.since`` (a count of turns ever
+# added), never by a position in the window: at a full window the position stays the
+# same while the turns change (the S6 defect: exchanges silently not saved).
+MAX_TURNS_PER_THREAD = 80  # the working window held in memory and shown to the owner
 HISTORY_TURNS = 12  # the window sent to the model
 HISTORY_CHARS = 12_000
+ARGUMENT_MARK = "diagnostic:argument:"  # a recorded attempt's notice mark (R-4C-4)
+MAX_UNSAVED = 10  # charged exchanges that could not be saved, held in memory per match
 MAX_MESSAGE_CHARS = 2_000
 
 
@@ -45,10 +58,31 @@ class Turn:
 class Thread:
     fixture_id: int | None
     turns: list[Turn] = field(default_factory=list)
+    added: int = 0  # turns ever added to this thread (the window may have dropped some)
+    # S6-R: the argument marks of notices ever added (``diagnostic:argument:<id>``, R-4C-4),
+    # kept whatever the window drops, so a recorded rejection still guards a paid retry
+    marks: set = field(default_factory=set)
 
     def add(self, turn: Turn) -> None:
         self.turns.append(turn)
+        self.added += 1
+        if turn.role == "notice":
+            self.marks.update(c for c in (turn.checked or ())
+                              if isinstance(c, str) and c.startswith(ARGUMENT_MARK))  # fmt: skip
         del self.turns[:-MAX_TURNS_PER_THREAD]
+
+    def mark(self) -> int:
+        """A position in the thread's history of additions (``since`` reads from it)."""
+        return self.added
+
+    def since(self, mark: int) -> list[Turn]:
+        """The turns added after ``mark``, oldest first, whatever the window dropped."""
+        n = self.added - mark
+        if n <= 0:
+            return []
+        if n > len(self.turns):
+            raise RuntimeError("more turns were added than the working window holds")
+        return list(self.turns[-n:])
 
     def history(self) -> list[Turn]:
         """The model's window: the most recent owner/Lucy exchanges within the limits."""
@@ -95,6 +129,11 @@ class Session:
     # CP9.7 Stage 2c: Your View proposal cards, ``(fixture_id, seq) -> card`` (in memory,
     # like the Stage 3 cards; nothing is saved until the owner applies one)
     your_view_cards: dict = field(default_factory=dict)
+    # S6-R: charged exchanges whose saving failed, ``fixture_id -> {lookup_id: [Turn]}``.
+    # Held in this process's memory only (never written elsewhere), shown to the owner
+    # with a notice, cleared at the research-week boundary; never sent to the model.
+    unsaved: dict = field(default_factory=dict)
+    unsaved_week: datetime | None = None
 
     def thread(self, fixture_id: int | None = None) -> Thread:
         key = self.active if fixture_id is None else fixture_id
@@ -145,6 +184,8 @@ class SessionStore:
             for r in rows:
                 t.add(_turn(r))
             threads[fid] = t
+        if s.unsaved_week is not None and s.unsaved_week != wk:
+            s.unsaved, s.unsaved_week = {}, None  # an earlier week's exchanges are gone
         s.threads, s.week_start = threads, wk
 
     def _purge_once(self, wk) -> None:
@@ -187,6 +228,26 @@ class SessionStore:
                     if x is t:
                         thread.turns[i] = replace(t, seq=q)
         return list(seqs)
+
+    def hold_unsaved(self, s: Session, fixture_id: int, lookup_id: str, turns) -> bool:
+        """Keep a charged exchange that could not be saved in this process's memory so the
+        owner still sees it (S6-R). Idempotent by lookup; at most ``MAX_UNSAVED`` per
+        match (the oldest goes first). Returns False when it was already held."""
+        from .history import week_start
+
+        with s.lock:
+            held = s.unsaved.setdefault(int(fixture_id), {})
+            if lookup_id in held:
+                return False
+            held[lookup_id] = list(turns)
+            while len(held) > MAX_UNSAVED:
+                held.pop(next(iter(held)))
+            s.unsaved_week = week_start(self._clock())
+            return True
+
+    def release_unsaved(self, s: Session, fixture_id: int, lookup_id: str) -> None:
+        with s.lock:
+            s.unsaved.get(int(fixture_id), {}).pop(lookup_id, None)
 
     def _expire(self, now: datetime) -> None:
         for sid in [s for s, v in self._sessions.items() if now - v.last_used > IDLE_TTL]:

@@ -11,8 +11,18 @@
      participant. Nothing was processed or charged; the connection is dropped, the message
      goes back to the composer and the owner's next send prepares a fresh session (S3
      correction after the R1-R6 live session: this refusal used to show nothing).
-   Replies are matched to their message by a request id; a late reply with no waiting
-   message is ignored here (the worker has already saved it to the week's history). */
+   Replies are matched to their message by a request id. A late reply (after the page
+   stopped waiting) is passed to the page's late-reply handler, so an answer is never
+   silently dropped (S6-R).
+
+   Renewal (S6-R): the signed handoff and the join token are valid for about ten minutes
+   (``expires_in``). When a send is due within RENEW_MARGIN_S of that expiry and no reply
+   is pending, the old room is disconnected first and the send goes through a fresh
+   session (``POST /lucy/session``, which checks the signed-in owner and entitlement
+   again). One room at a time: the old room is gone before the message is sent, so a
+   message can never be dispatched on both. Nothing runs in the background while idle;
+   credential lifetimes are unchanged. If renewal fails, the usual "nothing was sent"
+   notice applies and the message goes back to the box. */
 (function () {
   "use strict";
   var room = null;
@@ -21,6 +31,18 @@
   var counter = 0;
   var AGENT_WAIT_MS = 20000;
   var REPLY_WAIT_MS = 120000;
+  var RENEW_MARGIN_S = 90;  // renew this long before the handoff would expire
+  var DEFAULT_TTL_S = 600;
+  var renewAt = 0;  // monotonic ms after which the next idle send uses a fresh session
+  var lateHandler = null;
+
+  function clock() {
+    return (window.performance && performance.now) ? performance.now() : Date.now();
+  }
+
+  function pending() {
+    return Object.keys(waiting).length > 0;
+  }
 
   var MSG = {
     session: "Lucy couldn't start the conversation. Nothing was sent and nothing was " +
@@ -90,7 +112,8 @@
       try { msg = JSON.parse(raw); } catch (e) { msg = null; }
       if (!msg || typeof msg !== "object") { return; }
       var w = msg.rid ? waiting[msg.rid] : null;
-      if (w) { delete waiting[msg.rid]; w(msg); }
+      if (w) { delete waiting[msg.rid]; w(msg); return; }
+      if (lateHandler && msg.status !== "refused") { lateHandler(msg); }
     });
   }
 
@@ -101,9 +124,17 @@
     try { r.disconnect(); } catch (e) { /* already gone */ }
   }
 
+  /* Before a send: when the session is close to expiry and nothing is pending, drop the
+     room so connect() prepares a fresh session. Never while a reply is awaited. */
+  function renewIfDue() {
+    if (room && !pending() && clock() >= renewAt) { drop(room); return true; }
+    return false;
+  }
+
   function connect() {
     if (room && room.state === "connected") { return Promise.resolve(room); }
     if (connecting) { return connecting; }
+    var asked = clock();  // before the server signs: the local deadline is never late
     connecting = fetch("/lucy/session", {
       method: "POST", credentials: "same-origin",
       headers: {"Content-Type": "application/json"}, body: "{}"
@@ -113,8 +144,11 @@
       var r = new LivekitClient.Room({adaptiveStream: false, dynacast: false});
       r.registerTextStreamHandler("lucy.reply", onReply);
       r.on(LivekitClient.RoomEvent.Disconnected, function () { room = null; });
+      var ttl = (typeof s.expires_in === "number" && s.expires_in > 0) ? s.expires_in
+                                                                       : DEFAULT_TTL_S;
       return r.connect(s.url, s.token).then(function () {
         room = r;
+        renewAt = asked + Math.max(0, ttl - RENEW_MARGIN_S) * 1000;
         return waitForAgent(r);
       }, function () {
         throw fail("connect", MSG.connect);
@@ -124,6 +158,7 @@
   }
 
   function send(text, fixtureId) {
+    renewIfDue();
     return connect().then(function (r) {
       return waitForAgent(r).then(function () { return r; });
     }).then(function (r) {
@@ -160,5 +195,8 @@
     return isNaN(v) ? null : v;
   }
 
-  window.diski9LucyLive = {send: send, fixture: fixture, messages: MSG};
+  function onLate(fn) { lateHandler = typeof fn === "function" ? fn : null; }
+
+  window.diski9LucyLive = {send: send, fixture: fixture, messages: MSG, onLate: onLate,
+                           renewal: {marginS: RENEW_MARGIN_S, defaultTtlS: DEFAULT_TTL_S}};
 })();

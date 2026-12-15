@@ -30,7 +30,7 @@ from diski9.research_providers import pricing
 from diski9.research_service.investigate import usage_summary
 from diski9.research_service.settings import TrustedOwner
 
-from . import cards, confirm
+from . import cards, confirm, unsaved
 from .assistant import LUCY, Assistant
 from .challenges import DraftCollector, rejected_in
 from .context import ContextError, MatchContext, resolve_context
@@ -39,6 +39,7 @@ from .model import is_offline
 from .owner_scenario import ScenarioCollector
 from .research import ResearchDesk
 from .sessions import Session, SessionStore, Turn
+from .unsaved import exchange, record_outcome
 from .view_proposal import WORDS as YV_WORDS
 from .view_proposal import YourViewCollector
 
@@ -213,7 +214,7 @@ class LucyService:
         # if it is still the screen once the reply is saved
         started_on = dict(bound) if bound is not None else self.binding(s)
         fid = s.active
-        before = len(s.thread().turns)
+        mark = s.thread(fid).mark()  # S6-R: new turns by count added, not window position
         tools = None
         if self.owner_tools_factory is not None:
             try:
@@ -252,12 +253,21 @@ class LucyService:
                 if not (last and last.role == "notice" and last.text == text):
                     s.thread().add(Turn("notice", text, self.runtime.clock(), status="refused"))
         thread = s.thread(fid)
-        new_turns = thread.turns[before:]
+        new_turns: list = []
         seqs: list[int] = []
         try:  # the week's history (no-op without a store); a failure never loses the reply
+            new_turns = thread.since(mark)
             seqs = self.sessions.persist(s, fid, new_turns)
         except Exception:  # noqa: BLE001
             _log.warning("lucy: weekly history not saved for this turn", exc_info=True)
+        if self.sessions.persistent and fid is not None and result.lookup_id:
+            result.saved = record_outcome(result, fid, new_turns, seqs)
+            if result.saved is False:  # S6-R: shown from memory with a notice, never lost
+                held = new_turns or exchange(text, result, self.runtime.clock())
+                self.sessions.hold_unsaved(s, fid, result.lookup_id, held)
+                with s.lock:  # shown once, from the held copy (as after a reload)
+                    thread.turns = [t for t in thread.turns
+                                    if not any(t is h for h in held)]  # fmt: skip
         gen = bound.get("g") if bound else None
         if scenarios.args and result.status == "completed" \
                 and self.keep_scenario(scenarios.args, fid, generation=gen):  # fmt: skip
@@ -300,6 +310,61 @@ class LucyService:
             except Exception:  # noqa: BLE001 - the outcome is still returned
                 _log.warning("lucy: reassessment notice not posted", exc_info=True)
         return res
+
+    # ------------------------------------------------- S6-R unsaved exchanges
+    def recover_unsaved(self, token) -> str:
+        """A charged exchange the worker could not save, sealed by the worker
+        (``lucy.unsaved``): save it once, without any provider call, or hold it in this
+        process's memory with a notice. Returns ``saved`` (saved now), ``already`` (its
+        lookup is already saved: a repeated delivery), ``held`` (still unsaved, shown from
+        memory) or ``refused`` (not a valid exchange for the signed-in owner)."""
+        from dataclasses import replace as _replace
+
+        from .engine import lookup_mark
+        from .web import owner_identity
+
+        p, _ = self._owner()
+        try:
+            x = unsaved.unseal(token, user_id=owner_identity(p.user_id))
+        except (ValueError, TypeError):
+            _log.warning("lucy: an unsaved exchange was refused (not valid for this owner)")
+            return "refused"
+        except Exception:  # noqa: BLE001 - no secret: nothing can be verified
+            _log.warning("lucy: an unsaved exchange could not be verified", exc_info=True)
+            return "refused"
+        fid, lookup = int(x["f"]), x["l"]
+        now = self.runtime.clock()
+        turns = [Turn(r, t, now, tuple(str(c) for c in (ck or ())), st or "ok")
+                 for r, t, ck, st in x["t"]]  # fmt: skip
+        turns[0] = _replace(turns[0], checked=(lookup_mark(lookup),))  # its lookup, exactly
+        s = self.open()
+        hist = self.sessions.history
+        seqs = False
+        if hist is not None:
+            try:
+                seqs = hist.bind(s.user_id, self.assistant.key).append_once(
+                    fid, turns, lookup_mark(lookup))
+            except Exception:  # noqa: BLE001 - held in memory instead; never lost
+                _log.warning("lucy: an unsaved exchange could not be saved on recovery",
+                             exc_info=True)  # fmt: skip
+                seqs = False
+        if seqs is None:
+            self.sessions.release_unsaved(s, fid, lookup)
+            _log.info("lucy exchange already saved (repeated delivery) lookup=%s", lookup)
+            return "already"
+        if seqs:  # all of it, or the rest of a partly saved exchange
+            self.sessions.release_unsaved(s, fid, lookup)
+            _log.info("lucy exchange saved on recovery lookup=%s seqs=%s", lookup, seqs)
+            return "saved"
+        self.sessions.hold_unsaved(s, fid, lookup, turns)
+        return "held"
+
+    def unsaved_for(self, s: Session, fixture_id) -> list[list]:
+        """The charged exchanges of this match held in memory (oldest first)."""
+        if fixture_id is None:
+            return []
+        with s.lock:
+            return [list(v) for v in s.unsaved.get(int(fixture_id), {}).values()]
 
     def _post_notice(self, fid, text: str) -> None:
         s = self.open()

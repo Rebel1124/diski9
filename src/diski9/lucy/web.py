@@ -160,6 +160,7 @@ def register(server, get_service) -> None:
                 out["metadata"] = signed_metadata(owner, s.session_id, svc.assistant.key)
                 out["token"] = livekit_token(owner, out["metadata"])
                 out["url"] = livekit_url()
+                out["expires_in"] = SESSION_TTL_S  # S6-R: the client renews before this
             except LucyUnavailable:
                 return jsonify({"status": "unavailable", "message": "Lucy is unavailable."}), 503
             except Exception:  # noqa: BLE001 - nothing was dispatched: say so, log the cause

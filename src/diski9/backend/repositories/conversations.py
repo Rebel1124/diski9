@@ -65,25 +65,51 @@ class _Bound:
             {"u": self.user_id, "a": self.assistant, "f": int(fixture_id)}).scalar()  # fmt: skip
 
     def append(self, fixture_id: int, turns) -> list[int]:
-        out: list[int] = []
         with self.store._tx(self.user_id) as conn:
             self._lock(conn, fixture_id)
-            seq = conn.execute(text(
-                "SELECT coalesce(max(seq), 0) FROM match_research.conversation_turns "
+            return self._insert(conn, fixture_id, turns)
+
+    def append_once(self, fixture_id: int, turns, mark: str) -> list[int] | None:
+        """S6-R: append an exchange unless this week's thread already holds an owner turn
+        carrying ``mark`` (its lookup id); ``None`` when it does. When that owner turn is
+        the thread's last turn (its reply was never saved), only the rest is appended.
+        The check and the write run under the thread's writer lock in one transaction."""
+        with self.store._tx(self.user_id) as conn:
+            self._lock(conn, fixture_id)
+            seen = conn.execute(text(
+                "SELECT seq, seq = (SELECT max(seq) FROM match_research.conversation_turns "
                 "WHERE user_id = :u AND assistant = :a AND fixture_id = :f "
-                "AND week_start = match_research.current_research_week_start()"),
-                {"u": self.user_id, "a": self.assistant, "f": int(fixture_id)},
-            ).scalar()  # fmt: skip
-            for t in turns:
-                seq += 1
-                out.append(seq)
-                conn.execute(text(
-                    "INSERT INTO match_research.conversation_turns "
-                    "(user_id, assistant, fixture_id, seq, role, body, checked, status) "
-                    "VALUES (:u, :a, :f, :s, :r, :b, CAST(:c AS jsonb), :st)"),
-                    {"u": self.user_id, "a": self.assistant, "f": int(fixture_id), "s": seq,
-                     "r": t.role, "b": t.text[:8000], "c": json.dumps(list(t.checked)),
-                     "st": None if t.status == "ok" else t.status})  # fmt: skip
+                "AND week_start = match_research.current_research_week_start()) AS last "
+                "FROM match_research.conversation_turns WHERE user_id = :u "
+                "AND assistant = :a AND fixture_id = :f AND role = 'owner' "
+                "AND week_start = match_research.current_research_week_start() "
+                "AND checked @> CAST(:m AS jsonb) ORDER BY seq LIMIT 1"),
+                {"u": self.user_id, "a": self.assistant, "f": int(fixture_id),
+                 "m": json.dumps([mark])}).first()  # fmt: skip
+            if seen is None:
+                return self._insert(conn, fixture_id, turns)
+            if seen.last:  # partly saved (its owner turn only): the rest completes it
+                return self._insert(conn, fixture_id, list(turns)[1:])
+            return None
+
+    def _insert(self, conn: Connection, fixture_id: int, turns) -> list[int]:
+        out: list[int] = []
+        seq = conn.execute(text(
+            "SELECT coalesce(max(seq), 0) FROM match_research.conversation_turns "
+            "WHERE user_id = :u AND assistant = :a AND fixture_id = :f "
+            "AND week_start = match_research.current_research_week_start()"),
+            {"u": self.user_id, "a": self.assistant, "f": int(fixture_id)},
+        ).scalar()  # fmt: skip
+        for t in turns:
+            seq += 1
+            out.append(seq)
+            conn.execute(text(
+                "INSERT INTO match_research.conversation_turns "
+                "(user_id, assistant, fixture_id, seq, role, body, checked, status) "
+                "VALUES (:u, :a, :f, :s, :r, :b, CAST(:c AS jsonb), :st)"),
+                {"u": self.user_id, "a": self.assistant, "f": int(fixture_id), "s": seq,
+                 "r": t.role, "b": t.text[:8000], "c": json.dumps(list(t.checked)),
+                 "st": None if t.status == "ok" else t.status})  # fmt: skip
         return out
 
     def latest_reply_seq(self, fixture_id: int) -> int | None:

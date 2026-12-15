@@ -35,12 +35,13 @@ from dataclasses import dataclass, field
 
 from diski9.research_service.settings import TrustedOwner
 
-from . import cards
+from . import cards, unsaved
 from .assistant import LUCY, Assistant
 from .challenges import DraftCollector, rejected_in
 from .engine import TurnResult, owner_message, run_turn
 from .owner_scenario import ScenarioCollector
 from .sessions import SessionStore, Turn
+from .unsaved import exchange, record_outcome
 from .view_proposal import YourViewCollector
 from .web import LucyUnavailable, verify_metadata
 
@@ -131,7 +132,7 @@ class TextHandler:
         if fixture_id is not None:
             session.active = int(fixture_id)
         fid = session.active
-        before = len(session.thread(fid).turns)
+        mark = session.thread(fid).mark()  # S6-R: new turns by count added, not position
         research = self._research(owner, principal)
         drafts = DraftCollector(research, rejected=rejected_in(session)) \
             if research is not None and self.judge is not None \
@@ -164,10 +165,22 @@ class TextHandler:
                 )  # fmt: skip
             )
         seqs: list[int] = []
+        new = []
         try:  # the week's history; a failure never loses the reply
-            seqs = self.sessions.persist(session, fid, session.thread(fid).turns[before:])
+            new = session.thread(fid).since(mark)
+            seqs = self.sessions.persist(session, fid, new)
         except Exception:  # noqa: BLE001
             log.warning("lucy worker: weekly history not saved for this turn", exc_info=True)
+        result.saved = record_outcome(result, fid, new, seqs)
+        if result.saved is False and fid is not None and result.lookup_id:
+            # S6-R: a charged exchange that was not saved still reaches the owner, sealed so
+            # the web process can save it (once) without another paid call
+            try:
+                result.unsaved = unsaved.seal(owner.user_id, fid, result.lookup_id,
+                                              new or exchange(text, result,
+                                                              self.runtime.clock()))  # fmt: skip
+            except Exception:  # noqa: BLE001 - the reply is still sent, marked not saved
+                log.warning("lucy worker: unsaved exchange not sealed", exc_info=True)
         if drafts is not None and (drafts.draft or drafts.retry) \
                 and result.status == "completed" and seqs:  # fmt: skip
             try:  # R5: the signed action goes back with the reply; the web process (which
@@ -279,6 +292,9 @@ class TextBridge:
             "checked": list(res.checked or ()),
             "fixture_id": fid,
             "rid": rid,
+            **({"lookup": res.lookup_id} if res.lookup_id else {}),
+            **({"saved": res.saved} if res.saved is not None else {}),
+            **({"unsaved": res.unsaved} if res.unsaved else {}),
             **({"card": res.card} if res.card else {}),
             **({"scenario": res.scenario} if getattr(res, "scenario", None) else {}),
             **({"your_view": res.your_view} if getattr(res, "your_view", None) else {}),

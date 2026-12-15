@@ -283,6 +283,29 @@ def _assess_cap() -> str:
     return _up(assessment_reserved_usd())
 
 
+def _with_unsaved(svc, s, turns) -> list:
+    """S6-R: the saved turns with any charged exchange that could not be saved (held in
+    memory), each followed by a notice saying so, in time order."""
+    try:
+        held = svc.unsaved_for(s, s.active)
+    except Exception:  # noqa: BLE001 - the saved conversation still shows
+        held = []
+    if not held:
+        return list(turns)
+    from diski9.lucy.sessions import Turn
+    from diski9.lucy.unsaved import UNSAVED_NOTICE
+
+    items = [(t.at, 0, i, [t]) for i, t in enumerate(turns)]
+    for j, ex in enumerate(held):
+        note = Turn("notice", UNSAVED_NOTICE, ex[-1].at, status="failed")
+        items.append((ex[0].at, 1, j, [*ex, note]))
+    try:
+        items.sort(key=lambda x: (x[0], x[1], x[2]))
+    except TypeError:  # times not comparable: held exchanges after the saved ones
+        items.sort(key=lambda x: (x[1], x[2]))
+    return [t for *_, group in items for t in group]
+
+
 def transcript(svc, w: str, blocked: bool = False) -> list:
     s = svc.open()
     c = svc.context(s)
@@ -297,7 +320,7 @@ def transcript(svc, w: str, blocked: bool = False) -> list:
     except Exception:  # noqa: BLE001
         yv_cards = {}
     out = [welcome(c)]
-    for t in turns:
+    for t in _with_unsaved(svc, s, turns):
         out.append(_bubble(t, w, c))
         if t.seq is not None and t.seq in cards:
             out += _cards_under(cards[t.seq], w, reassessing)
@@ -1231,6 +1254,8 @@ def register(app) -> None:
                   text: "Lucy is still connecting. Nothing was sent and nothing was " +
                         "charged. Your message is still in the box: try again in a moment."});
         } else {
+            // S6-R: a reply that arrives after the page stopped waiting is still shown
+            if (live.onLate) { live.onLate((m) => done(Object.assign({late: true}, m))); }
             live.send(out.text, fid).then(done).catch((e) => {
                 const stage = (e && e.stage) || 'unknown';
                 done({status: 'failed', stage: stage,
@@ -1338,6 +1363,12 @@ def register(app) -> None:
             s = svc.open()
         except LucyRefused:
             raise PreventUpdate from None
+        # S6-R: a charged exchange the worker could not save is saved here (once, with no
+        # provider call) or held in memory and shown with a notice; never silently lost
+        recovery = None
+        if reply.get("saved") is False:
+            recovery = svc.recover_unsaved(reply["unsaved"]) if reply.get("unsaved") \
+                else "refused"  # fmt: skip
         svc.sessions.reload(s)
         fid = reply.get("fixture_id")
         here = svc.binding(s) if fid is not None and fid == s.active else None
@@ -1358,6 +1389,21 @@ def register(app) -> None:
         notes = []
         if reply.get("status") == "failed" and not reply.get("reason"):
             notes.append(reply.get("text") or "Lucy is unavailable.")
+        if recovery == "saved":
+            from diski9.lucy.unsaved import RECOVERED_NOTE
+
+            notes.append(RECOVERED_NOTE)
+        lost = []
+        if recovery == "refused":  # unverifiable: shown once, on this page only
+            from datetime import UTC, datetime
+
+            from diski9.lucy.sessions import Turn
+            from diski9.lucy.unsaved import UNVERIFIED_NOTICE
+
+            now = datetime.now(UTC)
+            if reply.get("status") == "completed" and reply.get("text"):
+                lost.append(Turn("lucy", str(reply["text"]), now))
+            lost.append(Turn("notice", UNVERIFIED_NOTICE, now, status="failed"))
         asked = reply.get("fixture_id", reply.get("asked"))
         if (reply.get("status") == "completed" and isinstance(asked, int)
                 and asked != s.active):  # fmt: skip
@@ -1365,9 +1411,10 @@ def register(app) -> None:
             # match's conversation, never shown as an answer about this one
             notes.append(f"Lucy answered your question about {_label(svc, asked)}. Choose "
                          "it under Talking About to read her reply.")  # fmt: skip
-        if notes:
+        if notes or lost:
             extra = [html.P(n, className="lucy-r-msg", role="status") for n in notes]
-            out = ([list(t) + extra for t in out[0]], *out[1:])
+            out = ([list(t) + [_bubble(x, i["w"]) for x in lost] + extra
+                    for t, i in zip(out[0], t_ids, strict=True)], *out[1:])  # fmt: skip
         unsent = reply.get("unsent")
         back = [unsent if unsent and i["w"] == reply.get("w") else no_update for i in i_ids]
         return (*out, back, _scenario_ref(bool(reply.get("scenario")) and here is not None,

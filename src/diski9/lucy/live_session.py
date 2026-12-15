@@ -627,9 +627,10 @@ def cmd_reconcile(_args) -> int:
         with eng.connect() as conn:
             conn.execute(text("SET TRANSACTION READ ONLY"))
             rows = [dict(r) for r in conn.execute(text(
-                "SELECT operation, units, cap_relevant_usd FROM match_research.usage_ledger "
+                "SELECT operation, units, cap_relevant_usd, at FROM match_research.usage_ledger "
                 "WHERE user_id = :u AND at >= :t ORDER BY id"),
                 {"u": m["owner"], "t": m["started_at"]}).mappings()]  # fmt: skip
+            acc = _accounting(conn, m, markers[-1], rows)
             runs = conn.execute(text(
                 "SELECT status, count(*) FROM match_research.runs WHERE user_id = :u AND "
                 "requested_at >= :t GROUP BY status"),
@@ -656,15 +657,100 @@ def cmd_reconcile(_args) -> int:
                       "your_view_apply": bool(m.get("your_view_apply")),
                       "development_rounds": bool(m.get("development_rounds")),
                       "your_view": yv,
-                      "reassessment_diagnostics": [d for d in diag if d]},
+                      "reassessment_diagnostics": [d for d in diag if d],
+                      "conversation_accounting": acc},
                      indent=2, default=str))  # fmt: skip
     ok = not s["unsettled_lookups"] and Decimal(s["charged_usd"]) <= SESSION_CAP_USD
+    if acc["missing_or_partial"]:  # S6-R: a charged exchange without a saved exchange
+        ok = False
+        print(f"CHECK: {len(acc['missing_or_partial'])} charged conversation exchange(s) "
+              f"without a saved exchange (US${acc['missing_usd']}); see "
+              "conversation_accounting.missing_or_partial")  # fmt: skip
     ok &= yv is None or (
         not yv["not_persisted"] and (yv["applications"] == 0 or bool(m.get("your_view_apply")))
     )
     print("RECONCILED" if ok else "CHECK: unsettled lookups, the session cap was passed, or a "
           "Your View application is not reflected in the saved Your View or was made without "
           "this session's switch")  # fmt: skip
+    return 0 if ok else 1
+
+
+def _accounting(conn, m: dict, marker: Path, rows: list[dict]) -> dict:
+    """S6-R: the session's conversation accounting (``lucy.accounting``): ledger lookups
+    by purpose, charged conversation exchanges matched to saved exchanges, and (from the
+    worker log beside the session record) sends refused before any turn. Read-only."""
+    from sqlalchemy import text
+
+    from .accounting import conversation_accounting
+
+    turns = [dict(r) for r in conn.execute(text(
+        "SELECT fixture_id, seq, role, checked, created_at FROM "
+        "match_research.conversation_turns WHERE user_id = :u AND created_at >= :t "
+        "ORDER BY fixture_id, seq"),
+        {"u": m["owner"], "t": m["started_at"]}).mappings()]  # fmt: skip
+    log = marker.with_name(marker.stem + "-worker.log")
+    text_ = log.read_text(errors="replace") if log.is_file() else None
+    return conversation_accounting(rows, turns, text_)
+
+
+def cmd_account(args) -> int:
+    """S6-R: print the conversation accounting of a session (read-only)."""
+    from sqlalchemy import text
+
+    markers = sorted(EVAL.glob("session-*.json"))
+    marker = Path(args.session) if args.session else (markers[-1] if markers else None)
+    if marker is None or not marker.is_file():
+        print("No session record found.")
+        return 1
+    m = json.loads(marker.read_text())
+    eng = _engine(read_env_file(APPDB_ENV)["DISKI9_APP_DATABASE_URL"])
+    try:
+        with eng.connect() as conn:
+            conn.execute(text("SET TRANSACTION READ ONLY"))
+            rows = [dict(r) for r in conn.execute(text(
+                "SELECT operation, units, cap_relevant_usd, at FROM match_research.usage_ledger "
+                "WHERE user_id = :u AND at >= :t ORDER BY id"),
+                {"u": m["owner"], "t": m["started_at"]}).mappings()]  # fmt: skip
+            acc = _accounting(conn, m, marker, rows)
+    finally:
+        eng.dispose()
+    return print_accounting(acc, args.authorised)
+
+
+def print_accounting(acc: dict, authorised: int | None = None) -> int:
+    """The accounting as labelled lines (PASS / CHECK / INFO); 1 when anything needs a
+    look. Shared by ``account`` and the S6 check scripts."""
+    att = acc.get("owner_messages_attempted")
+    print("INFO  owner messages attempted (observable at the worker): "
+          + ("not observable (no worker log)" if att is None else str(att)))  # fmt: skip
+    print(f"INFO  accepted for processing (conversation reservations): "
+          f"{acc['accepted_for_processing']}")  # fmt: skip
+    print(f"INFO  charged conversation exchanges: {acc['charged_exchanges']} "
+          f"(US${acc['charged_usd']})")  # fmt: skip
+    print(f"INFO  saved exchanges: {acc['saved_exchanges']}")
+    rej = acc.get("rejected_or_expired_sends")
+    print("INFO  sends refused before any turn (expired or not authorised; not charged): "
+          + ("not observable" if rej is None else str(rej)))  # fmt: skip
+    if acc.get("repeats_not_run") is not None:
+        print(f"INFO  repeats not run again (not charged): {acc['repeats_not_run']}")
+    for k, v in acc["by_purpose"].items():
+        print(f"INFO  lookups by purpose: {k}: {v['lookups']} (US${v['usd']})")
+    for r in acc["exchanges"]:
+        print(f"      {r['at']}  {r['lookup']}  US${r['usd']}  {r['state']}"
+              + (f" (matched by {r['matched_by']})" if r["matched_by"] else ""))  # fmt: skip
+    bad = acc["missing_or_partial"]
+    print(("PASS" if not bad else "CHECK") + f"  charged conversation exchanges without a "
+          f"saved exchange: {len(bad)} (US${acc['missing_usd']})")  # fmt: skip
+    ok = not bad and not acc["unsettled"]
+    if acc["unsettled"]:
+        print(f"CHECK  unsettled conversation lookups: {len(acc['unsettled'])}")
+    if authorised is not None:
+        n = acc["accepted_for_processing"]
+        within = n <= authorised
+        ok &= within
+        print(("PASS" if within else "CHECK") + f"  owner messages processed: {n} of "
+              f"{authorised} authorised (remaining {max(authorised - n, 0)}; charged "
+              "exchanges count whether or not they were saved)")  # fmt: skip
     return 0 if ok else 1
 
 
@@ -717,6 +803,10 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--development-rounds", action="store_true", help=dev_help)
     s.set_defaults(func=cmd_start)
     sub.add_parser("reconcile").set_defaults(func=cmd_reconcile)
+    ac = sub.add_parser("account")  # S6-R: read-only conversation accounting
+    ac.add_argument("--session", help="a session record (default: the latest)")
+    ac.add_argument("--authorised", type=int, help="owner messages authorised")
+    ac.set_defaults(func=cmd_account)
     sub.add_parser("buildcheck").set_defaults(func=cmd_buildcheck)  # run by start
     args = p.parse_args(argv)
     return args.func(args)
