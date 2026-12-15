@@ -532,3 +532,38 @@ def test_heard_mapping_is_monotonic_and_complete():
     assert s.heard_reply_chars(total) == s.reply_chars == len(LONG)
     ack = len(s.segments[0].spoken) + 1
     assert s.heard_reply_chars(ack) == 0  # hearing the acknowledgement is not the reply
+
+
+def test_a_new_utterance_while_lucy_is_thinking_supersedes_without_an_interrupt_event():
+    """The owner speaks again before any audio (so the transport reports no interruption):
+    the running turn still stops before its next dispatch and stays silent."""
+    gate = threading.Event()
+
+    async def go():
+        c, h, room, *_ = controller(
+            Script(tools=("portfolio_snapshot", "portfolio_what_if"), gate=gate),
+            Script(reply="Second answer."),
+        )
+        await c.set_mode("talk")
+        c.acks.last_turn_acked = True  # no acknowledgement: nothing audible yet
+        first = asyncio.ensure_future(collect(c.respond("Compare both swaps.")))
+        await asyncio.sleep(0.02)
+        second = asyncio.ensure_future(collect(c.respond("Actually, just the first one.")))
+        await asyncio.sleep(0.02)
+        gate.set()
+        a, b = await first, await second
+        await settle()
+        return h, a, b
+
+    h, a, b = run(go())
+    assert a == [] and "".join(b).strip() == "Second answer."
+    assert h.dispatches.count("portfolio_what_if") == 0  # no further step after the new words
+
+
+def test_a_repeated_segment_id_is_refused_even_after_the_text_window():
+    t = {"now": 0.0}
+    gate = V.UtteranceGate(window_s=3.0, clock=lambda: t["now"])
+    assert gate.admit("Who wins?", "seg-1")
+    t["now"] += 60
+    assert not gate.admit("Who wins?", "seg-1")  # the same final delivered again
+    assert gate.admit("Who wins?", "seg-2")  # a new utterance with the same words

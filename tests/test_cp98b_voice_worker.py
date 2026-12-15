@@ -215,3 +215,37 @@ def test_llm_node_delegates_to_the_controller_and_tts_node_is_gated(store):
     with um.patch.object(Agent.default, "tts_node", fake_tts):
         frames = asyncio.run(go2(None))
     assert seen == ["refused"] and frames == []  # nothing uncovered reached synthesis
+
+
+def test_a_superseded_turn_never_offers_an_actionable_result(store, monkeypatch):
+    """D7 on the real handler: a card, a scenario or a Your View proposal produced by a turn
+    the owner talked over is never offered (the reply itself is still saved and shown)."""
+    from diski9.lucy import worker as Wk
+    from diski9.lucy.engine import TurnResult
+
+    class Collector:
+        def __init__(self, *a, **k):
+            self.draft, self.retry, self.args = {"point": "x"}, None, {"slot": 1}
+
+    monkeypatch.setattr(Wk, "DraftCollector", Collector)
+    monkeypatch.setattr(Wk, "ScenarioCollector", Collector)
+    monkeypatch.setattr(Wk, "YourViewCollector", Collector)
+    monkeypatch.setattr(Wk.cards, "action_token", lambda *a, **k: "signed-card")
+    monkeypatch.setattr(Wk, "run_turn", lambda *a, **k: TurnResult("completed", reply="ok",
+                                                                  lookup_id="l1"))  # fmt: skip
+    from diski9.lucy.history import InMemoryConversationStore
+
+    clock = ticking(lambda: D.NOW)
+    rt = demo_runtime(store, clock)
+    h = TextHandler(rt, ScriptedModel([]), store,
+                    sessions=SessionStore(clock, history=InMemoryConversationStore(clock)),
+                    desk=object(), judge=object(), principal_for=lambda u: object(),
+                    owner_tools_factory=lambda p: object())  # fmt: skip
+    h._research = lambda owner, principal: (lambda fid: {"available": True})
+    monkeypatch.setattr(h.sessions, "persist", lambda s, f, new: [1, 2])
+    m = signed_metadata(demo_owner().user_id, "sid", "lucy", room="lucy-r", mode="talk")
+    live = h.on_text(m, "Reconsider Newcastle.", fixture_id=D.MAIN, superseded=lambda: False)
+    stale = h.on_text(m, "Reconsider Newcastle.", fixture_id=D.MAIN, superseded=lambda: True)
+    assert live.card == "signed-card" and live.scenario and live.your_view
+    assert stale.card is None and stale.scenario is None and stale.your_view is None
+    assert stale.reply == "ok"
