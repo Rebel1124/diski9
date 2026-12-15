@@ -81,11 +81,16 @@ def action_token(
     reply_seq: int,
     draft: dict | None = None,
     retry: dict | None = None,
+    spoken: bool = False,
 ) -> str | None:
     """R5: the signed action the server starts itself once Lucy's reply is saved: a new
     challenge (from a draft) or a retry of the waiting argument. Its nonce is derived from
     the owner, match, saved reply and target, so delivering the same reply twice yields
-    the same argument and the same single-use ledger identifier."""
+    the same argument and the same single-use ledger identifier.
+
+    CP9.8 B2 (temporary, until Stage D's verbal confirmation): ``spoken`` marks an action
+    drafted from a spoken request. Such a token is never started by the server; it is
+    shown as a card the owner must click (``LucyService.accept_card``)."""
     if draft is not None:
         n = confirm.action_nonce(user_id, fixture_id, reply_seq, "challenge",
                                  confirm.draft_hash(draft))  # fmt: skip
@@ -93,13 +98,14 @@ def action_token(
         return confirm.mint(act="challenge", user_id=user_id, fixture_id=fixture_id,
                             reply_seq=reply_seq, run_id=draft["run_id"],
                             thread_id=d.get("thread_id"), parent=d.get("last_hash"),
-                            draft=draft, nonce=n)  # fmt: skip
+                            draft=draft, nonce=n, spoken=spoken)  # fmt: skip
     if retry is not None and retry.get("argument_id") and retry.get("run_id"):
         n = confirm.action_nonce(user_id, fixture_id, reply_seq, "retry", retry["argument_id"])
         return confirm.mint(act="retry", user_id=user_id, fixture_id=fixture_id,
                             reply_seq=reply_seq, run_id=retry["run_id"],
                             thread_id=retry.get("thread_id"), parent=retry.get("round_hash"),
-                            argument_id=retry["argument_id"], nonce=n)  # fmt: skip
+                            argument_id=retry["argument_id"], nonce=n,
+                            spoken=spoken)  # fmt: skip
     return None
 
 

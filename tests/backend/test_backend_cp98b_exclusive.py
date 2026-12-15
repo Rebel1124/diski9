@@ -48,9 +48,8 @@ def test_a_crashed_holder_releases_the_claim_immediately(engine):
 
 def test_the_turn_lock_holds_across_connections(engine):
     locks = X.locks_for(type("R", (), {"engine": engine})())
-    with X.owner_turn(locks, OWNER):
-        with pytest.raises(X.TurnBusy):
-            X.owner_turn(locks, OWNER, wait_s=0.1).__enter__()
+    with X.owner_turn(locks, OWNER), pytest.raises(X.TurnBusy):
+        X.owner_turn(locks, OWNER, wait_s=0.1).__enter__()
     with X.owner_turn(locks, OWNER):
         pass
 

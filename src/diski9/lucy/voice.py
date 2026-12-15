@@ -301,6 +301,7 @@ async def authorised_text(text: AsyncIterable[str], meter, on_refused: Callable[
 
 
 # --------------------------------------------------------------- the controller
+CONFIRM_ON_SCREEN = "If you'd like me to run that reassessment, confirm it on screen."
 INTERRUPTED_NOTICE = "Lucy was interrupted here, so the rest of her reply above wasn't spoken."
 UNSPOKEN_NOTICE = "Lucy's reply above wasn't spoken because you moved on."
 
@@ -464,6 +465,8 @@ class VoiceController:
         if speech.result.get("status") != "completed" and \
                 speech.result.get("reason") != "superseded":  # fmt: skip
             notice = speech.result.get("text")  # a refusal or failure the owner should hear
+        elif speech.result.get("confirm_on_screen"):
+            notice = CONFIRM_ON_SCREEN  # B2: nothing paid starts from speech alone
         if speech.tools:
             speech.timeline.kind = "analytical"
         self.acks.last_turn_acked = speech.acked

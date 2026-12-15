@@ -417,9 +417,12 @@ class LucyService:
             return False
         if fixture_id is not None and c["f"] != fixture_id:
             return False
-        if c["act"] in ("challenge", "retry"):
-            self.run_action(token, bound=bound)
+        if c["act"] in ("challenge", "retry") and not c.get("sp"):
+            self.run_action(token, bound=bound)  # typed: started at once (R5, accepted)
             return True
+        # CP9.8 B2: a reassessment drafted from a SPOKEN request is never started by the
+        # server - it is kept as a card the owner confirms with a click (temporary safeguard
+        # until Stage D's authenticated verbal confirmation)
         s = self.open()
         with s.lock:
             lst = s.cards.setdefault((c["f"], c["seq"]), [])

@@ -38,7 +38,7 @@ from diski9.research_service.settings import TrustedOwner
 from . import cards, unsaved
 from .assistant import LUCY, Assistant
 from .challenges import DraftCollector, rejected_in
-from .engine import TurnResult, owner_message, run_turn
+from .engine import SPOKEN_MARK, TurnResult, owner_message, run_turn
 from .owner_scenario import ScenarioCollector
 from .sessions import SessionStore, Turn
 from .unsaved import exchange, record_outcome
@@ -219,6 +219,7 @@ class TextHandler:
                     reply_seq=seqs[-1],
                     draft=drafts.draft,
                     retry=drafts.retry,
+                    spoken=SPOKEN_MARK in tuple(owner_marks or ()),  # B2: click to start
                 )
             except Exception:  # noqa: BLE001 - nothing started; the reply still goes back
                 log.warning("lucy worker: reassessment action not prepared", exc_info=True)
@@ -411,6 +412,8 @@ class TextBridge:
             **({"scenario": res.scenario} if getattr(res, "scenario", None) else {}),
             **({"your_view": res.your_view} if getattr(res, "your_view", None) else {}),
             **({"superseded": True} if superseded() else {}),
+            # B2: a spoken reassessment request waits for an on-screen click
+            **({"confirm_on_screen": True} if res.card else {}),
         }
         await self.send(json.dumps(out, default=str), REPLY_TOPIC)
         return out

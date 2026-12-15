@@ -106,6 +106,7 @@ def mint(
     secret: bytes | None = None,
     nonce: str | None = None,
     bind: dict | None = None,
+    spoken: bool = False,
 ) -> str:
     """A signed confirmation. ``nonce`` (R5): a deterministic nonce for an action the
     server starts itself after Lucy's reply is saved, so a repeated delivery of the same
@@ -135,6 +136,11 @@ def mint(
         if act not in ("your_view", "agree"):  # Option B: an acceptance binds its scope
             raise ValueError("only a Your View approval or an acceptance carries a binding")
         body["x"] = bind
+    if spoken:  # CP9.8 B2: a paid action drafted from a SPOKEN request (signed; only then
+        # present, so every other token's canonical form is unchanged)
+        if act not in ("challenge", "retry"):
+            raise ValueError("only a reassessment or its retry is marked spoken")
+        body["sp"] = 1
     raw = canonical(body).encode()
     sig = hmac.new(_key(secret), b"lucy-confirm/1\x00" + raw, hashlib.sha256).digest()
     return f"{_b64(raw)}.{_b64(sig)}"
@@ -173,6 +179,8 @@ def verify(token, *, user_id: str, now: float | None = None,
     if "x" in claims and (claims["act"] not in ("your_view", "agree")
                           or not isinstance(x, dict)):  # fmt: skip
         raise TokenInvalid("malformed")  # Option B: an acceptance may bind its scope
+    if "sp" in claims and (claims["sp"] != 1 or claims["act"] not in ("challenge", "retry")):
+        raise TokenInvalid("malformed")
     return claims
 
 
