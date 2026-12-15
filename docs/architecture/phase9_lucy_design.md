@@ -443,6 +443,8 @@ All calculations reuse `odds.value` and `goal_model.markets`. The existing basel
 
 > **CP9.7 formally accepted and closed (owner, 15 Dec 2026; P9-CP97-CLOSED).** The final architecture is the Option B current assessment. The final accepted implementation is `eb82ac9`, accepted on integrated CI 245 (run `49543970672`, `a35088b`: 6,401 passed, 0 failed, 4 skipped). Closure record: [`cp97_closure_record.md`](phase9_cp97/cp97_closure_record.md). **CP9.8 is next and awaits explicit authorisation.**
 
+> **CP9.8 status (15 Dec 2026).** Stage A (architectural investigation) formally accepted (P9-CP98-A-ACCEPT): [`cp98_stage_a_report.md`](phase9_cp98/cp98_stage_a_report.md); owner decisions P9-CP98-D1 to D12. Stage B (Voice Foundation) authorised for offline implementation (P9-CP98-D10). Gate L1, Stages C, D and F are separately authorised. **This amends §4.2 and §11:** Talk uses an `AgentSession` for audio only around the existing turn engine (D1), and final recognised utterances and Lucy's replies are kept as ordinary weekly conversation records (D5); raw audio, interim transcripts and speech content in logs remain prohibited.
+
 ## 10. Usage safeguards and cost controls (D-7)
 
 ### 10.1 Initial design settings
