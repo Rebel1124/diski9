@@ -490,3 +490,45 @@ Lucy kept her position on both new lines of reasoning, gave reasons, and started
   - browser tests at three widths;
   - the deliberate breakages on scope binding, withdrawal, conditional values and no-drift.
 - **Decision.** Per the owner's direction (§8), the acceptance decision rests on this evidence. No further paid rehearsal is authorised.
+
+## 10. Owner acceptance (15 Dec 2026)
+
+### 10.1 Accepted
+
+- **The current-assessment enhancement (Option B),** including the three final corrections in eb82ac9. Acceptance is **subject to successful integrated CI**.
+- **The single-card reassessment-acceptance pathway, accepted on the existing offline evidence:**
+  - unit and service tests;
+  - PostgreSQL end-to-end tests;
+  - browser tests at 390, 768 and 1280 px;
+  - mutation testing;
+  - acceptance-scope binding;
+  - conditional-adjustment separation;
+  - cumulative-adjustment and no-drift safeguards;
+  - independent Your View preservation;
+  - persistence and provenance safeguards.
+- **Explicitly accepted live-coverage limitation (not a live pass).** The new single-card reassessment-acceptance pathway was **not exercised live** in either of the final two rehearsals (§6, §9). Lucy's compromise behaviour was demonstrated live under the earlier approval architecture (S6 continuation, §30.10 of the readiness record). Her reasonable refusal to make unjustified adjustments is not a defect: she must be capable of changing her mind, not obliged to.
+- **The R2 results (§9, 8a92860):**
+  - stored-market access and parity with the Match Reference;
+  - source and freshness disclosure;
+  - Match Reference prices kept distinct from Weekly Challenge prices;
+  - interpretation of the market-implied estimated goals;
+  - goals terminology;
+  - constructive disagreement and analytical independence;
+  - conversation persistence;
+  - financial reconciliation;
+  - preservation of the sealed research, approved revision 1, Your View version 3 and the portfolio.
+- **No further paid rehearsal is required or authorised.**
+
+### 10.2 Limitations and considerations carried forward (no CP9.7 implementation)
+
+1. **Live acceptance not yet observed.** The reassessment-acceptance mechanism is offline-validated only. It is an **observation objective for the eventual Phase 9 integrated rehearsal**, without forcing agreement.
+2. **Terminology is guidance only.** Lucy's conversational terminology is guidance, not a hard output restriction.
+3. **Turn capacity:** 4,182 against the 4,000 minimum.
+4. **Reservation headroom:** the busiest tested turn uses 63,966 of the 64,000-token reservation, a particularly narrow margin. **This must be considered before extending Lucy's instructions or tools in CP9.8 and CP9.9.**
+5. **Database access.** The evaluation application connects as a superuser with RLS-bypass privileges and table ownership (§3). Least-privilege connections and effective row-level security remain **mandatory CP9.10 requirements** before access extends to other users (P9-CP910-LEAST-PRIV).
+6. **Everything else stands.** All other previously accepted limitations and deferred enhancements remain in place.
+
+### 10.3 Authorised next step
+
+- **Authorised:** one full integrated CI run for CP9.7.
+- **Still unauthorised:** further paid calls or rehearsals, unrelated enhancements, deployment, merging into main, formal CP9.7 closure and CP9.8. Closure needs the owner's explicit approval after CI.

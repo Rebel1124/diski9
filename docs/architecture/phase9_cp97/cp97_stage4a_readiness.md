@@ -1607,3 +1607,15 @@ The proposed live rehearsal (`docs/evaluation/cp97_ca_rehearsal_guide.md`, check
   - Owner card heading.
   - Capacity unchanged.
 - **Final rehearsal R2** (`docs/evaluation/cp97_ca_final_rehearsal_guide.md`): proposed, needs authorisation.
+
+### 31.6 Owner acceptance (15 Dec 2026)
+
+- **Accepted, subject to integrated CI** (record §10, register P9-CP97-CA-ACC):
+  - the current-assessment enhancement (Option B) with the eb82ac9 corrections;
+  - the R2 results.
+- **Accepted on offline evidence:** the reassessment-acceptance pathway. It was **not exercised live**, an explicitly accepted coverage limitation that becomes an observation objective for the Phase 9 integrated rehearsal.
+- **Carried forward:**
+  - the capacity margins (4,182 against 4,000; 63,966 of 64,000), for CP9.8 and CP9.9;
+  - terminology as guidance only;
+  - the CP9.10 least-privilege and RLS requirement.
+- **Next:** one integrated CI run is authorised. Closure needs the owner's explicit approval.
