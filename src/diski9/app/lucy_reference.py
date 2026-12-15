@@ -93,6 +93,68 @@ def _research_goals(research: dict | None):
     return {"home": float(f["home"]["final"]), "away": float(f["away"]["final"])}
 
 
+# ------------------------------------------------------------------ Your View
+YV_NONE = "No saved view: equals the starting point."
+YV_PRESERVED = "Saved against an earlier starting point (kept as you set it)."
+YV_INCOMPATIBLE = "Your saved view no longer applies to this match."
+YV_UNAVAILABLE = "Your View isn't available here."
+
+
+def _same(a: dict | None, b: dict | None) -> bool:
+    try:
+        return all(abs(float(a[s]) - float(b[s])) < 0.005 for s in ("home", "away"))
+    except (TypeError, KeyError, ValueError):
+        return False
+
+
+def your_view_column(r: dict, saved, *, model: dict | None = None,
+                     lucy: dict | None = None, tz=None) -> dict:  # fmt: skip
+    """The owner's Your View as the reference's fourth perspective, from the saved view
+    (``your_view.get_your_view``) and the Match Lab's own arithmetic (``lab.user_estimates``
+    on the starting point, ``lab.adjusted_probabilities``) - no new engine.
+
+    ``{"status": active|none|preserved|incompatible|unavailable, "goals", "probabilities",
+    "note", "tag", "saved_at"}``; goals/probabilities are None where nothing applies."""
+    from diski9.backend.services import your_view as yv
+
+    from . import lab
+
+    out = {"status": "unavailable", "goals": None, "probabilities": None,
+           "note": YV_UNAVAILABLE, "tag": None, "saved_at": None}  # fmt: skip
+    if saved is None or lab.starting_point(r) is None:
+        return out
+    out["saved_at"] = getattr(saved, "updated_at", None)
+    status = saved.status
+    goals = None
+    if status == yv.ACTIVE:
+        est = lab.user_estimates(r, saved.state)
+        goals = est or dict(lab.baseline_rounded(r))
+        out["note"] = None
+    elif status == yv.PRESERVED and saved.saved_goals:
+        goals = {s: float(saved.saved_goals[s]) for s in ("home", "away")}
+        out["note"] = YV_PRESERVED
+    elif status == yv.INCOMPATIBLE:
+        out.update(status="incompatible", note=YV_INCOMPATIBLE)
+        return out
+    else:  # nothing saved (or nothing adjusted): the starting point
+        status = yv.NONE
+        goals = dict(lab.baseline_rounded(r))
+        out["note"] = YV_NONE
+    out.update(status=status, goals=goals, probabilities=lab.adjusted_probabilities(goals))
+    if _same(goals, lucy):
+        out["tag"] = "matches Lucy"
+    elif _same(goals, model) and status != yv.NONE:
+        out["tag"] = "matches the model"
+    return out
+
+
+def column_for(r: dict, research: dict | None, saved) -> dict | None:
+    """The Your View column for this reference (None: not shown)."""
+    if saved is False:
+        return None
+    return your_view_column(r, saved, model=_model_goals(r), lucy=_research_goals(research))
+
+
 def research_label(research: dict) -> str:
     """The research anchor in the same words as ``lucy.research.anchor_label`` (tested
     equal; this module imports nothing from the Lucy package)."""
@@ -142,7 +204,9 @@ def view_toggle(research: dict | None):
     )  # fmt: skip
 
 
-def goals_card(data, r: dict, research: dict | None = None) -> html.Div:
+def goals_card(
+    data, r: dict, research: dict | None = None, your_view: dict | None = None
+) -> html.Div:
     from .lab import role_tag
 
     f = r["fixture"]
@@ -200,6 +264,18 @@ def goals_card(data, r: dict, research: dict | None = None) -> html.Div:
                         if research and research.get("available")
                         else []
                     ),
+                    *(
+                        [
+                            row(
+                                "Your View",
+                                role_tag("You", "user"),
+                                your_view.get("goals"),
+                                your_view.get("note") or "",
+                            )
+                        ]
+                        if your_view is not None
+                        else []
+                    ),
                 ]
             ),
         ],
@@ -210,6 +286,14 @@ def goals_card(data, r: dict, research: dict | None = None) -> html.Div:
         when = f" · prices seen {data.local(seen)} {data.tz_label}" if seen else ""
         hist = " Historical prices (no fresh consensus)." if freshness == "historical" else ""
         notes.append(html.P(MARKET_GOALS_HELP + hist + when, className="muted small"))
+    if your_view is not None and your_view.get("goals") is not None:
+        bits = [x for x in (your_view.get("tag"), your_view.get("note")) if x]
+        when = your_view.get("saved_at")
+        if when is not None and your_view.get("status") != "none":
+            bits.append(f"saved {data.local(when)} {data.tz_label}")
+        if bits:
+            notes.append(html.P("Your View: " + "; ".join(bits) + ".",
+                                className="muted small ref-yv-note"))  # fmt: skip
     if research and research.get("available"):
         toggle = view_toggle(research)
         if toggle is not None:
@@ -243,7 +327,22 @@ def _colgroup(n_numeric: int) -> html.Colgroup:
     return html.Colgroup(cols)
 
 
-def probabilities_block(data, r: dict, ov, market: str, research: dict | None = None) -> list:
+def _two_by_two(perspectives: list, keys, labels) -> html.Div:
+    """Phones (owner decision): the four perspectives as a two-by-two grid of compact
+    blocks instead of a five-column table; the desktop table is unchanged."""
+    blocks = []
+    for name, cls, probs in perspectives:
+        rows = [html.Div([html.Span(labels[k], className="ref-2x2-k"),
+                          html.Span(pct1(probs[k]) if probs and probs.get(k) is not None
+                                    else "—", className="ref-2x2-v num")],
+                         className="ref-2x2-row") for k in keys]  # fmt: skip
+        blocks.append(html.Div([html.Div(name, className="ref-2x2-head"), *rows],
+                               className=f"ref-2x2-cell {cls}"))  # fmt: skip
+    return html.Div(blocks, className="ref-2x2")
+
+
+def probabilities_block(data, r: dict, ov, market: str, research: dict | None = None,
+                        your_view: dict | None = None) -> list:  # fmt: skip
     """Model (or market-implied fit), the selected research view and the margin-removed
     market probabilities, for one market. No odds column in the Lucy interface (CP9.6
     enhancement B; the Match Lab and Home keep theirs), no edge, EV or recommendation."""
@@ -264,12 +363,21 @@ def probabilities_block(data, r: dict, ov, market: str, research: dict | None = 
     show_model = probs is not None
     lucy = ((research or {}).get("probabilities") or {}).get("research") if (
         research and research.get("available")) else None  # fmt: skip
+    yvp = (your_view or {}).get("probabilities") if your_view is not None else None
+    show_yv = your_view is not None
     head = [html.Th("")]
     if show_model:
         head.append(html.Th(model_head, className="num col-model"))
     if lucy:
         head.append(html.Th(_short(research), className="num col-view"))
+    if show_yv:
+        head.append(html.Th("Your View", className="num col-yv"))
     head.append(html.Th("Market", className="num", title="Margin removed"))
+
+    def yv_cell(k):
+        v = (yvp or {}).get(k)
+        return html.Td(pct1(v) if v is not None else "—", className="num col-yv")
+
     rows = []
     labels = dict(keys)
     if mv is not None:
@@ -279,6 +387,8 @@ def probabilities_block(data, r: dict, ov, market: str, research: dict | None = 
                 cells.append(html.Td(pct1(o.probability), className="num col-model"))
             if lucy:
                 cells.append(html.Td(pct1(lucy[o.key]), className="num col-view"))
+            if show_yv:
+                cells.append(yv_cell(o.key))
             cells.append(
                 html.Td(pct1(o.market_probability) if o.market_probability is not None else "—",
                         className="num"))  # fmt: skip
@@ -291,6 +401,7 @@ def probabilities_block(data, r: dict, ov, market: str, research: dict | None = 
                         html.Th(label, scope="row"),
                         html.Td(pct1(probs[k]), className="num col-model"),
                         *([html.Td(pct1(lucy[k]), className="num col-view")] if lucy else []),
+                        *([yv_cell(k)] if show_yv else []),
                         html.Td("—", className="num"),
                     ]
                 )  # fmt: skip
@@ -300,9 +411,21 @@ def probabilities_block(data, r: dict, ov, market: str, research: dict | None = 
         out.append(
             html.Table(
                 [_colgroup(len(head) - 1), html.Thead(html.Tr(head)), html.Tbody(rows)],
-                className="grid compact ref-table ref-probs",
+                className="grid compact ref-table ref-probs"
+                + (" ref-probs-wide" if show_yv else ""),
             )  # fmt: skip
         )
+        if show_yv:  # phones: the same four perspectives, two by two
+            mkt = ({o.key: o.market_probability for o in mv.outcomes} if mv is not None
+                   else {})  # fmt: skip
+            persp = []
+            if show_model:
+                persp.append((model_head, "col-model", probs))
+            if lucy:
+                persp.append((_short(research), "col-view", lucy))
+            persp.append(("Your View", "col-yv", yvp))
+            persp.append(("Market", "col-market", mkt))
+            out.append(_two_by_two(persp, [k for k, _ in keys], labels))
     else:
         out.append(_unavailable("No model estimate and no bookmaker prices for this market."))
     # footnotes: at most two short lines - the market's freshness, then the caveats
@@ -326,12 +449,15 @@ def probabilities_block(data, r: dict, ov, market: str, research: dict | None = 
             f"{research_label(research)}: the Goal Model applied to her estimated goals; "
             "a proposal only."
         )
+    if show_yv and (your_view or {}).get("note"):
+        caveats.append(f"Your View: {your_view['note']}")
     if caveats:
         out.append(html.P(" ".join(caveats), className="muted small ref-foot"))
     return out
 
 
-def probabilities_card(data, r: dict, ov, market: str = "1X2", research=None) -> html.Div:
+def probabilities_card(data, r: dict, ov, market: str = "1X2", research=None,
+                       your_view=None) -> html.Div:  # fmt: skip
     selector = dcc.RadioItems(
         id={"type": "lucy-ref-market", "w": "lw"},
         options=[{"label": t, "value": k} for k, t in MARKETS],
@@ -343,7 +469,7 @@ def probabilities_card(data, r: dict, ov, market: str = "1X2", research=None) ->
         "Probabilities",
         selector,
         html.Div(
-            probabilities_block(data, r, ov, market, research=research),
+            probabilities_block(data, r, ov, market, research=research, your_view=your_view),
             id={"type": "lucy-ref-probs", "w": "lw"},
         ),
         cls="ref-probs-card",
@@ -380,8 +506,12 @@ def power_tempo_card(data, r: dict) -> html.Div:
 
 
 # --------------------------------------------------------------------- assembly
-def reference(data, fixture_id, market: str = "1X2", research: dict | None = None) -> list:
-    """The Match Reference children for ``fixture_id`` (or a prompt when none)."""
+def reference(data, fixture_id, market: str = "1X2", research: dict | None = None,
+              saved=False) -> list:  # fmt: skip
+    """The Match Reference children for ``fixture_id`` (or a prompt when none): the four
+    perspectives - Diski 9 model (or market-implied fit), Lucy's selected view, Your View
+    and the market. ``saved``: the owner's saved Your View (``False``: not shown at all,
+    for callers outside the Lucy workspace; ``None``: unavailable here)."""
     head = html.Div(
         [html.H2("Match Reference", className="ref-title"),
          html.Span(LUCY_NOTE, className="muted small")],
@@ -394,11 +524,13 @@ def reference(data, fixture_id, market: str = "1X2", research: dict | None = Non
         return [head, _unavailable("Reference figures are unavailable for this match.")]
     from .lab import context_line
 
+    yv = column_for(r, research, saved)
     return [
         head,
         context_line(r, data, ov, market),
         html.Div(
-            [goals_card(data, r, research), probabilities_card(data, r, ov, market, research),
+            [goals_card(data, r, research, yv),
+             probabilities_card(data, r, ov, market, research, yv),
              power_tempo_card(data, r)],
             className="ref-grid",
         ),
@@ -410,4 +542,4 @@ def reference(data, fixture_id, market: str = "1X2", research: dict | None = Non
     ]  # fmt: skip
 
 
-__all__ = ["MARKETS", "probabilities_block", "reference"]
+__all__ = ["MARKETS", "column_for", "probabilities_block", "reference", "your_view_column"]

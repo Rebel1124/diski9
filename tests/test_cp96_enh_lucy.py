@@ -566,8 +566,9 @@ const { chromium } = require('playwright');
     p.on('pageerror', e => out.errors.push(W + ': ' + e.message));
     const posts = []; p.on('request', q => { if (q.method() === 'POST') posts.push(q.url()); });
     await p.goto(BASE + 'lucy'); await p.waitForSelector('.lucy-page .lucy-f-card');
-    await p.waitForSelector('.ref-probs');
+    await p.waitForSelector('.ref-probs-card');
     await p.waitForTimeout(600);
+    r.phone = W <= 600;  // CP9.7: phones show the four perspectives two by two
     const shot = async (sel, name) => { if (!SHOTS) return;
       const el = p.locator(sel).first(); await el.scrollIntoViewIfNeeded();
       await el.screenshot({ path: SHOTS + '/' + name + '_' + W + '.png' }); };
@@ -609,7 +610,12 @@ const { chromium } = require('playwright');
         const t = document.querySelector('.ref-probs tbody'); if (!t) return false;
         return t.querySelectorAll('tr').length === (k === '1X2' ? 3 : 2); }, key, { timeout: 10000 });
       await p.waitForTimeout(250);
-      r.probs[key] = await geom();
+      r.probs[key] = r.phone ? await p.evaluate(() => {
+        const g = document.querySelector('.ref-2x2'); const card = g.closest('.ref-card');
+        return { cells: [...g.querySelectorAll('.ref-2x2-cell')].map(c => c.querySelector('.ref-2x2-head').innerText.trim()),
+                 visible: getComputedStyle(g).display === 'grid',
+                 tableHidden: getComputedStyle(document.querySelector('.ref-probs')).display === 'none',
+                 overflowCard: card.scrollWidth <= card.clientWidth + 1 }; }) : await geom();
       await shot('.ref-probs-card', 'probabilities_' + key);
     }
     r.overflow.push(await over());
@@ -718,16 +724,22 @@ def test_browser_probabilities_talking_about_popover_reply_and_week(env):
         assert t["focusOutline"] == "solid"
         # B: equal numeric widths, centred, one colour/weight/size, in every market
         for key, g in x["probs"].items():
+            if x["phone"]:  # CP9.7: two by two on phones, the table hidden
+                assert g["visible"] and g["tableHidden"] and g["overflowCard"], (w, key, g)
+                assert g["cells"] == ["Diski 9 model", "Lucy's assessment", "Your View",
+                                      "Market"], (w, g)  # fmt: skip
+                continue
             nums = g["widths"][1:]
-            assert len(nums) == 3 and max(nums) - min(nums) <= 1.0, (w, key, g["widths"])
+            assert len(nums) == 4 and max(nums) - min(nums) <= 1.0, (w, key, g["widths"])
             assert abs(g["widths"][0] - sum(g["widths"]) * 0.34) <= 2.0, (w, key, g["widths"])
             assert g["layout"] == "fixed" and g["overflowCard"], (w, key)
             assert g["align"][0] in ("left", "start") and set(g["align"][1:]) == {"center"}
-            assert g["headAlign"][1:] == ["center"] * 3
+            assert g["headAlign"][1:] == ["center"] * 4
             assert len(set(g["colors"])) == 1 and len(set(g["weights"])) == 1
             assert len(set(g["sizes"])) == 1
             assert g["colors"][0] == "rgb(230, 237, 243)"  # --text, no Lucy blue
-            assert g["headings"][1:] == ["Diski 9 model", "Lucy's assessment", "Market"]
+            assert g["headings"][1:] == ["Diski 9 model", "Lucy's assessment", "Your View",
+                                         "Market"]  # fmt: skip
         # F: the popover
         assert not x["closed"]["open"] and not x["closed"]["popVisible"]
         assert x["closed"]["nextIsInvite"]

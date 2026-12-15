@@ -81,10 +81,10 @@ class Outcome:
         return {
             "status": "ok",
             "label": LABEL,
-            "based_on": "Lucy's research (" + r["anchor_label"] + ")",
+            "based_on": "Lucy's assessment (" + r["anchor_label"] + ")",
             "change": r["change_words"],
             "estimated_goals": {s: r["finals"][s]["final"] for s in ("home", "away")},
-            "lucy_research_estimated_goals": {s: r["finals"][s]["research"]
+            "lucy_assessment_estimated_goals": {s: r["finals"][s]["research"]
                                               for s in ("home", "away")},
             "probabilities_percent": pct,
             "note": "The owner's scenario: shown beside your research in the Match Reference, "
@@ -159,8 +159,8 @@ def compute(args: dict, view: dict | None, *, home: str, away: str) -> Outcome:
         "fixture_id": view.get("fixture_id"),
         "run_id": view.get("run_id"),
         "anchor_seq": anchor.get("seq"),
-        "anchor_label": "approved revision" if view.get("source") == "revision"
-        else "original research",
+        "anchor_label": view.get("scenario_basis") or (
+            "approved revision" if view.get("source") == "revision" else "original research"),
         "area": area, "side": side, "semantics": sem, "value": str(val),
         "before": str(before), "after": str(values[area][side]),
         "change_words": change,

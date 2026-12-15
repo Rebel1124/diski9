@@ -463,7 +463,7 @@ def test_browser_analyse_match_journey(env):
         assert (
             "Not applied to Your View" in f and "Brookvale Squad & Availability: \u22120.15 xG" in f
         ), w
-        assert "Lucy's research (original research)" in r["reference"], w
+        assert "Lucy's assessment (original research)" in r["reference"], w
         assert "Continue the conversation with her in the chat." in r["continue"], w
         assert r["discussButtons"] == 0, w  # Stage 3: no Discuss form, chip or bare agree
         assert r["overflow"] <= 0, (w, r["overflow"])

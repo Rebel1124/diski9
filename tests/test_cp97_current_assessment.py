@@ -225,3 +225,27 @@ def test_no_conversation_path_creates_a_formal_revision(store):
     import diski9.lucy.collaboration as wc
 
     assert not hasattr(wc.JudgementDesk, "_offer_revision")  # D1's path is gone
+
+
+# -------------------------------------------------- consistency across surfaces
+def test_owner_scenario_starts_from_the_current_assessment(store):
+    """The owner's what-if is built on Lucy's accepted assessment, not the original
+    research, and it lapses when the accepted assessment changes."""
+    from diski9.lucy.service import scenario_base
+
+    svc, run_id, _ = researched(store, [judged("-0.05")])
+    challenge(svc, run_id)
+    svc.research_agree(run_id)  # current: squad home -0.20, 1.31
+    v = view(svc)
+    base = scenario_base(v)
+    assert base["finals"] == v["assessment"]["finals"]
+    assert {(f["category"], f["side"], f["value"]) for f in base["factors"]} == {
+        ("squad", "home", "-0.20")}  # fmt: skip
+    from diski9.lucy import owner_scenario as osc
+
+    out = osc.compute({"area": "squad", "side": "home", "semantics": "replace",
+                       "value": "-0.30"}, base, home="Brookvale", away="Ashford")  # fmt: skip
+    assert out.record["before"] == "-0.20" and out.record["after"] == "-0.30"
+    assert out.record["finals"]["home"]["research"] == "1.31"  # her current figure
+    assert out.model_view()["based_on"].startswith("Lucy's assessment (her current")
+    assert scenario_base(view(researched(store, [judged("-0.05")])[0])) is not None

@@ -57,6 +57,25 @@ class StaleContext(Exception):
     (a delayed or out-of-order response); it changes nothing."""
 
 
+def scenario_base(view: dict | None) -> dict | None:
+    """Option B: the owner's scenario starts from Lucy's CURRENT assessment. With an
+    accepted reassessment, the research view is given her accepted values (one effect per
+    area and team) and their finals, so the scenario's own exactness check and its
+    replace/add semantics work on her current numbers; otherwise the research as it is."""
+    a = (view or {}).get("assessment") or {}
+    if not view or a.get("kind") != "accepted" or not a.get("finals"):
+        return view
+    factors = [{"category": k, "side": s, "value": v}
+               for k, sides in (a.get("values") or {}).items() for s, v in sides.items()
+               if Decimal(str(v)) != 0]  # fmt: skip
+    return {
+        **view,
+        "factors": factors,
+        "finals": a["finals"],
+        "scenario_basis": "her current assessment, with your accepted reassessments",
+    }
+
+
 @dataclass
 class LucyService:
     store: object  # read-only FootballStore
@@ -669,6 +688,21 @@ class LucyService:
         acks = {k for k in needs if (p.get("acks") or {}).get(k)}
         return rows, acks
 
+    def saved_your_view(self, fixture_id):
+        """The owner's saved Your View for the match's live context (read-only, the
+        same service the Match Lab saves through), or None where Your View is not
+        available here (no competition database)."""
+        desk = self.your_view
+        if desk is None or fixture_id is None:
+            return None
+        p, _ = self._owner()
+        live = desk.live(int(fixture_id))
+        if live is None:
+            return None
+        from diski9.backend.services import your_view as yv
+
+        return (desk.view_reader or yv.get_your_view)(desk.engine, p, live.context)
+
     def apply_your_view(self, fixture_id, reply_seq: int, *, bound: dict | None) -> dict:
         """The owner pressed Apply: the desk applies exactly the approved proposal or says
         why nothing was saved. Only the authenticated owner's click reaches this."""
@@ -770,11 +804,13 @@ class LucyService:
         if gen != s.ctx_gen or s.active != fixture_id:
             return None  # made for a match or selection that is no longer on screen
         home, away = self._names(fixture_id)
-        out = osc.compute(args, self._with_discussion(p, owner, fixture_id), home=home,
-                          away=away)  # fmt: skip
+        view = self._with_discussion(p, owner, fixture_id)
+        out = osc.compute(args, scenario_base(view), home=home, away=away)
         if out.record is None:
             return None
-        rec = {**out.record, "fixture_id": fixture_id, "generation": gen}
+        rec = {**out.record, "fixture_id": fixture_id, "generation": gen,
+               "accepted_snapshot": ((view or {}).get("assessment") or {}).get(
+                   "accepted_snapshot")}  # fmt: skip
         with s.lock:
             s.owner_scenarios[fixture_id] = rec
         return rec
@@ -788,8 +824,10 @@ class LucyService:
             return None
         if (rec.get("run_id") != view.get("run_id")
                 or rec.get("anchor_seq") != (view.get("anchor") or {}).get("seq")
+                or rec.get("accepted_snapshot") != (view.get("assessment") or {}).get(
+                    "accepted_snapshot")
                 or rec.get("generation") != s.ctx_gen):  # fmt: skip
-            return None
+            return None  # made on another research, assessment or screen
         return rec
 
     def _with_discussion(self, p, owner, fixture_id) -> dict | None:

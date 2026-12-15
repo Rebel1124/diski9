@@ -633,14 +633,26 @@ def reference_view(c, market: str = "1X2") -> list:
     from .lucy_reference import reference
     from .lucy_views import select
 
-    research = None
+    research, saved = None, None
     svc = service()
     if c is not None and svc is not None:
         try:
             research = select(svc.research_view(c.fixture_id), svc.view_choice(c.fixture_id))
         except LucyRefused:
             research = None
-    return reference(_data(), c.fixture_id if c else None, market, research=research)
+        saved = saved_view(svc, c.fixture_id)
+    return reference(_data(), c.fixture_id if c else None, market, research=research,
+                     saved=saved)  # fmt: skip
+
+
+def saved_view(svc, fixture_id):
+    """The owner's saved Your View for the reference's fourth perspective (read fresh on
+    every draw: after an accepted reassessment, an Apply, or a return from the Match
+    Lab), or None where it can't be read here."""
+    try:
+        return svc.saved_your_view(fixture_id)
+    except Exception:  # noqa: BLE001 - shown as unavailable, never blocking
+        return None
 
 
 WEEK_TITLE = "This Week's Matches"
@@ -1704,13 +1716,15 @@ def register(app) -> None:
 
     @app.callback(
         Output({"type": "lucy-transcript", "w": ALL}, "children", allow_duplicate=True),
+        Output({"type": "lucy-ref", "w": ALL}, "children", allow_duplicate=True),
         Input({"type": "lucy-yv-apply", "w": ALL, "f": ALL, "s": ALL}, "n_clicks"),
         Input({"type": "lucy-yv-no", "w": ALL, "f": ALL, "s": ALL}, "n_clicks"),
         State({"type": "lucy-transcript", "w": ALL}, "id"),
+        State({"type": "lucy-ref", "w": ALL}, "id"),
         State("lucy-ctx-cur", "data"),
         prevent_initial_call=True,
     )
-    def lucy_yv_decide(go, no, t_ids, bound):
+    def lucy_yv_decide(go, no, t_ids, r_ids, bound):
         """Apply (the owner's explicit approval, through the server's application path) or
         Not now. The card then shows what happened, from the authoritative state."""
         svc = service()
@@ -1733,8 +1747,12 @@ def register(app) -> None:
         if res and res.get("outcome") in ("acknowledge", "context_changed", "invalid"):
             msg = html.P(res["message"], className="lucy-r-msg", role="status")
         a = allowance(svc)
-        return [transcript(svc, i["w"], a.get("state", "ok") != "ok") + ([msg] if msg else [])
-                for i in t_ids]  # fmt: skip
+        ref = no_update
+        if res and res.get("outcome") == "applied":  # the Your View column, refreshed
+            c = _current()
+            ref = [reference_view(c) for _ in r_ids]
+        return ([transcript(svc, i["w"], a.get("state", "ok") != "ok") + ([msg] if msg else [])
+                 for i in t_ids], ref)  # fmt: skip
 
     @app.callback(
         Output({"type": "lucy-transcript", "w": ALL}, "children", allow_duplicate=True),
@@ -1855,7 +1873,10 @@ def register(app) -> None:
         from .lucy_views import select
 
         research = select(svc.research_view(c.fixture_id), svc.view_choice(c.fixture_id))
-        return [probabilities_block(data, r, ov, market, research=research)]
+        from .lucy_reference import column_for
+
+        yv = column_for(r, research, saved_view(svc, c.fixture_id))
+        return [probabilities_block(data, r, ov, market, research=research, your_view=yv)]
 
     # Chat | Talk: the choice persists for the browser session; both modes show the same
     # conversation (Talk only replaces the composer with the voice placeholder)
