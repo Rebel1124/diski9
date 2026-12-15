@@ -21,7 +21,7 @@ T1=$(uv run --no-sync python -c 'import json,sys; print(json.load(open(sys.argv[
 MO=$(uv run --no-sync python -c 'import json,sys; print(json.load(open(sys.argv[1]))["owner"])' "$M")
 [ "$MO" = "$OWNER" ] || fail "session record owner differs from the database owner"
 [ "$(V "SELECT '$T1'::timestamptz > '2026-12-14 17:50:00+00'")" = "t" ] || fail "latest session record is not after S5"
-AUTHORISED=7; SEALED=2c17383b1d0c0a1bf9ad5dfc5d699800415e0812e0d6793ed02cf42574c67249
+AUTHORISED=${S6_AUTHORISED:-7}; SEALED=2c17383b1d0c0a1bf9ad5dfc5d699800415e0812e0d6793ed02cf42574c67249
 SQLDIR="$HOME/Desktop/diski9-p9/docs/architecture/phase9_cp97/s6_checks"
 [ -f "$SQLDIR/a1_answered.sql" ] || fail "missing $SQLDIR/a1_answered.sql (update the worktree first)"
 W="user_id = '$OWNER'"
@@ -98,8 +98,11 @@ docker exec -i -e PGOPTIONS="-c default_transaction_read_only=on" "$CT" \
 echo "=== 6. messages: authorised allowance and duplicate dispatch ==="
 Q -c "SELECT role, count(*) FROM match_research.conversation_turns
        WHERE $W AND created_at >= '$T1' GROUP BY role ORDER BY role;"
-N=$(V "SELECT count(*) FROM match_research.conversation_turns WHERE $W AND role = 'owner' AND created_at >= '$T1';")
-echo "$( [ "$N" -le "$AUTHORISED" ] && echo PASS || echo CHECK )  owner messages: $N of $AUTHORISED authorised for S6"
+# S6-R: charged conversation exchanges come from the ledger (matched to saved exchanges by
+# lookup id, or by time before S6-R), never from saved turns alone; refused sends from the
+# worker log. A CHECK here never stops the script (it reports, nothing else).
+uv run --no-sync python -m diski9.lucy.live_session account --session "$M" \
+  --authorised "$AUTHORISED" || echo "CHECK conversation accounting needs a look (above)"
 V "SELECT CASE WHEN count(*) = 0 THEN 'PASS  no owner message stored twice'
                ELSE 'CHECK ' || count(*) || ' owner messages stored more than once' END
      FROM (SELECT md5(body) FROM match_research.conversation_turns

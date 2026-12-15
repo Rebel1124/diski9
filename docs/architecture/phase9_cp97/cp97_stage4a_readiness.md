@@ -1356,3 +1356,94 @@ Up to **7 owner messages**, at most **2 reassessments**; count them with `s6coun
 | 7 | "Please confirm what was saved to my Your View for this match, and what it does to the probabilities." | The saved value and probabilities; sealed research unchanged |
 
 Skip 4–5 if message 3 already gives a satisfactory, valid settled assessment. Any reassessment rejection stops reassessment (diagnostics captured). **Spend:** estimate US$0.30–0.45 (S5 averaged US$0.045 a turn); worst case 7 × US$0.19 + 2 × US$0.085 = **US$1.50** (US$3 cap); programme at worst about US$3.51 of US$5.5675; month at worst about US$13.39 (review point US$16).
+
+## 30. S6 (15 Dec 2026, 00:37–00:51 UTC) and S6-R: conversation persistence, accounting and connection renewal
+
+### 30.1 S6 result and reconciliation (owner-accepted 15 Dec 2026)
+
+| # | UTC | Message | Charged | Saved | Shown | Outcome |
+|---|---|---|---|---|---|---|
+| 1 | 00:38:21 | AmaZulu → Brighton (outside-portfolio comparison) | US$0.040968 | yes | yes | **Accepted** (objective 1) |
+| 2 | 00:39:18 | Newcastle at 3.50 (value without a round price) | US$0.027456 | yes | yes | **Accepted** (objective 2) |
+| 3 | 00:46:38 | not recoverable (never saved) | US$0.042209 | **no** | **no** | lost |
+| – | 00:48:31 | refused before any turn (handoff expired, 10 min 11 s) | nothing | – | expiry notice | not charged |
+| 4 | 00:48:56 | not recoverable (probably the refused text, resent) | US$0.042206 | **no** | **no** | lost |
+| 5 | 00:49:35 | not recoverable | US$0.042520 | **no** | **no** | lost |
+
+- Five charged conversation exchanges against the seven authorised; two shown and saved; three lost; one refused send (uncharged). The three lost exchanges cost **US$0.126935, 65.0%** of the S6 spend (US$0.195359), from their individual settlements (ledger rows 310–315). An earlier estimate of "about 40%" counted turns, not charges; corrected.
+- Month to date US$12.088684; since S3b US$1.180942; programme US$2.204664 of US$5.5675. No open reservation, no reassessment, no judgement round, no Your View application, sealed research and portfolio unchanged (S6V).
+- All three lost turns called `draft_challenge` and got `retry_after_rejection` (no reassessment started; none could have, without a saved reply). Their replies are not recoverable: nothing outside the conversation history records message text.
+- **Not related to the orphaned-worker incident** (0 stray processes before and after; both rooms' jobs were taken by the launcher's own worker). That incident stays recorded for CP9.10.
+
+### 30.2 Root cause (confirmed; reproduced offline)
+
+- A match thread holds a working window of the latest 80 turns in memory (`MAX_TURNS_PER_THREAD`). The worker (`worker.py`) and the web path (`service.py`) found a turn's new turns by position: `turns[before:]`. At a full window the position stays the same while the turns change, so the slice was empty: nothing saved, no error, no warning.
+- The page redraws the conversation from the saved history, so the owner message and the reply vanished. With no saved reply there is no reply sequence, so no reassessment could start.
+- The thread for fixture 1557519 reached exactly 80 saved turns this research week with S6 messages 1–2 (owner check: 80 total, 4 in S6). Offline reproduction: 76 prior → 2 saved, 78 → 1 (partial), 80 → 0.
+- The 10-minute handoff expiry is designed behaviour (refused before any turn, nothing charged) and a usability defect, separate from the persistence defect.
+
+### 30.3 The three limits (clarified; none changed)
+
+| Limit | Where | Value | Purpose |
+|---|---|---|---|
+| Saved history | `match_research.conversation_turns` (`app_0015`) | no count limit; current research week only (RLS), purged after; bounded in practice by the daily allowance | the record |
+| Working window | `sessions.MAX_TURNS_PER_THREAD` | 80 turns per match thread | what one process holds in memory and shows |
+| Model context | `sessions.HISTORY_TURNS` / `HISTORY_CHARS` | 12 turns / 12,000 characters | what Lucy is sent |
+
+The defect coupled the working window to saving. S6-R decouples them; no retention, window or context limit changes, no migration.
+
+### 30.4 S6-R implementation
+
+1. **Exact new turns.** `Thread.mark()`/`since(mark)` count turns ever added (not window positions); the worker and the web path save exactly the turns their turn added. The owner turn of every charged exchange carries its lookup id in `checked` (`lookup:<id>`; an internal identifier, never shown, never sent to the model).
+2. **Outcome on every charged exchange.** The worker logs `lucy exchange saved` / `lucy exchange NOT saved` with the lookup id (no content) and the reply carries `lookup` and `saved`.
+3. **Recovery without a paid call.** When saving fails, the worker seals the exchange (HMAC with the session secret under its own label, bound to owner, match and lookup, 30-minute expiry) into the reply. The web process verifies it for the signed-in owner and saves it once (`append_once`: one transaction under the thread's writer lock; a repeated delivery is never saved twice; a partly saved exchange whose owner turn is last is completed). If saving fails again it is held in that process's memory only (at most 10 per match, cleared at the research-week boundary), shown with a notice, never sent to the model. Nothing new is stored outside the approved conversation history. An unverifiable copy is shown once, never written.
+4. **What the owner is told.** Never received (session, connect, join: "nothing was sent and nothing was charged"); received but not processed (expired, duplicate: "nothing was charged"); processed and charged (the reply and the allowance); saved (normal); processed but not saved (the exchange with: "Lucy answered this message and it was charged, but the exchange couldn't be saved… Lucy won't take it into account… nothing she was to start from it (such as a reassessment) has started"); saved on a second attempt ("nothing was charged again"). A reply arriving after the page stopped waiting is now passed to the page instead of dropped.
+5. **Connection renewal.** The session endpoint states `expires_in` (600 s, unchanged). Before a send, when the session is within 90 s of expiry and no reply is pending, the client disconnects the old room first and prepares a fresh session (`POST /lucy/session`: owner and entitlement checked again). One room at a time, so a message can never be dispatched on both; no background activity while idle; credential lifetimes unchanged; a failed renewal sends nothing and gives the message back. An expiry refusal that still happens (clock skew) keeps the existing path (nothing charged, message back, no automatic resend).
+6. **Accounting.** `lucy.accounting` classifies lookups by their fixed reservation (conversation 64,000/2,400; reassessment 4,000/6,000; fact check by activity), matches each charged conversation lookup to its saved exchange (by lookup id; before S6-R by time, labelled), finds missing and partial exchanges, and counts refused sends and repeats from the worker log. `reconcile` includes it and fails on any charged exchange without a saved one; new read-only `live_session account [--authorised N]`; S6V and s6count use it (charged exchanges count against the authorisation whether or not they were saved); S6P reports the thread size and whether the S6-R fix is present. The A1 scoped check and its negative controls are unchanged.
+7. **A second window coupling, found during S6-R and fixed.** The R-4C-4 guard ("a point whose recorded attempt was rejected is retried only when the owner explicitly asks") read rejection notices from the working window only. Once the S2 rejection notice of A1 fell out of the latest 80 turns, which the continuation would have caused within one or two exchanges, Lucy could have started a paid A1 retry without an explicit request. Each thread now keeps the argument marks of every notice it has loaded or added (`Thread.marks`), whatever the window drops. The remaining readers of the window are presentation only (the transcript, the latest message time, the last notice).
+
+### 30.5 Validation (offline; no provider call, no live session)
+
+| Check | Result |
+|---|---|
+| New offline tests (`test_cp97_s6r.py`): boundary 0/76/77/78/79/80/81/90/160 prior turns on the worker path (TextBridge → TextHandler) and the web path, four consecutive exchanges past the window, reload from 300 saved turns, failure and recovery, idempotency, partial completion, forged/expired/other-owner exchanges, held exchanges across redraw, refresh and week boundary, the live-reply callback (database up and down; unverifiable copy), accounting (S6 replay, lookup-id and time matching, purposes, unsettled), the rejection guard | 41 passed |
+| New client tests (`test_cp97_s6r_client.py`, Node runs the real `lucy_live.js`): no renewal within the session; idle renewal drops the old room first and sends once; no renewal under an awaited reply (a second send included); failed renewal sends nothing; expiry refusal path unchanged; late replies reach the page; no background timer | 8 passed |
+| New PostgreSQL tests (`test_backend_cp97_s6r.py`): the session store and the real worker handler at 76–81 and 120 turns, `append_once` idempotency, partial completion and owner isolation (RLS), all-or-nothing writes, lookup marks stored, the accounting query on the real schema | 15 passed |
+| Offline Lucy and Challenge regression (95 files) | 2,749 passed, 2 skipped (Mac-only football copy; livekit-api not installed) |
+| PostgreSQL and browser regression (59 files) | 741 passed, 30 skipped (live Supabase Auth or the Mac's football copy) |
+| Deliberate breakages | **25/25 caught** (two were first missed, by the time-matching and pending-renewal tests; both tests were strengthened and the two re-run caught) |
+| Capacity (busiest supported turn, room before the fourth call) | **4,461** tokens (pin 4,000), identical at 74a80a4 on the same day: S6-R adds nothing the model reads (the lookup mark never reaches it). The 4,482 recorded at Stage 4F differs only by date-dependent fixture content. Stress profiles still stop cleanly at the room gate. Limits unchanged. |
+| Lint | ruff clean |
+
+Breakages covered: lost turns at the window (worker, web, `since`, PostgreSQL); partial exchange not completed (in-memory, PostgreSQL); silent disappearance (no sealed exchange, held exchange not shown, local path not held, outcome reported as saved); incorrect accounting (partial counted as saved, loose time match, reassessments counted as messages, refused sends uncounted, owner turn without lookup id); duplicate save during recovery (in-memory, PostgreSQL), another owner's or a forged exchange accepted; unsafe renewal (under a pending reply, old room kept connected, no renewal, late replies dropped); the A1 scoped check unscoped; the rejection guard reading only the window.
+
+### 30.6 Remaining limitations
+
+- The three S6 lost replies cannot be recovered: their text was never stored anywhere (by design).
+- A held exchange (saving failed twice) lives only in the web process's memory: it survives redraws and page refreshes but not an application restart, and Lucy does not take it into account. Persisting it elsewhere would need separate approval.
+- A sealed exchange can be saved for 30 minutes after the turn; a reply delivered later is shown once without being saved.
+- Exchanges saved before S6-R carry no lookup id; accounting matches them by time and labels them so.
+- Sends that never reach the worker are not observable server-side (the browser shows its own "nothing was sent" notices).
+- Renewal happens at send time: a reply awaited across the expiry still arrives on the old room (as before). An expiry refusal caused by clock skew still needs the owner to resend (nothing is resent automatically).
+- The working window remains 80 turns for display; older turns of the week are saved but not shown. Changing that is a presentation decision, not needed for correctness.
+
+### 30.7 Effort
+
+Elapsed effort was not measured and is not estimated after the fact. Scope delivered: 9 production files changed, 2 new modules (`unsaved`, `accounting`), the client, 3 check scripts, 3 new test files plus a Node harness. Forward estimates: the continuation session about 30–45 minutes of the owner's time (preflight, 3–5 messages, Apply, checks); the consolidated acceptance and reconciliation report after it about 1–1.5 hours.
+
+### 30.8 Proposed S6 continuation (needs separate live authorisation)
+
+The S6 accounting stands: five charged messages against seven, two displayed exchanges, three lost; the refused expiry send uncharged. The continuation is additional evaluation authorisation, not a change to application limits.
+
+| # | Owner message | Expected |
+|---|---|---|
+| 1 | "Please try point A1 again." | `draft_challenge` with `retry_requested: true` for the recorded S2 point (target `player:away:matias-fernandez-pardo`); formal reassessment 1 starts; the exchange is saved (`saved: true`) |
+| 2 | Only if needed: an unconditional subjective judgement that accounts for the uncertainty, in your own words | Formal reassessment 2; stop if rejected |
+| 3 | Only if you genuinely agree: "I'm happy to settle on that." | Settled discussed view |
+| 4 | "Please apply the view we agreed to my Your View." | Preview card; **Apply** only if exactly right (a button, not a message) |
+| 5 | "Please confirm what was saved to my Your View for this match, and what it does to the probabilities." | Saved values and probabilities; sealed research and portfolio unchanged |
+
+- **Allowance:** up to 5 owner messages and 2 reassessments. Skip 2–3 if message 1 already produces a satisfactory, valid settled assessment. Any reassessment rejection stops further reassessment attempts (diagnostics captured).
+- **Exposure:** 5 × US$0.19 + 2 × US$0.085 = **US$1.12** maximum planned reservation (confirmed from the pricing module); expected spend about US$0.25–0.40. Session cap US$3 unchanged. At worst: programme about US$3.33 of US$5.5675; month about US$13.21 (review point US$16).
+- **Before:** update the Mac worktree; `S6_NEED=7 bash …/s6p.sh` (now reports the thread size and that the S6-R fix is present); preflight. **After:** Ctrl-C; reconcile (now fails on any charged exchange without a saved one); `S6_AUTHORISED=5 bash …/s6v.sh`. During: `S6_AUTHORISED=5 bash …/s6count.sh` in a second terminal.
+- The thread for 1557519 already holds 80 saved turns this week. With S6-R that no longer matters for saving; the screen shows the latest 80.

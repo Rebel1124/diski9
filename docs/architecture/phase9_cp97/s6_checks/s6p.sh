@@ -3,7 +3,7 @@ bash <<'S6P'
 set -Eeuo pipefail
 trap 'echo "S6P-FAILED at line $LINENO (nothing was changed)"' ERR
 FIX=1557519; ROUND="dev-w51-synthetic-odds"; CT=diski9-postgres-1
-S3B="2026-12-14 10:37:12+00"; NEED=9; SEALED=2c17383b1d0c0a1bf9ad5dfc5d699800415e0812e0d6793ed02cf42574c67249
+S3B="2026-12-14 10:37:12+00"; NEED=${S6_NEED:-9}; SEALED=2c17383b1d0c0a1bf9ad5dfc5d699800415e0812e0d6793ed02cf42574c67249
 fail() { echo "S6P-FAILED: $*"; exit 1; }
 cd "$HOME/Desktop/diski9-p9" 2>/dev/null || fail "worktree ~/Desktop/diski9-p9 not found"
 [ "$(docker inspect -f '{{.State.Running}}' "$CT" 2>/dev/null || true)" = "true" ] || fail "container $CT is not running"
@@ -108,5 +108,16 @@ V "$SUB SELECT CASE WHEN count(*) = 0
               THEN 'PASS  not in the round: Lucy should say there is no round price, then give fair odds and EV at 3.50'
               ELSE 'INFO  the match is in the round: the reference-price comparison applies instead' END
      FROM lab l WHERE l.fixture_id = $FIX;"
+echo "=== 6. conversation thread size and the S6-R fix (S6-R) ==="
+grep -q "def since(self, mark" src/diski9/lucy/sessions.py \
+  && echo "PASS  S6-R persistence fix present (new turns saved by count, not window position)" \
+  || echo "CHECK S6-R persistence fix missing: update the worktree before any live session"
+V "SELECT CASE WHEN count(*) >= 80
+          THEN 'INFO  saved turns for ' || $FIX || ' this research week: ' || count(*)
+               || ' (at or past the 80-turn window: needs the S6-R fix; older turns stay saved)'
+          ELSE 'INFO  saved turns for ' || $FIX || ' this research week: ' || count(*)
+               || ' (window 80)' END
+     FROM match_research.conversation_turns
+    WHERE $W AND fixture_id = $FIX AND week_start = match_research.current_research_week_start();"
 echo "=== S6P-DONE (read-only; nothing was changed) ==="
 S6P
