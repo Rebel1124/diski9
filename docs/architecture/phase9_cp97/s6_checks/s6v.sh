@@ -37,7 +37,7 @@ done
 P=$( { pgrep -f 'diski9[.]lucy[.](live_session|worker)|bin/diski9 serve' || true; } | wc -l | tr -d ' ')
 echo "$( [ "$P" = "0" ] && echo PASS || echo CHECK )  running launcher, web or worker processes: $P (expect 0)"
 
-echo "=== 2. Your View applications in this session (expect 1: source judgement, with thread, 1 -> 2) ==="
+echo "=== 2. Your View applications in this session (expect 1, 1 -> 2: an approved revision or a collaborative judgement) ==="
 Q -c "SELECT id, fixture_id, source_kind, run_id, thread_id IS NOT NULL AS has_thread, revision_seq,
              superseded_original_acknowledged AS superseded_ack, exceptional_acknowledged AS exceptional_ack,
              version_before, version_after, outcome, nonce ~ '^[0-9a-f]{32}$' AS nonce_ok,
@@ -45,18 +45,39 @@ Q -c "SELECT id, fixture_id, source_kind, run_id, thread_id IS NOT NULL AS has_t
         FROM match_research.your_view_applications WHERE $W AND created_at >= '$T1' ORDER BY id;"
 Q -c "SELECT id, jsonb_pretty(slots) AS slots FROM match_research.your_view_applications
        WHERE $W AND created_at >= '$T1' ORDER BY id;"
-V "SELECT CASE WHEN count(*) = 1 AND bool_and(source_kind = 'judgement' AND thread_id IS NOT NULL
-                 AND fixture_id = $FIX AND version_before = 1 AND version_after = 2 AND outcome = 'applied')
-          THEN 'PASS  one collaborative (judgement) application, 1 -> 2'
+# S6C correction (owner-approved 15 Dec 2026): a valid application is EITHER an approved
+# research revision (revision_seq set, no thread, the revision approved on this sealed run)
+# OR a collaborative judgement (thread on this sealed run, no revision). Every integrity
+# check applies to both; anything else is a CHECK.
+V "SELECT CASE WHEN count(*) = 1 AND bool_and(a.fixture_id = $FIX AND a.version_before = 1
+                 AND a.version_after = 2 AND a.outcome = 'applied' AND r.record_hash = '$SEALED'
+                 AND r.$W AND r.fixture_id = $FIX
+                 AND ((a.source_kind = 'revision' AND a.revision_seq IS NOT NULL AND a.thread_id IS NULL
+                       AND v.decision = 'approved' AND v.decided_at <= a.created_at)
+                   OR (a.source_kind = 'judgement' AND a.thread_id IS NOT NULL
+                       AND t.run_id = a.run_id AND t.$W)))
+          THEN 'PASS  one application, 1 -> 2, source ' || min(a.source_kind)
+               || CASE WHEN min(a.source_kind) = 'revision'
+                       THEN ' (approved revision ' || min(a.revision_seq) || ' of the sealed run; no thread)'
+                       ELSE ' (collaborative judgement; thread on the sealed run)' END
           WHEN count(*) = 0 THEN 'NONE  no Your View application in this session (acceptance needs one)'
-          ELSE 'CHECK application record' END
-     FROM match_research.your_view_applications WHERE $W AND created_at >= '$T1';"
+          ELSE 'CHECK application record (source, revision, thread or sealed run)' END
+     FROM match_research.your_view_applications a
+     JOIN match_research.runs r ON r.id = a.run_id
+     LEFT JOIN match_research.revisions v ON v.run_id = a.run_id AND v.seq = a.revision_seq
+     LEFT JOIN match_research.judgement_threads t ON t.id = a.thread_id
+    WHERE a.$W AND a.created_at >= '$T1';"
 V "SELECT CASE WHEN (SELECT count(*) FROM match_research.your_view_applications WHERE $W AND created_at >= '$T1') = 0
                THEN 'N/A   no application, so no thread to check'
-               WHEN count(*) = 0 THEN 'PASS  the application belongs to a thread on the sealed run'
+               WHEN count(*) = 0 THEN 'PASS  no application names a thread on another run'
                ELSE 'CHECK thread/run mismatch' END
      FROM match_research.your_view_applications a JOIN match_research.judgement_threads t ON t.id = a.thread_id
     WHERE a.$W AND a.created_at >= '$T1' AND t.run_id <> a.run_id;"
+V "SELECT CASE WHEN count(*) = 0 THEN 'PASS  record hashes verify (canonical content unchanged)'
+               ELSE 'CHECK ' || count(*) || ' application record hashes do not verify' END
+     FROM match_research.your_view_applications a
+    WHERE a.$W AND a.created_at >= '$T1'
+      AND a.record_hash <> encode(sha256(convert_to(match_research.your_view_application_canonical(a), 'UTF8')), 'hex');"
 
 echo "=== 3. saved Your View for $FIX now (compare with the slots above and the S3b values) ==="
 Q -c "SELECT fixture_id, context_kind, version, updated_at, state

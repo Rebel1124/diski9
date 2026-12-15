@@ -1455,3 +1455,109 @@ The owner accepted S6-R (b7fe078, 1fcfe5e) subject to live acceptance and author
 - **Before:** `s6cp.sh` (read-only) checks: code identical to afa96f5 and no dependency or migration change since 74a80a4; no launcher, web or worker process; ports 8050 and 8081 free; the evaluation database read-only and no persisted switch; sealed research; Your View version 1; A1 the only round, unanswered; the confirmed portfolio (9 keys, AAAABBBCC, version 1); no Your View application since S6; no unsettled reservation, no research running; month to date plus US$1.12 below US$16; daily allowance for 7; 80 saved turns for 1557519 with S6's 4 rows intact; and the S6 historical accounting. Then preflight.
 - **During:** `S6_AUTHORISED=5 bash …/s6count.sh` after each reply. Stop on any reassessment rejection (capture diagnostics), any "couldn't be saved" notice, any connection notice, or any CHECK.
 - **After:** Ctrl-C; reconcile; `s6cv.sh`: the S6V checks with 5 authorised, the continuation's exchanges matched by lookup id, renewal evidence from the worker log (exercised live or not; no paid message is sent only to test it), and the S6 historical accounting, separately.
+
+### 30.10 S6 continuation (15 Dec 2026): reconciliation and owner acceptance
+
+**Reconciliation (read-only; `reconcile`, `s6cv.sh`, `s6count.sh`).**
+
+| # | Lookup | Charged (US$) | Notes |
+|---|---|---|---|
+| 1 | 34e451c5 | 0.049621 | Unscripted first message; Lucy correctly refused an automatic retry (`retry_after_rejection`) |
+| 2 | 29776230 | 0.041674 | |
+| 3 | 10eb1f72 | 0.036436 | |
+| 4 | 47941a6b | 0.014413 | |
+| 5 | 03942ace | 0.052096 | |
+| 6 | ddc027a9 | 0.052100 | |
+
+- **Messages and spend:** 6 charged owner messages against the 5 authorised, plus 1 formal reassessment (US$0.029605). Session total US$0.275945; month to date US$12.364629; programme US$2.480609 of US$5.5675.
+- **Persistence:** every exchange saved and matched by lookup id (rows 81–93; no duplicate; none missing). This is beyond the 80-turn window.
+- **Connection renewal:** exercised live. The room was renewed at 06:06:47 after 3 h 27 min idle, without a page reload.
+- **A1:** answered by an assessment (judgement round 2, 02:42:36), not rejected.
+- **Revision 1:** Newcastle squad away +0.10 → +0.05, approved with the card.
+- **Agreement:** none recorded; the agreement card went stale.
+- **Your View:** application id 2, `source_kind` revision, `revision_seq` 1, version 1 → 2, squad away 0.05.
+- **Unchanged:** sealed research and the portfolio.
+- **The S6V "CHECK application record":** produced only because section 2 expected `source_kind = 'judgement'`. Corrected in §30.11.
+
+**Owner decisions (15 Dec 2026).**
+- The one-message overrun (6 against 5) is recorded as an **accepted testing exception, not as compliance with the original five-message allowance**. No application limit or financial safeguard changes.
+- **Accepted live validations:**
+  - conversation persistence beyond the 80-turn window;
+  - lookup-ID reconciliation and duplicate protection;
+  - connection renewal;
+  - the explicit retry safeguard;
+  - the validated A1 reassessment;
+  - Lucy's collaborative behaviour (to be preserved);
+  - approved research revision 1;
+  - the approved-revision-to-Your-View application;
+  - Newcastle +0.10 → +0.05;
+  - preservation of the sealed research, untouched adjustments and the portfolio.
+- **Accepted limitation:** the minor percentage-point reporting limitation is accepted as logged; no correction now.
+
+### 30.11 Single reassessment approval card (owner-approved 15 Dec 2026; existing mechanisms only, no migration)
+
+**Design.** After a validated reassessment the conversation offers exactly one actionable card.
+- **Title:** "Accept Lucy's reassessment?"
+- **Content:** team and category, then "Before … · You suggested … · Lucy now …".
+- **Buttons:** primary **Accept reassessment**; secondary **Not now**.
+
+| Variant | When | Accept runs (existing action) | The card says |
+|---|---|---|---|
+| A. Research revision | the assessment proposed a revision | approve-revision (`decide`, approved) | An approved revision is saved; the original sealed research remains available; Your View is not changed |
+| B. Collaborative judgement | no revision; a changed discussed view not yet agreed | record-agreement (`agree`) | Agreement is recorded; neither Lucy's research nor Your View changes. With conditions: lists them, and "while they're open, this view can't be applied to Your View" |
+
+**What the card does and does not do.**
+- **"Not now"** writes nothing. Its wording varies by variant:
+  - A: "Nothing was saved; you can still approve or decline this revision in the Research panel";
+  - B: "Nothing was recorded".
+- **The Research panel** keeps its own approve, decline and agree actions (`panel_tokens`, unchanged).
+- **No second action:** Accepting is sufficient, and no conversational repeat is needed.
+- **Your View stays separate:** an explicit request, then a deterministic preview, then **Apply**.
+- **Nothing weakened:** tokens, validators, evidence, authorisation, provenance, concurrency, idempotency and stale-card checks are unchanged.
+
+**Implementation.**
+- `lucy/cards.py`: `follow_up_tokens` mints one card; `describe` gives the A/B wording; new `assessment_lines`.
+- `lucy/service.py` and `lucy/sessions.py`: the assessment's figures are kept in memory per reply for the card. After a restart the card falls back to the revision's change.
+- `app/lucy_ui.py`: shows the "Not now" outcome.
+- `assets/style.css`: the figures line wraps on a phone. This fixed a clipping defect at 390 px that the browser test found.
+
+**Existing rule confirmed (K-2, Stage 2c; unchanged).** A `discussed` Your View source is Lucy's current, unconditional, assessed position. A recorded agreement is not a precondition for it.
+- Applying it always needs the owner's own request, the server-built preview and **Apply**.
+- The card's Accept never applies anything.
+- A conditional, waiting, superseded or out-of-date discussion is refused (`discussion_conditional`, `discussion_waiting`, …) before and after agreement.
+
+The new tests pin this rule as it stands rather than tightening it. Tightening it would be a design change for the owner.
+
+**S6V correction (section 2).** A valid application is now **either**:
+- an approved revision: `revision_seq` set, no thread, the revision approved on this sealed run, before the application; **or**
+- a collaborative judgement: thread present and on this sealed run, no revision.
+
+Version 1 → 2, the sealed run, the owner and the fixture are checked for both. A new line verifies every application's record hash against the canonical content. Anything else is a CHECK. The check runs as written in `s6v.sh` inside the PostgreSQL pathway tests, so it cannot drift.
+
+**Remaining acceptance limitation.**
+- The collaborative-agreement-to-Your-View pathway is **offline-validated and owner-accepted, not live-validated**.
+- No paid session is required for it.
+- A natural live exercise is recorded as an outstanding **Phase 9 acceptance rehearsal item**.
+
+### 30.12 S6C validation (offline; no provider call, no live session)
+
+| Check | Result |
+|---|---|
+| New unit, service and browser tests (`test_cp97_s6c_card.py`) | **16 passed** (14 unit and service tests, plus 2 browser tests: one per variant, each at 3 widths) |
+| What those tests cover | **Single card:** A → decide only; B → agree only; none when nothing is left; never two. **Wording:** A, B and conditional; the figures fallback. **Replay:** the S6C assessment (Newcastle +0.10 → +0.05, owner 0.00, revision 1) as one card reading "Newcastle — Squad & Availability · Before +0.10 xG · You suggested 0.00 xG · Lucy now +0.05 xG". **"Not now":** wording and no buttons. **Through the real service:** a conditional judgement gives one card listing the condition and stays ineligible before and after agreement; an unconditional judgement's agreement changes no research. **Browser:** both variants at 390, 768 and 1280 px (exactly one card, the two buttons, no clipping or overflow; Not now writes nothing; Accept records the agreement) |
+| New PostgreSQL end-to-end tests (`test_backend_cp97_s6c_card.py`), production Your View desk, real application recorder | **4 passed**. **Pathway A:** revision card → approve → preview (source research → approved revision) → Apply; `source_kind` revision, `revision_seq` 1, no thread, squad home −0.20, everything else untouched. **Pathway B:** agreement card → agreement recorded (research unchanged) → preview (discussed) → Apply; `source_kind` judgement, thread present, no revision. **Ineligible cases:** "Not now" writes nothing and the panel still declines; a stale card is refused; a declined revision is never a source; an unknown or old preview sequence is refused. S6V section 2 gives PASS for both pathways and CHECK for a wrong sealed run |
+| Updated tests (two-card pins replaced by the approved single card) | `test_cp96s3.py` (incl. the browser journey), `test_cp96s3_refine.py` |
+| Offline Lucy and Challenge regression (96 files) | 2,770 passed, 2 skipped (11 min 27 s) |
+| PostgreSQL and browser regression (60 files) | 746 passed, 30 skipped (12 min 14 s) |
+| Deliberate breakages | **12/12 caught**: both cards offered; Accept on a revision recording agreement instead; "Not now" declining the revision; wrong application source recorded; S6V sealed-run check dropped; S6V judgement-only expectation restored; conditional card hiding its conditions; conditional discussed view made eligible; stale card still actionable; "Not now" outcome not shown; assessment figures not kept; figures line clipped on a phone |
+| Capacity (busiest supported turn, room before the fourth call) | **4,461** tokens (pin 4,000), unchanged; the card adds nothing the model reads |
+| Lint | ruff check and ruff format clean. Three files committed at S6-R (`engine.py`, `test_cp97_s6r.py`, `test_backend_cp97_s6r.py`) were not ruff-formatted and would have failed the CI format step; they are formatted now, formatting only |
+
+The test harness needed one change. `runs_for_fixture` relies on row-level security, as deployments do (they log in as a runtime role). The disposable test engine is a superuser, so the PostgreSQL test scopes runs to its own synthetic owner. `match_research.runs` enables row-level security without `FORCE`. Adding an owner predicate to the query would be a defence-in-depth candidate for the owner's consideration; it has not been changed.
+
+### 30.13 Remaining limitations (carried)
+
+- **Collaborative agreement to Your View:** offline-validated and owner-accepted, not live-validated. The natural live exercise is a Phase 9 acceptance rehearsal item.
+- **Figures on the card:** they come from the assessment held in memory per reply. After an application restart, a card still on screen shows the revision's change (A) or its heading only (B).
+- **Percentage points:** the minor reporting limitation is accepted as logged.
+- **Defence in depth:** `runs_for_fixture` has no explicit owner predicate, so it relies on row-level security under the runtime role.
