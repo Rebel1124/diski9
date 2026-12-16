@@ -262,6 +262,10 @@ class TurnTimeline:
     marks: dict = field(default_factory=dict)
     kind: str = "ordinary"  # ordinary | analytical | research
     interrupted_previous_at: float | None = None
+    # C5: where the owner's speech end came from - "message_metrics" (LiveKit's turn
+    # metrics), "vad_speech_end" (the VAD's backdated end of speech) or "state_change" (the
+    # later user-state event: a proxy that includes VAD's silence period)
+    speech_end_source: str = "message_metrics"
 
     def mark(self, name: str, at: float | None = None) -> None:
         if name in MARKS and name not in self.marks:
@@ -300,6 +304,7 @@ class TurnTimeline:
         else:
             d["interrupt_to_next_release_proxy_s"] = None
         d["kind"] = self.kind
+        d["speech_end_source"] = self.speech_end_source if "speech_end" in m else None
         return d
 
 
@@ -439,6 +444,8 @@ GUARD_SPOKEN = ("That's a lot of messages in a few minutes, so I need a short pa
                 "carry on in about {n} {unit}; the time is on screen.")  # fmt: skip
 # shown on screen; the page adds the resume time in the owner's local time from resume_at
 GUARD_SCREEN = "That's a lot of messages in a few minutes, so Lucy is pausing briefly."
+# refusals that do not lift within a Talk session: spoken once, then on screen only
+SPOKEN_ONCE = ("daily_limit", "budget")
 BARGE_WINDOW_S = 8.0  # an utterance this soon after the owner spoke over Lucy overlapped her
 
 
@@ -478,7 +485,9 @@ class VoiceController:
         self.wall = wall  # UTC wall clock (resume times)
         self.barge_at: float | None = None  # C3: the owner last spoke over Lucy
         self.user_speech_end: float | None = None  # C5: set by the transport (wall clock)
+        self.user_speech_end_source = "state_change"  # or "vad_speech_end"
         self.guard_quiet_until = 0.0  # C3: frequency refusal already spoken until then
+        self._spoken_refusals: set = set()  # refusals lasting the session, already said
         self._not_ready_spoken: set = set()  # C1: (state, seq) already explained aloud
         # Gate L1 preparation: content-free timeline events (``lucy.voice_timeline``)
         self._event = event
@@ -681,6 +690,7 @@ class VoiceController:
         if "speech_end" not in tl.marks and self.user_speech_end is not None \
                 and self.user_speech_end <= tl.marks["turn_start"]:  # fmt: skip
             tl.mark("speech_end", self.user_speech_end)  # C5: from the session's own event
+            tl.speech_end_source = self.user_speech_end_source
         speech = TurnSpeech(asyncio.get_running_loop(), self.live_for(gen), self.acks, tl)
         speech.turn = gen  # C4: the page matches the reply to this turn's playback
         self.current = speech
@@ -699,7 +709,10 @@ class VoiceController:
                     await self._state("speaking")
                 yield chunk
         finally:
-            if not task.done():  # the transport stopped consuming us: barge-in
+            # the transport stopped consuming us. A barge-in supersedes the running turn;
+            # the Stop control or a change of match (``stop_speaking``) silences it only,
+            # so its analysis completes against its own match and is saved there
+            if not task.done() and speech.stop_cause != "owner":
                 self.supersede()
 
     def _turn_done(self, fut, speech: TurnSpeech) -> None:
@@ -712,6 +725,8 @@ class VoiceController:
         notice = None
         if speech.result.get("reason") == "runaway_guard":
             notice = self._guard(speech.result)  # C3: spoken once, then on screen only
+        elif speech.result.get("reason") in SPOKEN_ONCE:
+            notice = self._once(speech.result)  # limits that last the session: said once
         elif speech.result.get("status") != "completed" and \
                 speech.result.get("reason") != "superseded":  # fmt: skip
             notice = speech.result.get("text")  # a refusal or failure the owner should hear
@@ -731,6 +746,32 @@ class VoiceController:
         speech.finish(notice)
         self.last_activity = self.clock()
         asyncio.ensure_future(self._maybe_record(speech))
+
+    def _once(self, result: dict) -> str | None:
+        """A refusal that will not lift during this Talk session (the day's or the month's
+        allowance): spoken the first time, then shown on screen only, so repeated attempts
+        create no further synthesis."""
+        reason = result.get("reason")
+        with contextlib.suppress(Exception):
+            asyncio.ensure_future(
+                _maybe_await(
+                    self.publish_state(
+                        {
+                            "state": "muted" if self.muted else "listening",
+                            "mode": self.mode,
+                            "muted": self.muted,
+                            "notice": result.get("text"),
+                            "reason": reason,
+                        }
+                    )
+                )
+            )
+        if reason in self._spoken_refusals:
+            self.event("refusal", reason=reason, spoken=False)
+            return None
+        self._spoken_refusals.add(reason)
+        self.event("refusal", reason=reason, spoken=True)
+        return result.get("text")
 
     def _guard(self, result: dict) -> str | None:
         """C3: the frequency-limit refusal. Spoken once per restriction period; while it
@@ -774,7 +815,7 @@ class VoiceController:
         out = speech.result
         if out is None or speech.recorded:
             return
-        if speech.playback is None and (speech.live() or speech.yielded):
+        if speech.playback is None and (speech.yielded or (speech.live() and not speech.stopped)):
             return  # still playing, or the transport will report what was played
         speech.recorded = True
         if out.get("status") != "completed":

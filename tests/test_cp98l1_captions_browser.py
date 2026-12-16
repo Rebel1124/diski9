@@ -119,12 +119,16 @@ const { chromium } = require('playwright');
   await p.waitForTimeout(100); out.foreign = (await caps()).some(c => c.text.includes('injected') || c.text.includes('no segment'));
   // ---- 8. match changes: ordered, loading is "pending", a refusal is shown
   const before = await p.evaluate(() => window.__rpc.filter(x => x[0] === 'lucy.context').length);
+  await p.evaluate(() => window.__emit('lk.transcription', ['Brookvale look ', 'stronger at home'], { 'lk.segment_id': 'a5', 'lk.transcription_final': 'false' }, 'lucy-agent', 20));
+  await p.waitForTimeout(150);
+  out.capsBeforeChange = await caps();
   await p.evaluate(() => document.getElementById('chip').setAttribute('data-lucy-fixture', '9002'));
   await p.waitForTimeout(400);
   await p.evaluate(() => { document.body.dataset.lucyLoading = '1'; });
   await p.waitForTimeout(400);
   await p.evaluate(() => { document.body.dataset.lucyLoading = '0'; });
   await p.waitForTimeout(400);
+  out.capsAfterChange = await caps();
   out.ctxChanges = await p.evaluate((n) => window.__rpc.filter(x => x[0] === 'lucy.context').slice(n).map(x => x[1]), before);
   await p.evaluate(() => { window.__ctxReply = { ok: false, state: 'invalid', fixture_id: null, seq: 99, reason: 'invalid' }; document.getElementById('chip').setAttribute('data-lucy-fixture', '9003'); });
   await p.waitForTimeout(400);
@@ -208,6 +212,9 @@ def test_browser_live_captions_and_selected_match(env, monkeypatch):  # noqa: F8
     assert r["notice"].startswith("That's a lot of messages in a few minutes, so Lucy is "
                                   "pausing briefly. She can carry on from ")  # fmt: skip
     assert r["foreign"] is False
+    # a new match: the previous match's captions go (its answer stays saved to it)
+    assert any("lucy-caption-lucy" in c["cls"] for c in r["capsBeforeChange"])
+    assert r["capsAfterChange"] == []
     # C1: match changes are sent in order; loading is "pending"; a refusal is shown
     assert r["ctxChanges"][:3] == [{"kind": "match", "seq": 2, "fixture_id": 9002},
                                    {"kind": "pending", "seq": 3},

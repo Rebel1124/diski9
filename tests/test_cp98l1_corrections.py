@@ -10,6 +10,7 @@ the permissive code default.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import threading
 import time
@@ -1199,3 +1200,185 @@ def test_turn_result_resume_time_reaches_the_reply_json():
         "resume_at": "2026-12-20T12:05:00+00:00"
     }
     assert _resume(TurnResult("completed")) == {}
+
+
+# ================================================================== readiness review
+async def _turn_with_transport_cut(st, text, gate, *, change_to=None):
+    """Lucy is answering; the owner presses Stop (or changes match): the controller
+    silences the turn and LiveKit cuts its speech (the consumer goes away)."""
+    task = asyncio.ensure_future(st.c.respond(text).__anext__())
+    for _ in range(30):
+        await asyncio.sleep(0.01)
+    if change_to is not None:
+        st.ctx.update({"kind": "match", "fixture_id": change_to, "seq": st.ctx.seq + 1})
+    st.c.stop_speaking()
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration):
+        await task
+    gate.set()
+    for _ in range(80):
+        await asyncio.sleep(0.01)
+
+
+def _gated_script(gate, first, *rest):
+    steps = [tool("team_ratings"), first, *rest]
+
+    def script(instructions, items, tools):
+        if not gate.is_set() and len(steps) == 2 + len(rest):
+            gate.wait(3)
+        return steps.pop(0)
+
+    return script
+
+
+def test_the_stop_control_silences_but_the_analysis_completes_and_is_saved(store):
+    gate = threading.Event()
+
+    async def go():
+        st = Stack(store, _gated_script(gate, reply("Ashford are first on Power.")))
+        st.ctx.update({"kind": "match", "fixture_id": D.MAIN, "seq": 1})
+        await st.c.set_mode("talk")
+        await _turn_with_transport_cut(st, "What do Power and Tempo say?", gate)
+        return st
+
+    st = asyncio.run(go())
+    r, note = st.replies()
+    assert note["status"] == "notice" and note["fixture_id"] == D.MAIN
+    assert r["status"] == "completed" and r["saved"] is True and r["fixture_id"] == D.MAIN
+    assert len(st.model.calls) == 2  # the analysis finished (tool, then reply)
+    turns = st.session().thread(D.MAIN).turns
+    assert [t.role for t in turns] == ["owner", "lucy", "notice"]
+    assert turns[2].text == V.UNSPOKEN_NOTICE  # nothing of it was heard
+
+
+def test_a_match_change_mid_answer_keeps_it_on_its_match_and_history_says_unheard(store):
+    gate = threading.Event()
+
+    async def go():
+        st = Stack(store, _gated_script(gate, reply("Ashford are first on Power."),
+                                        reply("Glenmoor are the stronger side."),
+                                        reply("Brookvale, as before.")))  # fmt: skip
+        st.ctx.update({"kind": "match", "fixture_id": D.MAIN, "seq": 1})
+        await st.c.set_mode("talk")
+        await _turn_with_transport_cut(st, "What do Power and Tempo say?", gate,
+                                       change_to=D.OTHER)  # fmt: skip
+        await say(st, "And this match?")
+        st.ctx.update({"kind": "match", "fixture_id": D.MAIN, "seq": st.ctx.seq + 1})
+        await say(st, "Back to the first one: who wins?")
+        return st
+
+    st = asyncio.run(go())
+    first, second, third = [r for r in st.replies() if r["status"] != "notice"]
+    assert first["fixture_id"] == D.MAIN and first["saved"] is True
+    assert second["fixture_id"] == D.OTHER and third["fixture_id"] == D.MAIN
+    other_items = json.dumps(st.model.calls[2]["items"])
+    assert "Ashford are first on Power." not in other_items  # nothing stale on the new match
+    assert "team ratings" not in json.dumps(second["checked"])
+    back = json.dumps(st.model.calls[3]["items"])
+    assert "Ashford are first on Power." not in back  # the unheard reply is not implied
+    from diski9.lucy.engine import UNHEARD_NOTE
+
+    assert UNHEARD_NOTE[:20] in back
+
+
+def test_a_barge_in_still_supersedes_the_running_turn(store):
+    gate = threading.Event()
+
+    async def go():
+        st = Stack(store, _gated_script(gate, reply("unused")))
+        st.ctx.update({"kind": "match", "fixture_id": D.MAIN, "seq": 1})
+        await st.c.set_mode("talk")
+        task = asyncio.ensure_future(st.c.respond("Who wins?").__anext__())
+        for _ in range(30):
+            await asyncio.sleep(0.01)
+        await st.c.on_interrupt()
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration):
+            await task
+        gate.set()
+        for _ in range(80):
+            await asyncio.sleep(0.01)
+        return st
+
+    st = asyncio.run(go())
+    (r,) = st.replies()
+    assert r["reason"] == "superseded" and len(st.model.calls) == 1
+
+
+def test_lasting_refusals_are_spoken_once_then_shown(store):
+    import dataclasses
+
+    async def go():
+        cfg = dataclasses.replace(evaluation_config(), daily_fact_checks=1)
+        st = Stack(store, lambda *a: reply("Noted."), config=cfg)
+        st.ctx.update({"kind": "match", "fixture_id": D.MAIN, "seq": 1})
+        await st.c.set_mode("talk")
+        return st, [await say(st, f"Point {i}.") for i in range(4)]
+
+    st, spoken = asyncio.run(go())
+    assert spoken[0] == "Noted."
+    assert spoken[1].startswith("Today's conversation limit has been reached")
+    assert spoken[2] == spoken[3] == ""  # no further synthesis for the same refusal
+    shown = [s for s in st.states if s.get("reason") == "daily_limit"]
+    assert len(shown) == 3 and all(s["notice"] for s in shown)
+
+
+def test_speech_end_source_is_labelled():
+    tl = V.TurnTimeline(clock=lambda: 0)
+    assert tl.measures()["speech_end_source"] is None
+    tl.mark("speech_end", 1.0)
+    assert tl.measures()["speech_end_source"] == "message_metrics"
+    tl.speech_end_source = "vad_speech_end"
+    assert tl.measures()["speech_end_source"] == "vad_speech_end"
+
+
+def test_the_worker_uses_the_vad_speech_end_not_the_event_time():
+    import inspect
+
+    from diski9.lucy import voice_worker as VW
+
+    src = inspect.getsource(VW.talk_entrypoint)
+    assert 'getattr(ev, "speech_timestamp", None)' in src and '"state_change"' in src
+
+
+def test_preflight_states_the_evaluation_profile():
+    ep = L.evaluation_profile()
+    assert ep == {
+        "profile": "dev",
+        "chat_admission": 30,
+        "talk_admission": 45,
+        "window_s": 600,
+        "daily_lookups": 40,
+        "conversation_counts_daily": True,
+    }
+
+
+def test_preflight_requires_enough_lookups_left_today_and_never_relaxes():
+    assert L.daily_check(0, 40) == (40, [])
+    assert L.daily_check(5, 40) == (35, [])
+    left, problems = L.daily_check(6, 40)
+    assert left == 34 and "only 34 of today's 40 lookups are left" in problems[0]
+    assert "not raised" in problems[0]
+    assert L.daily_check(50, 40)[0] == 0
+
+
+def test_fixture_ranking_prefers_ready_researched_portfolio_matches():
+    rows = [
+        {"fixture_id": 1, "ready": False, "kickoff": "a"},
+        {"fixture_id": 2, "ready": True, "research_runs": 0, "kickoff": "b"},
+        {
+            "fixture_id": 3,
+            "ready": True,
+            "research_runs": 2,
+            "research_current": True,
+            "in_portfolio": True,
+            "kickoff": "c",
+        },
+        {"fixture_id": 4, "ready": True, "research_runs": 1, "kickoff": "a"},
+    ]
+    assert [r["fixture_id"] for r in L.rank_fixtures(rows)] == [3, 4, 2, 1]
+
+
+def test_fixture_list_covers_every_upcoming_stored_fixture(store):
+    rows = L.fixture_report(store, "", "")
+    assert len(rows) >= 2 and {D.MAIN, D.OTHER} <= {r["fixture_id"] for r in rows}

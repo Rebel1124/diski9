@@ -63,6 +63,7 @@
   };
   var ctxSeq = 0;
   var ctxSent = null;
+  var ctxAcked = null;
   var ctxTimer = null;
   var ctxObserver = null;
   var CTX_DEBOUNCE_MS = 150;
@@ -328,11 +329,22 @@
         return res || {ok: false};
       }
       notice(res.state === "none" ? MSG.noMatch : "");
+      if (ctxAcked && !sameContext(ctxAcked, c)) { clearForMatchChange(); }
+      ctxAcked = c;
       return res;
     }, function () {
       ctxSent = null;
       notice(MSG.context);
       return {ok: false};
+    });
+  }
+
+  function clearForMatchChange() {
+    // a new match: the previous match's captions go (Lucy's answer about it is still
+    // saved to that match); only the owner's words still being spoken stay
+    capOrder.slice().forEach(function (key) {
+      var c = caps[key];
+      if (c && !(c.who === "you" && !c.final)) { dropCaption(key); }
     });
   }
 
@@ -498,6 +510,7 @@
         }).then(function () {
           ctxSeq = 0;
           ctxSent = null;
+          ctxAcked = null;
           return sendContext(true);  // C1: the selected match first, acknowledged
         }).then(function (res) {
           if (!res || !res.ok) { throw new Error(MSG.context); }
@@ -546,6 +559,7 @@
     probeStop();
     unwatchContext();
     ctxSent = null;
+    ctxAcked = null;
     releaseHeld();  // anything still held is drawn now (the room has gone)
     capOrder.slice().forEach(dropCaption);  // captions never outlive Talk
     played = {};

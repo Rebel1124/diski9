@@ -113,3 +113,43 @@ def test_the_window_rolls_on(engine, owner):  # noqa: F811
             at=old + timedelta(seconds=1),
         )
     reserve(engine, owner, res(c, now()))  # all 30 are outside the window
+
+
+# ---- Gate L1 readiness (P9-CP98-L1-READY2): the read-only preflight and fixture queries
+def test_preflight_counts_todays_lookups_as_the_daily_limit_does(engine, owner):  # noqa: F811
+    from diski9.lucy import live_session as L
+
+    c = cfg()
+    for i in range(3):
+        lid = reserve(engine, owner, res(c, now() + timedelta(milliseconds=i)))
+        settle(engine, owner, lid, sent=False)  # never sent: still a lookup today
+    with engine.connect() as conn:
+        assert L.lookups_today(conn, owner, now=now()) == 3
+        assert L.lookups_today(conn, owner, now=now() + timedelta(days=2)) == 0
+
+
+def test_research_coverage_reads_without_writing(engine, owner):  # noqa: F811
+    from sqlalchemy import text
+
+    from diski9.lucy import live_session as L
+
+    with engine.connect() as conn:
+        conn.execute(text("SET TRANSACTION READ ONLY"))
+        out = L.research_coverage(conn, owner, [9001, 9002])
+    assert out == {f: {"research_runs": 0, "research_current": False, "in_portfolio": False}
+                   for f in (9001, 9002)}  # fmt: skip
+
+
+def test_concurrent_admissions_never_pass_the_talk_threshold(engine, owner):  # noqa: F811
+    """Atomic under the owner's advisory lock: with 40 counted, 12 simultaneous spoken
+    turns admit exactly 5 (to 45); 3 simultaneous Chat turns admit none."""
+    from tests.backend.test_backend_research_budget import in_threads
+
+    c, t0 = cfg(), now() - timedelta(seconds=100)
+    for i in range(40):
+        reserve(engine, owner, res(c, t0 + timedelta(milliseconds=i), "voice"))
+    talk = in_threads(12, lambda i: reserve(engine, owner, res(c, now(), "voice")))
+    assert sum(1 for k, _ in talk if k == "ok") == 5
+    assert all(getattr(e, "reason", None) == "runaway_guard" for k, e in talk if k == "err")
+    chat = in_threads(3, lambda i: reserve(engine, owner, res(c, now(), "text")))
+    assert all(k == "err" for k, _ in chat)

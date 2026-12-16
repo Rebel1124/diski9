@@ -416,7 +416,13 @@ def checks(your_view_apply: bool = False, development_rounds: bool = False,
         except ImportError:
             ok &= _say(False, f"{mod} installed (uv sync --extra lucy --extra lucy-live"
                        + (" --extra lucy-voice)" if voice else ")"))  # fmt: skip
-    if voice:
+    if voice:  # CP9.8 Gate L1 readiness: the evaluation profile, stated
+        ep = evaluation_profile()
+        ok &= _say(ep["profile"] == "dev" and ep["chat_admission"] == 30
+                   and ep["talk_admission"] == 45 and ep["daily_lookups"] == 40,
+                   f"evaluation profile {ep['profile']}: Chat admitted below 30 and Talk below "
+                   f"45 of one count per {ep['window_s']} s; {ep['daily_lookups']} lookups a "
+                   "day")  # fmt: skip
         ok &= _say(voice_prices_ok(), "voice prices approved and current (paid voice fails "
                    "closed until a reviewed commit approves verified prices)")  # fmt: skip
         ok &= _say(turn_detector_ok(), "local turn detector registered, its model files on "
@@ -451,6 +457,20 @@ def checks(your_view_apply: bool = False, development_rounds: bool = False,
                f"{figures['month_left_usd']}")  # fmt: skip
     for pr in pproblems:
         ok &= _say(False, pr + " - nothing starts; the owner decides (no limit is raised)")
+    if voice:  # CP9.8 Gate L1 readiness: settled ledger and today's lookups
+        ok &= _say(pos["open_usd"] == 0, "no open reservations in the ledger (every earlier "
+                   f"reservation settled; open US${pos['open_usd']})")  # fmt: skip
+        try:
+            used = _lookups_today(appdb_url, owner)
+        except Exception:  # noqa: BLE001 - unknown means refuse
+            used = None
+        if used is None:
+            ok &= _say(False, "today's lookups read from the ledger")
+        else:
+            left, dproblems = daily_check(used, evaluation_profile()["daily_lookups"])
+            ok &= _say(not dproblems, dproblems[0] if dproblems else
+                       f"{left} of today's lookups left (Gate L1 needs "
+                       f"{GATE_L1_MIN_LOOKUPS}; {used} used today)")  # fmt: skip
     if not pproblems:
         eff = figures["effective_allowance_usd"]
         _say(True, f"the cap US${cap:.2f} fits the programme, the month and the session "
@@ -574,6 +594,46 @@ def programme_position(conn, owner: str) -> dict:
             "running_research": len(running)}  # fmt: skip
 
 
+def lookups_today(conn, owner: str, now: datetime | None = None) -> int:
+    """CP9.8 Gate L1 readiness: the owner's lookup reservations today (Africa/Johannesburg),
+    counted exactly as the daily limit counts them (``BudgetState.fact_checks_today``)."""
+    from sqlalchemy import text
+
+    from diski9.match_research.budget import BudgetConfig, periods
+
+    per = periods(now or datetime.now(UTC), BudgetConfig().timezone)
+    return int(conn.execute(text(
+        "SELECT count(*) FROM match_research.usage_ledger WHERE user_id = :u AND "
+        "operation = 'lookup' AND units->>'kind' = 'reservation' AND at >= :a AND at < :b"),
+        {"u": owner, "a": per.day_start, "b": per.day_end}).scalar_one())  # fmt: skip
+
+
+# Gate L1 needs this many lookups left today: the card's 32 turns, one spoken
+# reassessment confirmed on screen and two fact-checks (P9-CP98-L1-READY2)
+GATE_L1_MIN_LOOKUPS = 35
+
+
+def evaluation_profile() -> dict:
+    """The activity limits the session's two processes will run (the launcher sets
+    ``LUCY_LIMITS_PROFILE`` and strips every other ``LUCY_*`` from the owner's shell)."""
+    from diski9.match_research.budget import LIMITS_PROFILES, BudgetConfig
+
+    p = LIMITS_PROFILES[SESSION_LIMITS_PROFILE]
+    return {"profile": SESSION_LIMITS_PROFILE, "chat_admission": p["runaway_max_calls"],
+            "talk_admission": p["talk_runaway_max_calls"], "window_s": p["runaway_window_s"],
+            "daily_lookups": BudgetConfig().daily_fact_checks,
+            "conversation_counts_daily": p["count_conversation_lookups"]}  # fmt: skip
+
+
+def daily_check(used: int, daily: int, need: int = GATE_L1_MIN_LOOKUPS) -> tuple[int, list]:
+    """Lookups left today and the problem when fewer than ``need`` remain (never relaxed)."""
+    left = max(0, daily - used)
+    if left < need:
+        return left, [f"only {left} of today's {daily} lookups are left (Gate L1 needs "
+                      f"{need}); try another day - the daily limit is not raised"]  # fmt: skip
+    return left, []
+
+
 def _programme(appdb_url: str, owner: str) -> dict:
     from sqlalchemy import text
 
@@ -582,6 +642,18 @@ def _programme(appdb_url: str, owner: str) -> dict:
         with eng.connect() as conn:
             conn.execute(text("SET TRANSACTION READ ONLY"))
             return programme_position(conn, owner)
+    finally:
+        eng.dispose()
+
+
+def _lookups_today(appdb_url: str, owner: str) -> int:
+    from sqlalchemy import text
+
+    eng = _engine(appdb_url)
+    try:
+        with eng.connect() as conn:
+            conn.execute(text("SET TRANSACTION READ ONLY"))
+            return lookups_today(conn, owner)
     finally:
         eng.dispose()
 
@@ -1271,22 +1343,112 @@ def fixture_report(store, home: str, away: str) -> list[dict]:
     return out
 
 
+def research_coverage(conn, owner: str, fixture_ids) -> dict[int, dict]:
+    """Read-only (Gate L1 readiness): per fixture, the owner's succeeded research runs and
+    whether the newest uses the current methodology, and whether the fixture is in the
+    owner's portfolio (a confirmed submission or a saved draft). Nothing is written."""
+    from sqlalchemy import text
+
+    from diski9.match_research.lifecycle import methodology_version
+
+    ids = sorted({int(f) for f in fixture_ids})
+    out = {f: {"research_runs": 0, "research_current": False, "in_portfolio": False}
+           for f in ids}  # fmt: skip
+    if not ids:
+        return out
+    rows = conn.execute(text(
+        "SELECT fixture_id, baseline_state, methodology_version, completed_at FROM "
+        "match_research.runs WHERE user_id = :u AND status = 'succeeded' AND fixture_id = "
+        "ANY(:f) ORDER BY completed_at"), {"u": owner, "f": ids}).all()  # fmt: skip
+    for fid, state, mv, _ in rows:
+        o = out[int(fid)]
+        o["research_runs"] += 1
+        o["research_current"] = str(mv).strip() == methodology_version(state)  # the newest
+    picked = conn.execute(text(
+        "SELECT DISTINCT ss.fixture_id FROM app.submission_selections ss JOIN app.submissions "
+        "s ON s.id = ss.submission_id WHERE s.user_id = :u AND ss.fixture_id = ANY(:f)"),
+        {"u": owner, "f": ids}).scalars().all()  # fmt: skip
+    drafted = conn.execute(text(
+        "SELECT f FROM unnest(CAST(:f AS bigint[])) AS f WHERE EXISTS (SELECT 1 FROM "
+        "app.portfolio_drafts d WHERE d.user_id = :u AND jsonb_path_exists(d.selections, "
+        "'$.** ? (@.fixture_id == $x)', jsonb_build_object('x', f)))"),
+        {"u": owner, "f": ids}).scalars().all()  # fmt: skip
+    for f in {int(x) for x in [*picked, *drafted]}:
+        out[f]["in_portfolio"] = True
+    return out
+
+
+def _coverage(fixture_ids) -> dict[int, dict] | None:
+    """Research and portfolio coverage from the evaluation database, read-only (None when
+    it cannot be read: the football-side check still stands)."""
+    from sqlalchemy import text
+
+    try:
+        appdb_url = read_env_file(APPDB_ENV)["DISKI9_APP_DATABASE_URL"]
+        owner, _ = _owner_and_month(appdb_url)
+        if owner is None:
+            return None
+        eng = _engine(appdb_url)
+        try:
+            with eng.connect() as conn:
+                conn.execute(text("SET TRANSACTION READ ONLY"))
+                return research_coverage(conn, owner, fixture_ids)
+        finally:
+            eng.dispose()
+    except Exception:  # noqa: BLE001 - reported as unavailable, never guessed
+        return None
+
+
+def rank_fixtures(rows: list[dict]) -> list[dict]:
+    """Ready fixtures first; then current research, any research, portfolio relevance."""
+
+    def key(r):
+        return (not r["ready"], not r.get("research_current"), not r.get("research_runs"),
+                not r.get("in_portfolio"), str(r.get("kickoff")))  # fmt: skip
+
+    return sorted(rows, key=key)
+
+
 def cmd_fixture_check(args) -> int:
-    """``fixture-check --home Brentford --away Newcastle``: the read-only check above on
-    the evaluation football store copy (the file the session uses)."""
+    """``fixture-check --home Brentford --away Newcastle`` (one match) or ``fixture-check
+    --list`` (every upcoming stored fixture, ranked for Gate L1): the read-only checks above
+    on the evaluation football store copy and, read-only, the evaluation database. No
+    refresh, no provider or API-Football call, nothing written; the normal resolver and
+    its cutoffs decide what is eligible."""
     if not STORE.is_file():
         print(f"PROBLEM: no football store copy at {STORE}")
         return 1
+    if not args.list and not (args.home and args.away):
+        print("PROBLEM: give --home and --away, or --list")
+        return 2
     from diski9.football_tools import FootballStore
 
     store = FootballStore(f"sqlite:///{STORE}")
     try:
-        rows = fixture_report(store, args.home, args.away)
+        rows = fixture_report(store, args.home or "", args.away or "")
     finally:
         store.dispose()
+    cov = _coverage([r["fixture_id"] for r in rows]) if rows else {}
+    for r in rows:
+        r.update((cov or {}).get(r["fixture_id"], {"research": "not read"}))
+    rows = rank_fixtures(rows)
+    if args.list:
+        for r in rows:
+            print(f"{'READY  ' if r['ready'] else 'not ready'} {r['fixture_id']:>9}  "
+                  f"{r['match']:<40} {str(r.get('kickoff'))[:16]}  state "
+                  f"{r.get('research_state', '-')}  research {r.get('research_runs', '?')}"
+                  f"{' (current)' if r.get('research_current') else ''}  portfolio "
+                  f"{'yes' if r.get('in_portfolio') else 'no'}")  # fmt: skip
+        ready = [r for r in rows if r["ready"]]
+        print(f"{len(ready)} of {len(rows)} upcoming stored fixtures have Power and Tempo "
+              "values for both teams" + ("" if cov is not None else
+                                         "; research and portfolio not read"))  # fmt: skip
+        return 0 if ready else 1
     print(json.dumps(rows, indent=2, default=str))
     if not rows:
-        print(f"PROBLEM: no upcoming stored fixture matches {args.home!r} v {args.away!r}")
+        print(f"PROBLEM: no upcoming stored fixture matches {args.home!r} v {args.away!r} "
+              "(played, outside the resolver's window or not in the store); run "
+              "fixture-check --list for the eligible matches")  # fmt: skip
         return 1
     ok = any(r["ready"] for r in rows)
     print("READY: Power and Tempo values for both teams are available to Lucy for this "
@@ -1328,8 +1490,9 @@ def main(argv: list[str] | None = None) -> int:
     ac.set_defaults(func=cmd_account)
     sub.add_parser("buildcheck").set_defaults(func=cmd_buildcheck)  # run by start
     fc = sub.add_parser("fixture-check")  # CP9.8 C1: read-only Power and Tempo check
-    fc.add_argument("--home", required=True, help="part of the home team's name")
-    fc.add_argument("--away", required=True, help="part of the away team's name")
+    fc.add_argument("--home", help="part of the home team's name")
+    fc.add_argument("--away", help="part of the away team's name")
+    fc.add_argument("--list", action="store_true", help="every eligible upcoming fixture")
     fc.set_defaults(func=cmd_fixture_check)
     args = p.parse_args(argv)
     return args.func(args)

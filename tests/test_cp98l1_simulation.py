@@ -305,3 +305,68 @@ def test_D_the_retry_replayed_before_and_after_the_corrections(store):
     assert "runaway_guard" in before["refused"]
     assert after["refused"] == [] and after["carried_on"] == 5
     assert after["paid_turns"] == 34 and after["saved"] == 34
+
+
+# ------------------------------------------------------------------ cost scenarios
+# Clarification (P9-CP98-L1-READY2 s.6): runs A-D use short scripted replies (about 60-130
+# spoken characters) and fixed per-call usage, so they understate synthesis. These replay
+# the Gate L1 card with realistic spoken lengths, history that grows with each exchange up
+# to the model window (12 turns), and the Power and Tempo tool result (about 9,400
+# characters, ~2,400 tokens, as measured from the tool on the demo match).
+SENTENCE = "Ashford rate higher on Power, while Brookvale are the slowest side on Tempo. "
+
+
+def spoken(chars):
+    return (SENTENCE * (chars // len(SENTENCE) + 1))[:chars].rsplit(" ", 1)[0] + "."
+
+
+def turn_work(i, *, reply_chars, out_tokens, analytical, deep):
+    hist = min(i, 12) * 450  # each earlier exchange in the window: ~450 tokens
+    base = 9_000 + hist  # instructions, tools, match context and the window
+    text = spoken(reply_chars)
+    if deep:  # two tools, three calls
+        return [
+            ModelStep(
+                calls=(FunctionCall("c1", "team_ratings", {}),), usage=usage(base, 8_400, 80)
+            ),
+            ModelStep(
+                calls=(FunctionCall("c2", "standings", {"team_id": None}),),
+                usage=usage(base + 2_400, 8_400, 80),
+            ),
+            ModelStep(text=text, usage=usage(base + 4_200, 8_400, out_tokens)),
+        ]
+    if analytical:
+        return [
+            ModelStep(
+                calls=(FunctionCall("c1", "team_ratings", {}),), usage=usage(base, 8_400, 80)
+            ),
+            ModelStep(text=text, usage=usage(base + 2_400, 8_400, out_tokens)),
+        ]
+    return [ModelStep(text=text, usage=usage(base, 8_400, out_tokens))]  # fmt: skip
+
+
+def scenario_plan(reply_chars, out_tokens, cut_chars):
+    plan, n = [], 0
+    for i in range(22):
+        plan.append((30, f"Prompt {i + 1}: what about this part of the match?",
+                     turn_work(n, reply_chars=reply_chars, out_tokens=out_tokens,
+                               analytical=i % 3 == 2, deep=i % 8 == 7), {}))  # fmt: skip
+        n += 1
+        if i % 2 == 1 and i < 20:  # ten cut-ins, as on the card
+            plan.append((6, f"Hang on, what about point {i}?",
+                         turn_work(n, reply_chars=cut_chars, out_tokens=out_tokens // 2,
+                                   analytical=False, deep=False), {"barge": True}))  # fmt: skip
+            n += 1
+    return plan
+
+
+@pytest.mark.parametrize("name,reply,out,cut", [
+    ("representative", 350, 350, 180),
+    ("conservative", 600, 550, 300),
+])  # fmt: skip
+def test_E_card_cost_with_realistic_speech_and_growing_history(store, name, reply, out, cut):
+    s, res = run(store, scenario_plan(reply, out, cut))
+    print(f"\nE {name}:", res, "conversation", res["charged_usd"] - res["voice_usd"])
+    assert res["charged_usd"] <= CAP  # whatever happens, never past the cap
+    if name == "representative":
+        assert res["paid_turns"] == 32 and res["refused"] == [] and not res["audio_stops"]

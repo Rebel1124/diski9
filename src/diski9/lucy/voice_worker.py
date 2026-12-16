@@ -492,11 +492,16 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
         if ev.new_state == "speaking" and session.agent_state in ("speaking", "thinking"):
             asyncio.ensure_future(controller.on_interrupt(time.time()))
         elif ev.old_state == "speaking" and ev.new_state != "speaking":
-            # C5: the owner stopped speaking (voice activity), wall clock
-            controller.user_speech_end = getattr(ev, "created_at", None) or time.time()
+            # C5: the owner's speech end as voice activity detection timed it (LiveKit's
+            # backdated ``speech_timestamp``); only without it, the state change itself,
+            # which comes later (after VAD's silence period) and is labelled as such
+            at = getattr(ev, "speech_timestamp", None)
+            controller.user_speech_end = at or getattr(ev, "created_at", None) or time.time()
+            controller.user_speech_end_source = "vad_speech_end" if at else "state_change"
 
     @session.on("agent_state_changed")
-    def _agent(ev):  # C5: the worker began sending audio for the current turn
+    def _agent(ev):  # C5: LiveKit captured the turn's first audio frame for the room
+        # (released to WebRTC by the worker; not browser playback, which is browser_*)
         if ev.new_state == "speaking" and controller.current is not None:
             controller.current.timeline.mark(
                 "first_audio", getattr(ev, "created_at", None) or time.time()
