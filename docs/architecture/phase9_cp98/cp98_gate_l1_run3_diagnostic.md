@@ -17,6 +17,14 @@
 
 Both are on the Mac (section 9).
 
+> **Corrections (review response, 16 Dec 2026).** See `cp98_gate_l1_run3_review_plan.md` §1.8 for detail.
+> - The F1 sequence is refined from the full worker log. 19 of 51 turns were queued, 15 completed answers were superseded unheard, and 9 queued turns were superseded with no recorded cause.
+> - A third confirmed defect, D-TIMELINE: six event names are silently discarded by the timeline writer. So the timeline does **not** contain utterance kinds or context (item 9.1 below is corrected).
+> - Superseded-before-release replies **are** recorded as unspoken. The heard-record gap is replies interrupted during playback.
+> - Deterministic spoken rounding (F5) is withdrawn in favour of context-sensitive precision.
+> - The owner has since approved the funding increase in principle (P9-CP98-FUND-30).
+> - The authoritative commit of this report is `713048e`. "4b0e4d8", quoted in one turn summary, does not exist.
+
 **Labels:**
 - **[C]** confirmed (evidence or code);
 - **[P]** probable;
@@ -450,6 +458,6 @@ Gate L1 and CP9.8 are not accepted.
 
 ## 9. Requested owner evidence (read-only, no cost)
 
-1. **The session's timeline file.** Content-free: event names, codes and timings, no words. On the Mac: `~/Diski9-Phase9-eval/lucy-live/`, the timeline beside `session-20261216T125328Z.json`. It would confirm the F1 sequence per event (utterance kinds, interrupts, context, turn results).
+1. **The session's timeline file.** Content-free: event names, codes and timings, no words. On the Mac: `~/Diski9-Phase9-eval/lucy-live/`, the timeline beside `session-20261216T125328Z.json`. It would confirm parts of the F1 sequence: interrupts, Stop presses, turn results and audible onsets. *(Corrected: it does not contain utterance kinds or context, because of D-TIMELINE.)*
 2. **Optionally,** whether the owner is willing to share the saved Lucy replies of this session (conversation text) for a wording review of F2, F3 and F5. They are private content, so only if the owner chooses.
 3. **Provider figures** for both live sessions today, for cash reconciliation.
