@@ -1195,7 +1195,9 @@ def test_the_worker_wires_session_events_for_timings():
 
     from diski9.lucy import voice_worker as VW
 
-    src = inspect.getsource(VW.talk_entrypoint)
+    # K1: the handlers moved to ``watch_session_states`` (shared with the real-SDK harness)
+    assert "watch_session_states(session, controller)" in inspect.getsource(VW.talk_entrypoint)
+    src = inspect.getsource(VW.watch_session_states)
     assert '@session.on("agent_state_changed")' in src and "user_speech_end" in src
 
 
@@ -1428,7 +1430,7 @@ def test_the_worker_uses_the_vad_speech_end_not_the_event_time():
 
     from diski9.lucy import voice_worker as VW
 
-    src = inspect.getsource(VW.talk_entrypoint)
+    src = inspect.getsource(VW.watch_session_states)  # K1: moved from talk_entrypoint
     assert 'getattr(ev, "speech_timestamp", None)' in src and '"state_change"' in src
 
 

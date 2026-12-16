@@ -33,6 +33,7 @@ import time
 from datetime import UTC, datetime
 
 from . import voice_log
+from .sdk_compat import context_speech_handle
 from .voice import TurnTimeline, VoiceController, authorised_text, listening_stt
 from .voice_budget import VoiceLimits, VoiceMeter, VoiceRefused
 from .voice_config import VOICE_FEATURE, VoiceConfig, VoiceUnavailable, require_talk
@@ -239,13 +240,25 @@ def classes():
             except RuntimeError:  # not inside a running session (offline tests)
                 handle = None
             seen = {"speech": None}
+            ctx_handle, ctx_status = context_speech_handle()  # K1: diagnostics only
 
-            async for chunk in self.controller.respond(text, segment_id=msg_id, timeline=tl):
-                if seen["speech"] is None:
-                    seen["speech"] = self.controller.current
-                    if handle is not None:
-                        _watch(handle, self.controller, seen["speech"])
-                yield chunk
+            try:
+                async for chunk in self.controller.respond(text, segment_id=msg_id,
+                                                           timeline=tl):  # fmt: skip
+                    if seen["speech"] is None:
+                        seen["speech"] = self.controller.current
+                        if handle is not None:
+                            _watch(handle, self.controller, seen["speech"])
+                    yield chunk
+            finally:
+                # K1: which speech handle this reply was bound to (the public
+                # ``current_speech`` route used today) against the handle LiveKit runs
+                # this node under; logged also when nothing was spoken
+                self.controller.event(
+                    "binding", turn=getattr(seen["speech"], "turn", None),
+                    context=getattr(ctx_handle, "id", None),
+                    current=getattr(handle, "id", None),
+                    match=binding_match(handle, ctx_handle, ctx_status))  # fmt: skip
 
         async def stt_node(self, audio, model_settings):
             """6.1: audio reaches Deepgram only while a reserved block covers it; and
@@ -287,6 +300,17 @@ def classes():
         EngineLLM=EngineLLM, LucyVoiceAgent=LucyVoiceAgent, GuardedTurnDetector=GuardedTurnDetector
     )
     return _CLASSES
+
+
+def binding_match(current, context, status: str) -> str:
+    """K1 timeline code comparing the two routes to a reply's speech handle."""
+    if status == "unsupported":
+        return "unsupported"
+    if context is None:
+        return "context_none"
+    if current is None:
+        return "current_none"
+    return "same" if current is context else "different"
 
 
 def _last_user_message(chat_ctx):
@@ -437,6 +461,7 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
     locks = locks_for(handler.runtime.repo_for(owner))
     timeline = Timeline.from_env()  # content-free; a file only in a launcher Talk session
     timeline.event("worker", state="talk_room")
+    timeline_header(timeline)
     meter.on_event = timeline.event
     from .talk_context import TalkContext, stored_fixture
 
@@ -487,25 +512,7 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
 
     leave_when_owner_gone(ctx, owner.user_id, _gone, grace_s=RECONNECT_GRACE_S)
 
-    @session.on("user_state_changed")
-    def _user(ev):
-        if ev.new_state == "speaking" and session.agent_state in ("speaking", "thinking"):
-            asyncio.ensure_future(controller.on_interrupt(time.time()))
-        elif ev.old_state == "speaking" and ev.new_state != "speaking":
-            # C5: the owner's speech end as voice activity detection timed it (LiveKit's
-            # backdated ``speech_timestamp``); only without it, the state change itself,
-            # which comes later (after VAD's silence period) and is labelled as such
-            at = getattr(ev, "speech_timestamp", None)
-            controller.user_speech_end = at or getattr(ev, "created_at", None) or time.time()
-            controller.user_speech_end_source = "vad_speech_end" if at else "state_change"
-
-    @session.on("agent_state_changed")
-    def _agent(ev):  # C5: LiveKit captured the turn's first audio frame for the room
-        # (released to WebRTC by the worker; not browser playback, which is browser_*)
-        if ev.new_state == "speaking" and controller.current is not None:
-            controller.current.timeline.mark(
-                "first_audio", getattr(ev, "created_at", None) or time.time()
-            )
+    watch_session_states(session, controller)
 
     async def rpc(data, method: str) -> str:
         try:
@@ -521,7 +528,7 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
             await controller.set_muted(bool(body.get("muted")))
             return json.dumps({"ok": True})
         if method == "lucy.stop_speaking":  # speech only: the analysis still finishes
-            controller.stop_speaking()
+            controller.stop_speaking(source="owner_control")
             session.interrupt()
             return json.dumps({"ok": True})
         if method == "lucy.renew":
@@ -546,7 +553,7 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
                 # the owner moved to another match while Lucy was answering: her speech
                 # stops; the answer still completes and is saved to the match it was
                 # asked about (never to the new one)
-                controller.stop_speaking()
+                controller.stop_speaking(source="match_switch")
                 with contextlib.suppress(Exception):
                     session.interrupt()
             return json.dumps(ack)
@@ -564,15 +571,7 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
                                   text_output=True, participant_identity=owner.user_id,
                                   close_on_disconnect=False)  # fmt: skip
     await session.start(agent, room=ctx.room, room_options=options, record=False)
-    from .utterance import passes_over_speech
-
-    def passed() -> None:  # C3: an acknowledgement over Lucy's speech; she carries on
-        controller.barge_at = None
-        controller.event("utterance", kind="ack_over_speech")
-
-    timeline.event(
-        "backchannel_gate", installed=install_backchannel_gate(session, passes_over_speech, passed)
-    )
+    install_turn_gate(session, controller, timeline)
 
     async def ticker() -> None:
         while True:
@@ -589,6 +588,71 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
         meter.close()  # every open reservation settled on what was used
 
     ctx.add_shutdown_callback(stop)
+
+
+def watch_session_states(session, controller: VoiceController) -> None:
+    """The session events the controller follows (registered before ``session.start``).
+    Module level since K1 so the offline real-SDK harness exercises the same wiring."""
+
+    @session.on("user_state_changed")
+    def _user(ev):
+        if ev.new_state == "speaking" and session.agent_state in ("speaking", "thinking"):
+            asyncio.ensure_future(controller.on_interrupt(time.time()))
+        elif ev.old_state == "speaking" and ev.new_state != "speaking":
+            # C5: the owner's speech end as voice activity detection timed it (LiveKit's
+            # backdated ``speech_timestamp``); only without it, the state change itself,
+            # which comes later (after VAD's silence period) and is labelled as such
+            at = getattr(ev, "speech_timestamp", None)
+            controller.user_speech_end = at or getattr(ev, "created_at", None) or time.time()
+            controller.user_speech_end_source = "vad_speech_end" if at else "state_change"
+
+    @session.on("speech_created")
+    def _created(ev):  # K1: every LiveKit speech handle, by id (content-free)
+        h = getattr(ev, "speech_handle", None)
+        hid = getattr(h, "id", None)
+        controller.event("speech", phase="created", handle=hid,
+                         source=getattr(ev, "source", None),
+                         user_initiated=getattr(ev, "user_initiated", None))  # fmt: skip
+        if h is not None:
+            h.add_done_callback(
+                lambda d: controller.event(
+                    "speech", phase="done", handle=hid, interrupted=bool(d.interrupted)
+                )
+            )
+
+    @session.on("user_state_changed")
+    def _user_state(ev):  # K1
+        controller.event("user_state", state=getattr(ev, "new_state", None))
+
+    @session.on("agent_state_changed")
+    def _agent(ev):  # C5: LiveKit captured the turn's first audio frame for the room
+        # (released to WebRTC by the worker; not browser playback, which is browser_*)
+        controller.event("agent_state", state=getattr(ev, "new_state", None))  # K1
+        if ev.new_state == "speaking" and controller.current is not None:
+            controller.current.timeline.mark(
+                "first_audio", getattr(ev, "created_at", None) or time.time()
+            )
+
+
+def timeline_header(timeline) -> None:
+    """K1: the schema and SDK versions the timeline was written with."""
+    from .sdk_compat import sdk_version, supported
+    from .voice_timeline import SCHEMA_VERSION
+
+    timeline.event("timeline", schema=SCHEMA_VERSION, sdk=sdk_version(), sdk_supported=supported())
+
+
+def install_turn_gate(session, controller: VoiceController, timeline) -> bool:
+    """C3's back-channel gate (after ``session.start``); module level since K1 (harness)."""
+    from .utterance import passes_over_speech
+
+    def passed() -> None:  # C3: an acknowledgement over Lucy's speech; she carries on
+        controller.barge_at = None
+        controller.event("utterance", kind="ack_over_speech")
+
+    installed = install_backchannel_gate(session, passes_over_speech, passed)
+    timeline.event("backchannel_gate", installed=installed)
+    return installed
 
 
 async def detector_probe(detector, health: DetectorHealth) -> None:
@@ -620,6 +684,7 @@ def _vad():  # pragma: no cover - LiveKit
 
 
 __all__ = ["DETECTOR_MAX_FAILURES", "KEYS", "RPC", "STATE_TOPIC", "TURN_RUNNER",
-           "DetectorHealth", "build_session", "classes", "detector_probe",
-           "install_backchannel_gate", "meter_for", "prepare_worker", "prewarm",
-           "provider_keys", "talk_entrypoint", "turn_detector_ready"]  # fmt: skip
+           "DetectorHealth", "binding_match", "build_session", "classes", "detector_probe",
+           "install_backchannel_gate", "install_turn_gate", "meter_for", "prepare_worker",
+           "prewarm", "provider_keys", "talk_entrypoint", "timeline_header",
+           "turn_detector_ready", "watch_session_states"]  # fmt: skip

@@ -207,13 +207,17 @@ def test_only_numbers_booleans_and_short_codes_are_kept():
 
 
 def test_the_timeline_writes_known_events_only(tmp_path):
+    # K1 (D-TIMELINE): an unknown event is no longer discarded without trace; it is written
+    # as ``schema_miss`` without its name or fields. Content is still never written.
     p = tmp_path / "t.jsonl"
     tl = T.Timeline(p, clock=lambda: 5.0)
     tl.event("turn", first_audio_server_s=1.2, kind="analytical", reply="secret words")
     tl.event("anything_else", x=1)
     rows = [json.loads(x) for x in p.read_text().splitlines()]
-    assert rows == [{"at": 5.0, "event": "turn", "first_audio_server_s": 1.2,
-                     "kind": "analytical"}]  # fmt: skip
+    assert rows == [{"at": 5.0, "seq": 1, "event": "turn", "first_audio_server_s": 1.2,
+                     "kind": "analytical"},
+                    {"at": 5.0, "seq": 2, "event": "schema_miss", "name": "other"}]  # fmt: skip
+    assert "secret" not in p.read_text() and "anything_else" not in p.read_text()
 
 
 def test_browser_measures_are_validated():

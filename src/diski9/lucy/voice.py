@@ -515,12 +515,13 @@ class VoiceController:
     # ---- states
     async def _state(self, state: str, reason: str | None = None, **extra) -> None:
         self.state = state
+        self.event("state", state=state, reason=reason, turn=extra.get("turn"))  # K1
         out = {"state": state, "mode": self.mode, "muted": self.muted, **extra}
         if reason:
             out |= {"reason": reason, "message": voice_message(reason)}
         await _maybe_await(self.publish_state(out))
 
-    def event(self, name: str, **fields) -> None:
+    def event(self, name: str, /, **fields) -> None:
         """A content-free timeline event (never raises; names, numbers and codes only)."""
         if self._event is not None:
             with contextlib.suppress(Exception):  # diagnostics never affect Talk
@@ -574,7 +575,7 @@ class VoiceController:
     async def _stop_talk(self, reason: str | None) -> None:
         self.event("talk", state="off", reason=reason or "ended")
         self.mode = "chat"
-        self.supersede()  # no further speech for anything in flight
+        self.supersede("talk_off")  # no further speech for anything in flight
         await _maybe_await(self.set_audio_input(False))
         self.meter.stop_listening()
         self._release_claim()  # after the meter has settled what ran
@@ -593,10 +594,12 @@ class VoiceController:
             await _maybe_await(self.set_audio_input(not self.muted))
             await self._state("muted" if self.muted else "listening")
 
-    def supersede(self) -> None:
+    def supersede(self, cause: str = "unspecified") -> None:
         """Everything generated so far is superseded: no further dispatch for a running
-        turn, no further speech, no actionable result offered from it."""
+        turn, no further speech, no actionable result offered from it. ``cause`` is a
+        diagnostic code only (K1 timeline)."""
         self.superseded_upto = self.gen
+        self.event("supersede", upto=self.gen, cause=cause)
 
     # ---- periodic
     async def tick(self) -> None:
@@ -634,7 +637,13 @@ class VoiceController:
         Superseding the previous generation first means a turn still running stops
         before its next dispatch; this turn then waits for the room lock as a typed
         message would (single flight is unchanged)."""
-        if self.mode != "talk" or not self.gate.admit(text, segment_id):
+        words = len((text or "").split())  # K1: a count only; never the words
+        if self.mode != "talk":
+            self.event("admission", outcome="not_talk", words=words, segment=segment_id)
+            return
+        if not self.gate.admit(text, segment_id):
+            self.event("admission", outcome="empty" if not words else "duplicate",
+                       words=words, segment=segment_id)  # fmt: skip
             return
         self.last_activity = self.clock()
         overlapped = self.barge_at is not None and \
@@ -642,8 +651,10 @@ class VoiceController:
         self.barge_at = None
         kind = classify(text)  # C3: deterministic, no provider call
         if kind == "stop":  # "stop", "wait": Lucy stops and listens; nothing to answer
-            self.event("utterance", kind="stop")
-            self.supersede()
+            self.event("admission", outcome="stop", words=words, overlapped=overlapped,
+                       segment=segment_id, turn=self.gen)  # fmt: skip
+            self.event("utterance", kind="stop", turn=self.gen)
+            self.supersede("stop_phrase")
             if self.current is not None:
                 self.current.stopped = True
                 self.current.stop_cause = self.current.stop_cause or "owner"
@@ -652,13 +663,17 @@ class VoiceController:
         if kind == "ack" and overlapped:
             # an acknowledgement said over Lucy that reached here (the transport's own
             # back-channel gate normally keeps it from taking the turn): no paid turn
-            self.event("utterance", kind="ack")
+            self.event("admission", outcome="ack_overlap", words=words, overlapped=True,
+                       segment=segment_id, turn=self.gen)  # fmt: skip
+            self.event("utterance", kind="ack", turn=self.gen)
             await self._state("muted" if self.muted else "listening")
             return
         snap = None
         if self.context is not None:  # C1: the match this utterance is admitted under
             snap = await self.context.settled()
             if not snap.admitted:
+                self.event("admission", outcome="context_not_ready", words=words,
+                           overlapped=overlapped, segment=segment_id)  # fmt: skip
                 self.event("context", state=snap.state)
                 from .talk_context import NOT_READY
 
@@ -681,9 +696,13 @@ class VoiceController:
                     if spoken:
                         yield spoken + " "
                 return
-        self.supersede()
+        previous_running = self.current is not None and self.current.result is None
+        self.supersede("new_turn")
         self.gen += 1
         gen = self.gen
+        self.event("admission", outcome="admitted", turn=gen, words=words,
+                   overlapped=overlapped, previous_running=previous_running,
+                   segment=segment_id)  # fmt: skip
         tl = timeline or TurnTimeline(clock=self.clock)
         tl.interrupted_previous_at, self.last_interrupt_at = self.last_interrupt_at, None
         tl.mark("turn_start")
@@ -703,17 +722,30 @@ class VoiceController:
             )  # fmt: skip
         )
         task.add_done_callback(lambda f: self._turn_done(f, speech))
+        chunks = 0
+        completed = False
         try:
             async for chunk in speech.chunks():
                 if self.state != "speaking":
                     await self._state("speaking")
+                chunks += 1
                 yield chunk
+            completed = True
         finally:
+            # K1: how this turn's speech stream ended (diagnostics only)
+            if completed:
+                outcome = "released"
+            elif speech.stop_cause == "owner":
+                outcome = "owner_stop"
+            else:
+                outcome = "cancelled_during_audio" if chunks else "cancelled_before_audio"
+            self.event("delivery", turn=gen, outcome=outcome, chunks=chunks,
+                       engine_running=not task.done())  # fmt: skip
             # the transport stopped consuming us. A barge-in supersedes the running turn;
             # the Stop control or a change of match (``stop_speaking``) silences it only,
             # so its analysis completes against its own match and is saved there
             if not task.done() and speech.stop_cause != "owner":
-                self.supersede()
+                self.supersede("transport")
 
     def _turn_done(self, fut, speech: TurnSpeech) -> None:
         speech.timeline.mark("engine_done")
@@ -741,7 +773,8 @@ class VoiceController:
         with contextlib.suppress(Exception):  # diagnostics never affect the turn
             self.event("turn_result", status=str(speech.result.get("status") or "failed"),
                        reason=speech.result.get("reason"), tools=int(speech.tools or 0),
-                       notice=_notice_code(notice))  # fmt: skip
+                       notice=_notice_code(notice), turn=getattr(speech, "turn", None),
+                       replied=bool(speech.reply_yielded))  # fmt: skip
         self.acks.last_turn_acked = speech.acked
         speech.finish(notice)
         self.last_activity = self.clock()
@@ -800,7 +833,8 @@ class VoiceController:
             tl.mark("playback_stopped")  # C5: the transport reported the cut-off
         tl.mark("playout_end")
         self.timelines.append(tl.measures())
-        self.event("turn", interrupted=bool(interrupted), **tl.measures())
+        self.event("turn", interrupted=bool(interrupted), turn=getattr(speech, "turn", None),
+                   spoken_chars=spoken_chars, **tl.measures())  # fmt: skip
         log_timeline(tl)
         if self.mode == "talk":
             await self._state("muted" if self.muted else "listening",
@@ -834,11 +868,14 @@ class VoiceController:
         await self.bridge.record_notice(text, (heard_mark(heard),),
                                         fixture_id=out.get("fixture_id"))  # fmt: skip
 
-    def stop_speaking(self) -> None:
+    def stop_speaking(self, source: str = "owner_control") -> None:
         """The Stop control: silence the current reply only. The turn's analysis still
         finishes and its full reply is shown (cancelling speech is not cancelling work);
-        what was heard is recorded when the transport reports the playback."""
-        self.event("stop_speaking")
+        what was heard is recorded when the transport reports the playback. ``source``
+        (K1, diagnostics only): "owner_control" or "match_switch"."""
+        cur = self.current
+        self.event("stop_speaking", source=source, turn=getattr(cur, "turn", None),
+                   audio_started=bool(cur.yielded) if cur is not None else None)  # fmt: skip
         if self.current is not None:
             self.current.stopped = True
             self.current.stop_cause = "owner"
@@ -850,7 +887,7 @@ class VoiceController:
         acknowledgement ("yeah"), after which Lucy carries on. The turn is superseded when
         the owner's words are admitted as a new turn (``respond``) or when the transport
         cuts the reply off (the end of ``respond``'s stream)."""
-        self.event("interrupt")
+        self.event("interrupt", turn=getattr(self.current, "turn", None))
         if self.current is not None:
             self.current.timeline.mark("interrupt", at)
         self.last_interrupt_at = self.clock() if at is None else at

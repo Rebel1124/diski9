@@ -4,11 +4,16 @@ One JSON line per event, appended to the file named by ``LUCY_TIMELINE_PATH`` (s
 live-session launcher for a Talk session only, beside the session record). ``reconcile``
 summarises it, so the owner collects no timings by hand.
 
-Content-free **by construction**: an event has a name from :data:`EVENTS`, and each field
-must be a number, a boolean, ``None`` or a short code (lower-case letters, digits and
-``_ . : -``, at most 48 characters). Anything else - a sentence, a transcript, a reply, a
-key - is dropped before it is written, and the names of dropped fields are not kept. The
-writer never raises: diagnostics never affect Talk.
+Content-free **by construction** (K1, schema version 2): every event name has its own
+field schema in :data:`SCHEMA`. A field is written only when the event declares it and its
+value passes that field's check - a bounded number, a boolean, a code from a closed list
+(a code-shaped value outside the list is written as ``"other"``, never itself) or an
+identifier the code generated (a LiveKit speech handle id). Anything else - a sentence, a
+transcript, a reply, a key - is dropped before it is written, and the names of dropped
+fields are not kept. An event name the schema does not know is written as
+``schema_miss`` (without the name) instead of being silently discarded (D-TIMELINE: in
+schema version 1, six emitted event names were dropped without trace). The writer never
+raises: diagnostics never affect Talk.
 
 Time: ``at`` is wall-clock seconds (3 dp). Measures inside an event are the controller's
 own (``*_server_s`` from the worker's LiveKit timestamps, ``*_proxy_s`` from synthesis
@@ -28,22 +33,217 @@ from collections.abc import Callable
 from pathlib import Path
 
 ENV = "LUCY_TIMELINE_PATH"
-EVENTS = frozenset({
-    "worker", "talk", "claim", "mute", "stop_speaking", "interrupt", "turn", "turn_result",
-    "renewal", "voice_reserved", "voice_settled", "voice_refused", "browser",
-})  # fmt: skip
+SCHEMA_VERSION = 2  # K1: event-specific field schemas (version 1: a generic short-code filter)
 CODE = re.compile(r"^[a-z0-9_.:-]{1,48}$")
 FIELD = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 # the browser measures the worker accepts (lucy.playout RPC)
 BROWSER_MEASURES = frozenset({"end_to_audible_s", "barge_to_silence_s"})
 BROWSER_MAX_S = 120.0
 
+# --------------------------------------------------------------- field validators (K1)
+# A field is written only when its event declares it and its value passes the field's
+# validator; anything else is dropped and only counted. Codes come from closed lists; a
+# code-shaped value outside its list is written as "other" (never the value itself).
+_DROP = object()
+OTHER = "other"
 
-def clean(fields: dict) -> dict:
-    """Only numbers, booleans, None and short codes survive (see the module notes)."""
+# reasons and statuses the controller, meter, bridge and engine use (codes, never text)
+REASONS = frozenset({
+    "budget", "busy", "cancelled", "closed", "competing_process", "context_changed",
+    "daily_limit", "disabled", "disconnected", "duplicate", "empty_message", "ended",
+    "idle", "input_too_large", "insufficient", "insufficient_allowance", "integrity",
+    "invalid_arguments", "market_reference_unavailable", "message_too_long", "model_failed",
+    "model_not_offline", "month_boundary", "no_context", "no_numerical_research",
+    "no_research", "not_authorised", "not_entitled", "not_renewable", "not_renewed",
+    "one_per_turn", "outcome_not_in_assessment", "owner_left", "owner_stop",
+    "prices_not_approved", "result_too_large", "retry_after_rejection", "runaway_guard",
+    "scenario_limit", "session_limit", "superseded", "thread", "tool_error", "tool_limit",
+    "tool_not_available", "turn_detector", "turn_detector_degraded", "unavailable",
+    "voice_busy", "voice_off",
+})  # fmt: skip
+STATUSES = frozenset({"completed", "refused", "failed", "superseded"})
+AGENT_STATES = frozenset({"initializing", "idle", "listening", "thinking", "speaking"})
+USER_STATES = frozenset({"speaking", "listening", "away"})
+CONTROLLER_STATES = frozenset({"off", "listening", "thinking", "checking", "speaking", "muted",
+                               "paused", "unavailable"})  # fmt: skip
+CONTEXT_STATES = frozenset({"unset", "pending", "match", "invalid", "general", "none"})
+TURN_KINDS = frozenset({"ordinary", "analytical", "research"})
+SPEECH_END_SOURCES = frozenset({"message_metrics", "vad_speech_end", "state_change"})
+
+
+def _bool(v):
+    return v if isinstance(v, bool) else _DROP
+
+
+def _int(lo: int = 0, hi: int = 10_000_000):
+    def f(v):
+        return v if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi else _DROP
+
+    return f
+
+
+def _num(lo: float = -1e6, hi: float = 1e10):
+    def f(v):
+        if isinstance(v, bool) or not isinstance(v, int | float):
+            return _DROP
+        if not math.isfinite(v) or not lo <= v <= hi:
+            return _DROP
+        return round(float(v), 6)
+
+    return f
+
+
+def _opt(inner):
+    """None is a valid value (unknown measure)."""
+    return lambda v: None if v is None else inner(v)
+
+
+def _enum(choices):
+    def f(v):
+        if isinstance(v, str) and CODE.match(v):
+            return v if v in choices else OTHER
+        return _DROP
+
+    return f
+
+
+def _ident(v):
+    """An identifier the code generated (a speech handle or message id), never content."""
+    return v if isinstance(v, str) and re.fullmatch(r"[A-Za-z]{1,12}_[A-Za-z0-9]{1,40}", v) \
+        else _DROP  # fmt: skip
+
+
+_SECS = _opt(_num(-60.0, 3600.0))
+_TURN = _int(0, 1_000_000)
+TURN_FIELDS = {
+    "turn": _TURN, "interrupted": _bool, "kind": _enum(TURN_KINDS),
+    "speech_end_source": _opt(_enum(SPEECH_END_SOURCES)),
+    "commit_delay_server_s": _SECS, "engine_s": _SECS, "first_audio_server_s": _SECS,
+    "first_substantive_server_s": _SECS, "first_substantive_release_proxy_s": _SECS,
+    "playout_end_server_s": _SECS, "research_ack_s": _SECS, "interruption_server_s": _SECS,
+    "interrupt_to_next_release_proxy_s": _SECS, "spoken_chars": _opt(_int()),
+}  # fmt: skip
+
+SCHEMA: dict[str, dict] = {
+    "timeline": {"schema": _int(1, 100), "sdk": _enum({"1.9.1"}), "sdk_supported": _bool},
+    "worker": {"state": _enum({"talk_room"})},
+    "talk": {"state": _enum({"on", "off", "refused"}), "reason": _opt(_enum(REASONS))},
+    "claim": {"state": _enum({"lost", "superseded"})},
+    "mute": {"muted": _bool},
+    # K1: who stopped Lucy's speech (the Stop control or a change of match)
+    "stop_speaking": {
+        "source": _enum({"owner_control", "match_switch", "unknown"}),
+        "turn": _opt(_TURN),
+        "audio_started": _opt(_bool),
+    },
+    "interrupt": {"turn": _opt(_TURN)},
+    "turn": TURN_FIELDS,
+    "turn_result": {
+        "status": _enum(STATUSES),
+        "reason": _opt(_enum(REASONS)),
+        "tools": _int(0, 100),
+        "turn": _opt(_TURN),
+        "replied": _opt(_bool),
+        "notice": _opt(
+            _enum({"confirm_on_screen", "cut_short", "corrected", "refusal_or_failure"})
+        ),
+    },  # fmt: skip
+    "renewal": {"ok": _bool},
+    "voice_reserved": {"op": _enum({"stt", "tts"}), "size": _int(), "usd": _num(0, 1000)},
+    "voice_settled": {
+        "op": _enum({"stt", "tts"}),
+        "used": _int(),
+        "basis": _enum(
+            {"reported", "unreported_reservation", "abandoned", "not_sent"}
+        ),  # budget.CHARGE_BASES
+        "usd": _num(0, 1000),
+    },  # fmt: skip
+    "voice_refused": {"op": _enum({"stt", "tts"}), "reason": _enum(REASONS)},
+    "browser": {"measure": _enum(BROWSER_MEASURES), "s": _num(0, BROWSER_MAX_S)},
+    # emitted since C1-C3 but dropped by schema version 1 (D-TIMELINE)
+    "utterance": {"kind": _enum({"stop", "ack", "ack_over_speech"}), "turn": _opt(_TURN)},
+    "context": {
+        "state": _enum(CONTEXT_STATES),
+        "ok": _opt(_bool),
+        "reason": _opt(_enum(REASONS | {"invalid", "stale", "malformed"})),
+    },
+    "refusal": {"reason": _enum(REASONS), "spoken": _bool},
+    "guard": {"spoken": _bool},
+    "turn_detector": {"state": _enum({"degraded", "failed"})},
+    "backchannel_gate": {"installed": _bool},
+    # K1 diagnostics: each recognised utterance's outcome at the controller
+    "admission": {
+        "outcome": _enum(
+            {
+                "admitted",
+                "not_talk",
+                "duplicate",
+                "empty",
+                "stop",
+                "ack_overlap",
+                "context_not_ready",
+            }
+        ),
+        "turn": _opt(_TURN),
+        "words": _int(0, 10_000),
+        "overlapped": _bool,
+        "previous_running": _bool,
+        "segment": _opt(_ident),
+    },  # fmt: skip
+    "supersede": {
+        "upto": _TURN,
+        "cause": _enum({"new_turn", "stop_phrase", "transport", "talk_off"}),
+    },  # fmt: skip
+    # how a turn's speech stream to LiveKit ended (the transport may cancel it)
+    "delivery": {
+        "turn": _TURN,
+        "outcome": _enum(
+            {"released", "cancelled_before_audio", "cancelled_during_audio", "owner_stop"}
+        ),
+        "chunks": _int(0, 100_000),
+        "engine_running": _bool,
+    },  # fmt: skip
+    # which LiveKit speech handle a turn's reply was bound to, by each available route
+    "binding": {
+        "turn": _opt(_TURN),
+        "context": _opt(_ident),
+        "current": _opt(_ident),
+        "match": _enum({"same", "current_none", "context_none", "different", "unsupported"}),
+    },  # fmt: skip
+    "speech": {
+        "phase": _enum({"created", "done"}),
+        "handle": _ident,
+        "source": _opt(_enum({"say", "generate_reply", "tool_response", "preemptive"})),
+        "user_initiated": _opt(_bool),
+        "interrupted": _opt(_bool),
+    },  # fmt: skip
+    "agent_state": {"state": _enum(AGENT_STATES)},
+    "user_state": {"state": _enum(USER_STATES)},
+    "state": {
+        "state": _enum(CONTROLLER_STATES),
+        "reason": _opt(_enum(REASONS)),
+        "turn": _opt(_TURN),
+    },  # fmt: skip
+    # an event name the schema does not know (the name only if code-shaped)
+    "schema_miss": {"name": _enum(set())},
+}
+EVENTS = frozenset(SCHEMA)
+
+
+def clean(fields: dict, schema: dict | None = None) -> dict:
+    """Only declared fields with valid values survive (see the module notes). Without a
+    schema (version 1 callers), only numbers, booleans, None and short codes."""
     out: dict = {}
     for k, v in fields.items():
         if not isinstance(k, str) or not FIELD.match(k):
+            continue
+        if schema is not None:
+            check = schema.get(k)
+            if check is None:
+                continue
+            val = check(v)
+            if val is not _DROP:
+                out[k] = val
             continue
         if v is None or isinstance(v, bool | int):
             out[k] = v
@@ -56,25 +256,41 @@ def clean(fields: dict) -> dict:
 
 
 class Timeline:
-    """Appends events to ``path`` (None: discards them)."""
+    """Appends events to ``path`` (None: discards them). ``seq`` orders lines written in
+    the same millisecond; ``misses`` counts events the schema does not know."""
 
     def __init__(self, path: str | os.PathLike | None, clock: Callable[[], float] = time.time):
         self.path = Path(path) if path else None
         self.clock = clock
         self._mx = threading.Lock()
+        self.seq = 0
+        self.misses = 0
+        self.dropped = 0  # fields given but not written (a count only; never their names)
 
     @classmethod
     def from_env(cls) -> Timeline:
         return cls(os.environ.get(ENV) or None)
 
-    def event(self, name: str, **fields) -> None:
-        if self.path is None or name not in EVENTS:
-            return
+    def line(self, name: str, /, **fields) -> dict | None:
+        """The row ``event`` would write (no file needed; tests and the harness)."""
+        schema = SCHEMA.get(name)
+        if schema is None:
+            self.misses += 1
+            return {"event": "schema_miss", "name": OTHER}
+        kept = clean(fields, schema)
+        self.dropped += len(fields) - len(kept)
+        return {"event": name, **kept}
+
+    def event(self, name: str, /, **fields) -> None:
         try:
-            line = json.dumps({"at": round(self.clock(), 3), "event": name, **clean(fields)},
-                              sort_keys=True)  # fmt: skip
-            with self._mx, open(self.path, "a", encoding="utf-8") as f:
-                f.write(line + "\n")
+            row = self.line(name, **fields)
+            if self.path is None:
+                return
+            with self._mx:
+                self.seq += 1
+                row = {"at": round(self.clock(), 3), "seq": self.seq, **row}
+                with open(self.path, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(row, sort_keys=True) + "\n")
         except Exception:  # noqa: BLE001 - never affects Talk
             pass
 
@@ -152,6 +368,31 @@ def summarise(rows: list[dict]) -> dict:
         "turns_interrupted": sum(1 for t in turns if t.get("interrupted")),
         "interrupt_events": sum(1 for r in rows if r["event"] == "interrupt"),
         "stop_speaking": sum(1 for r in rows if r["event"] == "stop_speaking"),
+        # K1 (schema version 2): what happened to each recognised utterance and reply
+        "stop_sources": count([r for r in rows if r["event"] == "stop_speaking"], "source"),
+        "admissions": count([r for r in rows if r["event"] == "admission"], "outcome"),
+        "admitted_while_previous_running": sum(
+            1
+            for r in rows
+            if r["event"] == "admission"
+            and r.get("outcome") == "admitted"
+            and r.get("previous_running")
+        ),
+        "utterances": count([r for r in rows if r["event"] == "utterance"], "kind"),
+        "deliveries": count([r for r in rows if r["event"] == "delivery"], "outcome"),
+        "supersede_causes": count([r for r in rows if r["event"] == "supersede"], "cause"),
+        "bindings": count([r for r in rows if r["event"] == "binding"], "match"),
+        "speech_handles": {
+            "created": sum(
+                1 for r in rows if r["event"] == "speech" and r.get("phase") == "created"
+            ),
+            "done_interrupted": sum(
+                1
+                for r in rows
+                if r["event"] == "speech" and r.get("phase") == "done" and r.get("interrupted")
+            ),
+        },
+        "schema_misses": sum(1 for r in rows if r["event"] == "schema_miss"),
         "mute_changes": count([r for r in rows if r["event"] == "mute"], "muted"),
         "server_measures_by_kind": by_kind,
         "browser_measures": browser,
@@ -181,4 +422,15 @@ def summarise(rows: list[dict]) -> dict:
     }
 
 
-__all__ = ["BROWSER_MEASURES", "ENV", "EVENTS", "Timeline", "clean", "read", "summarise"]
+__all__ = [
+    "BROWSER_MEASURES",
+    "ENV",
+    "EVENTS",
+    "REASONS",
+    "SCHEMA",
+    "SCHEMA_VERSION",
+    "Timeline",
+    "clean",
+    "read",
+    "summarise",
+]

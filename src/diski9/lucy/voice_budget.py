@@ -114,7 +114,7 @@ class VoiceMeter:
         # Gate L1 preparation: content-free timeline events (reservations, settlements)
         self.on_event: Callable[..., None] | None = None
 
-    def _emit(self, name: str, **fields) -> None:
+    def _emit(self, name: str, /, **fields) -> None:
         if self.on_event is not None:
             with contextlib.suppress(Exception):  # diagnostics never affect metering
                 self.on_event(name, **fields)
