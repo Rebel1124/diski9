@@ -17,7 +17,13 @@
      RPC, without leaving the room. If renewal is refused, Talk stops when the handoff
      expires; nothing is retried automatically.
    - While Talk is connected, typed messages go through the same room (one lock for typed
-     and spoken turns). */
+     and spoken turns).
+   - Playout probe (Gate L1 timeline): two loudness meters, on the microphone and on Lucy's
+     audio as this browser plays it, time (a) the end of the owner's speech to Lucy becoming
+     audible and (b) the owner starting to speak over Lucy to Lucy going silent. Only those
+     two numbers are sent to the worker ("lucy.playout"); no audio, level or text leaves the
+     page. Threshold-based and approximate (echo or background noise can move them); they
+     are the only measures of what was actually heard, and are labelled browser_*. */
 (function () {
   "use strict";
   var room = null;
@@ -57,11 +63,12 @@
              paused: "Talk paused.", unavailable: "Talk is unavailable."})[s] || "";
   }
 
-  function rpc(method, body) {
+  function rpc(method, body, timeoutMs) {
     var lucy = agent();
     if (!room || !lucy) { return Promise.reject(new Error("not connected")); }
-    return room.localParticipant.performRpc({destinationIdentity: lucy, method: method,
-                                             payload: JSON.stringify(body || {})})
+    var req = {destinationIdentity: lucy, method: method, payload: JSON.stringify(body || {})};
+    if (timeoutMs) { req.responseTimeout = timeoutMs; }
+    return room.localParticipant.performRpc(req)
       .then(function (r) { try { return JSON.parse(r); } catch (e) { return {}; } });
   }
 
@@ -115,9 +122,77 @@
       .catch(function () { show({state: "paused", message: MSG.renew}); });
   }
 
+  // ---- playout probe (approximate; numbers only)
+  var probe = null;
+  var PROBE = {tickMs: 20, micOn: 0.02, lucyOn: 0.01, micEndMs: 400, lucyGapMs: 300,
+               lucySilentMs: 150};
+  function level(an, buf) {
+    an.getFloatTimeDomainData(buf);
+    var sum = 0;
+    for (var i = 0; i < buf.length; i++) { sum += buf[i] * buf[i]; }
+    return Math.sqrt(sum / buf.length);
+  }
+  function meterFor(ctx, track) {
+    try {
+      var src = ctx.createMediaStreamSource(new MediaStream([track]));
+      var an = ctx.createAnalyser();
+      an.fftSize = 1024;
+      src.connect(an);
+      return {an: an, buf: new Float32Array(an.fftSize)};
+    } catch (e) { return null; }
+  }
+  function report(m, ms) {
+    if (!(ms >= 0) || ms > 120000) { return; }
+    rpc("lucy.playout", {m: m, s: Math.round(ms) / 1000}).catch(function () {});
+  }
+  function probeStart() {
+    if (probe) { return; }
+    var Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) { return; }
+    try { probe = {ctx: new Ctx(), mic: null, lucy: null, timer: null, micLoudAt: 0,
+                   micActive: false, micEndAt: 0, lucyLoudAt: 0, lucyAudible: false,
+                   bargeAt: 0}; } catch (e) { probe = null; return; }
+    probe.timer = setInterval(probeTick, PROBE.tickMs);
+  }
+  function probeAttach(kind, track) {
+    if (!probe || !track) { return; }
+    if (probe.ctx.state === "suspended" && probe.ctx.resume) { probe.ctx.resume(); }
+    probe[kind] = meterFor(probe.ctx, track);
+  }
+  function probeTick() {
+    var p = probe, now = performance.now();
+    if (!p) { return; }
+    var micLoud = p.mic && !muted && level(p.mic.an, p.mic.buf) > PROBE.micOn;
+    var lucyLoud = p.lucy && level(p.lucy.an, p.lucy.buf) > PROBE.lucyOn;
+    if (micLoud) {
+      if (!p.micActive && p.lucyAudible) { p.bargeAt = now; }  // speaking over Lucy
+      p.micActive = true; p.micLoudAt = now;
+    } else if (p.micActive && now - p.micLoudAt >= PROBE.micEndMs) {
+      p.micActive = false; p.micEndAt = p.micLoudAt;  // the owner's speech ended here
+    }
+    if (lucyLoud) {
+      if (!p.lucyAudible && now - p.lucyLoudAt >= PROBE.lucyGapMs && p.micEndAt &&
+          !p.micActive) {
+        report("end_to_audible_s", now - p.micEndAt);
+        p.micEndAt = 0;
+      }
+      p.lucyAudible = true; p.lucyLoudAt = now;
+    } else if (p.lucyAudible && now - p.lucyLoudAt >= PROBE.lucySilentMs) {
+      p.lucyAudible = false;
+      if (p.bargeAt) { report("barge_to_silence_s", p.lucyLoudAt - p.bargeAt); p.bargeAt = 0; }
+    }
+  }
+  function probeStop() {
+    if (!probe) { return; }
+    clearInterval(probe.timer);
+    try { probe.ctx.close(); } catch (e) { /* closed */ }
+    probe = null;
+  }
+
   function start() {
     if (room) { return Promise.resolve(); }
     show({state: "thinking", message: "Starting Talk…"});
+    probeStart();  // inside the click: the browser allows audio analysis
     return fetch("/lucy/session", {method: "POST", credentials: "same-origin",
       headers: {"Content-Type": "application/json"}, body: JSON.stringify({mode: "talk"})})
       .then(function (r) {
@@ -148,6 +223,7 @@
             var el = track.attach();
             el.setAttribute("data-lucy-voice", "1");
             document.body.appendChild(el);
+            probeAttach("lucy", track.mediaStreamTrack);
           }
         });
         r.on(LivekitClient.RoomEvent.Disconnected, function () { stopLocal(); });
@@ -156,12 +232,15 @@
           room = r;
           return waitForAgent(r);
         }).then(function () {
-          return rpc("lucy.set_mode", {mode: "talk"});
+          return rpc("lucy.set_mode", {mode: "talk"}, 20000);  // claim, fence, first block
         }).then(function (res) {
           if (!res || !res.ok) { throw new Error(MSG.refused); }  // the worker said why
           scheduleRenewal(s.expires_in || 600);
           return r.localParticipant.setMicrophoneEnabled(true, {echoCancellation: true,
-            noiseSuppression: true, autoGainControl: true}).catch(function () {
+            noiseSuppression: true, autoGainControl: true}).then(function (pub) {
+              var t = pub && pub.track ? pub.track.mediaStreamTrack : null;
+              probeAttach("mic", t);
+            }, function () {
               throw new Error(MSG.mic);
             });
         });
@@ -194,6 +273,7 @@
     var els = document.querySelectorAll("[data-lucy-voice]");
     for (var i = 0; i < els.length; i++) { els[i].remove(); }
     room = null; meta = null; muted = false;
+    probeStop();
   }
 
   function end() {

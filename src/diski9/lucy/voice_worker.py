@@ -36,12 +36,20 @@ from . import voice_log
 from .voice import TurnTimeline, VoiceController, authorised_text, covered_audio
 from .voice_budget import VoiceLimits, VoiceMeter, VoiceRefused
 from .voice_config import VOICE_FEATURE, VoiceConfig, VoiceUnavailable, require_talk
+from .voice_timeline import Timeline
 
 log = logging.getLogger(__name__)
 
 STATE_TOPIC = "lucy.voice"  # interaction states (content-free JSON) to the browser
 RECONNECT_GRACE_S = 30  # a dropped window may rejoin the same room within this
-RPC = ("lucy.set_mode", "lucy.mute", "lucy.stop_speaking", "lucy.renew", "lucy.end")
+RPC = (
+    "lucy.set_mode",
+    "lucy.mute",
+    "lucy.stop_speaking",
+    "lucy.renew",
+    "lucy.end",
+    "lucy.playout",
+)  # the last: content-free browser timings (Gate L1 timeline)
 KEYS = ("DEEPGRAM_API_KEY", "CARTESIA_API_KEY")
 _CLASSES: dict = {}
 
@@ -253,10 +261,14 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
     from .exclusive import claim_talk, locks_for
 
     locks = locks_for(handler.runtime.repo_for(owner))
+    timeline = Timeline.from_env()  # content-free; a file only in a launcher Talk session
+    timeline.event("worker", state="talk_room")
+    meter.on_event = timeline.event
     controller = VoiceController(bridge=bridge, meter=meter, publish_state=state,
                                  set_audio_input=set_audio, clock=time.monotonic,
                                  idle_s=limits.idle_s, renew_check=bridge.talk_allowed,
-                                 claim=lambda: claim_talk(locks, owner.user_id))  # fmt: skip
+                                 claim=lambda: claim_talk(locks, owner.user_id),
+                                 event=timeline.event)  # fmt: skip
 
     paused = {"state": "paused", "reason": "budget",
               "message": "Lucy's voice paused: the allowance for speech is used up. Her full "
@@ -306,7 +318,11 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
             session.interrupt()
             return json.dumps({"ok": True})
         if method == "lucy.renew":
-            return json.dumps({"ok": bridge.renew(str(body.get("metadata", "")))})
+            ok = bridge.renew(str(body.get("metadata", "")))
+            timeline.event("renewal", ok=bool(ok))
+            return json.dumps({"ok": ok})
+        if method == "lucy.playout":  # numbers only; anything else is ignored
+            return json.dumps({"ok": timeline.browser(body if isinstance(body, dict) else {})})
         if method == "lucy.end":
             await controller.set_mode("chat")
             meter.close()

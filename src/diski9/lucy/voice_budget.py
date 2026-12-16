@@ -31,6 +31,7 @@ Nothing here talks to a provider; the meter only reserves, counts and settles.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import math
 import threading
@@ -100,6 +101,18 @@ class VoiceMeter:
         # this session (a superseded or stale session reserves nothing further)
         self.exclusive: Callable[[], bool] | None = None
         self.settled: list[dict] = []  # content-free record of what was settled (diagnostics)
+        # Gate L1 preparation: content-free timeline events (reservations, settlements)
+        self.on_event: Callable[..., None] | None = None
+
+    def _emit(self, name: str, **fields) -> None:
+        if self.on_event is not None:
+            with contextlib.suppress(Exception):  # diagnostics never affect metering
+                self.on_event(name, **fields)
+
+    def _authority(self) -> bool:
+        """B1 + claim-loss fencing: this session's Talk claim lease is current (in memory;
+        never blocks). Always True when no claim is in use (offline tests)."""
+        return self.exclusive is None or bool(self.exclusive())
 
     # ------------------------------------------------------------ reservations
     def _units(self, op: str, size: int) -> dict:
@@ -108,7 +121,8 @@ class VoiceMeter:
         return {"cartesia_characters": size}
 
     def _reserve(self, op: str, size: int) -> _Open:
-        if self.exclusive is not None and not self.exclusive():
+        if not self._authority():
+            self._emit("voice_refused", op=op, reason="superseded")
             raise VoiceRefused("superseded")
         try:
             self.authorise()
@@ -127,10 +141,13 @@ class VoiceMeter:
         try:
             self.repo.reserve_voice(vid, r, user_id=self.owner_id, assistant=self.assistant)
         except budget.BudgetRefused as exc:
+            self._emit("voice_refused", op=op, reason=exc.reason)
             raise VoiceRefused(exc.reason) from None
         except Exception:  # noqa: BLE001 - ledger unavailable: nothing billable starts
             log.warning("lucy voice: a voice reservation could not be recorded")
+            self._emit("voice_refused", op=op, reason="unavailable")
             raise VoiceRefused("unavailable") from None
+        self._emit("voice_reserved", op=op, size=size, usd=float(reserved))
         return _Open(vid, op, est, reserved, self.mono(), size)
 
     def _settle(self, o: _Open, used: int) -> None:
@@ -145,6 +162,8 @@ class VoiceMeter:
                                    assistant=self.assistant, at=self.clock())  # fmt: skip
             self.settled.append({"op": o.operation, "used": used, "basis": st.charge_basis,
                                  "usd": str(st.cap_relevant_usd)})  # fmt: skip
+            self._emit("voice_settled", op=o.operation, used=used, basis=st.charge_basis,
+                       usd=float(st.cap_relevant_usd))  # fmt: skip
         except Exception:  # noqa: BLE001 - left for the sweep: settled in full, once
             log.warning("lucy voice: a voice settlement was not recorded (the abandoned "
                         "sweep charges the full reservation)")  # fmt: skip
@@ -180,6 +199,8 @@ class VoiceMeter:
         """May ``seconds`` of audio be sent to recognition? Consumes reserved block time;
         moves to a block reserved ahead when the current one is full. False: drop it."""
         seconds = max(0.0, float(seconds))
+        if not self._authority():
+            return False  # claim lease lapsed or lost: no audio, whatever is reserved
         with self._lock:
             while True:
                 b = self.current
@@ -268,6 +289,8 @@ class VoiceMeter:
         chars = int(chars)
         if chars <= 0:
             return True
+        if not self._authority():
+            return False
         with self._lock:
             if self.closed or self.tts_sent + chars > self.limits.session_tts_chars:
                 return False

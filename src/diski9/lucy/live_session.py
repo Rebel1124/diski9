@@ -38,6 +38,24 @@ Safeguards:
   authorised US$20 (``require_authorised_ceiling``).
 * Sign-in settings come from the main checkout's ``.env`` by an allowlist (Supabase Auth
   and the app's session keys only; never its database URL or any provider key).
+* CP9.8 Gate L1 preparation - the evaluation programme (P9-CP98-L1-CAP). The programme
+  maximum (US$5.5675, P9-CP97-4C-ACCEPT) was managed by session caps and reconciliation;
+  ``preflight`` and ``start`` now establish it from the ledger, read-only: the recorded
+  total (US$1.023722 before 14 Dec 2026 10:37:12 UTC, the CP9.7 programme anchor, plus every
+  cap-relevant ledger amount since), every still-open reservation at its full amount (the
+  most an unknown-usage settlement can charge) and any running research. The session cap
+  (``--cap`` or US$3) must fit inside both the remaining programme allowance and the
+  remaining month (US$20 less month-to-date commitments); otherwise nothing starts and
+  the owner decides. The cap becomes the session ceiling as before, so the lowest
+  applicable allowance is what every reservation is checked against.
+* One evaluation session at a time: ``start`` holds a PostgreSQL advisory lock on the
+  evaluation database for the whole session; a second ``start`` is refused, so no
+  concurrent session can raise the ceiling for itself. A session never crosses a budget
+  month (Africa/Johannesburg): ``start`` refuses within ``MONTH_MARGIN_H`` hours of the
+  month end and stops the session ``MONTH_STOP_MIN`` minutes before it (month-to-date
+  resets at the boundary, which would otherwise widen the ceiling).
+* Talk sessions write a content-free timeline (``lucy.voice_timeline``) beside the
+  session record; ``reconcile`` summarises it with the ledger.
 """
 
 from __future__ import annotations
@@ -71,6 +89,14 @@ YOUR_VIEW_APPLY_FLAG = "DISKI9_LUCY_YOUR_VIEW_APPLY"
 # development-round visibility (``diski9.backend.dev_visibility.FLAG``; a test keeps them equal)
 DEV_ROUNDS_FLAG = "DISKI9_SHOW_DEVELOPMENT_ROUNDS"
 SESSION_CAP_USD = Decimal("3.00")
+# CP9.7 evaluation programme (P9-CP97-4C-ACCEPT; carried into CP9.8 by P9-CP98-L1-CAP):
+# the total recorded before the anchor plus every cap-relevant ledger amount since
+PROGRAMME_MAX_USD = Decimal("5.5675")
+PROGRAMME_ANCHOR = "2026-12-14T10:37:12+00:00"
+PROGRAMME_BEFORE_ANCHOR_USD = Decimal("1.023722")
+SESSION_LOCK = "diski9.evaluation.session"  # one launcher session at a time
+MONTH_MARGIN_H = 3  # start refused this close to the budget month end
+MONTH_STOP_MIN = 10  # a running session stops this long before the month end
 # The controlled acceptance session runs the default, most conservative activity limits
 # (historical counting, one fact-check in flight). It does not decide the hosted private
 # owner configuration (``private``), which needs its own owner decision (P9-C3M-LIMITS).
@@ -152,6 +178,55 @@ def session_ceiling(committed_usd: Decimal, cap: Decimal = SESSION_CAP_USD) -> D
     return min(APPLICATION_CEILING_USD, (committed_usd + cap).quantize(Decimal("0.01")))
 
 
+def programme_check(
+    cap: Decimal,
+    *,
+    programme_spent: Decimal,
+    open_usd: Decimal,
+    month_committed: Decimal,
+    running_research: int,
+) -> tuple[dict, list[str]]:
+    """Fail closed (P9-CP98-L1-CAP): the session cap must fit inside the remaining programme
+    allowance (open reservations counted at their full amount) and the remaining month.
+    Returns the figures and the problems (empty: the cap fits everything)."""
+    from diski9.match_research.budget import APPLICATION_CEILING_USD
+
+    q = Decimal("0.000001")
+    prog_left = (PROGRAMME_MAX_USD - programme_spent - open_usd).quantize(q)
+    month_left = (APPLICATION_CEILING_USD - month_committed).quantize(q)
+    allowed = min(cap, prog_left, month_left, APPLICATION_CEILING_USD)
+    problems = []
+    if running_research:
+        problems.append(f"{running_research} research run(s) still running")
+    if cap > prog_left:
+        problems.append(f"the cap US${cap:.2f} is more than the programme allowance left "
+                        f"(US${prog_left})")  # fmt: skip
+    if cap > month_left:
+        problems.append(f"the cap US${cap:.2f} is more than the month allowance left "
+                        f"(US${month_left})")  # fmt: skip
+    figures = {"programme_max_usd": str(PROGRAMME_MAX_USD),
+               "programme_spent_usd": str(programme_spent.quantize(q)),
+               "open_reservations_usd": str(open_usd.quantize(q)),
+               "programme_left_usd": str(prog_left), "month_committed_usd":
+               str(month_committed.quantize(q)), "month_left_usd": str(month_left),
+               "cap_usd": str(cap),
+               "effective_allowance_usd": str(max(allowed, Decimal(0)))}  # fmt: skip
+    return figures, problems
+
+
+def month_end(now: datetime) -> datetime:
+    """The end of the budget month containing ``now`` (the ledger's own month)."""
+    from diski9.match_research.budget import BudgetConfig, periods
+
+    return periods(now, BudgetConfig().timezone).month_end
+
+
+def month_ok(now: datetime) -> bool:
+    from datetime import timedelta
+
+    return month_end(now) - now >= timedelta(hours=MONTH_MARGIN_H)
+
+
 def migration_ok(current: str | None, your_view_apply: bool) -> bool:
     """``app_0015`` or ``app_0016`` for an ordinary session; exactly ``app_0016`` when the
     session applies Your View. Never anything else (this launcher never migrates)."""
@@ -176,6 +251,7 @@ def child_env(
     your_view_apply: bool = False,
     development_rounds: bool = False,
     voice_creds: Mapping[str, str] | None = None,
+    timeline_path: str | None = None,
 ) -> dict[str, str]:
     """The environment for the web app and the worker: the shell's environment without any
     provider, database or Lucy setting, then exactly the session's settings. The Your View
@@ -204,6 +280,8 @@ def child_env(
     if voice_creds:  # CP9.8 Stage B: Talk for this session only (``--voice``)
         env.update(voice_creds)
         env["LUCY_VOICE_ENABLED"] = "1"
+        if timeline_path:  # Gate L1: the content-free timeline beside the session record
+            env["LUCY_TIMELINE_PATH"] = timeline_path
     return env
 
 
@@ -315,6 +393,32 @@ def checks(your_view_apply: bool = False, development_rounds: bool = False,
     if not ok:
         return None
     cap = SESSION_CAP_USD if cap is None else cap
+    try:
+        pos = _programme(appdb_url, owner)
+    except Exception:  # noqa: BLE001 - unknown means refuse
+        _say(False, "evaluation programme read from the ledger")
+        return None
+    figures, pproblems = programme_check(cap, month_committed=committed, **pos)
+    _say(True, f"programme US${figures['programme_spent_usd']} spent + US$"
+               f"{figures['open_reservations_usd']} open of US${PROGRAMME_MAX_USD}: "
+               f"US${figures['programme_left_usd']} left; month left US$"
+               f"{figures['month_left_usd']}")  # fmt: skip
+    for pr in pproblems:
+        ok &= _say(False, pr + " - nothing starts; the owner decides (no limit is raised)")
+    if not pproblems:
+        eff = figures["effective_allowance_usd"]
+        _say(True, f"the cap US${cap:.2f} fits the programme, the month and the session "
+                   f"cap (effective allowance US${eff})")  # fmt: skip
+    now = datetime.now(UTC)
+    ok &= _say(month_ok(now), f"at least {MONTH_MARGIN_H} h before the budget month ends "
+               f"({month_end(now).isoformat()})")  # fmt: skip
+    from diski9.match_research.budget import review_point_reached
+
+    if review_point_reached(committed + cap):
+        _say(True, "NOTICE the US$16 monthly review point could be reached in this session "
+             "(a notice, not a limit)")  # fmt: skip
+    if not ok:
+        return None
     ceiling = session_ceiling(committed, cap)
     _say(True, f"month to date US${committed:.2f}; session ceiling US${ceiling:.2f} "
                f"(cap US${cap:.2f}, never above US$20)")  # fmt: skip
@@ -328,7 +432,7 @@ def checks(your_view_apply: bool = False, development_rounds: bool = False,
             "committed": committed, "ceiling": ceiling,
             "your_view_apply": your_view_apply,
             "development_rounds": development_rounds, "voice_creds": vcreds,
-            "cap": cap}  # fmt: skip
+            "cap": cap, "programme": figures}  # fmt: skip
 
 
 def voice_prices_ok() -> bool:
@@ -387,6 +491,76 @@ def _owner_and_month(appdb_url: str):
         eng.dispose()
 
 
+def programme_position(conn, owner: str) -> dict:
+    """Read-only ledger figures for :func:`programme_check`."""
+    from sqlalchemy import text
+
+    from diski9.match_research.budget import open_reserved
+
+    def one(sql, **kw):
+        return conn.execute(text(sql), {"u": owner, **kw}).scalar_one()
+
+    since = Decimal(str(one(
+        "SELECT coalesce(sum(cap_relevant_usd), 0) FROM match_research.usage_ledger "
+        "WHERE user_id = :u AND at >= CAST(:t AS timestamptz)", t=PROGRAMME_ANCHOR)))  # fmt: skip
+    open_ledger = Decimal(str(one(
+        "SELECT coalesce(sum((r.units->>'reserved_usd')::numeric), 0) FROM "
+        "match_research.usage_ledger r WHERE r.user_id = :u AND r.units->>'kind' = "
+        "'reservation' AND r.units->>'charge_model' = 'usage_v2' AND NOT EXISTS (SELECT 1 "
+        "FROM match_research.usage_ledger s WHERE s.user_id = :u AND s.units->>'kind' = "
+        "'settlement' AND s.units->>'lookup_id' = r.units->>'lookup_id')")))  # fmt: skip
+    running = [pv for (pv,) in conn.execute(text(
+        "SELECT provider FROM match_research.runs WHERE status = 'running' AND user_id = :u"),
+        {"u": owner})]  # fmt: skip
+    return {"programme_spent": PROGRAMME_BEFORE_ANCHOR_USD + since,
+            "open_usd": open_ledger + Decimal(str(open_reserved(running))),
+            "running_research": len(running)}  # fmt: skip
+
+
+def _programme(appdb_url: str, owner: str) -> dict:
+    from sqlalchemy import text
+
+    eng = _engine(appdb_url)
+    try:
+        with eng.connect() as conn:
+            conn.execute(text("SET TRANSACTION READ ONLY"))
+            return programme_position(conn, owner)
+    finally:
+        eng.dispose()
+
+
+def session_lock(appdb_url: str):
+    """Take the one-evaluation-session lock (a PostgreSQL advisory lock on a dedicated
+    connection, held until :func:`release_lock` or the process ends). None: another
+    session holds it (or the database cannot say: refuse)."""
+    from sqlalchemy import text
+
+    eng = _engine(appdb_url)
+    try:
+        conn = eng.connect()
+        got = conn.execute(text("SELECT pg_try_advisory_lock(hashtextextended(:k, 0))"),
+                           {"k": SESSION_LOCK}).scalar()  # fmt: skip
+        conn.commit()
+    except Exception:  # noqa: BLE001 - unknown means refuse
+        eng.dispose()
+        return None
+    if not got:
+        conn.close()
+        eng.dispose()
+        return None
+    return (eng, conn)
+
+
+def release_lock(lock) -> None:
+    if lock is None:
+        return
+    eng, conn = lock
+    with contextlib.suppress(Exception):
+        conn.close()  # a session-level advisory lock ends with its connection
+    with contextlib.suppress(Exception):
+        eng.dispose()
+
+
 # ------------------------------------------------------------------ commands
 def cmd_preflight(args) -> int:
     print("Preflight: no provider call, no LiveKit connection, nothing written.")
@@ -394,7 +568,12 @@ def cmd_preflight(args) -> int:
                getattr(args, "development_rounds", False),
                **({"voice": True} if getattr(args, "voice", False) else {}),
                **({"cap": args.cap} if getattr(args, "cap", None) else {}))  # fmt: skip
-    return 0 if c is not None else 1
+    if c is None:
+        return 1
+    lock = session_lock(c["appdb_url"])
+    _say(lock is not None, "no other evaluation session is running (session lock free)")
+    release_lock(lock)
+    return 0 if lock is not None else 1
 
 
 def _update_record(path: Path, **fields) -> None:
@@ -514,6 +693,7 @@ def supervise(
     poll_s: float = 0.25,
     on_ready=None,
     echo=print,
+    deadline: datetime | None = None,
 ) -> int:
     """Start the children, wait (bounded) until every readiness check passes, then keep
     watching until Ctrl-C. Stops everything on a failed start, an unexpected child exit
@@ -561,6 +741,9 @@ def supervise(
             if stop["requested"]:
                 reason = "owner_stop" if ready_at else "owner_stop_before_ready"
                 break
+            if deadline is not None and datetime.now(UTC) >= deadline:
+                reason = "month_boundary"  # never cross a budget month (ceiling would widen)
+                break
             if ready_at is None:
                 failed = [label for label, check in ready_checks if not check(monitors)]
                 if not failed:
@@ -588,7 +771,7 @@ def supervise(
     gone = "and their child processes ended"
     echo(f"STOPPED ({reason}): both services {gone}; ports "
          f"{'released' if released else 'STILL IN USE - check before restarting'}.")  # fmt: skip
-    if ready_at and reason == "owner_stop":
+    if ready_at and reason in ("owner_stop", "month_boundary"):
         echo("Run: uv run --no-sync python -m diski9.lucy.live_session reconcile")
         return 0
     echo("FAILED TO START or stopped abnormally: nothing further runs. See the session "
@@ -632,6 +815,20 @@ def cmd_start(args) -> int:
     if busy:
         print(f"REFUSED: port(s) {busy} already in use; nothing was started.")
         return 1
+    lock = session_lock(c["appdb_url"])
+    if lock is None:
+        print("REFUSED: another evaluation session holds the session lock (or the database "
+              "could not confirm it is free); nothing was started.")  # fmt: skip
+        return 1
+    try:
+        return _start(args, c)
+    finally:
+        release_lock(lock)
+
+
+def _start(args, c: dict) -> int:
+    from datetime import timedelta
+
     EVAL.mkdir(parents=True, exist_ok=True)
     started = datetime.now(UTC)
     marker = EVAL / f"session-{started:%Y%m%dT%H%M%SZ}.json"
@@ -641,13 +838,16 @@ def cmd_start(args) -> int:
                                   "your_view_apply": c["your_view_apply"],
                                   "development_rounds": c["development_rounds"],
                                   "session_cap_usd": str(c.get("cap", SESSION_CAP_USD)),
+                                  "programme_before": c.get("programme"),
                                   "status": "starting"}))  # fmt: skip
+    timeline = marker.with_name(marker.stem + "-timeline.jsonl")
     secret = secrets.token_urlsafe(48)
     env = child_env(os.environ, creds=c["creds"], auth=c["auth"], appdb_url=c["appdb_url"],
                     store_url=f"sqlite:///{STORE}", secret=secret,
                     ceiling=c["ceiling"], your_view_apply=c["your_view_apply"],
                     development_rounds=c["development_rounds"],
-                    voice_creds=c.get("voice_creds") or None)  # fmt: skip
+                    voice_creds=c.get("voice_creds") or None,
+                    timeline_path=str(timeline) if c.get("voice_creds") else None)  # fmt: skip
     check_env = {**env, "PGOPTIONS": "-c default_transaction_read_only=on"}
     rc = subprocess.run([sys.executable, "-m", "diski9.lucy.live_session", "buildcheck"],
                         env=check_env, timeout=180).returncode  # fmt: skip
@@ -684,7 +884,7 @@ def cmd_start(args) -> int:
         [("web", [diski9, "serve", "--port", str(args.port)], False),
          ("worker", [sys.executable, "-m", "diski9.lucy.worker", "start"], True)],
         env, ready_checks=checks_, record=marker, ports=(args.port, WORKER_PORT),
-        on_ready=ready,
+        on_ready=ready, deadline=month_end(started) - timedelta(minutes=MONTH_STOP_MIN),
     )  # fmt: skip
 
 
@@ -715,6 +915,7 @@ def cmd_reconcile(_args) -> int:
                 "AND created_at >= :t"),
                 {"u": m["owner"], "t": m["started_at"]}).scalar()  # fmt: skip
             yv = _your_view_since(conn, m["owner"], m["started_at"])
+            prog_after = programme_position(conn, m["owner"])
             # CP9.7 Stage 4C (R-4C-2): reassessment rejections since the start, as the
             # codes stored with their notices (no conversation content)
             diag = [
@@ -727,7 +928,15 @@ def cmd_reconcile(_args) -> int:
     finally:
         eng.dispose()
     s = summarise(rows)
+    tl = timeline_summary(markers[-1], s)
     print(json.dumps({**s, "research_runs": {k: v for k, v in runs},
+                      "programme_after": {
+                          "spent_usd": str(prog_after["programme_spent"]),
+                          "open_reservations_usd": str(prog_after["open_usd"]),
+                          "max_usd": str(PROGRAMME_MAX_USD),
+                          "within_max": prog_after["programme_spent"] + prog_after["open_usd"]
+                          <= PROGRAMME_MAX_USD},
+                      "voice_timeline": tl,
                       "conversation_turns": turns, "session_cap_usd": str(SESSION_CAP_USD),
                       "your_view_apply": bool(m.get("your_view_apply")),
                       "development_rounds": bool(m.get("development_rounds")),
@@ -743,6 +952,10 @@ def cmd_reconcile(_args) -> int:
         print(f"CHECK: {len(acc['missing_or_partial'])} charged conversation exchange(s) "
               f"without a saved exchange (US${acc['missing_usd']}); see "
               "conversation_accounting.missing_or_partial")  # fmt: skip
+    ok &= prog_after["programme_spent"] + prog_after["open_usd"] <= PROGRAMME_MAX_USD
+    if tl is not None and not tl["matches_ledger"]:
+        print("CHECK: the voice timeline and the ledger disagree on voice reservations "
+              "(diagnostic only; the ledger is authoritative)")  # fmt: skip
     ok &= yv is None or (
         not yv["not_persisted"] and (yv["applications"] == 0 or bool(m.get("your_view_apply")))
     )
@@ -750,6 +963,22 @@ def cmd_reconcile(_args) -> int:
           "Your View application is not reflected in the saved Your View or was made without "
           "this session's switch")  # fmt: skip
     return 0 if ok else 1
+
+
+def timeline_summary(marker: Path, ledger: dict) -> dict | None:
+    """The Talk timeline beside a session record, summarised (None: no Talk timeline),
+    with a cross-check of its voice reservations against the ledger's."""
+    from .voice_timeline import read
+    from .voice_timeline import summarise as summarise_timeline
+
+    path = marker.with_name(marker.stem + "-timeline.jsonl")
+    if not path.is_file():
+        return None
+    out = summarise_timeline(read(path))
+    out["matches_ledger"] = sum(out["voice"]["reserved"].values()) == ledger["voice_reserved"]
+    out["d2_reference"] = {"first_audio_target_s": 2.0, "exception": "open",
+                           "interruption_target_s": 0.5}  # fmt: skip
+    return out
 
 
 def _accounting(conn, m: dict, marker: Path, rows: list[dict]) -> dict:

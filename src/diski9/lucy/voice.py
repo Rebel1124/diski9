@@ -29,6 +29,7 @@ acknowledgement or notice - can bypass the voice meter.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import itertools
 import json
 import logging
@@ -37,6 +38,7 @@ from collections.abc import AsyncIterable, AsyncIterator, Callable
 from dataclasses import dataclass, field
 
 from .engine import heard_mark
+from .exclusive import CONFIRM_TIMEOUT_S as CLAIM_CHECK_TIMEOUT_S
 from .model import StreamSink
 from .speech import SentenceStreamer, shape
 from .voice_budget import VoiceRefused
@@ -355,8 +357,11 @@ class VoiceController:
                  set_audio_input: Callable[[bool], object],
                  clock: Callable[[], float] = time.monotonic, idle_s: float = 600,
                  renew_check: Callable[[], bool] | None = None,
-                 claim: Callable[[], object] | None = None):  # fmt: skip
+                 claim: Callable[[], object] | None = None,
+                 event: Callable[..., None] | None = None):  # fmt: skip
         self.bridge, self.meter = bridge, meter
+        # Gate L1 preparation: content-free timeline events (``lucy.voice_timeline``)
+        self._event = event
         # B1: the owner's Talk claim (``lucy.exclusive``), taken before any audio and
         # required by every voice reservation; None in tests that do not exercise it
         self.claim_fn = claim
@@ -386,11 +391,22 @@ class VoiceController:
             out |= {"reason": reason, "message": voice_message(reason)}
         await _maybe_await(self.publish_state(out))
 
+    def event(self, name: str, **fields) -> None:
+        """A content-free timeline event (never raises; names, numbers and codes only)."""
+        if self._event is not None:
+            with contextlib.suppress(Exception):  # diagnostics never affect Talk
+                self._event(name, **fields)
+
     def live_for(self, gen: int) -> Callable[[], bool]:
         return lambda: gen > self.superseded_upto
 
     def holds_claim(self) -> bool:
-        return self.talk_claim is not None and self.talk_claim.alive()
+        """In memory, never blocks: the claim's lease is current (``exclusive``)."""
+        c = self.talk_claim
+        if c is None:
+            return False
+        held = getattr(c, "held", None)
+        return bool(held()) if held is not None else bool(c.alive())
 
     def _release_claim(self) -> None:
         c, self.talk_claim = self.talk_claim, None
@@ -405,15 +421,18 @@ class VoiceController:
             if self.claim_fn is not None:  # B1: one Talk session per owner (newest wins)
                 self.talk_claim = await asyncio.to_thread(self.claim_fn)
                 if self.talk_claim is None:
+                    self.event("talk", state="refused", reason="voice_busy")
                     await self._state("paused", "voice_busy")
                     return False
             try:
                 self.meter.start_listening()  # a block is reserved before any audio flows
             except VoiceRefused as exc:
                 self._release_claim()
+                self.event("talk", state="refused", reason=exc.reason)
                 await self._state("paused", exc.reason)
                 return False
             self.mode = "talk"
+            self.event("talk", state="on")
             self.last_activity = self.clock()
             await _maybe_await(self.set_audio_input(not self.muted))
             await self._state("muted" if self.muted else "listening")
@@ -424,6 +443,7 @@ class VoiceController:
         return False
 
     async def _stop_talk(self, reason: str | None) -> None:
+        self.event("talk", state="off", reason=reason or "ended")
         self.mode = "chat"
         self.supersede()  # no further speech for anything in flight
         await _maybe_await(self.set_audio_input(False))
@@ -439,6 +459,7 @@ class VoiceController:
 
     async def set_muted(self, muted: bool) -> None:
         self.muted = bool(muted)
+        self.event("mute", muted=self.muted)
         if self.mode == "talk":
             await _maybe_await(self.set_audio_input(not self.muted))
             await self._state("muted" if self.muted else "listening")
@@ -455,9 +476,22 @@ class VoiceController:
         if self.renew_check is not None and not self.renew_check():
             await self._stop_talk("not_authorised")
             return
-        if self.talk_claim is not None and await asyncio.to_thread(self.talk_claim.superseded):
-            await self._stop_talk("superseded")  # another window took Talk over (D-7)
-            return
+        if self.talk_claim is not None:
+            # confirms the claim on its own connection (renewing its lease) and asks whether
+            # another window wants Talk; a check that hangs or fails loses the claim
+            try:
+                gone = await asyncio.wait_for(asyncio.to_thread(self.talk_claim.superseded),
+                                              CLAIM_CHECK_TIMEOUT_S)  # fmt: skip
+            except Exception:  # noqa: BLE001 - unknown means lost (fail closed)
+                gone = True
+                if hasattr(self.talk_claim, "lost"):
+                    self.talk_claim.lost = True
+            if gone:
+                lost = getattr(self.talk_claim, "lost", False)
+                self.event("claim", state="lost" if lost else "superseded")
+                # another window took Talk over (D-7), or the claim connection was lost
+                await self._stop_talk("superseded")
+                return
         if self.clock() - self.last_activity >= self.idle_s:
             await self._stop_talk("idle")
             return
@@ -514,6 +548,10 @@ class VoiceController:
             notice = CUT_SHORT if speech.stop_cause == "discarded" else CORRECTED
         if speech.tools:
             speech.timeline.kind = "analytical"
+        with contextlib.suppress(Exception):  # diagnostics never affect the turn
+            self.event("turn_result", status=str(speech.result.get("status") or "failed"),
+                       reason=speech.result.get("reason"), tools=int(speech.tools or 0),
+                       notice=_notice_code(notice))  # fmt: skip
         self.acks.last_turn_acked = speech.acked
         speech.finish(notice)
         self.last_activity = self.clock()
@@ -527,6 +565,7 @@ class VoiceController:
         tl = speech.timeline
         tl.mark("playout_end")
         self.timelines.append(tl.measures())
+        self.event("turn", interrupted=bool(interrupted), **tl.measures())
         log_timeline(tl)
         if self.mode == "talk":
             await self._state("muted" if self.muted else "listening")
@@ -562,16 +601,26 @@ class VoiceController:
         """The Stop control: silence the current reply only. The turn's analysis still
         finishes and its full reply is shown (cancelling speech is not cancelling work);
         what was heard is recorded when the transport reports the playback."""
+        self.event("stop_speaking")
         if self.current is not None:
             self.current.stopped = True
             self.current.stop_cause = "owner"
 
     async def on_interrupt(self, at: float | None = None) -> None:
         """The owner started speaking over Lucy (the transport stops playback itself)."""
+        self.event("interrupt")
         if self.current is not None:
             self.current.timeline.mark("interrupt", at)
         self.last_interrupt_at = self.clock() if at is None else at
         self.supersede()
+
+
+def _notice_code(notice: str | None) -> str | None:
+    """A spoken notice as a code (the timeline never carries its words)."""
+    if notice is None:
+        return None
+    return {CONFIRM_ON_SCREEN: "confirm_on_screen", CUT_SHORT: "cut_short",
+            CORRECTED: "corrected"}.get(notice, "refusal_or_failure")  # fmt: skip
 
 
 async def _maybe_await(x):

@@ -26,6 +26,20 @@ Backends:
   those environments have.
 
 Keys are distinct from the budget lock's (``diski9.match_research.budget:<owner>``).
+
+**Claim-loss fencing (Gate L1 preparation).** PostgreSQL releases a lock as soon as it sees
+the holder's connection die, but the holder only learns this on its next check - and a
+connection that hangs (a network partition) never answers at all. So authority is a
+*lease*: a claim is :meth:`TalkClaim.held` only for ``LEASE_S`` after the start of its last
+successful confirmation on the claim connection (about every second, bounded by
+``CONFIRM_TIMEOUT_S``). Every audio frame sent to recognition, every synthesis allowance
+and every voice reservation needs ``held()`` - an in-memory check that never blocks. A
+newcomer that takes the lock waits ``FENCE_S`` (longer than the lease) before it may
+reserve or send anything, so a stale holder whose connection died has stopped admitting
+audio before the newcomer starts. A connection that hangs simply stops renewing the lease.
+What this cannot do is make PostgreSQL release a lock held by a partitioned connection
+sooner: until it does, newcomers are refused (fail closed). Host failure, partitions and
+TCP keepalive tuning are CP9.10 operational readiness.
 """
 
 from __future__ import annotations
@@ -39,6 +53,9 @@ WANTED = "diski9.lucy.talk-wanted:"
 TURN = "diski9.lucy.turn:"
 TAKEOVER_WAIT_S = 6.0  # the holder notices within about one tick (1 s) and settles
 POLL_S = 0.1
+LEASE_S = 2.5  # a claim is held this long after its last successful confirmation began
+FENCE_S = LEASE_S + 0.5  # a newcomer waits this long after taking the lock
+CONFIRM_TIMEOUT_S = 2.0  # a confirmation that takes longer counts as lost
 
 
 # ------------------------------------------------------------------ backends
@@ -150,28 +167,62 @@ def locks_for(repo):
 
 # ------------------------------------------------------------------ Talk claim
 class TalkClaim:
-    def __init__(self, locks, handle, owner: str):
+    def __init__(self, locks, handle, owner: str, *,
+                 clock: Callable[[], float] = time.monotonic,
+                 lease_s: float = LEASE_S):  # fmt: skip
         self.locks, self.handle, self.owner = locks, handle, owner
+        self.clock, self.lease_s = clock, lease_s
         self.released = False
+        self.lost = False
+        self.valid_until = clock() + lease_s
+        self._mx = threading.Lock()
+
+    def held(self) -> bool:
+        """In memory, never blocks: confirmed within the lease, not lost, not released."""
+        return not self.released and not self.lost and self.clock() < self.valid_until
 
     def alive(self) -> bool:
-        return not self.released and self.locks.alive(self.handle)
+        """Confirm on the claim connection that the lock is still ours; renews the lease
+        from the moment the check began. A failed check loses the claim for good."""
+        if self.released or self.lost:
+            return False
+        began = self.clock()
+        with self._mx:
+            ok = self.locks.alive(self.handle)
+        if ok and not self.lost:
+            self.valid_until = began + self.lease_s
+            return True
+        self.lost = True
+        return False
 
     def superseded(self) -> bool:
         """Another session wants Talk for this owner (or this claim was lost)."""
         if not self.alive():
             return True
-        return self.locks.held_by_other(WANTED + self.owner, self.handle)
+        with self._mx:
+            return self.locks.held_by_other(WANTED + self.owner, self.handle)
 
     def release(self) -> None:
-        if not self.released:
-            self.released = True
-            self.locks.unlock(self.handle)
+        """Stop holding at once (``held()`` is False immediately); the unlock itself runs
+        on a helper thread so a hung connection can never block the caller for long."""
+        if self.released:
+            return
+        self.released = True
+
+        def unlock():
+            with self._mx:
+                self.locks.unlock(self.handle)
+
+        t = threading.Thread(target=unlock, daemon=True)
+        t.start()
+        if not self.lost:  # a lost claim's connection may hang: never wait for it
+            t.join(CONFIRM_TIMEOUT_S)
 
 
 def claim_talk(locks, owner: str, *, wait_s: float = TAKEOVER_WAIT_S,
                sleep: Callable[[float], None] = time.sleep,
-               clock: Callable[[], float] = time.monotonic) -> TalkClaim | None:  # fmt: skip
+               clock: Callable[[], float] = time.monotonic,
+               fence_s: float | None = None) -> TalkClaim | None:  # fmt: skip
     """Take the owner's Talk claim, asking a current holder to let go. ``None``: refused
     (another request is already taking over, or the holder did not let go in time)."""
     wanted = locks.try_lock(WANTED + owner)
@@ -182,7 +233,11 @@ def claim_talk(locks, owner: str, *, wait_s: float = TAKEOVER_WAIT_S,
         while True:
             h = locks.try_lock(TALK + owner)
             if h is not None:
-                return TalkClaim(locks, h, owner)
+                # fence: any earlier holder's lease has run out before this one may admit
+                # audio or reserve anything (its connection may have died unnoticed)
+                sleep(FENCE_S if fence_s is None else fence_s)
+                claim = TalkClaim(locks, h, owner, clock=clock)
+                return claim if claim.alive() else None
             if clock() >= deadline:
                 return None
             sleep(POLL_S)
@@ -219,4 +274,14 @@ class owner_turn:  # noqa: N801 - used as a context manager
             self.locks.unlock(self.handle)
 
 
-__all__ = ["TAKEOVER_WAIT_S", "TalkClaim", "TurnBusy", "claim_talk", "locks_for", "owner_turn"]
+__all__ = [
+    "CONFIRM_TIMEOUT_S",
+    "FENCE_S",
+    "LEASE_S",
+    "TAKEOVER_WAIT_S",
+    "TalkClaim",
+    "TurnBusy",
+    "claim_talk",
+    "locks_for",
+    "owner_turn",
+]

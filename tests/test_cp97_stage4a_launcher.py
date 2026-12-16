@@ -92,6 +92,18 @@ def _db(monkeypatch, current, ready=True):
     monkeypatch.setattr(migrate, "current", lambda url: current)
     monkeypatch.setattr(L, "_owner_and_month", lambda url: ("owner-1", Decimal("9.88")))
     monkeypatch.setattr(L, "your_view_ready", lambda url: seen.append(url) or ready)
+    # CP9.8 Gate L1 preparation: the launcher also reads the evaluation programme and the
+    # budget month; neither is what these tests examine (tests/test_cp98l1_prep.py does)
+    monkeypatch.setattr(
+        L,
+        "_programme",
+        lambda url, owner: {
+            "programme_spent": Decimal("0"),
+            "open_usd": Decimal("0"),
+            "running_research": 0,
+        },
+    )
+    monkeypatch.setattr(L, "month_ok", lambda now: True)
     return seen
 
 
