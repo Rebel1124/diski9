@@ -12,7 +12,7 @@ This card is a guide, not a script. Talk to Lucy as you would about a match you 
 - **Match:** use the one `fixture-check` reported as `READY`. That is Brentford v Newcastle if it is still eligible; otherwise the top-ranked match from `fixture-check --list`.
 - **Microphone:** use the one you'd use for YouTube. Headphones keep the interruption timings cleanest.
 - **Nothing else paid** that day. No research, and no other Lucy window or worker; the launcher refuses another Lucy process.
-  - Paid conversation turns count towards today's 40 lookups.
+  - Paid conversation turns count towards today's 108 lookups (P9-CP98-DAILY-108).
   - Preflight checks that at least 35 remain.
 - **LiveKit:** note the WebRTC participant minutes on the LiveKit billing page.
 - **Open and select first:** open `http://127.0.0.1:8050/lucy`, sign in, and **select the match before pressing Start talking**.

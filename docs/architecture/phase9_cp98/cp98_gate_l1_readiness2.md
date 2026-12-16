@@ -139,6 +139,8 @@ Targets and recorded exceptions are unchanged. Latency work remains Stage C.
 
 ## 7. Clarification 2: the daily lookup limit (retained)
 
+> **Superseded in part by P9-CP98-DAILY-108 (owner, 16 Dec 2026):** the launcher's sessions now allow **108** lookups a day (the code default, 40, and every other runtime are unchanged). The preflight still requires at least 35 left, and now states 108. See section 12.
+
 - The 40-a-day limit is unchanged.
 - **Preflight (`--voice`) now reads today's lookups from the ledger** (Africa/Johannesburg day), counted exactly as the limit counts them, including never-sent reservations. It refuses unless **at least 35 remain**: the card's turns plus a spoken reassessment and two fact-checks.
 - If too few remain it says so and stops. Nothing is relaxed.
@@ -204,3 +206,59 @@ The earlier 17 of 17 stand.
 The exact identifiers are in the closure report message.
 - Pushed: `b656532`, `0d7b6b6`.
 - Then this readiness commit (code and tests) and this documentation commit.
+
+## 12. Owner decision: daily lookup allowance 108 (P9-CP98-DAILY-108)
+
+**Situation.** The Mac readiness steps all passed except today's lookups: 30 of 40 had been used, leaving 10 of the 35 required.
+
+**The owner's decision:**
+- Raise the owner development and evaluation allowance to **108 a day**.
+- This is ongoing, not a one-off for today.
+- It is to be reviewed before deployment.
+- It is not a production or public-user limit.
+
+**Change (the smallest, using the existing mechanism):**
+- `live_session.SESSION_DAILY_LOOKUPS = 108` is the one definition.
+- The launcher sets it in its two child processes through the existing trusted `LUCY_DAILY_FACT_CHECKS` override. This is the same mechanism as P9-PT-LOOKUP-LIMIT-DEV, next to `LUCY_LIMITS_PROFILE=dev`.
+- A value in the owner's shell is still stripped, never inherited.
+- The code default (`BudgetConfig.daily_fact_checks = 40`) and the `dev`, `private` and `beta` profiles are unchanged. Every runtime other than the launcher's sessions keeps 40.
+- Preflight states 108 and still requires at least **35** left. On the owner's position (30 used) it reports **78** left.
+
+**Unchanged:**
+- Chat 30 and Talk 45 per 600 s on one count;
+- the daily count and its reset (Africa/Johannesburg day; every lookup reservation counted, including never-sent ones);
+- the US$0.30 reservation, 108,000 tokens, US$2.50 cap, US$3 session maximum, US$6.50 programme, US$16 review point and US$20 ceiling;
+- prices and every safeguard.
+
+No lookup or financial record was touched.
+
+**Tests (offline and PostgreSQL):**
+- The launcher sets 108 and strips an inherited value. Without it, `dev`, `private` and `beta` keep 40.
+- The 108th lookup is admitted and the 109th refused, for Chat and for Talk.
+- Chat, Talk and fact-checks share the allowance.
+- The previous day doesn't count.
+- The rolling window still refuses at 45, well before 108.
+- The money ceiling still refuses before the allowance.
+- Concurrency on PostgreSQL: with 107 used today, 6 simultaneous Chat and Talk turns admit exactly one.
+- Preflight: 30 used leaves 78; 73 used leaves 35 (admitted); 74 used is refused.
+- Simulation C: 70 utterances in 6 minutes are now refused by the 45 guard (25 refusals), never past the cap.
+- Simulation C-day: 110 turns over about 38 minutes, spoken and typed mixed, under 30 per 600 s. 108 are admitted, then 2 are refused `daily_limit`.
+
+**Targeted regression:**
+
+| Run | Result |
+|---|---|
+| 22 offline files (CP9.8, launchers, development rounds, C3-M, Lucy core, research evaluation) | 450 passed |
+| 6 PostgreSQL files (CP9.8 guard, launchers, C3-M, research budget) | 50 passed |
+
+Lint, format and whitespace are clean.
+
+**Stage C review (updated, P9-CP98-STAGEC-REVIEW-2).** Assess both the 108-a-day allowance and the Talk window of 45 per 600 s, against:
+- representative owner usage;
+- weekly research;
+- portfolio discussion;
+- YouTube preparation and recording;
+- natural conversation frequency;
+- actual expenditure.
+
+The rolling windows are not changed now. Final production limits need evidence and a separate owner decision before deployment.
