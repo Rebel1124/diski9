@@ -44,7 +44,7 @@
 | Remote HEAD (pushed) | `15aee2c` (code identical to `63e72f1`) |
 | Local review commits (unpushed, unchanged) | `713048e` (authoritative run 3 diagnostic), `14cd77f`, `78c9537` |
 | K1 starting point | `78c9537`, clean working tree |
-| K1 commit | the local commit that adds this report (on top of `78c9537`; unpushed) |
+| K1 commit | `dd942ab` (on top of `78c9537`; unpushed) |
 | Pinned SDK | LiveKit Agents 1.9.1 (`pyproject.toml` and `uv.lock` unchanged) |
 | Migration head | `app_0016` (unchanged) |
 
