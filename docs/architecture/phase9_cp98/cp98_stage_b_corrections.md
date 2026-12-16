@@ -5,7 +5,7 @@
 - **Date:** 15 December 2026
 - **Prepared by:** Claude Code, for independent review and owner decision
 - **Authority:** P9-CP98-B-REVIEW (owner and ChatGPT review of Stage B) and the owner's capacity decision P9-CP98-B3-CAPACITY.
-- **Status:** implemented and tested offline. Local commits only (`[skip ci]`), **not pushed**. Stage B is **not yet accepted**.
+- **Status:** implemented and tested offline. **Stage B formally accepted as an offline implementation checkpoint (owner, 16 Dec 2026; P9-CP98-B-ACCEPT)**; Gate L1 cap US$2.50 approved in principle (P9-CP98-L1-CAP). Pushed with the acceptance record (no CI). Live behaviour is established only at Gate L1.
 - **What offline evidence cannot show:** live provider behaviour, latency, recognition accuracy or conversational quality. No paid call, provider change, CI run or database migration was made. The owner's evaluation database and ledger live on the owner's Mac and were not reachable from this work: they are unchanged.
 
 **Correction to my earlier message:** Stage B had **seven** local commits after `881a341`, not eight.
