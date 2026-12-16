@@ -40,9 +40,11 @@
 
 **1. F1 is larger and more specific than first reported.** I reconciled the full run 3 worker log against the engine code. Results:
 - **19 of the 51 admitted turns were queued** behind a turn that was still being processed. Each began within 0.25 s of the previous turn ending. Two more began within 0.6 s.
-- Each queued utterance superseded the answer being prepared. As a result, **15 of the 37 "completed" answers were superseded before release and probably never spoken**. The browser measured exactly 21 audible onsets, which is consistent with about 22 answers being heard.
-- **9 queued utterances were themselves superseded while waiting**, and no log or timeline event records why. Six of them were followed by 30–72 s of silence. These are the "stuck thinking" episodes.
-- The most likely cause fits the code: LiveKit cancels the pending reply when the owner makes any sound for 0.5 s (interruption mode `vad`), and the controller then admits nothing for what was said. [P]
+- Each queued utterance superseded the answer being prepared. **The timeline (§1.4a) confirms that 16 of the 37 "completed" answers were never audible; 1 more is uncertain, and 20 were heard.** The 21 audible onsets are those 20 answers plus the spoken failure notice.
+- **9 queued utterances were themselves superseded while waiting.**
+  - In 3 of them, the browser shows the owner was speaking at that moment, and that speech became the next answered turn. LiveKit cancelled the pending reply on the new speech, and the earlier question was lost rather than combined.
+  - The other 6 were followed by 30–72 s of silence. These are the "stuck thinking" episodes. Their exact trigger is still unrecorded.
+- The most likely cause fits the code: LiveKit cancels the pending reply when the owner speaks or makes any sound for 0.5 s (interruption mode `vad`). [P, supported in 3 of 9 cases]
 
 **2. The timeline cannot settle all of this. A third defect, D-TIMELINE, is confirmed [C].**
 - The timeline writer accepts only a fixed list of event names. Utterance classifications, match-context changes, refusals, frequency-guard events, turn-detector health and back-channel gate installation are emitted under names outside that list, so they were **silently discarded**.
@@ -86,7 +88,7 @@
 | Worker log for run 3 | Pasted by the owner in the run 3 message. One line per turn: completion time, status, model calls, tools, tokens, and `ms` from reservation to result. | Analysed in full here |
 | Engine, controller and worker code at `63e72f1` (= `15aee2c`) | When a turn is reserved, superseded and released for speech | Analysed |
 | Pinned LiveKit Agents 1.9.1 source | Speech-handle creation, scheduling, interruption, user-turn completion | Analysed |
-| Timeline `session-20261216T125328Z-timeline.jsonl` | Content-free events | **Not yet available here.** No computer is attached to this session, so the Mac files can't be read directly (section 11). |
+| Timeline `session-20261216T125328Z-timeline.jsonl` | Content-free events | **Received (owner, 16 Dec 2026).** 134 lines, checked content-free on the Mac with the repository's own rules. Analysed in §1.4a; not committed to the repository. |
 | Session record JSON | Ledger reconciliation | Already reflected (owner's reconcile output) |
 | Saved conversation text | Private content | **Not requested and not used** |
 
@@ -155,7 +157,7 @@ The writer (`voice_timeline.Timeline.event`) discards any event whose name is no
 
 **The nine unexplained supersessions:**
 - **Explained [C]:** 95cdaec4 (superseded by 646fc0d5's admission) and bb8a77ce (superseded by 23ab600f's).
-- **Probably explained [P]:** 39b4ec38, probably superseded by 9037f34f's admission 0.54 s later.
+- **Probably explained [P]:** 39b4ec38, probably superseded by 9037f34f's admission 0.54 s later. *(Corrected by the timeline, §1.4a: 9037f34f's speech ended only after 39b4ec38 had been superseded. The owner was speaking at that moment, so LiveKit cancelled the pending reply on the new speech.)*
 - **No recorded cause** for the nine below: queued turns superseded while waiting, with no later admission that could have done it.
 
 | Superseded turn | Waited behind | Silence until the next admission |
@@ -222,6 +224,73 @@ The writer (`voice_timeline.Timeline.event`) discards any event whose name is no
 - whether the C3 gate was installed.
 
 R1 adds the missing events, so any recurrence is fully attributable.
+
+### 1.4a Timeline results (tests T1–T5)
+
+The timeline arrived after the rest of this report was written. It settles §1.3–1.4 and overrides them where they differ.
+
+**T4, consistency [C]:**
+- 51 `turn_result` events, in the same order and with the same statuses as the 51 log lines. Each one is 10–60 ms after its log line.
+- 5 interrupts, 25 browser measures (21 end-to-audible, 4 barge-in).
+- Synthesis settled 10,225 characters in total. Both renewals succeeded. Talk ended normally ("ended").
+
+**T3, were the superseded "completed" answers heard? No.**
+- The browser reports one audible onset each time Lucy becomes audible after the owner has spoken.
+- None of the 15 answers in §1.3 was followed by an onset before the next answer's own onset. The same holds for c06bd0cb, superseded by 40220210 0.58 s later.
+- **16 completed answers were never audible [C].**
+- 15d4ace2 is **uncertain**. Its successor was admitted 1.4 s after its release, just as its audio would have started.
+- The 21 onsets match **20 heard answers plus the spoken failure notice** (f3518d32), exactly. The 20 heard answers are: 39e85725, 797eabc5, 4b9786df, 7472373c, 5167f68d, 2f03dbfd, 6da1512e, 9037f34f, 14be9667, 23ab600f, a858da47, d9908a5d, 8537d96a, 179a4c95, 45909d68, fff6f41f, 91ceeffa, a2bf2dab, 47669fc2 and 14fe9c29.
+- **So 17 of the 37 answers Lucy prepared, 46%, were heard by nobody.**
+
+**T1, interrupt events: inconclusive, and that is itself a finding [C].**
+- There is **no `interrupt` event** in any of the 19 queued windows, although each queued turn is, by definition, the owner speaking while an answer was being prepared.
+- The interrupt hook fires only while LiveKit reports the agent as "speaking" or "thinking". Lucy's `llm_node` yields nothing until the reply is ready, so LiveKit evidently does not report "thinking" during processing [P].
+- **The hook is blind exactly when overlap happens.** R1's `admission` and `delivery_lost` events replace it.
+
+**What the browser speech-end times show [C]:**
+- Each end-to-audible measure dates the owner's **last** speech end before Lucy became audible.
+- For three of the nine waiting turns that were superseded, the owner was speaking at the moment of supersession, and that speech was then admitted and answered:
+
+| Superseded | At | The owner's speech ended | Then admitted |
+|---|---|---|---|
+| 39b4ec38 | 13:04:10.78 | 13:04:11.00 | 9037f34f at 13:04:11.34 |
+| f5946ec8 | 13:06:24.70 | 13:06:26.26 | bb8a77ce and 23ab600f at 13:06:29.7 |
+| c56c7f31 | 13:07:48.29 | 13:07:49.78 | d9908a5d at 13:07:52.10 |
+
+- This **supports M-A** in these cases: LiveKit cancelled the pending reply when the owner started speaking. The new speech **replaced** the waiting question instead of being added to it.
+- In the f5946ec8 case, **one** piece of speech produced **two** admitted turns 60 ms apart (bb8a77ce, then 23ab600f) [C, by timing]. The first was superseded by the second. The cause is probably a double commit of a single utterance [P].
+- For the six long silences (76944fc3, 1f3bf051, e5d76e00, 646fc0d5, 717131fe, bfdd9796), the speech-end evidence was overwritten by later speech. **Their trigger stays unrecorded**: M-A with the new speech not admitted, or M-B. The R1 design closes both, and the R1 events would record it.
+
+**T2, Stop:**
+- The two `stop_speaking` events (13:11:53.7 and 13:11:54.1) are not near any supersession.
+- They coincide with the switch to Leeds v Fulham, which calls the same speech stop. **Whether they were Stop presses or the match change can't be told apart [U]**, because no event names its source. That is one more instrumentation gap for R1: a `source` code on `stop_speaking`.
+
+**T5, latency decomposition [C]:**
+- From 21 audible onsets, each matched to its turn.
+- Excluded from the medians:
+  - queued turns, whose wait for the lock is counted separately;
+  - 9037f34f, the only reply that streamed: audible 1.97 s **before** its result;
+  - 8537d96a, whose onset was a resumption after barge-in;
+  - 14be9667, whose synthesis waited for the previous audio.
+
+| Stage | Median | Range | Notes |
+|---|---|---|---|
+| Owner speech end → turn admitted (endpointing, transcript, commit) | **1.1 s** | 0.95–1.7 s (fresh turns) | Queued turns 3.3–5.4 s (waiting behind the superseded answer) |
+| Engine: single call | 3.9 s | 2.3–7.3 s | Engine with tools: 5–10 s |
+| **Reply released → audible in the browser** | **1.45 s** | 1.39–1.51 s, very consistent | Synthesis first byte + LiveKit transport (Brazil) + browser playout and detection |
+| **Total for a fresh single-call turn** | **about 6.5 s** | — | Overall median 8.70 s includes tool and queued turns |
+
+**What this means:**
+- Even with a perfect engine, the two fixed stages around it (about 2.5 s) already exceed the 2 s first-audio target.
+- The 1.45 s release-to-audible stage is the most consistent and the least explained. It is the first thing R1's server timings will split: synthesis first byte versus transport versus playout.
+- **Streaming the answer saved about 2 s** on the one turn where it applied (9037f34f). That supports option L-1.
+
+**Barge-in → silence:** 0.38, 0.78, 1.36 and 1.40 s; median 1.07 s (n=4).
+
+**Changes to earlier statements:**
+- The "15 probably unspoken" becomes **16 confirmed and 1 uncertain**.
+- 39b4ec38 is reattributed (above).
+- "2 Stop presses" becomes "2 stop events, source unknown (probably the match switch)".
 
 ### 1.5 Contributing factors [P]
 
@@ -377,6 +446,7 @@ The controller keeps **one owed question**: the owner's latest unanswered reques
 
 - Every name the code emits is added to `EVENTS`. A test asserts that each emitted name is accepted, through a static scan and at runtime.
 - **New content-free events:**
+  - `stop_speaking` gains a `source` (button or match change);
   - `admission` (turn number, class: admitted, addition, change, stop, presence, ack, duplicate, empty, context);
   - `delivery_lost` (turn, `before_audio` or `after_audio`);
   - `owed` (turn, outcome);
@@ -643,8 +713,11 @@ Assume nine fixtures discussed over 40–60 minutes. The context grows by at mos
 | D-PLAYBACK: the watcher is bound to the wrong or no handle | **[C]** | 0 `turn` events; code and SDK ordering |
 | D-STATE: silent turns leave "Thinking…" | **[C]** | Code |
 | **D-TIMELINE: 6 event names discarded** | **[C], new** | `EVENTS` versus the emit sites |
-| **Queued utterances supersede completed answers unheard** (15 of 37) | **[C]** for supersession; **[P strong]** that nothing was heard | Log timing + code; browser n=21 consistent; timeline test T3 pending |
-| 9 queued turns superseded with no recorded cause; 6 long silences | **[C]** that it happened; cause **[P]** M-A, else M-B | Log + code; timeline tests T1 and T2 pending |
+| **Queued utterances supersede completed answers unheard** (16 of 37, plus 1 uncertain) | **[C]** | Log timing + code + timeline T3 (no audible onset) |
+| 9 queued turns superseded while waiting; 6 long silences | **[C]** that it happened. M-A **supported** in 3 cases (owner speaking at that moment). The 6 silences' trigger is **[P]** M-A, else M-B. | Log, code, browser speech-end times (§1.4a) |
+| The interrupt hook is blind during processing | **[C]** no events in 19 overlap windows; reason **[P]** | Timeline |
+| Source of the 2 `stop_speaking` events (button or match switch) | **[U]** | Timeline (no source code) |
+| Latency stages: commit about 1.1 s, release → audible about 1.45 s | **[C]** | Timeline + log (§1.4a T5) |
 | **Design gap: LiveKit pre-audio cancellation can drop an owner question** | **[C]**, by code | `respond` `finally`; the C3 acknowledgement rule; VAD interruption mode |
 | F2: personality v1.0 and owner profile missing; "text workspace" sent to Talk | **[C]** | Code |
 | F3: repetition (window, style) | **[P]** | Code; subjective |
@@ -1002,7 +1075,7 @@ Each checkpoint is its own `[skip ci]` commit series, then a short report and an
 
 ## 11. Evidence still needed from the owner
 
-**1. The run 3 timeline**, for tests T1–T5.
+**1. The run 3 timeline: RECEIVED and analysed (§1.4a).** The command is kept below for the record.
 - No computer is connected to this session, so the Mac files can't be read directly.
 - The command below runs only at the reviewed commit. It checks every line against the timeline's content-free rules, using the repository's own code, and copies the file to the clipboard only if all lines pass; otherwise it prints a refusal and copies nothing. Then paste into the chat.
 
