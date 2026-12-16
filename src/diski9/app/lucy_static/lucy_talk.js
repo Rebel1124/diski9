@@ -227,6 +227,14 @@
           }
         });
         r.on(LivekitClient.RoomEvent.Disconnected, function () { stopLocal(); });
+        r.on(LivekitClient.RoomEvent.ParticipantDisconnected, function () {
+          // the worker left (stopped, ended or shut down): leave too, never linger alone
+          if (room === r && (!r.remoteParticipants || r.remoteParticipants.size === 0)) {
+            try { r.disconnect(); } catch (e) { /* gone */ }
+            stopLocal();
+            show({state: "off"});
+          }
+        });
         meta = s.metadata;
         return r.connect(s.url, s.token).then(function () {
           room = r;

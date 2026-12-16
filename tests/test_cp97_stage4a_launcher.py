@@ -104,6 +104,7 @@ def _db(monkeypatch, current, ready=True):
         },
     )
     monkeypatch.setattr(L, "month_ok", lambda now: True)
+    monkeypatch.setattr(L, "_foreign_now", lambda: [])
     return seen
 
 

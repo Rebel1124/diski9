@@ -47,6 +47,7 @@ def test_talk_fails_closed_without_the_switch_the_entitlement_or_approved_prices
     from diski9.research_providers import voice_pricing as vp
 
     today = date(2026, 12, 16)
+    monkeypatch.setattr(vp, "APPROVED", None)  # prices approved 16 Dec 2026: test without
     monkeypatch.delenv("LUCY_VOICE_ENABLED", raising=False)
     with pytest.raises(vc.VoiceUnavailable) as e:
         vc.require_talk(P(), today)
@@ -59,6 +60,9 @@ def test_talk_fails_closed_without_the_switch_the_entitlement_or_approved_prices
         vc.require_talk(P(), today)  # no approved voice prices exist
     assert e.value.reason == "prices_not_approved"
     vc.require_talk(P(), today, table=vp.TEST_FIXTURE)  # only with an approved table
+    monkeypatch.undo()
+    monkeypatch.setenv("LUCY_VOICE_ENABLED", "1")
+    vc.require_talk(P(), today)  # P9-CP98-PRICES: the committed table is current
 
 
 def test_the_accepted_provider_configuration_is_explicit_and_mip_opt_out_mandatory(monkeypatch):
@@ -209,6 +213,7 @@ def test_talk_is_refused_on_the_server_until_every_condition_holds(web, monkeypa
     from diski9.research_providers import voice_pricing as vp
 
     client, state = web
+    monkeypatch.setattr(vp, "APPROVED", None)  # prices approved 16 Dec 2026: test without
     monkeypatch.delenv("LUCY_VOICE_ENABLED", raising=False)
     assert client.post("/lucy/session", json={"mode": "talk"}).json["reason"] == "voice_off"
     monkeypatch.setenv("LUCY_VOICE_ENABLED", "1")

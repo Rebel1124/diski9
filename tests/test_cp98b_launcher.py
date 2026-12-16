@@ -35,7 +35,11 @@ def test_voice_credentials_report_names_only():
     assert "secret-value" not in " ".join(problems)
 
 
-def test_voice_prices_are_not_approved_so_a_voice_preflight_fails_closed():
+def test_a_voice_preflight_fails_closed_without_approved_prices(monkeypatch):
+    from diski9.research_providers import voice_pricing as vp
+
+    assert L.voice_prices_ok() is True  # P9-CP98-PRICES (16 Dec 2026), within 45 days
+    monkeypatch.setattr(vp, "APPROVED", None)
     assert L.voice_prices_ok() is False
 
 

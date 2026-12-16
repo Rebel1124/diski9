@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import threading
 import time
@@ -23,6 +24,7 @@ import pytest
 from diski9.lucy import exclusive as X
 from diski9.lucy import live_session as L
 from diski9.lucy import voice as V
+from diski9.lucy import voice_budget as VB
 from diski9.lucy import voice_timeline as T
 
 OWNER = "00000000-0000-0000-0000-0000000000a1"
@@ -346,3 +348,199 @@ def test_supervise_stops_at_the_month_deadline(tmp_path):
                      deadline=datetime.now(UTC) + timedelta(seconds=0.3))  # fmt: skip
     data = json.loads(rec.read_text())
     assert data["stop_reason"] == "month_boundary" and rc == 0
+
+
+# ------------------------------------------------------------------ Deepgram idle time (readiness)
+class ListenMeter:
+    def __init__(self):
+        self.listening = False
+        self.admit = True
+
+    def admit_audio(self, seconds):
+        return self.admit
+
+
+class Frame:
+    samples_per_channel, sample_rate = 160, 16000
+
+
+def test_the_recognition_stream_is_open_only_while_listening():
+    opened, closed, sent = [], [], []
+
+    async def inner(frames):
+        # like LiveKit's default node: the provider stream does NOT end when its input
+        # ends (it stays open, sending KeepAlive); only closing the node closes it
+        opened.append(1)
+        try:
+            async for f in frames:
+                sent.append(f)
+                yield "event"
+            await asyncio.Event().wait()
+        finally:
+            closed.append(1)
+
+    async def go():
+        m = ListenMeter()
+        q: asyncio.Queue = asyncio.Queue()
+
+        async def audio():
+            while True:
+                yield await q.get()
+
+        events = []
+
+        async def consume():
+            async for ev in V.listening_stt(audio(), m, inner, lambda: None, poll_s=0.02):
+                events.append(ev)
+
+        task = asyncio.ensure_future(consume())
+        q.put_nowait(Frame())  # not listening: dropped, no stream
+        await asyncio.sleep(0.1)
+        assert opened == [] and sent == []
+        m.listening = True
+        q.put_nowait(Frame())
+        await asyncio.sleep(0.1)
+        assert opened == [1] and len(sent) == 1 and events == ["event"]
+        m.listening = False  # no frame or event arrives: the stream still closes
+        await asyncio.sleep(0.1)
+        assert closed == [1]
+        m.listening = True  # a new listening period opens a fresh stream
+        await asyncio.sleep(0.1)
+        assert opened == [1, 1]
+        m.admit = False  # a frame the meter refuses never reaches the stream
+        q.put_nowait(Frame())
+        await asyncio.sleep(0.1)
+        assert len(sent) == 1
+        task.cancel()
+        with contextlib.suppress(BaseException):
+            await task
+        assert closed == [1, 1]
+
+    asyncio.run(go())
+
+
+def test_leaving_talk_connected_and_silent_is_charged_and_bounded():
+    from tests.test_cp98b_voice_budget import meter as make
+
+    m, c = make(ceiling="2.50")
+    m.start_listening()
+    for _ in range(4000):  # silent, connected, never ended
+        c.advance(1)
+        if m.tick() == "stop_audio":
+            break
+    m.close()
+    st = [r for r in m.repo.ledger if r["operation"] == "stt"
+          and r["units"]["kind"] == "settlement"]  # fmt: skip
+    seconds = sum(
+        r["units"]["reported"]["deepgram_stt_seconds"] for r in st if r["units"].get("reported")
+    )
+    usd = sum(r["cap_relevant_usd"] for r in st)
+    assert m.stop_reason == "session_limit" and not m.listening
+    assert 3600 <= seconds <= 3600 + 30 * VB.STT_CLOSE_MARGIN_S  # the time, not the audio
+    assert usd <= Decimal("0.80")  # the bounded maximum for an hour connected (§4)
+
+
+# ------------------------------------------------------------------ isolation (readiness)
+def test_other_lucy_processes_are_found_and_the_session_s_own_are_not():
+    ps = ["  11  11 /usr/bin/python3 -m diski9.lucy.live_session start --voice",
+          "  12  12 uv run --no-sync python -m diski9.lucy.live_session preflight",
+          "  20  20 /x/.venv/bin/python -m diski9.lucy.worker start",
+          "  21  21 /x/.venv/bin/diski9 serve --port 8050",
+          "  22  21 /x/.venv/bin/diski9 serve --port 8050",  # a forked web worker
+          "  30  30 /usr/bin/python3 -m pytest tests", "garbage"]  # fmt: skip
+    assert L.foreign_lucy_processes(ps, {11, 12}) == [20, 21, 22]
+    assert L.foreign_lucy_processes(ps, {11, 12}, frozenset({20, 21})) == []
+
+
+def test_a_competing_process_appearing_during_the_session_stops_it(tmp_path):
+    rec = tmp_path / "session-w.json"
+    rec.write_text("{}")
+    seen = []
+
+    def watch(groups):
+        seen.append(groups)
+        return [999]
+
+    rc = L.supervise([("sleeper", ["sleep", "30"], False)], {"PATH": "/usr/bin:/bin"},
+                     ready_checks=[], record=rec, ports=(), poll_s=0.05, echo=lambda *_: None,
+                     watch=watch, watch_every_s=0.2)  # fmt: skip
+    assert json.loads(rec.read_text())["stop_reason"] == "competing_process" and rc == 1
+    assert seen and len(seen[0]) == 1  # the session's own process group is excluded
+
+
+def _checks_env(tmp_path, monkeypatch, main_extra=""):
+    from tests.test_cp97_stage4a_launcher import _db, _files
+
+    _files(tmp_path, monkeypatch, main_extra=main_extra)
+    _db(monkeypatch, "app_0016")
+
+
+def test_a_competing_lucy_process_refuses_the_session(tmp_path, monkeypatch, capsys):
+    _checks_env(tmp_path, monkeypatch)
+    assert L.checks() is not None
+    monkeypatch.setattr(L, "_foreign_now", lambda: [4242])
+    assert L.checks() is None
+    assert "no other Lucy launcher, worker or web app is running (found: [4242])" in \
+        capsys.readouterr().out  # fmt: skip
+    monkeypatch.setattr(L, "_foreign_now", lambda: None)  # could not check: refuse
+    assert L.checks() is None
+
+
+def test_the_main_checkout_must_not_use_the_evaluation_database(tmp_path, monkeypatch):
+    _checks_env(tmp_path, monkeypatch,
+                main_extra="DISKI9_APP_DATABASE_URL=postgresql+psycopg://u@h/diski9_phase9\n")  # fmt: skip
+    assert L.checks() is None
+
+
+# ------------------------------------------------------------------ LiveKit lifecycle (readiness)
+class Room:
+    def __init__(self):
+        self.handlers, self.remote_participants = {}, {}
+
+    def on(self, name, fn):
+        self.handlers[name] = fn
+
+
+def test_the_worker_leaves_a_room_the_owner_has_left_after_the_grace():
+    from diski9.lucy import worker as Wk
+
+    async def go():
+        ctx = type("Ctx", (), {"room": Room()})()
+        gone = []
+
+        async def on_gone():
+            gone.append(1)
+
+        Wk.leave_when_owner_gone(ctx, OWNER, on_gone, grace_s=0.01)
+        left = ctx.room.handlers["participant_disconnected"]
+        left(type("P", (), {"identity": "someone-else"})())
+        await asyncio.sleep(0.05)
+        assert gone == []  # only the owner leaving counts
+        ctx.room.remote_participants[OWNER] = object()  # left and came back in time
+        left(type("P", (), {"identity": OWNER})())
+        await asyncio.sleep(0.05)
+        assert gone == []
+        del ctx.room.remote_participants[OWNER]
+        left(type("P", (), {"identity": OWNER})())
+        await asyncio.sleep(0.05)
+        assert gone == [1]
+
+    asyncio.run(go())
+
+
+def test_the_chat_page_leaves_an_expired_idle_room():
+    from pathlib import Path
+
+    js = (Path(L.__file__).parents[1] / "app" / "lucy_static" / "lucy_live.js").read_text()
+    assert "scheduleIdleDrop(r, ttl);" in js
+    assert "if (pending()) { setTimeout(check, 15000); return; }" in js and "drop(r);" in js
+
+
+def test_both_pages_leave_a_room_the_worker_has_left():
+    from pathlib import Path
+
+    base = Path(L.__file__).parents[1] / "app" / "lucy_static"
+    for name in ("lucy_live.js", "lucy_talk.js"):
+        js = (base / name).read_text()
+        assert "RoomEvent.ParticipantDisconnected" in js, name
+        assert "remoteParticipants.size === 0" in js, name

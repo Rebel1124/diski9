@@ -33,7 +33,7 @@ import time
 from datetime import UTC, datetime
 
 from . import voice_log
-from .voice import TurnTimeline, VoiceController, authorised_text, covered_audio
+from .voice import TurnTimeline, VoiceController, authorised_text, listening_stt
 from .voice_budget import VoiceLimits, VoiceMeter, VoiceRefused
 from .voice_config import VOICE_FEATURE, VoiceConfig, VoiceUnavailable, require_talk
 from .voice_timeline import Timeline
@@ -113,9 +113,14 @@ def classes():
                 yield chunk
 
         async def stt_node(self, audio, model_settings):
-            """6.1: audio reaches Deepgram only while a reserved block covers it."""
-            gated = covered_audio(audio, self.meter, self.on_uncovered)
-            async for ev in Agent.default.stt_node(self, gated, model_settings):
+            """6.1: audio reaches Deepgram only while a reserved block covers it; and
+            (Gate L1 readiness) the Deepgram stream itself is open only while listening,
+            so no idle connection time falls outside the reserved, wall-clock blocks."""
+
+            def inner(frames):
+                return Agent.default.stt_node(self, frames, model_settings)
+
+            async for ev in listening_stt(audio, self.meter, inner, self.on_uncovered):
                 yield ev
 
         async def tts_node(self, text, model_settings):
@@ -282,18 +287,14 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
 
     agent = classes()["LucyVoiceAgent"](controller, meter, refused, uncovered)
 
-    def _left(participant):  # B1: a vanished window must not keep Talk (or its claim)
-        if getattr(participant, "identity", None) != owner.user_id:
-            return
+    async def _gone() -> None:  # B1 + Gate L1 readiness: stop Talk, settle, leave the room
+        await controller.stop("disconnected")
+        meter.close()
+        ctx.shutdown(reason="owner_left")
 
-        async def later():
-            await asyncio.sleep(RECONNECT_GRACE_S)  # a reconnect keeps the same session
-            if owner.user_id not in ctx.room.remote_participants:
-                await controller.stop("disconnected")
+    from .worker import leave_when_owner_gone
 
-        asyncio.ensure_future(later())
-
-    ctx.room.on("participant_disconnected", _left)
+    leave_when_owner_gone(ctx, owner.user_id, _gone, grace_s=RECONNECT_GRACE_S)
 
     @session.on("user_state_changed")
     def _user(ev):

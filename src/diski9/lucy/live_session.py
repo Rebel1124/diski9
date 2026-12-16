@@ -214,6 +214,38 @@ def programme_check(
     return figures, problems
 
 
+_FOREIGN = ("diski9.lucy.live_session", "diski9.lucy.worker", "diski9 serve")
+
+
+def foreign_lucy_processes(ps_lines: list[str], own: set[int],
+                           own_groups: frozenset[int] = frozenset()) -> list[int]:  # fmt: skip
+    """Process ids of any other Lucy launcher, worker or web app (``ps -eo pid=,pgid=,args=``
+    lines). ``own`` is this launcher and its parent; ``own_groups`` the process groups of the
+    session's own children (each leads its own group, job processes included). Gate L1
+    readiness: no competing process may spend from the evaluation ledger under a ceiling of
+    its own."""
+    out = []
+    for line in ps_lines:
+        parts = line.split(None, 2)
+        if len(parts) < 3 or not parts[0].isdigit() or not parts[1].isdigit():
+            continue
+        pid, pgid, args = int(parts[0]), int(parts[1]), parts[2]
+        if pid in own or pgid in own_groups:
+            continue
+        if any(m in args for m in _FOREIGN):
+            out.append(pid)
+    return out
+
+
+def _foreign_now(own_groups: frozenset[int] = frozenset()) -> list[int] | None:
+    try:
+        ps = subprocess.run(["ps", "-eo", "pid=,pgid=,args="], capture_output=True, text=True,
+                            timeout=10, check=True).stdout.splitlines()  # fmt: skip
+    except Exception:  # noqa: BLE001 - unknown means refuse
+        return None
+    return foreign_lucy_processes(ps, {os.getpid(), os.getppid()}, own_groups)
+
+
 def month_end(now: datetime) -> datetime:
     """The end of the budget month containing ``now`` (the ledger's own month)."""
     from diski9.match_research.budget import BudgetConfig, periods
@@ -362,6 +394,14 @@ def checks(your_view_apply: bool = False, development_rounds: bool = False,
                "Your View applying is not turned on in the main checkout's settings")  # fmt: skip
     appdb_url = read_env_file(APPDB_ENV).get("DISKI9_APP_DATABASE_URL", "")
     from sqlalchemy.engine import make_url
+
+    # Gate L1 readiness: the evaluation ledger is spent only by this session's processes
+    main_db = main_values.get("DISKI9_APP_DATABASE_URL", "")
+    ok &= _say(not main_db or make_url(main_db).database != EVAL_DATABASE,
+               "the main checkout's settings do not use the evaluation database")  # fmt: skip
+    foreign = _foreign_now()
+    found = "" if foreign == [] else f" (found: {foreign or 'could not check'})"
+    ok &= _say(foreign == [], "no other Lucy launcher, worker or web app is running" + found)
 
     ok &= _say(bool(appdb_url) and make_url(appdb_url).database == EVAL_DATABASE,
                f"application database is {EVAL_DATABASE}")  # fmt: skip
@@ -694,6 +734,8 @@ def supervise(
     on_ready=None,
     echo=print,
     deadline: datetime | None = None,
+    watch=None,
+    watch_every_s: float = 5.0,
 ) -> int:
     """Start the children, wait (bounded) until every readiness check passes, then keep
     watching until Ctrl-C. Stops everything on a failed start, an unexpected child exit
@@ -724,6 +766,8 @@ def supervise(
                 log = record.with_name(record.stem + f"-{name}.log")
                 monitors.append(_Monitor(p.stdout, log, echo))
         started = time.monotonic()
+        groups = frozenset(p.pid for p in procs)
+        watched = started
         while reason is None:
             errors = sum(m.counts()[0] for m in monitors)
             if ready_at is None and errors:
@@ -744,6 +788,12 @@ def supervise(
             if deadline is not None and datetime.now(UTC) >= deadline:
                 reason = "month_boundary"  # never cross a budget month (ceiling would widen)
                 break
+            if watch is not None and time.monotonic() - watched >= watch_every_s:
+                watched = time.monotonic()
+                found = watch(groups)
+                if found != []:  # another Lucy process (or unknown): stop, fail closed
+                    reason = "competing_process"
+                    break
             if ready_at is None:
                 failed = [label for label, check in ready_checks if not check(monitors)]
                 if not failed:
@@ -885,6 +935,7 @@ def _start(args, c: dict) -> int:
          ("worker", [sys.executable, "-m", "diski9.lucy.worker", "start"], True)],
         env, ready_checks=checks_, record=marker, ports=(args.port, WORKER_PORT),
         on_ready=ready, deadline=month_end(started) - timedelta(minutes=MONTH_STOP_MIN),
+        watch=_foreign_now,
     )  # fmt: skip
 
 

@@ -339,6 +339,85 @@ async def covered_audio(frames: AsyncIterable, meter, on_uncovered: Callable[[],
             on_uncovered()
 
 
+STT_POLL_S = 0.25  # how quickly a stopped listening period closes the recognition stream
+
+
+async def listening_stt(audio: AsyncIterable, meter, run_inner, on_uncovered: Callable[[], None],
+                        *, poll_s: float = STT_POLL_S) -> AsyncIterator:  # fmt: skip
+    """Gate L1 readiness (Deepgram idle charges): the recognition stream is OPEN only while
+    the meter is listening - that is, while a reserved block covers the time - and is
+    closed within ``poll_s`` once listening stops (Talk off, budget, session limit, claim
+    lost). LiveKit's default node would otherwise keep one stream open for the whole
+    session, sending KeepAlive messages while no audio flows, which the provider may bill.
+    Blocks are charged on that open time (:class:`~diski9.lucy.voice_budget.VoiceMeter`),
+    so idle connection time is inside the ceiling and admitted audio is not counted twice.
+
+    ``run_inner(frames)`` is the transport's recognition node (LiveKit's default); each
+    listening period gets a fresh one, closed explicitly when the period ends. Audio frames
+    still pass :meth:`VoiceMeter.admit_audio` (lease and block checks) before they are sent.
+    """
+    queue: asyncio.Queue = asyncio.Queue(maxsize=400)
+
+    async def read() -> None:
+        async for frame in audio:
+            if meter.listening:
+                if queue.full():
+                    queue.get_nowait()
+                queue.put_nowait(frame)
+
+    reader = asyncio.ensure_future(read())
+
+    async def frames():
+        gap = False
+        while meter.listening:
+            try:
+                frame = await asyncio.wait_for(queue.get(), poll_s)
+            except TimeoutError:
+                continue
+            if meter.admit_audio(frame_seconds(frame)):
+                gap = False
+                yield frame
+            elif not gap:
+                gap = True
+                on_uncovered()
+
+    try:
+        while not reader.done():
+            if not meter.listening:
+                while not queue.empty():
+                    queue.get_nowait()
+                await asyncio.sleep(poll_s)
+                continue
+            inner = run_inner(frames()).__aiter__()
+            nxt = None
+            try:
+                while meter.listening:
+                    nxt = asyncio.ensure_future(inner.__anext__())
+                    while not nxt.done() and meter.listening:
+                        await asyncio.wait({nxt}, timeout=poll_s)
+                    if not nxt.done():  # listening stopped: close the stream now
+                        nxt.cancel()
+                        with contextlib.suppress(BaseException):
+                            await nxt
+                        break
+                    try:
+                        ev = nxt.result()
+                    except StopAsyncIteration:
+                        break
+                    yield ev
+            finally:  # also when the session itself closes this node
+                if nxt is not None and not nxt.done():
+                    nxt.cancel()
+                    with contextlib.suppress(BaseException):
+                        await nxt
+                with contextlib.suppress(BaseException):
+                    await inner.aclose()
+    finally:
+        reader.cancel()
+        with contextlib.suppress(BaseException):
+            await reader
+
+
 # --------------------------------------------------------------- the controller
 CUT_SHORT = ("That answer was cut short, so don't rely on the part you heard. What happened "
              "is shown on screen.")  # fmt: skip
@@ -633,5 +712,6 @@ __all__ = [
     "ACK_GROUPS", "ACK_PHRASES", "Acknowledger", "CONFIRM_ON_SCREEN", "END",
     "INTERRUPTED_NOTICE", "STATES", "TurnSpeech", "TurnTimeline", "UNSPOKEN_NOTICE",
     "UtteranceGate", "VoiceController", "authorised_text", "covered_audio", "frame_seconds",
+    "listening_stt",
     "log_timeline",
 ]  # fmt: skip

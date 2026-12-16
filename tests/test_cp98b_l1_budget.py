@@ -148,8 +148,27 @@ def test_the_recommended_cap_completes_the_full_scope_with_headroom(cap):
     )
 
 
-def test_the_simulation_prices_are_proposed_not_approved():
-    assert vp.APPROVED is None
-    with pytest.raises(vp.VoicePricesNotApproved):
-        vp.approved(date(2026, 12, 16))
+def test_the_simulation_prices_are_the_approved_prices():
+    # P9-CP98-PRICES (16 Dec 2026) approved exactly the rates this simulation assumed
+    assert vp.APPROVED.prices == PROPOSED.prices
+    assert vp.APPROVED.version == vp.approved(date(2026, 12, 16)).PRICING_VERSION
     assert sum(k == INTERRUPTED for k in SCRIPT) == 10  # the agreed minimum of samples
+
+
+def test_interruptions_spoken_as_their_own_utterances_still_fit(monkeypatch):
+    # Gate L1 readiness: each interruption is an owner utterance and so a paid turn of its
+    # own; 22 numbered prompts + 10 cut-ins = 32 turns over about 13 minutes
+    cut = ("cut_in", 11_500, 8_400, 300, 300)
+    script = []
+    for k in SCRIPT:
+        script.append(k)
+        if k is INTERRUPTED:
+            script.append(cut)
+    monkeypatch.setitem(globals(), "SCRIPT", script)
+    monkeypatch.setitem(globals(), "SESSION_S", 780)
+    rows, refusals, final, peak_open = simulate("2.50")
+    assert not refusals and len(rows) == 32
+    assert final["committed_usd"] < Decimal("2.00")
+    assert min(r["headroom"] for r in rows) > Decimal("0.50")
+    print(f"\n32 turns: charged {final['committed_usd']}; peak open {peak_open}; minimum "
+          f"headroom {min(r['headroom'] for r in rows)}")  # fmt: skip

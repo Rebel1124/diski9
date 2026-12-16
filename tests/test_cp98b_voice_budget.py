@@ -9,6 +9,7 @@ from decimal import Decimal
 
 import pytest
 
+from diski9.lucy import voice_budget as VB
 from diski9.lucy.voice_budget import VoiceLimits, VoiceMeter, VoiceRefused, worst_case
 from diski9.match_research import budget
 from diski9.match_research.lifecycle import InMemoryRepository
@@ -50,10 +51,30 @@ def rows(m, op=None, kind=None):
 
 
 # ------------------------------------------------------------------ prices fail closed
-def test_no_approved_voice_prices_means_paid_voice_is_refused():
-    assert vp.APPROVED is None
+def test_no_approved_voice_prices_means_paid_voice_is_refused(monkeypatch):
+    # P9-CP98-PRICES approved a table on 16 Dec 2026; without one, paid voice still refuses
+    monkeypatch.setattr(vp, "APPROVED", None)
     with pytest.raises(vp.VoicePricesNotApproved):
         vp.approved(date(2026, 12, 16))
+
+
+def test_the_owner_approved_table_is_exactly_the_approved_rates_and_expires():
+    t = vp.APPROVED
+    assert t is not None and t is not vp.TEST_FIXTURE
+    assert t.prices["deepgram_stt_seconds"] * 60 == Decimal("0.0090")
+    assert t.prices["cartesia_characters"] * 1_000_000 == Decimal("65")
+    assert t.prices["livekit_participant_seconds"] * 60 == Decimal("0.0005")
+    assert t.verified_on == date(2026, 12, 16) and Decimal("1.25") == vp.SAFETY_FACTOR
+    assert t.version == vp.approved(date(2027, 1, 30)).PRICING_VERSION  # day 45
+    with pytest.raises(vp.VoicePricesNotApproved):
+        vp.approved(date(2027, 1, 31))  # day 46: re-verify
+    with pytest.raises(vp.VoicePricesNotApproved):
+        vp.approved(date(2026, 12, 15))  # before verification
+    from diski9.research_providers import pricing  # OpenAI's approved rates, unchanged
+
+    assert pricing.PRICES["openai_input"] * 1_000_000 == Decimal("2.00")
+    assert pricing.PRICES["openai_cached_input"] * 1_000_000 == Decimal("0.10")
+    assert pricing.PRICES["openai_output"] * 1_000_000 == Decimal("10.00")
 
 
 def test_a_stale_or_future_dated_table_is_refused_and_a_fresh_one_accepted():
@@ -152,18 +173,34 @@ def test_stopping_early_settles_the_audio_admitted_and_releases_a_block_reserved
     bases = sorted(u["charge_basis"] for u in settled.values())
     assert bases == ["not_sent", "reported"]
     (rep,) = [u for u in settled.values() if u["charge_basis"] == "reported"]
-    assert rep["reported"]["deepgram_stt_seconds"] == 101  # whole seconds, rounded up
+    # whole seconds, rounded up, plus the stream's closing margin (Gate L1 readiness:
+    # blocks are charged on connection time; here audio and time coincide)
+    assert rep["reported"]["deepgram_stt_seconds"] == 101 + VB.STT_CLOSE_MARGIN_S
 
 
-def test_an_idle_block_is_settled_and_replaced_before_the_abandoned_sweep():
+def test_muted_connected_time_is_charged_and_blocks_follow_the_clock():
+    # Gate L1 readiness (was: an idle block settled on its admitted audio only). The
+    # recognition stream is open while listening, muted or not, so blocks are consumed by
+    # time; they are renewed ahead and settled well inside the abandoned sweep.
     m, c = meter()
     m.start_listening()
     speak(m, c, 10)
-    c.advance(235)  # muted: no audio for minutes
-    assert m.tick() == "ok" and m.listening
+    for _ in range(235):  # muted: no audio, but the connection stays open
+        c.advance(1)
+        assert m.tick() == "ok"
+    assert m.listening
     st = rows(m, "stt", "settlement")
-    assert len(st) == 1 and st[0]["units"]["reported"]["deepgram_stt_seconds"] == 10
-    assert len(rows(m, "stt", "reservation")) == 2  # a fresh block took its place
+    # 245 s in: two full blocks settled on their 120 s each, the third active
+    assert [r["units"]["reported"]["deepgram_stt_seconds"] for r in st] == [120, 120]
+    assert len(rows(m, "stt", "reservation")) == 3
+
+
+def test_an_unrenewed_block_stops_listening_when_its_time_is_up_even_without_audio():
+    m, c = meter()
+    m.start_listening()
+    c.advance(121)  # no tick could renew it (refused or stalled): time alone ends it
+    assert not m.admit_audio(0.02)
+    assert m.tick() == "stop_audio" and not m.listening
 
 
 def test_the_session_duration_limit_stops_audio():

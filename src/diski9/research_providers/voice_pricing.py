@@ -5,10 +5,11 @@ Same interface as :mod:`research_providers.pricing` (``SAFETY_FACTOR``,
 and settlement code (``match_research.budget``) prices voice exactly as it prices OpenAI:
 reported usage x 1.25, full reservation when usage is unknown or abandoned.
 
-**Fail closed.** No provider price has been verified for paid voice: the historical
-figures recorded on 2 December 2026 are not current prices (P9-CP98-D6). ``APPROVED`` is
-therefore ``None`` and :func:`approved` refuses, so no paid voice operation can start.
-Approval is a reviewed commit that sets ``APPROVED`` to a :class:`VoicePriceTable` built
+**Fail closed.** Until 16 Dec 2026 no provider price had been verified for paid voice, so
+``APPROVED`` was ``None`` and :func:`approved` refused. The owner approved the current
+table on 16 Dec 2026 (P9-CP98-PRICES); it still refuses once it is older than
+``MAX_AGE_DAYS``, and setting ``APPROVED`` back to ``None`` turns paid voice off. Approval is
+a reviewed commit that sets ``APPROVED`` to a :class:`VoicePriceTable` built
 from verified current prices, with the date, the source and the plan assumptions. A
 table older than ``MAX_AGE_DAYS`` is refused too, so a price is re-verified at least that
 often. :data:`TEST_FIXTURE` holds the historical figures for offline tests and the worked
@@ -99,9 +100,30 @@ class VoicePricing:
             Decimal("0.000001"))  # fmt: skip
 
 
-# No approved voice prices (P9-CP98-D6): paid voice fails closed until a reviewed commit
-# sets this from verified current prices.
-APPROVED: VoicePriceTable | None = None
+# APPROVED by the owner on 16 Dec 2026 (P9-CP98-PRICES), after the account confirmations
+# of the same day. Conservative LEDGER rates, not cash: they bound what the ledger charges
+# (x 1.25). Actual cash: Deepgram draws on US$199.10 prepaid credit (no card, auto-reload
+# off; observed about US$0.0062/min); Cartesia Pro credits with overage off (marginal cash
+# nil until the credits are used); LiveKit Build bills US$0.00. Valid for MAX_AGE_DAYS from
+# ``verified_on`` (until 30 Jan 2027); then paid voice fails closed until re-verified.
+# OpenAI's rates ($2 input, $0.10 cached, $10 output per 1M) stay in ``pricing``.
+APPROVED: VoicePriceTable | None = VoicePriceTable(
+    prices={
+        # Nova-3 streaming, regular rate $0.0077/min + keyterms $0.0013/min (the
+        # promotional $0.0048 is not relied on); charged on connection time (Gate L1)
+        "deepgram_stt_seconds": Decimal("0.0090") / 60,
+        "cartesia_characters": Decimal("65") / 1_000_000,  # Pro overage-equivalent
+        "livekit_participant_seconds": Decimal("0.0005") / 60,  # conservative; Build bills $0
+    },
+    verified_on=date(2026, 12, 16),
+    source="owner-approved 16 Dec 2026: deepgram.com/pricing, cartesia.ai/pricing, "
+    "livekit.com/pricing, openai.com/api/pricing; owner account pages of 16 Dec 2026",
+    livekit_plan="build",
+    livekit_hard_cap_verified=False,  # a positive price is carried instead
+    cartesia_plan="pro (overages not enabled)",
+    cartesia_included_credits=100_000,
+    notes=("ledger-equivalent, not cash", "P9-CP98-PRICES"),
+)
 
 # Historical figures recorded on 2 Dec 2026 (design record §14.1). NOT current prices:
 # offline tests and worked examples only. Deepgram Nova-3 $0.0048/min (promotional at the

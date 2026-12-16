@@ -20,8 +20,11 @@
    is pending, the old room is disconnected first and the send goes through a fresh
    session (``POST /lucy/session``, which checks the signed-in owner and entitlement
    again). One room at a time: the old room is gone before the message is sent, so a
-   message can never be dispatched on both. Nothing runs in the background while idle;
-   credential lifetimes are unchanged. If renewal fails, the usual "nothing was sent"
+   message can never be dispatched on both. Nothing runs in the background while idle
+   except one check (CP9.8 Gate L1 readiness): once the handoff has expired - the worker
+   would refuse the room anyway - an idle room is disconnected, so neither the page nor
+   the worker stays in a useless room accruing participant minutes. Credential lifetimes
+   are unchanged. If renewal fails, the usual "nothing was sent"
    notice applies and the message goes back to the box. */
 (function () {
   "use strict";
@@ -131,6 +134,17 @@
     return false;
   }
 
+  /* An expired room is left as soon as nothing is pending (re-checked every 15 s while a
+     reply is still awaited); the next send connects afresh as before. */
+  function scheduleIdleDrop(r, ttl) {
+    function check() {
+      if (room !== r) { return; }
+      if (pending()) { setTimeout(check, 15000); return; }
+      drop(r);
+    }
+    setTimeout(check, ttl * 1000);
+  }
+
   function connect() {
     if (room && room.state === "connected") { return Promise.resolve(room); }
     if (connecting) { return connecting; }
@@ -144,11 +158,16 @@
       var r = new LivekitClient.Room({adaptiveStream: false, dynacast: false});
       r.registerTextStreamHandler("lucy.reply", onReply);
       r.on(LivekitClient.RoomEvent.Disconnected, function () { room = null; });
+      r.on(LivekitClient.RoomEvent.ParticipantDisconnected, function () {
+        // the worker left (stopped or ended the job): do not stay alone in the room
+        if (!r.remoteParticipants || r.remoteParticipants.size === 0) { drop(r); }
+      });
       var ttl = (typeof s.expires_in === "number" && s.expires_in > 0) ? s.expires_in
                                                                        : DEFAULT_TTL_S;
       return r.connect(s.url, s.token).then(function () {
         room = r;
         renewAt = asked + Math.max(0, ttl - RENEW_MARGIN_S) * 1000;
+        scheduleIdleDrop(r, ttl);
         return waitForAgent(r);
       }, function () {
         throw fail("connect", MSG.connect);

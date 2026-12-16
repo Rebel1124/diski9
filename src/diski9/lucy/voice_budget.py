@@ -26,6 +26,15 @@ The method is derived from bounds the worker itself enforces, not from averages:
   authoriser, a valid session handoff) runs before every reservation; when it fails, no
   further block is reserved and audio stops at the end of the current one at the latest.
 
+**Gate L1 readiness - connection time, not just audio.** The recognition stream is open
+only while the meter is listening (``voice.listening_stt``), and a block is consumed by
+the *wall-clock time it has been active* or by the audio admitted under it, whichever is
+larger (the two are one quantity, never added). Muted, quiet or idle-but-connected time
+is therefore inside the reservations and the ceiling, whatever the provider bills for a
+connection without audio, and leaving Talk connected cannot pass them: an unrenewed block
+stops listening, which closes the stream. Settlement adds ``STT_CLOSE_MARGIN_S`` for the
+stream's closing (never more than the block).
+
 Nothing here talks to a provider; the meter only reserves, counts and settles.
 """
 
@@ -43,6 +52,7 @@ from uuid import uuid4
 from diski9.match_research import budget
 
 log = logging.getLogger(__name__)
+STT_CLOSE_MARGIN_S = 2  # a closing recognition stream, counted at settlement
 
 
 @dataclass(frozen=True)
@@ -206,7 +216,7 @@ class VoiceMeter:
                 b = self.current
                 if b is None or self.closed:
                     return False
-                if b.audio + seconds <= b.size:
+                if max(b.audio + seconds, self._wall(b)) <= b.size:
                     b.audio += seconds
                     return True
                 if self.next is None:
@@ -217,8 +227,16 @@ class VoiceMeter:
                 self.current, self.next = self.next, None
                 self.current.started_mono = self.mono()
 
+    def _wall(self, b: _Open) -> float:
+        """Seconds this block has been the active one (the stream was open)."""
+        return 0.0 if b.started_mono is None else max(0.0, self.mono() - b.started_mono)
+
+    def _used(self, b: _Open) -> float:
+        return max(b.audio, self._wall(b))  # one quantity: never audio + time
+
     def _settle_stt(self, b: _Open) -> None:
-        self._settle(b, math.ceil(b.audio - 1e-9))  # whole seconds, rounded up
+        used = math.ceil(self._used(b) - 1e-9) + STT_CLOSE_MARGIN_S  # whole seconds, up
+        self._settle(b, min(used, b.size))
 
     def tick(self) -> str:
         """Called about once a second by the worker. Returns ``ok``, or ``stop_audio``
@@ -239,6 +257,16 @@ class VoiceMeter:
                 self.stop_listening()
                 return "stop_audio"
             b = self.current
+            if self._used(b) >= b.size:  # its time is up (connection time counts)
+                if self.next is None:
+                    self.exhausted = True
+                    self.stop_reason = self.stop_reason or "not_renewed"
+                    self.stop_listening()
+                    return "stop_audio"
+                self._settle_stt(b)
+                self.current, self.next = self.next, None
+                self.current.started_mono = now
+                b = self.current
             if now - b.opened_mono >= self.limits.stt_block_max_age_s:
                 # an idle (muted, quiet) block is settled on what it admitted before the
                 # sweep could charge it in full, and a fresh one takes its place
@@ -251,7 +279,7 @@ class VoiceMeter:
                     return "stop_audio"
                 self.current.started_mono = now
                 return "ok"
-            if b.size - b.audio <= self.limits.stt_renew_before_s and self.next is None \
+            if b.size - self._used(b) <= self.limits.stt_renew_before_s and self.next is None \
                     and self.stop_reason is None:  # fmt: skip
                 try:
                     self.next = self._reserve("stt", self.limits.stt_block_s)
@@ -279,7 +307,7 @@ class VoiceMeter:
         with self._lock:
             if self.current is None:
                 return None
-            left = self.current.size - self.current.audio
+            left = self.current.size - self._used(self.current)
             return left + (self.next.size if self.next is not None else 0)
 
     # ------------------------------------------------------------ synthesis

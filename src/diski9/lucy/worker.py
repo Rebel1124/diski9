@@ -444,6 +444,29 @@ def handler_here() -> TextHandler:
     return _HANDLERS[os.getpid()]
 
 
+OWNER_LEFT_GRACE_S = 30  # a dropped window may rejoin the same room within this
+
+
+def leave_when_owner_gone(ctx, owner_id: str, on_gone, *, grace_s: float = OWNER_LEFT_GRACE_S,
+                          sleep=asyncio.sleep) -> None:  # fmt: skip
+    """CP9.8 Gate L1 readiness (LiveKit participant minutes): when the owner's participant
+    leaves the room and has not come back within ``grace_s``, ``on_gone`` ends the job, so
+    the worker never lingers alone in a room. Other participants are ignored."""
+
+    def left(participant) -> None:
+        if getattr(participant, "identity", None) != owner_id:
+            return
+
+        async def later() -> None:
+            await sleep(grace_s)
+            if owner_id not in ctx.room.remote_participants:
+                await on_gone()
+
+        asyncio.ensure_future(later())
+
+    ctx.room.on("participant_disconnected", left)
+
+
 async def entrypoint(ctx) -> None:  # pragma: no cover - runs inside a LiveKit job process
     from livekit.agents import AutoSubscribe
 
@@ -472,6 +495,11 @@ async def entrypoint(ctx) -> None:  # pragma: no cover - runs inside a LiveKit j
         asyncio.create_task(go())
 
     ctx.room.register_text_stream_handler(CHAT_TOPIC, on_stream)
+
+    async def gone() -> None:  # the page left (closed, navigated, idle drop): leave too
+        ctx.shutdown(reason="owner_left")
+
+    leave_when_owner_gone(ctx, meta["u"], gone)
 
 
 def _spawn_probe(fn) -> None:
