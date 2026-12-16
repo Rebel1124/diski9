@@ -42,7 +42,15 @@ def env(monkeypatch):
     monkeypatch.setenv("LUCY_SESSION_SECRET", SECRET)
     for k in ("LUCY_RUNAWAY_MAX_CALLS", "LUCY_TALK_RUNAWAY_MAX_CALLS", "LUCY_RUNAWAY_WINDOW_S"):
         monkeypatch.delenv(k, raising=False)
-    monkeypatch.setenv("LUCY_LIMITS_PROFILE", L.SESSION_LIMITS_PROFILE)  # the launcher's
+    launcher_limits(monkeypatch)  # the launcher's profile and daily allowance
+
+
+def launcher_limits(monkeypatch):
+    """Exactly the limits the launcher gives its two processes (``child_env``)."""
+    env = L.child_env({}, creds={}, auth={}, appdb_url="u", store_url="s", secret="x" * 40,
+                      ceiling=Decimal("16.50"))  # fmt: skip
+    for k in ("LUCY_LIMITS_PROFILE", "LUCY_DAILY_FACT_CHECKS"):
+        monkeypatch.setenv(k, env[k])
 
 
 @pytest.fixture(scope="module")
@@ -594,26 +602,109 @@ def test_the_channel_is_recorded_only_for_spoken_reservations():
     assert budget.lookup_reservation_units("a", conv(now, cfg, "voice"))["channel"] == "voice"
 
 
-def test_the_evaluation_profiles_daily_limit_binds_at_forty_conversation_turns(store):
-    """Unchanged existing safeguard (not part of C3): the dev profile counts conversation
-    turns in the daily lookup limit (40 a day, Africa/Johannesburg). So in an evaluation
-    session the daily limit, not the 45-turn Talk guard, ends a session's 41st paid turn of
-    the day. Reported to the owner; not changed (not authorised)."""
+def test_the_launcher_sets_the_owner_daily_allowance_and_strips_any_other():
+    """P9-CP98-DAILY-108: 108 lookups a day in the launcher's two processes, through the
+    existing trusted override; a value in the owner's shell is never inherited."""
+    env = L.child_env({"LUCY_DAILY_FACT_CHECKS": "999"}, creds={}, auth={}, appdb_url="u",
+                      store_url="s", secret="x" * 40, ceiling=Decimal("16.50"))  # fmt: skip
+    assert env["LUCY_DAILY_FACT_CHECKS"] == "108" and env["LUCY_LIMITS_PROFILE"] == "dev"
     cfg = evaluation_config()
-    assert cfg.count_conversation_lookups is True and cfg.daily_fact_checks == 40
+    assert cfg.daily_fact_checks == 108 and cfg.count_conversation_lookups is True
+    assert (cfg.runaway_max_calls, cfg.talk_runaway_max_calls, cfg.runaway_window_s) == (
+        30, 45, 600)  # fmt: skip
 
-    async def go():
-        st = Stack(store, lambda *a: reply("Noted."), config=cfg)
-        st.ctx.update({"kind": "match", "fixture_id": D.MAIN, "seq": 1})
-        await st.c.set_mode("talk")
-        for i in range(41):
-            await say(st, f"Point {i}.", settle=2)
-        return st
 
-    st = asyncio.run(go())
-    statuses = [(r["status"], r.get("reason")) for r in st.replies()]
-    assert statuses[:40] == [("completed", None)] * 40
-    assert statuses[40] == ("refused", "daily_limit")
+@pytest.mark.parametrize("profile", ["dev", "private", "beta"])
+def test_other_runtimes_keep_the_code_default(monkeypatch, profile):
+    """Without the launcher's setting every profile keeps 40: production and public-user
+    limits are not changed by this decision."""
+    monkeypatch.delenv("LUCY_DAILY_FACT_CHECKS", raising=False)
+    monkeypatch.setenv("LUCY_LIMITS_PROFILE", profile)
+    assert budget.BudgetConfig.from_env().daily_fact_checks == 40
+    assert budget.BudgetConfig().daily_fact_checks == 40
+
+
+def daily_state(today, *, month_used="0"):
+    return budget.BudgetState(fact_checks_today=today, month_cap_used=Decimal(month_used),
+                              conversation_lookups_today=today)  # fmt: skip
+
+
+@pytest.mark.parametrize("channel", ["text", "voice"])
+def test_the_108th_lookup_is_admitted_and_the_109th_refused(channel):
+    cfg = evaluation_config()
+    now = datetime(2026, 12, 20, 12, tzinfo=UTC)
+    budget.check(daily_state(107), conv(now, cfg, channel))  # the 108th
+    with pytest.raises(budget.BudgetRefused) as e:
+        budget.check(daily_state(108), conv(now, cfg, channel))  # the 109th
+    assert e.value.reason == "daily_limit"
+
+
+def test_chat_talk_and_fact_checks_share_the_daily_allowance():
+    cfg = evaluation_config()
+    now = datetime(2026, 12, 20, 12, tzinfo=UTC)
+    rows = []
+    for i in range(108):  # through the day, outside the rolling window
+        rows += lookup_reservation(now - timedelta(seconds=700 + 60 * i),
+                                   channel="voice" if i % 2 else "text")  # fmt: skip
+    st = state_for(rows, now, cfg)
+    assert st.fact_checks_today == 108 and st.recent_lookups == 0
+    for ch in ("voice", "text"):
+        with pytest.raises(budget.BudgetRefused) as e:
+            budget.check(st, conv(now, cfg, ch))
+        assert e.value.reason == "daily_limit"
+    fc = budget.Reservation(
+        "lookup",
+        Decimal("0.05"),
+        Decimal("0.04"),
+        now,
+        cfg,
+        "v",
+        "openai",
+        "m",
+        activity="fact_check",
+        charge_model=budget.USAGE_V2,
+    )
+    with pytest.raises(budget.BudgetRefused):
+        budget.check(st, fc)
+
+
+def test_the_day_resets_as_before():
+    """Reservations of the previous local day (Africa/Johannesburg) do not count."""
+    cfg = evaluation_config()
+    now = datetime(2026, 12, 20, 0, 30, tzinfo=UTC)  # 02:30 SAST
+    rows = [
+        x
+        for i in range(108)
+        for x in lookup_reservation(now - timedelta(hours=3, seconds=i), settled="reported")
+    ]
+    st = state_for(rows, now, cfg)
+    assert st.fact_checks_today == 0
+    budget.check(st, conv(now, cfg, "voice"))
+
+
+def test_the_rolling_window_still_refuses_well_before_the_daily_allowance():
+    cfg = evaluation_config()
+    now = datetime(2026, 12, 20, 12, tzinfo=UTC)
+    rows = [
+        x
+        for i in range(45)
+        for x in lookup_reservation(now - timedelta(seconds=i + 1), channel="voice")
+    ]
+    st = state_for(rows, now, cfg)
+    assert st.fact_checks_today == 45 < 108
+    with pytest.raises(budget.BudgetRefused) as e:
+        budget.check(st, conv(now, cfg, "voice"))
+    assert e.value.reason == "runaway_guard"
+
+
+def test_the_money_still_refuses_before_the_daily_allowance():
+    import dataclasses
+
+    cfg = dataclasses.replace(evaluation_config(), monthly_ceiling_usd=Decimal("2.50"))
+    now = datetime(2026, 12, 20, 12, tzinfo=UTC)
+    with pytest.raises(budget.BudgetRefused) as e:
+        budget.check(daily_state(10, month_used="2.30"), conv(now, cfg, "voice"))
+    assert e.value.reason == "budget"
 
 
 def test_the_guard_refusal_is_spoken_once_then_shown_with_the_resume_time(store):
@@ -1348,12 +1439,16 @@ def test_preflight_states_the_evaluation_profile():
         "chat_admission": 30,
         "talk_admission": 45,
         "window_s": 600,
-        "daily_lookups": 40,
+        "daily_lookups": 108,
         "conversation_counts_daily": True,
     }
 
 
 def test_preflight_requires_enough_lookups_left_today_and_never_relaxes():
+    # the owner's position on 16 Dec 2026: 30 used of 108 leaves 78
+    assert L.daily_check(30, 108) == (78, [])
+    assert L.daily_check(73, 108) == (35, [])
+    assert L.daily_check(74, 108)[1]  # 34 left: refused (35 still required)
     assert L.daily_check(0, 40) == (40, [])
     assert L.daily_check(5, 40) == (35, [])
     left, problems = L.daily_check(6, 40)

@@ -30,7 +30,6 @@ import pytest
 
 import tests.demo_store as D
 from diski9.football_tools import FootballStore
-from diski9.lucy import live_session as L
 from diski9.lucy import voice as V
 from diski9.lucy.demo import demo_owner, demo_runtime
 from diski9.lucy.history import InMemoryConversationStore
@@ -56,10 +55,11 @@ def env(monkeypatch):
         "LUCY_RUNAWAY_MAX_CALLS",
         "LUCY_TALK_RUNAWAY_MAX_CALLS",
         "LUCY_RUNAWAY_WINDOW_S",
-        "LUCY_DAILY_FACT_CHECKS",
     ):
         monkeypatch.delenv(k, raising=False)
-    monkeypatch.setenv("LUCY_LIMITS_PROFILE", L.SESSION_LIMITS_PROFILE)
+    from tests.test_cp98l1_corrections import launcher_limits
+
+    launcher_limits(monkeypatch)  # the launcher's profile and daily allowance (108)
 
 
 @pytest.fixture(scope="module")
@@ -254,17 +254,41 @@ def test_C_abnormal_activity_is_refused_and_never_passes_the_cap(store):
     plan = [(5, f"Runaway {i}.", ORDINARY, {}) for i in range(70)]
     s, out = run(store, plan)
     print("\nC (70 utterances in about 6 minutes):", out)
-    assert out["paid_turns"] == 40  # the daily limit (40, dev profile) binds first
-    assert set(out["refused"]) == {"daily_limit"} and len(out["refused"]) == 30
-    assert out["charged_usd"] <= CAP
-    # with the daily limit lifted for this check only, the Talk guard refuses at 45
-    cfg = dataclasses.replace(budget.BudgetConfig.from_env(), daily_fact_checks=1000)
-    s2, out2 = run(store, plan, config=cfg)
-    print("C' (same, daily limit lifted):", out2)
-    assert out2["paid_turns"] == 45 and set(out2["refused"]) == {"runaway_guard"}
-    spoken_guard = [e for e in s2.events if e[2] == "runaway_guard"]
-    assert len(spoken_guard) == 25
-    assert out2["charged_usd"] <= CAP
+    assert out["paid_turns"] == 45 and set(out["refused"]) == {"runaway_guard"}
+    assert len(out["refused"]) == 25 and out["charged_usd"] <= CAP
+
+
+def test_C_day_the_daily_allowance_binds_at_108_shared_by_chat_and_talk(store):
+    """A long day at a pace the rolling window allows (a turn every 21 s, under Chat's 30
+    per 600 s, so the typed turns are not refused by the window), spoken and typed turns
+    mixed: 108 admitted, the 109th and 110th refused by the
+    daily allowance. The month ceiling is lifted for this check only (each turn is real
+    ledger money; at US$2.50 the cap would end it first)."""
+    cfg = budget.BudgetConfig.from_env()
+    assert cfg.daily_fact_checks == 108
+
+    async def go():
+        s = Session(store, cap=Decimal("20"), config=cfg)
+        assert await s.c.set_mode("talk")
+        for i in range(110):
+            s.listen(21)
+            if i % 10 == 9:  # every tenth a typed message in the same room
+                s.steps[:] = list(ORDINARY)
+                await s.bridge.on_message(
+                    s.owner,
+                    json.dumps({"text": f"Typed {i}", "rid": f"r{i}", "fixture_id": D.MAIN}),
+                )
+            else:
+                await s.utter(f"Spoken {i}.", ORDINARY)
+        return s, s.summary()
+
+    s, out = asyncio.run(go())
+    print("\nC-day (110 turns, about 38 minutes):", out)
+    assert out["paid_turns"] == 108 and out["peak_600s"] < 30
+    assert out["refused"] == ["daily_limit", "daily_limit"]
+    reservations = [r for r in s.repo.ledger if r["operation"] == "lookup"
+                    and r["units"].get("kind") == "reservation"]  # fmt: skip
+    assert {r["units"].get("channel", "text") for r in reservations} == {"voice", "text"}
 
 
 def test_A_fast_the_card_at_a_brisk_pace_needs_the_talk_threshold(store):

@@ -104,6 +104,11 @@ MONTH_STOP_MIN = 10  # a running session stops this long before the month end
 # (historical counting, one fact-check in flight). It does not decide the hosted private
 # owner configuration (``private``), which needs its own owner decision (P9-C3M-LIMITS).
 SESSION_LIMITS_PROFILE = "dev"
+# CP9.8 (P9-CP98-DAILY-108, owner): the owner development and evaluation daily lookup
+# allowance, set in this launcher's two processes through the existing trusted
+# ``LUCY_DAILY_FACT_CHECKS`` override (the code default, 40, and every other runtime are
+# unchanged). Ongoing for development and evaluation; not a production or public limit.
+SESSION_DAILY_LOOKUPS = 108
 READINESS_TIMEOUT_S = 60
 CIRCUIT_BREAKER_ERRORS = 3
 WORKER_PORT = 8081  # the LiveKit agent's health server (``GET /`` is 503 until registered)
@@ -301,6 +306,7 @@ def child_env(
         "LUCY_ENABLED": "1",
         "LUCY_RESEARCH_ENABLED": "1",  # the production runtime refuses without it
         "LUCY_LIMITS_PROFILE": SESSION_LIMITS_PROFILE,  # explicit; the default, unchanged
+        "LUCY_DAILY_FACT_CHECKS": str(SESSION_DAILY_LOOKUPS),  # P9-CP98-DAILY-108
         "LUCY_TRANSPORT": "livekit",
         "LUCY_SESSION_SECRET": secret,
         "LUCY_MONTHLY_BUDGET_USD": str(ceiling),
@@ -419,7 +425,7 @@ def checks(your_view_apply: bool = False, development_rounds: bool = False,
     if voice:  # CP9.8 Gate L1 readiness: the evaluation profile, stated
         ep = evaluation_profile()
         ok &= _say(ep["profile"] == "dev" and ep["chat_admission"] == 30
-                   and ep["talk_admission"] == 45 and ep["daily_lookups"] == 40,
+                   and ep["talk_admission"] == 45 and ep["daily_lookups"] == 108,
                    f"evaluation profile {ep['profile']}: Chat admitted below 30 and Talk below "
                    f"45 of one count per {ep['window_s']} s; {ep['daily_lookups']} lookups a "
                    "day")  # fmt: skip
@@ -615,13 +621,14 @@ GATE_L1_MIN_LOOKUPS = 35
 
 def evaluation_profile() -> dict:
     """The activity limits the session's two processes will run (the launcher sets
-    ``LUCY_LIMITS_PROFILE`` and strips every other ``LUCY_*`` from the owner's shell)."""
-    from diski9.match_research.budget import LIMITS_PROFILES, BudgetConfig
+    ``LUCY_LIMITS_PROFILE`` and ``LUCY_DAILY_FACT_CHECKS`` and strips every other
+    ``LUCY_*`` from the owner's shell)."""
+    from diski9.match_research.budget import LIMITS_PROFILES
 
     p = LIMITS_PROFILES[SESSION_LIMITS_PROFILE]
     return {"profile": SESSION_LIMITS_PROFILE, "chat_admission": p["runaway_max_calls"],
             "talk_admission": p["talk_runaway_max_calls"], "window_s": p["runaway_window_s"],
-            "daily_lookups": BudgetConfig().daily_fact_checks,
+            "daily_lookups": SESSION_DAILY_LOOKUPS,
             "conversation_counts_daily": p["count_conversation_lookups"]}  # fmt: skip
 
 

@@ -153,3 +153,29 @@ def test_concurrent_admissions_never_pass_the_talk_threshold(engine, owner):  # 
     assert all(getattr(e, "reason", None) == "runaway_guard" for k, e in talk if k == "err")
     chat = in_threads(3, lambda i: reserve(engine, owner, res(c, now(), "text")))
     assert all(k == "err" for k, _ in chat)
+
+
+def test_concurrent_admissions_never_pass_the_daily_allowance(engine, owner):  # noqa: F811
+    """P9-CP98-DAILY-108, atomic under the owner's lock: with 107 lookups today (outside the
+    rolling window), 6 simultaneous turns (Chat and Talk) admit exactly one."""
+    import dataclasses
+
+    from tests.backend.test_backend_research_budget import in_threads
+
+    c = dataclasses.replace(cfg(), daily_fact_checks=108, monthly_ceiling_usd=Decimal("100"))
+    n = now()
+    per = budget.periods(n, c.timezone)
+    first = n - timedelta(seconds=601 + 107 * 15)  # 15 s apart: under the window's 45
+    if first < per.day_start:
+        pytest.skip("too close to the local day start for 107 earlier lookups today")
+    for i in range(107):
+        at = first + timedelta(seconds=15 * i)
+        lid = reserve(engine, owner, res(c, at, "voice"))
+        settle(
+            engine, owner, lid, sent=True, usage={"openai_input": 900, "openai_output": 40}, at=at
+        )
+    out = in_threads(
+        6, lambda i: reserve(engine, owner, res(c, now(), "voice" if i % 2 else "text"))
+    )
+    assert sum(1 for k, _ in out if k == "ok") == 1
+    assert {getattr(e, "reason", None) for k, e in out if k == "err"} == {"daily_limit"}
