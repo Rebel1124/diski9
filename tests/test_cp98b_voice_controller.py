@@ -10,6 +10,7 @@ duplicate finals, streaming integrity and the heard-content mapping (D5).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import threading
 import time
@@ -70,7 +71,8 @@ class Handler:
             return TurnResult("refused", reason="not_authorised")
 
     def on_text(self, metadata, text, *, fixture_id=None, sink=None, superseded=None,
-                owner_marks=()):  # fmt: skip
+                owner_marks=(), explicit_fixture=False):  # fmt: skip
+        self.fixtures = getattr(self, "fixtures", []) + [(fixture_id, explicit_fixture)]
         with self._mx:
             self.active_turns += 1
             self.max_active = max(self.max_active, self.active_turns)
@@ -142,14 +144,26 @@ class Meter:
         return self.tts_ok
 
 
-def controller(*scripts, meter=None, renew=None, clock=None):
+def talk_context(fixture=7):
+    """CP9.8 C1: the room's context, as the page establishes it before Talk starts."""
+    from diski9.lucy.talk_context import TalkContext
+
+    ctx = TalkContext(lambda fid: fid in (7, 8))
+    if fixture is not None:
+        assert ctx.update({"kind": "match", "fixture_id": fixture, "seq": 1})["ok"]
+    return ctx
+
+
+def controller(*scripts, meter=None, renew=None, clock=None, context="default"):
     h = Handler(*scripts)
     room = Room()
     bridge = TextBridge(h, meta(), room.send)
     states, audio = [], []
+    ctx = talk_context() if context == "default" else context
     c = V.VoiceController(bridge=bridge, meter=meter or Meter(),
                           publish_state=states.append, set_audio_input=audio.append,
-                          renew_check=renew, **({"clock": clock} if clock else {}))  # fmt: skip
+                          renew_check=renew, context=ctx,
+                          **({"clock": clock} if clock else {}))  # fmt: skip
     return c, h, room, states, audio
 
 
@@ -328,14 +342,44 @@ def test_an_interrupted_reply_never_offers_its_action_card():
         await c.set_mode("talk")
         a = asyncio.ensure_future(collect(c.respond("I think Newcastle deserve +0.1.")))
         await asyncio.sleep(0.02)
-        await c.on_interrupt()
-        await a
+        await barge(c, a)
         await settle()
         return room
 
     room = run(go())
     ((_, reply),) = room.sent
     assert "card" not in reply
+
+
+async def barge(c, task):
+    """A real barge-in (CP9.8 C3): voice activity over Lucy, then the transport cuts her
+    reply off (it stops consuming the turn's speech). Voice activity alone no longer
+    supersedes - it may be only an acknowledgement."""
+    await c.on_interrupt()
+    task.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+
+
+def test_voice_activity_alone_does_not_cancel_the_turn():
+    """C3: the owner says "yeah" over Lucy; the transport's back-channel gate keeps it from
+    taking the turn, so the turn finishes, offers its card and is spoken in full."""
+
+    async def go():
+        c, h, room, *_ = controller(Script(pause=0.05, tools=("draft_challenge",),
+                                           card="signed-card"))  # fmt: skip
+        await c.set_mode("talk")
+        a = asyncio.ensure_future(collect(c.respond("I think Newcastle deserve +0.1.")))
+        await asyncio.sleep(0.02)
+        await c.on_interrupt()  # voice activity only
+        out = await a
+        await settle()
+        return room, out
+
+    room, out = run(go())
+    ((_, reply),) = room.sent
+    assert reply["status"] == "completed" and reply.get("card") == "signed-card"
+    assert "".join(out).strip().startswith(shape(LONG).split(".")[0])
 
 
 def test_repeated_interruptions_leave_only_the_last_answer_spoken():
@@ -364,10 +408,15 @@ def test_interruption_during_a_provider_failure_speaks_nothing_stale():
         c, h, room, *_ = controller(Script(status="failed", reason="model_failed", pause=0.05,
                                            tools=("team_ratings",)))  # fmt: skip
         await c.set_mode("talk")
-        a = asyncio.ensure_future(collect(c.respond("Who wins?")))
+        out = []
+
+        async def consume():
+            async for chunk in c.respond("Who wins?"):
+                out.append(chunk)
+
+        a = asyncio.ensure_future(consume())
         await asyncio.sleep(0.02)
-        await c.on_interrupt()
-        out = await a
+        await barge(c, a)
         await settle()
         return h, out
 

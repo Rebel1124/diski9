@@ -350,6 +350,9 @@ class InMemoryRepository:
         running = [x for x in mine if x.status == "running"]
         settled = {x["units"].get("lookup_id") for x in rows
                    if x["units"].get("kind") == "settlement"}  # fmt: skip
+        never_sent = {x["units"].get("lookup_id") for x in rows
+                      if x["units"].get("kind") == "settlement"
+                      and x["units"].get("charge_basis") == "not_sent"}  # fmt: skip
         return budget.BudgetState(
             month_cap_used=sum((x["cap_relevant_usd"] for x in rows
                                 if per.month_start <= x["at"] < per.month_end), Decimal(0)),
@@ -375,9 +378,13 @@ class InMemoryRepository:
                 x["operation"] == "lookup" and x["units"].get("kind") == "reservation"
                 and x["units"].get("activity") == "conversation"
                 and per.day_start <= x["at"] < per.day_end for x in rows),
-            recent_lookups=sum(
-                x["operation"] == "lookup" and x["units"].get("kind") == "reservation"
-                and x["at"] > now - timedelta(seconds=cfg.runaway_window_s) for x in rows),
+            # CP9.8 C3: reservations settled not_sent (never dispatched) are not counted
+            recent_lookups=len(recent := sorted(
+                x["at"] for x in rows if x["operation"] == "lookup"
+                and x["units"].get("kind") == "reservation"
+                and x["at"] > now - timedelta(seconds=cfg.runaway_window_s)
+                and x["units"].get("lookup_id") not in never_sent)),
+            recent_lookup_times=tuple(recent),
             open_voice_reservations=len(voice_open := [
                 x for x in rows if x["operation"] in budget.VOICE_OPERATIONS
                 and x["units"].get("kind") == "reservation"

@@ -78,8 +78,12 @@ def stack(store, texts):
 
     m = signed_metadata(demo_owner().user_id, "sid", "lucy", room="lucy-r", mode="talk")
     bridge = TextBridge(h, m, send)
+    from diski9.lucy.talk_context import TalkContext, stored_fixture
+
+    ctx = TalkContext(stored_fixture(store))  # CP9.8 C1: validated against the store
+    assert ctx.update({"kind": "match", "fixture_id": D.MAIN, "seq": 1})["ok"]
     c = V.VoiceController(bridge=bridge, meter=Meter(), publish_state=lambda s: None,
-                          set_audio_input=lambda on: None)  # fmt: skip
+                          set_audio_input=lambda on: None, context=ctx)  # fmt: skip
     return c, h, rt, model, sent
 
 
@@ -88,8 +92,7 @@ def test_a_spoken_utterance_runs_the_existing_engine_with_its_reservation(store)
 
     async def go():
         c, h, rt, model, sent = stack(store, ["Brookvale are slight favourites."])
-        await c.set_mode("talk")
-        h.sessions.open(demo_owner().user_id, "lucy").active = D.MAIN
+        await c.set_mode("talk")  # C1: the match comes from the Talk context, not the session
         out = [x async for x in c.respond("Who wins on Saturday?")]
         for _ in range(30):
             await asyncio.sleep(0.01)

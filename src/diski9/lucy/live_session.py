@@ -39,7 +39,8 @@ Safeguards:
 * Sign-in settings come from the main checkout's ``.env`` by an allowlist (Supabase Auth
   and the app's session keys only; never its database URL or any provider key).
 * CP9.8 Gate L1 preparation - the evaluation programme (P9-CP98-L1-CAP). The programme
-  maximum (US$5.5675, P9-CP97-4C-ACCEPT) was managed by session caps and reconciliation;
+  maximum (US$5.5675, P9-CP97-4C-ACCEPT; US$6.50 from P9-CP98-L1-CORR-AUTH) was managed
+  by session caps and reconciliation;
   ``preflight`` and ``start`` now establish it from the ledger, read-only: the recorded
   total (US$1.023722 before 14 Dec 2026 10:37:12 UTC, the CP9.7 programme anchor, plus every
   cap-relevant ledger amount since), every still-open reservation at its full amount (the
@@ -90,8 +91,10 @@ YOUR_VIEW_APPLY_FLAG = "DISKI9_LUCY_YOUR_VIEW_APPLY"
 DEV_ROUNDS_FLAG = "DISKI9_SHOW_DEVELOPMENT_ROUNDS"
 SESSION_CAP_USD = Decimal("3.00")
 # CP9.7 evaluation programme (P9-CP97-4C-ACCEPT; carried into CP9.8 by P9-CP98-L1-CAP):
-# the total recorded before the anchor plus every cap-relevant ledger amount since
-PROGRAMME_MAX_USD = Decimal("5.5675")
+# the total recorded before the anchor plus every cap-relevant ledger amount since.
+# US$5.5675 until 16 Dec 2026; US$6.50 from P9-CP98-L1-CORR-AUTH (owner). Raising it does not
+# authorise a paid session: each evaluation still needs its own authorisation and preflight.
+PROGRAMME_MAX_USD = Decimal("6.50")
 PROGRAMME_ANCHOR = "2026-12-14T10:37:12+00:00"
 PROGRAMME_BEFORE_ANCHOR_USD = Decimal("1.023722")
 SESSION_LOCK = "diski9.evaluation.session"  # one launcher session at a time
@@ -416,6 +419,9 @@ def checks(your_view_apply: bool = False, development_rounds: bool = False,
     if voice:
         ok &= _say(voice_prices_ok(), "voice prices approved and current (paid voice fails "
                    "closed until a reviewed commit approves verified prices)")  # fmt: skip
+        ok &= _say(turn_detector_ok(), "local turn detector registered, its model files on "
+                   "this Mac, and it tells a finished question from an unfinished one "
+                   "(synthetic sentences; no provider call)")  # fmt: skip
     if not ok:
         return None
     from diski9.backend.db import migrate
@@ -473,6 +479,17 @@ def checks(your_view_apply: bool = False, development_rounds: bool = False,
             "your_view_apply": your_view_apply,
             "development_rounds": development_rounds, "voice_creds": vcreds,
             "cap": cap, "programme": figures}  # fmt: skip
+
+
+def turn_detector_ok() -> bool:
+    """CP9.8 C2: ``voice_worker.detector_selfcheck`` (local only; never downloads)."""
+    try:
+        from .voice_worker import detector_selfcheck
+
+        detector_selfcheck()
+        return True
+    except Exception:  # noqa: BLE001 - any failure: Talk must not start
+        return False
 
 
 def voice_prices_ok() -> bool:
@@ -980,6 +997,7 @@ def cmd_reconcile(_args) -> int:
         eng.dispose()
     s = summarise(rows)
     tl = timeline_summary(markers[-1], s)
+    cap = session_cap(m)
     print(json.dumps({**s, "research_runs": {k: v for k, v in runs},
                       "programme_after": {
                           "spent_usd": str(prog_after["programme_spent"]),
@@ -988,32 +1006,92 @@ def cmd_reconcile(_args) -> int:
                           "within_max": prog_after["programme_spent"] + prog_after["open_usd"]
                           <= PROGRAMME_MAX_USD},
                       "voice_timeline": tl,
-                      "conversation_turns": turns, "session_cap_usd": str(SESSION_CAP_USD),
+                      "conversation_turns": turns, "session_cap_usd": str(cap),
                       "your_view_apply": bool(m.get("your_view_apply")),
                       "development_rounds": bool(m.get("development_rounds")),
                       "your_view": yv,
                       "reassessment_diagnostics": [d for d in diag if d],
                       "conversation_accounting": acc},
                      indent=2, default=str))  # fmt: skip
-    cap = Decimal(str(m.get("session_cap_usd") or SESSION_CAP_USD))  # a probe's lower cap
-    ok = (not s["unsettled_lookups"] and not s["unsettled_voice"]
-          and Decimal(s["charged_usd"]) <= cap)  # fmt: skip
-    if acc["missing_or_partial"]:  # S6-R: a charged exchange without a saved exchange
-        ok = False
-        print(f"CHECK: {len(acc['missing_or_partial'])} charged conversation exchange(s) "
-              f"without a saved exchange (US${acc['missing_usd']}); see "
-              "conversation_accounting.missing_or_partial")  # fmt: skip
-    ok &= prog_after["programme_spent"] + prog_after["open_usd"] <= PROGRAMME_MAX_USD
+    checks = reconcile_checks(s, acc, prog_after, yv, tl, m)
+    for line in verdict_lines(checks):
+        print(line)
+    return 0 if all(c["ok"] for c in checks) else 1
+
+
+def session_cap(marker: dict) -> Decimal:
+    """CP9.8 C6: the cap this session was started with (``--cap``), from its record; the
+    launcher default only for records written before the cap was recorded."""
+    return Decimal(str(marker.get("session_cap_usd") or SESSION_CAP_USD))
+
+
+def reconcile_checks(s: dict, acc: dict, prog_after: dict, yv, tl, marker: dict) -> list[dict]:
+    """CP9.8 C6: each check named, with its kind - ``financial`` (settlement and the
+    authorised limits) or ``functional`` (what the session was meant to keep) - so a
+    session that settled correctly but lost an exchange says exactly that. ``timeline`` is
+    diagnostic only (the ledger is authoritative) and never fails the reconciliation."""
+    cap = session_cap(marker)
+    charged = Decimal(s["charged_usd"])
+    spent = prog_after["programme_spent"] + prog_after["open_usd"]
+    out = [
+        {"name": "conversation_reservations_settled", "kind": "financial",
+         "ok": not s["unsettled_lookups"],
+         "detail": f"{len(s['unsettled_lookups'])} unsettled conversation reservation(s)"},
+        {"name": "voice_reservations_settled", "kind": "financial",
+         "ok": not s["unsettled_voice"],
+         "detail": f"{len(s['unsettled_voice'])} unsettled voice reservation(s)"},
+        {"name": "within_session_cap", "kind": "financial", "ok": charged <= cap,
+         "detail": f"charged US${charged} of the US${cap} session cap"},
+        {"name": "within_programme_max", "kind": "financial", "ok": spent <= PROGRAMME_MAX_USD,
+         "detail": f"programme US${spent} of US${PROGRAMME_MAX_USD}"},
+        {"name": "charged_exchanges_saved", "kind": "functional",
+         "ok": not acc["missing_or_partial"],
+         "detail": f"{len(acc['missing_or_partial'])} charged conversation exchange(s) without "
+                   f"a saved exchange (US${acc['missing_usd']}); see "
+                   "conversation_accounting.missing_or_partial"},
+        {"name": "your_view_consistent", "kind": "functional",
+         "ok": yv is None or (not yv["not_persisted"] and (
+             yv["applications"] == 0 or bool(marker.get("your_view_apply")))),
+         "detail": "a Your View application is not reflected in the saved Your View, or was "
+                   "made without this session's switch"},
+    ]  # fmt: skip
     if tl is not None and not tl["matches_ledger"]:
-        print("CHECK: the voice timeline and the ledger disagree on voice reservations "
-              "(diagnostic only; the ledger is authoritative)")  # fmt: skip
-    ok &= yv is None or (
-        not yv["not_persisted"] and (yv["applications"] == 0 or bool(m.get("your_view_apply")))
-    )
-    print("RECONCILED" if ok else "CHECK: unsettled lookups, the session cap was passed, or a "
-          "Your View application is not reflected in the saved Your View or was made without "
-          "this session's switch")  # fmt: skip
-    return 0 if ok else 1
+        out.append(
+            {
+                "name": "timeline_matches_ledger",
+                "kind": "diagnostic",
+                "ok": True,
+                "warning": True,
+                "detail": "the voice timeline and the ledger disagree on "
+                "voice reservations (diagnostic only; the ledger is authoritative)",
+            }
+        )
+    return out
+
+
+def verdict_lines(checks: list[dict]) -> list[str]:
+    """The closing lines: every failed check by name and kind, then one verdict that keeps
+    financial settlement apart from functional acceptance."""
+    lines = []
+    for c in checks:
+        if not c["ok"]:
+            lines.append(f"CHECK FAILED ({c['kind']}): {c['name']} - {c['detail']}")
+        elif c.get("warning"):
+            lines.append(f"NOTE ({c['kind']}): {c['name']} - {c['detail']}")
+    fin = all(c["ok"] for c in checks if c["kind"] == "financial")
+    fun = all(c["ok"] for c in checks if c["kind"] == "functional")
+    if fin and fun:
+        lines.append("RECONCILED")
+    elif fin:
+        lines.append("FINANCIAL: SETTLED within every limit. FUNCTIONAL: CHECK FAILED "
+                     "(see above). Not reconciled.")  # fmt: skip
+    else:
+        lines.append(
+            "FINANCIAL: CHECK FAILED (see above)"
+            + ("" if fun else "; FUNCTIONAL: CHECK FAILED")
+            + ". Not reconciled."
+        )
+    return lines
 
 
 def timeline_summary(marker: Path, ledger: dict) -> dict | None:
@@ -1149,6 +1227,74 @@ def _your_view_since(conn, owner: str, started_at: str) -> dict | None:
     }
 
 
+def fixture_report(store, home: str, away: str) -> list[dict]:
+    """CP9.8 C1: for each upcoming stored fixture whose team names contain ``home`` and
+    ``away``, what Lucy's tools will have: the research state, whether the Power and Tempo
+    tool is offered, and whether it returns values for both teams. The football store copy
+    only (opened read-only); no provider or API-Football call, nothing written."""
+    from diski9.football_tools.ratings_discussion import conversation_view
+    from diski9.football_tools.ratings_tool import team_ratings, team_ratings_qualitative
+
+    from .context import ContextError, resolve_context, upcoming_fixtures
+
+    out = []
+    for f in upcoming_fixtures(store):
+        if home.casefold() not in str(f["home_team"]).casefold() \
+                or away.casefold() not in str(f["away_team"]).casefold():  # fmt: skip
+            continue
+        row = {
+            "fixture_id": f["fixture_id"],
+            "match": f"{f['home_team']} v {f['away_team']}",
+            "competition": f.get("competition"),
+            "kickoff": str(f.get("kickoff")),
+        }
+        try:
+            c = resolve_context(store, f["fixture_id"])
+        except ContextError as exc:
+            out.append(row | {"context": f"refused ({exc.reason})", "ready": False})
+            continue
+        offered = c.state in ("A", "B", "C")
+        row |= {
+            "context": "ok",
+            "research_state": c.state or "unavailable",
+            "power_and_tempo_tool": offered,
+            "numbers_permitted": bool(c.numbers_permitted),
+        }
+        if offered:
+            fn = team_ratings if c.numbers_permitted else team_ratings_qualitative
+            v = conversation_view(fn(store, fixture_id=c.fixture_id), focus=(c.home_id, c.away_id))
+            teams = [t.get("team") for t in ((v.get("league") or {}).get("focus_teams") or [])]
+            row |= {"ratings_status": v.get("status"), "teams_with_values": teams}
+        row["ready"] = bool(offered and row.get("ratings_status") == "ok"
+                            and len(row.get("teams_with_values") or []) == 2)  # fmt: skip
+        out.append(row)
+    return out
+
+
+def cmd_fixture_check(args) -> int:
+    """``fixture-check --home Brentford --away Newcastle``: the read-only check above on
+    the evaluation football store copy (the file the session uses)."""
+    if not STORE.is_file():
+        print(f"PROBLEM: no football store copy at {STORE}")
+        return 1
+    from diski9.football_tools import FootballStore
+
+    store = FootballStore(f"sqlite:///{STORE}")
+    try:
+        rows = fixture_report(store, args.home, args.away)
+    finally:
+        store.dispose()
+    print(json.dumps(rows, indent=2, default=str))
+    if not rows:
+        print(f"PROBLEM: no upcoming stored fixture matches {args.home!r} v {args.away!r}")
+        return 1
+    ok = any(r["ready"] for r in rows)
+    print("READY: Power and Tempo values for both teams are available to Lucy for this "
+          "match" if ok else "PROBLEM: Lucy's Power and Tempo tool would not have values "
+          "for both teams of this match")  # fmt: skip
+    return 0 if ok else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m diski9.lucy.live_session")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -1181,6 +1327,10 @@ def main(argv: list[str] | None = None) -> int:
     ac.add_argument("--authorised", type=int, help="owner messages authorised")
     ac.set_defaults(func=cmd_account)
     sub.add_parser("buildcheck").set_defaults(func=cmd_buildcheck)  # run by start
+    fc = sub.add_parser("fixture-check")  # CP9.8 C1: read-only Power and Tempo check
+    fc.add_argument("--home", required=True, help="part of the home team's name")
+    fc.add_argument("--away", required=True, help="part of the away team's name")
+    fc.set_defaults(func=cmd_fixture_check)
     args = p.parse_args(argv)
     return args.func(args)
 

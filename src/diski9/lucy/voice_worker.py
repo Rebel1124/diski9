@@ -36,6 +36,7 @@ from . import voice_log
 from .voice import TurnTimeline, VoiceController, authorised_text, listening_stt
 from .voice_budget import VoiceLimits, VoiceMeter, VoiceRefused
 from .voice_config import VOICE_FEATURE, VoiceConfig, VoiceUnavailable, require_talk
+from .voice_config import message as voice_message
 from .voice_timeline import Timeline
 
 log = logging.getLogger(__name__)
@@ -48,10 +49,144 @@ RPC = (
     "lucy.stop_speaking",
     "lucy.renew",
     "lucy.end",
-    "lucy.playout",
-)  # the last: content-free browser timings (Gate L1 timeline)
+    "lucy.playout",  # content-free browser timings (Gate L1 timeline)
+    "lucy.context",  # C1: the page's selected match (validated, acknowledged, ordered)
+)
 KEYS = ("DEEPGRAM_API_KEY", "CARTESIA_API_KEY")
 _CLASSES: dict = {}
+
+# C2 (Gate L1 retry finding R2): the turn detector runs in LiveKit's inference process,
+# which the worker creates at start only for runners already registered. Registration
+# happens when the plugin module is imported, so the worker imports it before it starts
+# (``prepare_worker``) and every Talk room checks the executor before any audio.
+TURN_RUNNER = "lk_end_of_utterance_multilingual"
+REMOTE_EOT_ENV = "LIVEKIT_REMOTE_EOT_URL"  # would send transcripts to a remote service
+DETECTOR_MAX_FAILURES = 3  # consecutive prediction failures that stop Talk (fail closed)
+DETECTOR_PROBE_TEXT = "Hello."  # fixed synthetic warm-up text; never the owner's words
+
+
+def prepare_worker(server) -> None:  # pragma: no cover - LiveKit (checked by build_check)
+    """Before the worker starts (Talk switched on): register the local turn detector so
+    LiveKit creates its inference process, and preload voice activity detection in each
+    job process (``prewarm``) instead of loading it on the event loop at Talk start."""
+    turn_detector_ready()
+    server.setup_fnc = prewarm
+
+
+def turn_detector_ready() -> list[str]:
+    """Import the pinned local detector (registering its runner) and confirm it: the
+    runner is registered, and no remote end-of-turn service is configured. Raises
+    :class:`VoiceUnavailable` otherwise. Returns the registered runner names."""
+    if os.environ.get(REMOTE_EOT_ENV):
+        raise VoiceUnavailable("turn_detector")  # D8: local detection only
+    try:
+        import livekit.plugins.turn_detector.multilingual  # noqa: F401 - registers the runner
+        from livekit.agents.inference_runner import _InferenceRunner
+    except ImportError:
+        raise VoiceUnavailable("turn_detector") from None
+    names = sorted(_InferenceRunner.registered_runners)
+    if TURN_RUNNER not in names:
+        raise VoiceUnavailable("turn_detector")
+    return names
+
+
+def detector_selfcheck() -> dict:
+    """Launcher preflight (``--voice``): the pinned detector's runner is registered and its
+    model files are on this machine (local only; nothing is downloaded), and it separates a
+    complete question from an unfinished one on fixed synthetic sentences - the same model
+    and inference code the worker's inference process runs. Raises VoiceUnavailable."""
+    import json as _json
+
+    turn_detector_ready()
+    from livekit.plugins.turn_detector.multilingual import _EUORunnerMultilingual
+
+    runner = _EUORunnerMultilingual()
+    try:
+        runner.initialize()
+    except Exception:  # noqa: BLE001 - model files missing or unreadable
+        raise VoiceUnavailable("turn_detector") from None
+
+    def p(text: str) -> float:
+        out = runner.run(_json.dumps({"chat_ctx": [{"role": "user", "content": text}]})
+                         .encode())  # fmt: skip
+        return float(_json.loads(out)["eou_probability"])
+
+    done = p(SELFCHECK_COMPLETE)
+    open_ = p(SELFCHECK_UNFINISHED)
+    if not done > SELFCHECK_THRESHOLD > open_:
+        raise VoiceUnavailable("turn_detector")
+    return {"complete": round(done, 4), "unfinished": round(open_, 4)}
+
+
+SELFCHECK_COMPLETE = "What do Power and Tempo say about this match?"
+SELFCHECK_UNFINISHED = "What do Power and Tempo say about the"
+SELFCHECK_THRESHOLD = 0.011  # the model's published English threshold (languages.json)
+
+
+def prewarm(proc) -> None:  # pragma: no cover - runs in a LiveKit job process
+    """Module level (pickled by name, like the entrypoint): load Silero VAD once."""
+    proc.userdata["vad"] = _vad()
+
+
+class DetectorHealth:
+    """C2: the turn detector's health during a Talk session. A failed prediction is
+    answered with a conservative "not finished" (LiveKit then waits the maximum endpointing
+    delay instead of committing at a 0.5 s pause - the R2 fragmentation); the owner is told
+    once; ``DETECTOR_MAX_FAILURES`` failures in a row stop Talk."""
+
+    def __init__(self, on_degraded, on_failed, limit: int = DETECTOR_MAX_FAILURES):
+        self.on_degraded, self.on_failed, self.limit = on_degraded, on_failed, limit
+        self.failures = 0
+        self.total_failures = 0
+        self.told = False
+
+    def ok(self) -> None:
+        self.failures = 0
+
+    def failed(self) -> None:
+        self.failures += 1
+        self.total_failures += 1
+        if not self.told:
+            self.told = True
+            with contextlib.suppress(Exception):
+                self.on_degraded()
+        if self.failures >= self.limit:
+            with contextlib.suppress(Exception):
+                self.on_failed()
+
+
+def install_backchannel_gate(session, should_pass, on_pass=lambda: None) -> bool:
+    """C3: while Lucy is speaking or preparing an answer (a speech is current and not
+    interrupted), a recognised utterance that ``should_pass`` (a closed list of
+    acknowledgements and "go on") does not take the turn: Lucy's paused speech resumes,
+    exactly as LiveKit does for an interruption below its minimum word count. Commands
+    ("stop", "wait") and everything else take the turn as before. Returns False (and
+    changes nothing) when the pinned SDK does not have the expected shape; the controller
+    then still keeps such an utterance from starting a paid turn."""
+    activity = getattr(session, "_activity", None)
+    orig = getattr(activity, "on_end_of_turn", None)
+    if activity is None or orig is None or not hasattr(activity, "_current_speech"):
+        return False
+
+    def gated(info):
+        try:
+            speech = getattr(activity, "_current_speech", None)
+            text = getattr(info, "new_transcript", "") or ""
+            if speech is not None and not getattr(speech, "interrupted", True) \
+                    and should_pass(text):  # fmt: skip
+                cancel = getattr(activity, "_cancel_preemptive_generation", None)
+                if cancel is not None:
+                    with contextlib.suppress(Exception):
+                        cancel()
+                with contextlib.suppress(Exception):
+                    on_pass()
+                return False
+        except Exception:  # noqa: BLE001 - never block a turn on our own error
+            log.warning("lucy voice: back-channel check failed; the turn proceeds")
+        return orig(info)
+
+    activity.on_end_of_turn = gated
+    return True
 
 
 def provider_keys() -> dict:
@@ -128,7 +263,29 @@ def classes():
             async for frame in Agent.default.tts_node(self, gated, model_settings):
                 yield frame
 
-    _CLASSES.update(EngineLLM=EngineLLM, LucyVoiceAgent=LucyVoiceAgent)
+    from livekit.plugins.turn_detector.multilingual import MultilingualModel
+
+    class GuardedTurnDetector(MultilingualModel):
+        """D8's pinned local detector; C2: a failed prediction never becomes LiveKit's
+        silent 0.5 s commit - it is reported and answered with "not finished"."""
+
+        def __init__(self, health: DetectorHealth):
+            super().__init__()
+            self.health = health
+
+        async def predict_end_of_turn(self, chat_ctx, *, timeout: float | None = 3):
+            try:
+                p = await super().predict_end_of_turn(chat_ctx, timeout=timeout)
+            except Exception:  # noqa: BLE001 - the executor or model failed
+                log.warning("lucy voice: end-of-turn prediction failed")
+                self.health.failed()
+                return 0.0
+            self.health.ok()
+            return p
+
+    _CLASSES.update(
+        EngineLLM=EngineLLM, LucyVoiceAgent=LucyVoiceAgent, GuardedTurnDetector=GuardedTurnDetector
+    )
     return _CLASSES
 
 
@@ -162,8 +319,10 @@ def _watch(handle, controller: VoiceController, speech) -> None:
     handle.add_done_callback(done)
 
 
-def build_session(cfg: VoiceConfig, vad, keys: dict, limits: VoiceLimits):
-    """The AgentSession with the accepted CP9.1(b) configuration and no LLM of its own."""
+def build_session(cfg: VoiceConfig, vad, keys: dict, limits: VoiceLimits, detector=None):
+    """The AgentSession with the accepted CP9.1(b) configuration and no LLM of its own.
+    ``detector`` is the room's guarded turn detector (C2); without one, the plain pinned
+    model (offline signature checks only)."""
     from livekit.agents import AgentSession, APIConnectOptions
     from livekit.agents.voice.agent_session import SessionConnectOptions
     from livekit.plugins import cartesia, deepgram
@@ -173,7 +332,7 @@ def build_session(cfg: VoiceConfig, vad, keys: dict, limits: VoiceLimits):
     tts = cartesia.TTS(model=cfg.tts_model, language=cfg.tts_language, voice=cfg.voice_id,
                        api_key=keys["CARTESIA_API_KEY"])  # fmt: skip
     turn_handling = {
-        "turn_detection": MultilingualModel(),  # D8: the pinned local detector
+        "turn_detection": detector if detector is not None else MultilingualModel(),  # D8
         "interruption": {"enabled": True, "mode": cfg.interruption_mode},
         "endpointing": {"min_delay": cfg.min_endpointing_s, "max_delay": cfg.max_endpointing_s},
     }
@@ -251,12 +410,22 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
         cfg = VoiceConfig.from_env()
         limits = VoiceLimits()
         meter = meter_for(handler, bridge, owner, limits)
+        # C2: no Talk without a working local turn detector in this job process
+        turn_detector_ready()
+        if getattr(ctx, "inference_executor", None) is None:
+            raise VoiceUnavailable("turn_detector")
+        hooks: dict = {}
+        health = DetectorHealth(lambda: hooks["degraded"](), lambda: hooks["failed"]())
+        detector = classes()["GuardedTurnDetector"](health)
+        await detector_probe(detector, health)
     except Exception as exc:  # noqa: BLE001 - Talk unavailable: Chat continues
         reason = getattr(exc, "reason", "unavailable")
-        await state({"state": "unavailable", "mode": "chat", "reason": reason})
+        await state({"state": "unavailable", "mode": "chat", "reason": reason,
+                     "message": voice_message(reason)})  # fmt: skip
         return
 
-    session = build_session(cfg, ctx.proc.userdata.get("vad") or _vad(), keys, limits)
+    session = build_session(cfg, ctx.proc.userdata.get("vad") or _vad(), keys, limits,
+                            detector=detector)  # fmt: skip
     session.input.set_audio_enabled(False)  # nothing streams before a block is reserved
 
     def set_audio(enabled: bool) -> None:
@@ -269,11 +438,33 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
     timeline = Timeline.from_env()  # content-free; a file only in a launcher Talk session
     timeline.event("worker", state="talk_room")
     meter.on_event = timeline.event
+    from .talk_context import TalkContext, stored_fixture
+
+    talk_ctx = TalkContext(stored_fixture(handler.store))  # C1: nothing until the page says
     controller = VoiceController(bridge=bridge, meter=meter, publish_state=state,
                                  set_audio_input=set_audio, clock=time.monotonic,
                                  idle_s=limits.idle_s, renew_check=bridge.talk_allowed,
                                  claim=lambda: claim_talk(locks, owner.user_id),
-                                 event=timeline.event)  # fmt: skip
+                                 event=timeline.event, context=talk_ctx)  # fmt: skip
+
+    def degraded() -> None:  # C2: said on screen once; Lucy waits longer before answering
+        timeline.event("turn_detector", state="degraded")
+        asyncio.ensure_future(
+            state(
+                {
+                    "state": controller.state,
+                    "mode": controller.mode,
+                    "muted": controller.muted,
+                    "notice": voice_message("turn_detector_degraded"),
+                }
+            )
+        )
+
+    def failed() -> None:  # C2: repeated failures stop Talk (fail closed; Chat continues)
+        timeline.event("turn_detector", state="failed")
+        asyncio.ensure_future(controller.stop("turn_detector"))
+
+    hooks.update(degraded=degraded, failed=failed)
 
     paused = {"state": "paused", "reason": "budget",
               "message": "Lucy's voice paused: the allowance for speech is used up. Her full "
@@ -300,6 +491,16 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
     def _user(ev):
         if ev.new_state == "speaking" and session.agent_state in ("speaking", "thinking"):
             asyncio.ensure_future(controller.on_interrupt(time.time()))
+        elif ev.old_state == "speaking" and ev.new_state != "speaking":
+            # C5: the owner stopped speaking (voice activity), wall clock
+            controller.user_speech_end = getattr(ev, "created_at", None) or time.time()
+
+    @session.on("agent_state_changed")
+    def _agent(ev):  # C5: the worker began sending audio for the current turn
+        if ev.new_state == "speaking" and controller.current is not None:
+            controller.current.timeline.mark(
+                "first_audio", getattr(ev, "created_at", None) or time.time()
+            )
 
     async def rpc(data, method: str) -> str:
         try:
@@ -324,6 +525,26 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
             return json.dumps({"ok": ok})
         if method == "lucy.playout":  # numbers only; anything else is ignored
             return json.dumps({"ok": timeline.browser(body if isinstance(body, dict) else {})})
+        if method == "lucy.context":  # C1: only under a valid Talk handoff
+            if not bridge.talk_allowed():
+                return json.dumps({"ok": False, "reason": "not_authorised"})
+            before = (talk_ctx.state, talk_ctx.fixture_id)
+            ack = talk_ctx.update(body)
+            timeline.event("context", state=ack["state"], ok=bool(ack["ok"]),
+                           reason=ack.get("reason"))  # fmt: skip
+            if (
+                (talk_ctx.state, talk_ctx.fixture_id) != before
+                and before[0] != "unset"
+                and controller.current is not None
+                and controller.current.live()
+            ):
+                # the owner moved to another match while Lucy was answering: her speech
+                # stops; the answer still completes and is saved to the match it was
+                # asked about (never to the new one)
+                controller.stop_speaking()
+                with contextlib.suppress(Exception):
+                    session.interrupt()
+            return json.dumps(ack)
         if method == "lucy.end":
             await controller.set_mode("chat")
             meter.close()
@@ -338,6 +559,15 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
                                   text_output=True, participant_identity=owner.user_id,
                                   close_on_disconnect=False)  # fmt: skip
     await session.start(agent, room=ctx.room, room_options=options, record=False)
+    from .utterance import passes_over_speech
+
+    def passed() -> None:  # C3: an acknowledgement over Lucy's speech; she carries on
+        controller.barge_at = None
+        controller.event("utterance", kind="ack_over_speech")
+
+    timeline.event(
+        "backchannel_gate", installed=install_backchannel_gate(session, passes_over_speech, passed)
+    )
 
     async def ticker() -> None:
         while True:
@@ -356,6 +586,21 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
     ctx.add_shutdown_callback(stop)
 
 
+async def detector_probe(detector, health: DetectorHealth) -> None:
+    """C2: one local prediction on fixed synthetic text before any audio, through the
+    room's own detector and LiveKit's inference process (no provider, no owner words).
+    A failure means Talk does not start."""
+    from livekit.agents import llm
+
+    chat = llm.ChatContext()
+    chat.add_message(role="user", content=DETECTOR_PROBE_TEXT)
+    before = health.total_failures
+    p = await detector.predict_end_of_turn(chat, timeout=10)
+    if health.total_failures != before or not isinstance(p, float) or not 0 <= p <= 1:
+        raise VoiceUnavailable("turn_detector")
+    health.failures, health.total_failures, health.told = 0, 0, False
+
+
 def _named(fn, name):
     async def call(data):
         return await fn(data, name)
@@ -369,5 +614,7 @@ def _vad():  # pragma: no cover - LiveKit
     return silero.VAD.load()
 
 
-__all__ = ["KEYS", "RPC", "STATE_TOPIC", "build_session", "classes", "meter_for",
-           "provider_keys", "talk_entrypoint"]  # fmt: skip
+__all__ = ["DETECTOR_MAX_FAILURES", "KEYS", "RPC", "STATE_TOPIC", "TURN_RUNNER",
+           "DetectorHealth", "build_session", "classes", "detector_probe",
+           "install_backchannel_gate", "meter_for", "prepare_worker", "prewarm",
+           "provider_keys", "talk_entrypoint", "turn_detector_ready"]  # fmt: skip

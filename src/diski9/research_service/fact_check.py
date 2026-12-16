@@ -206,6 +206,7 @@ def fact_check(
     question: str,
     cancel: CancelToken | None = None,
     nested_in_turn: bool = False,
+    channel: str = "text",
 ) -> FactCheckResult:
     require_runtime(rt, owner)
     cancel = cancel or CancelToken()
@@ -233,7 +234,8 @@ def fact_check(
                                      dict(pricing.FACT_CHECK_RESERVATION),
                                      pricing.SAFETY_FACTOR, activity="fact_check",
                                      charge_model=budget.USAGE_V2,
-                                     nested_in_turn=nested_in_turn)  # fmt: skip
+                                     nested_in_turn=nested_in_turn,
+                                     channel=channel)  # fmt: skip
     lookup_id = str(uuid4())
     try:
         repo.reserve_lookup(lookup_id, reservation, user_id=owner.user_id,

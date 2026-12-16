@@ -300,18 +300,26 @@ def test_the_timeline_path_is_given_to_talk_sessions_only():
 
 
 # ------------------------------------------------------------------ the programme check
-def check(cap, spent="2.914556", open_="0", month="12.798576", running=0):
+def check(cap, spent="3.595470", open_="0", month="13.479490", running=0):
+    # the position after the Gate L1 retry (P9-CP98-L1-RETRY1), under the US$6.50
+    # programme maximum (P9-CP98-L1-CORR-AUTH)
     return L.programme_check(Decimal(cap), programme_spent=Decimal(spent),
                              open_usd=Decimal(open_), month_committed=Decimal(month),
                              running_research=running)  # fmt: skip
 
 
+def test_the_programme_maximum_is_the_approved_six_fifty():
+    assert Decimal("6.50") == L.PROGRAMME_MAX_USD
+
+
 def test_the_last_recorded_programme_leaves_room_for_the_approved_cap():
     figures, problems = check("2.50")
     assert problems == []
-    assert figures["programme_left_usd"] == "2.652944"
+    assert figures["programme_left_usd"] == "2.904530"
     assert figures["effective_allowance_usd"] == "2.50"
-    assert figures["month_left_usd"] == "7.201424"
+    assert figures["month_left_usd"] == "6.520510"
+    # a full US$2.50 session would leave US$0.404530: not another full retry
+    assert Decimal("2.904530") - Decimal("2.50") == Decimal("0.404530")
 
 
 def test_a_cap_above_the_programme_left_is_refused_not_lowered():
@@ -320,8 +328,8 @@ def test_a_cap_above_the_programme_left_is_refused_not_lowered():
 
 
 def test_open_reservations_count_at_their_full_amount():
-    _, problems = check("2.50", open_="0.20")
-    assert problems  # 5.5675 - 2.914556 - 0.20 = 2.452944 < 2.50
+    _, problems = check("2.50", open_="0.45")
+    assert problems  # 6.50 - 3.595470 - 0.45 = 2.454530 < 2.50
 
 
 def test_the_month_left_also_binds():

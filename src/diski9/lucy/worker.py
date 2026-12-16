@@ -51,6 +51,7 @@ AGENT_NAME = "diski9-lucy"  # the dispatch name in the join token (web.livekit_t
 CHAT_TOPIC = "lk.chat"  # owner -> Lucy
 REPLY_TOPIC = "lucy.reply"  # Lucy -> owner (JSON)
 MAX_TEXT = 2000
+ACTIVE = object()  # record_notice: the session's current match (typed paths only)
 
 
 @dataclass
@@ -87,11 +88,12 @@ class TextHandler:
         except ContextError:
             return "the home side", "the away side"
 
-    def _fact_check_tool(self, owner):
-        """R6: the bounded fact-check for this turn (``None`` where unavailable)."""
+    def _fact_check_tool(self, owner, channel: str = "text"):
+        """R6: the bounded fact-check for this turn (``None`` where unavailable); C3: a
+        fact-check inside a spoken turn admits against the Talk threshold."""
         from . import fact_tool
 
-        return fact_tool.make(self.runtime, owner)
+        return fact_tool.make(self.runtime, owner, channel)
 
     def _research(self, owner, principal):
         if self.desk is None:
@@ -113,10 +115,18 @@ class TextHandler:
         return view
 
     def on_text(self, metadata: str, text: str, *, fixture_id: int | None = None,
-                sink=None, superseded=None, owner_marks: tuple = ()) -> TurnResult:  # fmt: skip
+                sink=None, superseded=None, owner_marks: tuple = (),
+                explicit_fixture: bool = False) -> TurnResult:  # fmt: skip
         """One owner turn. CP9.8 Stage B (Talk): ``sink`` streams speech, ``superseded``
         stops further dispatch after barge-in, ``owner_marks`` marks a spoken message;
-        a superseded turn never offers an actionable result (card, scenario, proposal)."""
+        a superseded turn never offers an actionable result (card, scenario, proposal).
+
+        CP9.8 C1: with ``explicit_fixture`` (spoken turns) ``fixture_id`` is the match the
+        turn was admitted under, taken as given - ``None`` means explicitly no match, never
+        the session's earlier match. Typed messages keep their behaviour (a ``None`` match
+        continues the session's current one). The match in context is set only once this
+        owner's turn lock is held, so a turn in another room can never change the match a
+        running turn uses."""
         meta = self.verify(metadata)
         if isinstance(meta, TurnResult):
             return meta
@@ -135,9 +145,6 @@ class TextHandler:
             self.sessions.reload(session)
         except Exception:  # noqa: BLE001 - the turn still runs on what is held
             log.warning("lucy worker: weekly history not reloaded", exc_info=True)
-        if fixture_id is not None:
-            session.active = int(fixture_id)
-        fid = session.active
         from .exclusive import TurnBusy, locks_for, owner_turn
 
         try:  # B1: one turn at a time per owner across rooms and worker processes
@@ -146,6 +153,12 @@ class TextHandler:
         except TurnBusy:
             return TurnResult("refused", reason="busy")
         try:
+            with session.lock:  # the engine reads the match in context under this lock
+                if explicit_fixture:
+                    session.active = None if fixture_id is None else int(fixture_id)
+                elif fixture_id is not None:
+                    session.active = int(fixture_id)
+                fid = session.active
             return self._turn(owner, principal, tools, session, fid, text, sink, superseded,
                               owner_marks)  # fmt: skip
         finally:
@@ -176,7 +189,9 @@ class TextHandler:
             owner_tools=tools,
             drafts=drafts,
             scenarios=scenarios,
-            fact_check=self._fact_check_tool(owner),
+            fact_check=self._fact_check_tool(
+                owner, "voice" if SPOKEN_MARK in tuple(owner_marks or ()) else "text"
+            ),
             your_view=yv_req,
             market=self.market_reference,
             sink=sink,
@@ -231,17 +246,27 @@ class TextHandler:
         return result
 
     def record_notice(self, metadata: str, text: str, marks: tuple,
-                      *, fixture_id: int | None = None) -> bool:  # fmt: skip
+                      *, fixture_id=ACTIVE) -> bool:  # fmt: skip
         """CP9.8 Stage B (D5): a notice in the owner's weekly history (an interruption
-        record: ``voice:heard:<n>`` after the reply it concerns). No provider call."""
+        record: ``voice:heard:<n>`` after the reply it concerns). No provider call.
+        C1: the notice goes to the turn's own match (``None``: the no-match thread, which
+        is not saved); only ``ACTIVE`` means the session's current match."""
         meta = self.verify(metadata)
         if isinstance(meta, TurnResult):
             return False
         owner = TrustedOwner(meta["u"], established_by="research_session")
         session = self.sessions.open(owner.user_id, self.assistant.key)
-        fid = session.active if fixture_id is None else int(fixture_id)
+        if fixture_id is ACTIVE:
+            fid = session.active
+        else:
+            fid = None if fixture_id is None else int(fixture_id)
         turn = Turn("notice", text, self.runtime.clock(), checked=tuple(marks))
-        session.thread(fid).add(turn)
+        if fid is None:  # the no-match thread itself, never the session's current match
+            from .sessions import Thread
+
+            session.threads.setdefault(None, Thread(None)).add(turn)
+        else:
+            session.thread(fid).add(turn)
         try:
             self.sessions.persist(session, fid, [turn])
         except Exception:  # noqa: BLE001 - the in-memory record still guides this session
@@ -262,6 +287,12 @@ def parse_message(payload: str) -> tuple[str, int | None]:
     ok = isinstance(fid, int) and not isinstance(fid, bool)
     fid = fid if ok else (int(fid) if isinstance(fid, str) and fid.isdigit() else None)
     return str(data.get("text") or "")[:MAX_TEXT], fid
+
+
+def _resume(res) -> dict:
+    """C3: a runaway-guard refusal says when a turn can be admitted again (UTC ISO)."""
+    at = getattr(res, "resume_at", None)
+    return {"resume_at": at.isoformat()} if at is not None else {}
 
 
 _RID = re.compile(r"[A-Za-z0-9-]{1,40}")
@@ -340,6 +371,7 @@ class TextBridge:
             "checked": list(res.checked or ()),
             "fixture_id": fid,
             "rid": rid,
+            **_resume(res),
             **({"lookup": res.lookup_id} if res.lookup_id else {}),
             **({"saved": res.saved} if res.saved is not None else {}),
             **({"unsaved": res.unsaved} if res.unsaved else {}),
@@ -378,13 +410,23 @@ class TextBridge:
         except (ValueError, LucyUnavailable):
             return False
 
-    async def on_voice(self, text: str, *, sink, superseded) -> dict:
+    async def on_voice(self, text: str, *, sink, superseded, context=None,
+                       turn: int | None = None) -> dict:  # fmt: skip
         """One recognised utterance: the same handler, lock and reply publication as a
         typed message; the reply JSON says it was spoken, and a superseded turn's reply
-        carries no actionable result."""
+        carries no actionable result.
+
+        C1: ``context`` is the :class:`~diski9.lucy.talk_context.Snapshot` the utterance
+        was admitted under; the turn runs on exactly that match (or explicitly none).
+        Without an admitted snapshot no turn runs (nothing is reserved or charged)."""
         if self.owner_id() is None or not self.talk_allowed():
             out = {"status": "refused", "reason": "not_authorised",
                    "text": owner_message("not_authorised"), "channel": "voice"}  # fmt: skip
+            await self.send(json.dumps(out), REPLY_TOPIC)
+            return out
+        if context is None or not context.admitted:
+            out = {"status": "refused", "reason": "no_context", "channel": "voice",
+                   "text": owner_message("no_context")}  # fmt: skip
             await self.send(json.dumps(out), REPLY_TOPIC)
             return out
         text = (text or "")[:MAX_TEXT]
@@ -392,9 +434,11 @@ class TextBridge:
 
         async with self._lock:  # one turn at a time in a room, typed or spoken
             res = await asyncio.to_thread(self.handler.on_text, self.metadata, text,
+                                          fixture_id=context.fixture_id,
+                                          explicit_fixture=True,
                                           sink=sink, superseded=superseded,
                                           owner_marks=(SPOKEN_MARK,))  # fmt: skip
-        fid = getattr(res, "fixture_id", None)
+        fid = getattr(res, "fixture_id", context.fixture_id)
         out = {
             "status": res.status,
             "reason": res.reason,
@@ -403,8 +447,11 @@ class TextBridge:
             else (res.message or owner_message(res.reason)),
             "checked": list(res.checked or ()),
             "fixture_id": fid,
+            "context_seq": context.seq,
+            **({"turn": turn} if turn is not None else {}),
             "channel": "voice",
             "spoken": text,
+            **_resume(res),
             **({"lookup": res.lookup_id} if res.lookup_id else {}),
             **({"saved": res.saved} if res.saved is not None else {}),
             **({"unsaved": res.unsaved} if res.unsaved else {}),
@@ -542,6 +589,19 @@ def run() -> None:  # pragma: no cover - needs the optional LiveKit packages and
     job = entrypoint
     require_spawnable(job)  # the function registered below; fails before any job process
     server = AgentServer()
+    from .voice_config import voice_enabled
+
+    if voice_enabled():  # CP9.8 C2: before the server starts (it creates the inference
+        # process only for detectors registered by then); Talk off: nothing changes
+        from .voice_config import VoiceUnavailable
+        from .voice_worker import prepare_worker
+
+        try:
+            prepare_worker(server)
+        except VoiceUnavailable:
+            raise LucyUnavailable(
+                "Talk is on but the local turn detector is not available; the worker did not start"
+            ) from None
     server.rtc_session(job, agent_name=AGENT_NAME)
     server.update_options(
         ws_url=os.environ.get("LIVEKIT_URL"),

@@ -528,6 +528,23 @@ def talk_panel(w: str = WORKSPACE) -> html.Div:
                     ],
                     className="lucy-talk-controls",
                 ),
+                # CP9.8 C1/C3: context and frequency notices (text only, set by the client)
+                html.P(
+                    "",
+                    className="lucy-talk-notice small",
+                    role="status",
+                    **{"data-lucy-talk-notice": "", "aria-live": "polite"},
+                ),  # fmt: skip
+                # CP9.8 C4: live captions (page memory only; never stored or sent)
+                html.Div(
+                    [],
+                    className="lucy-captions",
+                    **{
+                        "data-lucy-captions": w,
+                        "aria-live": "polite",
+                        "aria-label": "Live captions",
+                    },
+                ),  # fmt: skip
                 html.P(TALK_NOTE, className="muted small"),
                 html.Button(
                     "Continue in Chat",

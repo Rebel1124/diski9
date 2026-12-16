@@ -41,6 +41,7 @@ from .engine import heard_mark
 from .exclusive import CONFIRM_TIMEOUT_S as CLAIM_CHECK_TIMEOUT_S
 from .model import StreamSink
 from .speech import SentenceStreamer, shape
+from .utterance import classify
 from .voice_budget import VoiceRefused
 from .voice_config import message as voice_message
 
@@ -118,6 +119,7 @@ class TurnSpeech(StreamSink):
         self.playback: tuple[bool, int | None] | None = None  # (interrupted, spoken chars)
         self.recorded = False
         self.stop_cause: str | None = None  # discarded | mismatch | owner (Stop control)
+        self.turn: int | None = None  # C4: the controller's generation for this turn
 
     # ---- called from the engine thread
     def _push(self, seg: Segment) -> None:
@@ -247,8 +249,11 @@ class UtteranceGate:
 
 # --------------------------------------------------------------- latency (D2)
 # Content-free marks, monotonic seconds. Names only; never text.
-MARKS = ("speech_end", "turn_start", "ack_released", "reply_released", "first_audio",
-         "reply_audio", "playout_end", "interrupt", "playback_stopped")  # fmt: skip
+# C5 adds the engine's own span (dispatch to result) so model processing is separated from
+# turn commitment and from synthesis/playback.
+MARKS = ("speech_end", "turn_start", "engine_start", "engine_done", "ack_released",
+         "reply_released", "first_audio", "reply_audio", "playout_end", "interrupt",
+         "playback_stopped")  # fmt: skip
 
 
 @dataclass
@@ -276,6 +281,9 @@ class TurnTimeline:
         def gap(a, b):
             return round(m[b] - m[a], 3) if a in m and b in m else None
 
+        # C5: each stage separately (server clocks; "proxy" = text release, not audio)
+        d["commit_delay_server_s"] = gap("speech_end", "turn_start")  # turn detection
+        d["engine_s"] = gap("engine_start", "engine_done")  # model processing and tools
         d["first_audio_server_s"] = gap("speech_end", "first_audio")
         if "reply_audio" in m:
             d["first_substantive_server_s"] = gap("speech_end", "reply_audio")
@@ -426,6 +434,29 @@ CORRECTED = ("Correction: what I just said didn't match my final answer. The ful
 CONFIRM_ON_SCREEN = "If you'd like me to run that reassessment, confirm it on screen."
 INTERRUPTED_NOTICE = "Lucy was interrupted here, so the rest of her reply above wasn't spoken."
 UNSPOKEN_NOTICE = "Lucy's reply above wasn't spoken because you moved on."
+# CP9.8 C3: the conversation-frequency refusal is spoken once per restriction period
+GUARD_SPOKEN = ("That's a lot of messages in a few minutes, so I need a short pause. I can "
+                "carry on in about {n} {unit}; the time is on screen.")  # fmt: skip
+# shown on screen; the page adds the resume time in the owner's local time from resume_at
+GUARD_SCREEN = "That's a lot of messages in a few minutes, so Lucy is pausing briefly."
+BARGE_WINDOW_S = 8.0  # an utterance this soon after the owner spoke over Lucy overlapped her
+
+
+def guard_notice(resume_at: float | None, now: float) -> str:
+    """The spoken frequency-limit notice (minutes, never a clock time: no time zones)."""
+    import math
+
+    n = max(1, math.ceil(((resume_at or now + 60) - now) / 60))
+    return GUARD_SPOKEN.format(n=n, unit="minute" if n == 1 else "minutes")
+
+
+def _timestamp(iso) -> float | None:
+    from datetime import datetime
+
+    try:
+        return datetime.fromisoformat(str(iso)).timestamp() if iso else None
+    except ValueError:
+        return None
 
 
 class VoiceController:
@@ -437,8 +468,18 @@ class VoiceController:
                  clock: Callable[[], float] = time.monotonic, idle_s: float = 600,
                  renew_check: Callable[[], bool] | None = None,
                  claim: Callable[[], object] | None = None,
-                 event: Callable[..., None] | None = None):  # fmt: skip
+                 event: Callable[..., None] | None = None, context=None,
+                 wall: Callable[[], float] = time.time):  # fmt: skip
         self.bridge, self.meter = bridge, meter
+        # C1: the room's selected-match context (``lucy.talk_context.TalkContext``); every
+        # admitted utterance captures a snapshot of it. None only in tests without it (the
+        # real bridge then refuses every spoken turn: fail closed)
+        self.context = context
+        self.wall = wall  # UTC wall clock (resume times)
+        self.barge_at: float | None = None  # C3: the owner last spoke over Lucy
+        self.user_speech_end: float | None = None  # C5: set by the transport (wall clock)
+        self.guard_quiet_until = 0.0  # C3: frequency refusal already spoken until then
+        self._not_ready_spoken: set = set()  # C1: (state, seq) already explained aloud
         # Gate L1 preparation: content-free timeline events (``lucy.voice_timeline``)
         self._event = event
         # B1: the owner's Talk claim (``lucy.exclusive``), taken before any audio and
@@ -463,9 +504,9 @@ class VoiceController:
         self.timelines: list[dict] = []  # content-free per-turn measures (diagnostics)
 
     # ---- states
-    async def _state(self, state: str, reason: str | None = None) -> None:
+    async def _state(self, state: str, reason: str | None = None, **extra) -> None:
         self.state = state
-        out = {"state": state, "mode": self.mode, "muted": self.muted}
+        out = {"state": state, "mode": self.mode, "muted": self.muted, **extra}
         if reason:
             out |= {"reason": reason, "message": voice_message(reason)}
         await _maybe_await(self.publish_state(out))
@@ -587,17 +628,69 @@ class VoiceController:
         if self.mode != "talk" or not self.gate.admit(text, segment_id):
             return
         self.last_activity = self.clock()
+        overlapped = self.barge_at is not None and \
+            self.clock() - self.barge_at <= BARGE_WINDOW_S  # fmt: skip
+        self.barge_at = None
+        kind = classify(text)  # C3: deterministic, no provider call
+        if kind == "stop":  # "stop", "wait": Lucy stops and listens; nothing to answer
+            self.event("utterance", kind="stop")
+            self.supersede()
+            if self.current is not None:
+                self.current.stopped = True
+                self.current.stop_cause = self.current.stop_cause or "owner"
+            await self._state("muted" if self.muted else "listening")
+            return
+        if kind == "ack" and overlapped:
+            # an acknowledgement said over Lucy that reached here (the transport's own
+            # back-channel gate normally keeps it from taking the turn): no paid turn
+            self.event("utterance", kind="ack")
+            await self._state("muted" if self.muted else "listening")
+            return
+        snap = None
+        if self.context is not None:  # C1: the match this utterance is admitted under
+            snap = await self.context.settled()
+            if not snap.admitted:
+                self.event("context", state=snap.state)
+                from .talk_context import NOT_READY
+
+                note = NOT_READY.get(snap.state, NOT_READY["unset"])
+                await _maybe_await(
+                    self.publish_state(
+                        {
+                            "state": "muted" if self.muted else "listening",
+                            "mode": self.mode,
+                            "muted": self.muted,
+                            "notice": note,
+                            "context": snap.state,
+                        }
+                    )
+                )
+                key = (snap.state, snap.seq)
+                if key not in self._not_ready_spoken:  # spoken once per context state
+                    self._not_ready_spoken.add(key)
+                    spoken = shape(note)
+                    if spoken:
+                        yield spoken + " "
+                return
         self.supersede()
         self.gen += 1
         gen = self.gen
         tl = timeline or TurnTimeline(clock=self.clock)
         tl.interrupted_previous_at, self.last_interrupt_at = self.last_interrupt_at, None
         tl.mark("turn_start")
+        if "speech_end" not in tl.marks and self.user_speech_end is not None \
+                and self.user_speech_end <= tl.marks["turn_start"]:  # fmt: skip
+            tl.mark("speech_end", self.user_speech_end)  # C5: from the session's own event
         speech = TurnSpeech(asyncio.get_running_loop(), self.live_for(gen), self.acks, tl)
+        speech.turn = gen  # C4: the page matches the reply to this turn's playback
         self.current = speech
         await self._state("thinking")
+        extra = {"context": snap, "turn": gen} if self.context is not None else {}
+        tl.mark("engine_start")
         task = asyncio.ensure_future(
-            self.bridge.on_voice(text, sink=speech, superseded=lambda: not speech.live())
+            self.bridge.on_voice(
+                text, sink=speech, superseded=lambda: not speech.live(), **extra
+            )  # fmt: skip
         )
         task.add_done_callback(lambda f: self._turn_done(f, speech))
         try:
@@ -610,13 +703,16 @@ class VoiceController:
                 self.supersede()
 
     def _turn_done(self, fut, speech: TurnSpeech) -> None:
+        speech.timeline.mark("engine_done")
         try:
             out = fut.result()
         except Exception:  # noqa: BLE001 - the bridge already published a failure
             out = {"status": "failed"}
         speech.result = out or {"status": "failed"}
         notice = None
-        if speech.result.get("status") != "completed" and \
+        if speech.result.get("reason") == "runaway_guard":
+            notice = self._guard(speech.result)  # C3: spoken once, then on screen only
+        elif speech.result.get("status") != "completed" and \
                 speech.result.get("reason") != "superseded":  # fmt: skip
             notice = speech.result.get("text")  # a refusal or failure the owner should hear
         elif speech.result.get("confirm_on_screen"):
@@ -636,18 +732,39 @@ class VoiceController:
         self.last_activity = self.clock()
         asyncio.ensure_future(self._maybe_record(speech))
 
+    def _guard(self, result: dict) -> str | None:
+        """C3: the frequency-limit refusal. Spoken once per restriction period; while it
+        lasts, later refusals are shown on screen only, with the resume time."""
+        now = self.wall()
+        resume = _timestamp(result.get("resume_at"))
+        screen = {"state": "muted" if self.muted else "listening", "mode": self.mode,
+                  "muted": self.muted, "notice": GUARD_SCREEN,
+                  "resume_at": result.get("resume_at"), "reason": "runaway_guard"}  # fmt: skip
+        with contextlib.suppress(Exception):
+            asyncio.ensure_future(_maybe_await(self.publish_state(screen)))
+        if now < self.guard_quiet_until:
+            self.event("guard", spoken=False)
+            return None
+        self.guard_quiet_until = resume if resume is not None else now + 60
+        self.event("guard", spoken=True)
+        return guard_notice(resume, now)
+
     async def on_playback_finished(self, speech: TurnSpeech, *, interrupted: bool,
                                    spoken_chars: int | None) -> None:  # fmt: skip
         """The transport finished (or cut off) a turn's audio: the timeline is logged and
         what was heard of the reply is recorded when it was not heard in full (D5)."""
         speech.playback = (bool(interrupted), spoken_chars)
         tl = speech.timeline
+        if interrupted:
+            tl.mark("playback_stopped")  # C5: the transport reported the cut-off
         tl.mark("playout_end")
         self.timelines.append(tl.measures())
         self.event("turn", interrupted=bool(interrupted), **tl.measures())
         log_timeline(tl)
         if self.mode == "talk":
-            await self._state("muted" if self.muted else "listening")
+            await self._state("muted" if self.muted else "listening",
+                              turn=speech.turn,
+                              playback="interrupted" if interrupted else "done")  # fmt: skip
         await self._maybe_record(speech)
 
     async def _maybe_record(self, speech: TurnSpeech) -> None:
@@ -686,12 +803,17 @@ class VoiceController:
             self.current.stop_cause = "owner"
 
     async def on_interrupt(self, at: float | None = None) -> None:
-        """The owner started speaking over Lucy (the transport stops playback itself)."""
+        """The owner started speaking over Lucy (the transport pauses playback itself).
+
+        C3: this no longer supersedes the running turn by itself - it may be only an
+        acknowledgement ("yeah"), after which Lucy carries on. The turn is superseded when
+        the owner's words are admitted as a new turn (``respond``) or when the transport
+        cuts the reply off (the end of ``respond``'s stream)."""
         self.event("interrupt")
         if self.current is not None:
             self.current.timeline.mark("interrupt", at)
         self.last_interrupt_at = self.clock() if at is None else at
-        self.supersede()
+        self.barge_at = self.clock()
 
 
 def _notice_code(notice: str | None) -> str | None:

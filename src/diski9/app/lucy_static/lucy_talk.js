@@ -23,7 +23,23 @@
      audible and (b) the owner starting to speak over Lucy to Lucy going silent. Only those
      two numbers are sent to the worker ("lucy.playout"); no audio, level or text leaves the
      page. Threshold-based and approximate (echo or background noise can move them); they
-     are the only measures of what was actually heard, and are labelled browser_*. */
+     are the only measures of what was actually heard, and are labelled browser_*.
+   - Selected match (CP9.8 C1): on start, after a renewal and whenever the page's match
+     changes, the page sends {kind: match|none|pending, fixture_id, seq} on "lucy.context";
+     the worker validates and acknowledges it. Talk does not start until the match (or "no
+     match") is acknowledged; a refusal is shown, never silently replaced by an older match.
+   - Live captions (CP9.8 C4): LiveKit's own transcription events ("lk.transcription", no
+     extra provider call) are drawn in the Talk panel as they arrive - the owner's words
+     provisionally while speaking (replaced in place, then final), Lucy's in step with her
+     voice. Only this room's agent and this browser's own identity are accepted; anything
+     else, or anything after the room has ended, is ignored. Captions live in the page only:
+     never stored, logged or sent anywhere, and cleared when Talk ends.
+   - Lucy's final reply for a spoken turn ("lucy.reply", channel "voice") is held until her
+     speech for that turn has finished playing (or was cut off), then drawn in the
+     conversation from the saved history (with its cards), and that turn's captions are
+     removed, so nothing appears twice. When she was interrupted, her caption keeps only what
+     was heard, marked as interrupted; the conversation shows the saved reply with the
+     "interrupted here" record (the heard-versus-generated policy). */
 (function () {
   "use strict";
   var room = null;
@@ -38,10 +54,51 @@
     start: "Talk couldn't start. Nothing was recorded and nothing was charged. Chat still works.",
     refused: "Talk isn't available right now. Chat still works.",
     mic: "Your microphone isn't available. Check the browser's permission, then try again.",
-    renew: "Talk couldn't be renewed, so it will stop shortly. Start it again to carry on."
+    renew: "Talk couldn't be renewed, so it will stop shortly. Start it again to carry on.",
+    context: "Lucy couldn't confirm which match is selected. Choose the match again, or " +
+      "start Talk again.",
+    noMatch: "No match is selected, so Lucy is talking generally and this conversation " +
+      "isn't saved to a match.",
+    resume: "She can carry on from "
   };
+  var ctxSeq = 0;
+  var ctxSent = null;
+  var ctxTimer = null;
+  var ctxObserver = null;
+  var CTX_DEBOUNCE_MS = 150;
+  var caps = {};  // "you:<segment>" | "lucy:<segment>" -> {el, text, final, stream}
+  var capOrder = [];
+  var MAX_CAPTIONS = 8;
+  var held = [];  // voice replies waiting for their playback to finish
+  var HOLD_MAX_MS = 120000;
+  var HOLD_QUIET_MS = 1500;
+  var lastState = "off";
+  var played = {};  // turn -> "done" | "interrupted"
+  var capSerial = 0;
+
+  function notice(text) {
+    var els = document.querySelectorAll("[data-lucy-talk-notice]");
+    for (var i = 0; i < els.length; i++) { els[i].textContent = text || ""; }
+  }
+
+  function localTime(iso) {
+    var d = iso ? new Date(iso) : null;
+    if (!d || isNaN(d.getTime())) { return null; }
+    return d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  }
 
   function show(state) {
+    if (state.notice) {
+      var at = state.resume_at ? localTime(state.resume_at) : null;
+      notice(state.notice + (at ? " " + MSG.resume + at + "." : ""));
+    }
+    if (state.turn !== undefined && state.playback) {
+      played[state.turn] = state.playback;
+      if (state.playback === "interrupted") { markInterrupted(); }
+    }
+    if (state.state) { lastState = state.state; }
+    releaseHeld();
+    if (!state.state) { return; }
     var els = document.querySelectorAll("[data-lucy-talk-state]");
     var text = state.message || label(state.state);
     for (var i = 0; i < els.length; i++) {
@@ -93,12 +150,206 @@
     if (!msg || typeof msg !== "object") { return; }
     var w = msg.rid ? waiting[msg.rid] : null;
     if (w) { delete waiting[msg.rid]; w(msg); return; }
+    if (msg.channel === "voice" && msg.status !== "notice" && !msg.superseded &&
+        msg.turn !== undefined) {
+      held.push({msg: msg, at: Date.now(), mark: capSerial});  // drawn once it has played
+      releaseHeld();
+      return;
+    }
+    if (msg.status === "refused" && msg.reason === "runaway_guard" && msg.resume_at) {
+      var at = localTime(msg.resume_at);
+      if (at) { notice(msg.text + " " + MSG.resume + at + "."); }
+    }
+    toPage(msg);
+  }
+
+  function toPage(msg) {
     if (window.dash_clientside && window.dash_clientside.set_props) {
       var el = document.querySelector("[data-lucy-talk-w]");
       window.dash_clientside.set_props("lucy-live-in", {data: Object.assign(
         {at: Date.now(), w: el ? el.getAttribute("data-lucy-talk-w") : null, late: true},
         msg)});
     }
+  }
+
+  // ---- held voice replies (C4): drawn after the turn's speech has played
+  function releaseHeld() {
+    var now = Date.now();
+    var keep = [];
+    for (var i = 0; i < held.length; i++) {
+      var h = held[i];
+      var turn = h.msg.turn;
+      var outcome = played[turn];
+      var quiet = lastState !== "speaking" && lastState !== "thinking" &&
+        now - h.at >= HOLD_QUIET_MS;  // nothing was spoken for this turn
+      if (outcome || quiet || now - h.at >= HOLD_MAX_MS || !room) {
+        delete played[turn];
+        toPage(h.msg);
+        clearCaptions(outcome === "interrupted", h.mark);
+      } else {
+        keep.push(h);
+      }
+    }
+    held = keep;
+    if (held.length) { setTimeout(releaseHeld, 500); }
+  }
+
+  // ---- live captions (C4): page memory only
+  function captionBox() { return document.querySelector("[data-lucy-captions]"); }
+
+  function newCaption(who, key) {
+    var box = captionBox();
+    var el = document.createElement("p");
+    el.className = "lucy-caption lucy-caption-" + who + " provisional";
+    var name = document.createElement("b");
+    name.textContent = who === "lucy" ? "Lucy: " : "You: ";
+    var body = document.createElement("span");
+    el.appendChild(name);
+    el.appendChild(body);
+    if (box) { box.appendChild(el); }
+    capSerial += 1;
+    var c = {el: el, body: body, who: who, text: "", final: false, stream: 0,
+             serial: capSerial};
+    caps[key] = c;
+    capOrder.push(key);
+    while (capOrder.length > MAX_CAPTIONS) { dropCaption(capOrder[0]); }
+    return c;
+  }
+
+  function dropCaption(key) {
+    var c = caps[key];
+    if (c && c.el && c.el.parentNode) { c.el.parentNode.removeChild(c.el); }
+    delete caps[key];
+    var i = capOrder.indexOf(key);
+    if (i >= 0) { capOrder.splice(i, 1); }
+  }
+
+  function clearCaptions(keepInterrupted, mark) {
+    // the saved conversation now shows this exchange: remove its finished captions - the
+    // owner's words captioned before the reply arrived, and Lucy's spoken caption. A
+    // provisional caption, or the owner's words after it (a newer exchange), stay.
+    capOrder.slice().forEach(function (key) {
+      var c = caps[key];
+      if (!c || !c.final) { return; }
+      if (c.who === "you" && mark !== undefined && c.serial > mark) { return; }
+      if (keepInterrupted && c.interrupted) { return; }
+      dropCaption(key);
+    });
+  }
+
+  function markInterrupted() {
+    for (var i = capOrder.length - 1; i >= 0; i--) {
+      var c = caps[capOrder[i]];
+      if (c && c.who === "lucy") {
+        c.final = true;
+        c.interrupted = true;
+        c.el.classList.remove("provisional");
+        c.el.classList.add("interrupted");
+        c.el.setAttribute("title", "Interrupted: only this part was spoken");
+        return;
+      }
+    }
+  }
+
+  function readEach(reader, onChunk) {
+    if (reader && typeof reader[Symbol.asyncIterator] === "function") {
+      var it = reader[Symbol.asyncIterator]();
+      var step = function () {
+        return it.next().then(function (x) {
+          if (x.done) { return; }
+          onChunk(String(x.value || ""));
+          return step();
+        });
+      };
+      return step();
+    }
+    return reader.readAll().then(function (t) { onChunk(String(t || "")); });
+  }
+
+  function onTranscription(r, reader, info) {
+    if (room !== r) { return; }  // a stale or ended room
+    var lucy = agent();
+    var id = info && info.identity;
+    var who = id && id === r.localParticipant.identity ? "you"
+      : (id && lucy && id === lucy ? "lucy" : null);
+    if (!who) { return; }  // only this room's agent, and this browser's own words
+    var attrs = (reader && reader.info && reader.info.attributes) || {};
+    var seg = attrs["lk.segment_id"];
+    if (typeof seg !== "string" || !seg || seg.length > 128) { return; }
+    var key = who + ":" + seg;
+    var c = caps[key];
+    if (c && c.final) { return; }  // a late stream for a finished segment
+    if (!c) { c = newCaption(who, key); }
+    c.stream += 1;
+    var mine = c.stream;
+    var text = "";
+    var finalHeader = attrs["lk.transcription_final"] === "true";
+    readEach(reader, function (chunk) {
+      if (room !== r || caps[key] !== c || c.stream !== mine || c.final) { return; }
+      text += chunk;  // each stream carries the whole current text, or streams its deltas
+      c.text = text;
+      c.body.textContent = text;
+    }).then(function () {
+      if (room !== r || caps[key] !== c || c.stream !== mine) { return; }
+      var a = (reader.info && reader.info.attributes) || {};
+      // the owner's words: final when the stream says so; Lucy's: when her stream closes
+      if (who === "lucy" || finalHeader || a["lk.transcription_final"] === "true") {
+        c.final = true;
+        c.el.classList.remove("provisional");
+      }
+    }).catch(function () { /* the room went away */ });
+  }
+
+  // ---- selected match (C1)
+  function currentContext() {
+    if (document.body && document.body.dataset.lucyLoading === "1") { return {kind: "pending"}; }
+    var el = document.querySelector("[data-lucy-fixture]");
+    var v = el ? parseInt(el.getAttribute("data-lucy-fixture"), 10) : NaN;
+    return isNaN(v) ? {kind: "none"} : {kind: "match", fixture_id: v};
+  }
+
+  function sameContext(a, b) {
+    return !!(a && b && a.kind === b.kind && (a.fixture_id || null) === (b.fixture_id || null));
+  }
+
+  function sendContext(force) {
+    if (!room) { return Promise.resolve(null); }
+    var c = currentContext();
+    if (!force && sameContext(c, ctxSent)) { return Promise.resolve({ok: true}); }
+    ctxSeq += 1;
+    var body = {kind: c.kind, seq: ctxSeq};
+    if (c.kind === "match") { body.fixture_id = c.fixture_id; }
+    ctxSent = c;
+    return rpc("lucy.context", body, 10000).then(function (res) {
+      if (!res || !res.ok) {
+        if (res && res.reason === "stale") { return res; }  // a newer one is on its way
+        ctxSent = null;
+        notice(MSG.context);
+        return res || {ok: false};
+      }
+      notice(res.state === "none" ? MSG.noMatch : "");
+      return res;
+    }, function () {
+      ctxSent = null;
+      notice(MSG.context);
+      return {ok: false};
+    });
+  }
+
+  function watchContext() {
+    if (ctxObserver || !window.MutationObserver || !document.body) { return; }
+    ctxObserver = new MutationObserver(function () {
+      if (ctxTimer) { clearTimeout(ctxTimer); }
+      ctxTimer = setTimeout(function () { ctxTimer = null; sendContext(false); },
+                            CTX_DEBOUNCE_MS);
+    });
+    ctxObserver.observe(document.body, {subtree: true, childList: true, attributes: true,
+      attributeFilter: ["data-lucy-fixture", "data-lucy-loading"]});
+  }
+
+  function unwatchContext() {
+    if (ctxObserver) { ctxObserver.disconnect(); ctxObserver = null; }
+    if (ctxTimer) { clearTimeout(ctxTimer); ctxTimer = null; }
   }
 
   function scheduleRenewal(ttl) {
@@ -117,6 +368,7 @@
           if (!res || !res.ok) { throw new Error("renew"); }
           meta = x[1].metadata;
           scheduleRenewal(x[1].expires_in || 600);
+          return sendContext(true);  // C1: the selected match, confirmed under the renewal
         });
       })
       .catch(function () { show({state: "paused", message: MSG.renew}); });
@@ -215,8 +467,12 @@
         });
         r.registerTextStreamHandler("lucy.voice", function (reader) {
           reader.readAll().then(function (raw) {
+            if (room !== r && room !== null) { return; }
             try { show(JSON.parse(raw)); } catch (e) { /* content-free state only */ }
           });
+        });
+        r.registerTextStreamHandler("lk.transcription", function (reader, info) {
+          onTranscription(r, reader, info);
         });
         r.on(LivekitClient.RoomEvent.TrackSubscribed, function (track) {
           if (track && track.kind === "audio" && track.attach) {
@@ -240,6 +496,12 @@
           room = r;
           return waitForAgent(r);
         }).then(function () {
+          ctxSeq = 0;
+          ctxSent = null;
+          return sendContext(true);  // C1: the selected match first, acknowledged
+        }).then(function (res) {
+          if (!res || !res.ok) { throw new Error(MSG.context); }
+          watchContext();
           return rpc("lucy.set_mode", {mode: "talk"}, 20000);  // claim, fence, first block
         }).then(function (res) {
           if (!res || !res.ok) { throw new Error(MSG.refused); }  // the worker said why
@@ -282,6 +544,12 @@
     for (var i = 0; i < els.length; i++) { els[i].remove(); }
     room = null; meta = null; muted = false;
     probeStop();
+    unwatchContext();
+    ctxSent = null;
+    releaseHeld();  // anything still held is drawn now (the room has gone)
+    capOrder.slice().forEach(dropCaption);  // captions never outlive Talk
+    played = {};
+    notice("");
   }
 
   function end() {
@@ -319,6 +587,7 @@
   window.diski9LucyTalk = {start: start, end: end, mute: setMuted, stopSpeaking: stopSpeaking,
                            setMode: setMode, send: send,
                            active: function () { return !!room; }, messages: MSG,
+                           context: currentContext,
                            renewal: {marginS: RENEW_MARGIN_S}};
   show({state: "off"});
 })();

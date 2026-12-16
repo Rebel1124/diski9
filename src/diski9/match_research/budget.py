@@ -117,8 +117,9 @@ def review_point_reached(month_committed_usd: Decimal) -> bool:
 class BudgetRefused(RuntimeError):
     """A request refused before any provider call (reason code only)."""
 
-    def __init__(self, reason: str, detail: str = ""):
+    def __init__(self, reason: str, detail: str = "", *, resume_at: datetime | None = None):
         self.reason, self.detail = reason, detail
+        self.resume_at = resume_at  # C3: runaway guard only - when admission is possible again
         super().__init__(f"research refused: {reason}" + (f" ({detail})" if detail else ""))
 
 
@@ -198,6 +199,13 @@ class BudgetConfig:
     count_conversation_lookups: bool = True  # private: conversation not day-counted
     runaway_max_calls: int | None = None  # rolling cap on paid lookups (None: off)
     runaway_window_s: int = 600
+    # CP9.8 Gate L1 corrections (C3, P9-CP98-L1-CORR-AUTH): a spoken (Talk) turn is admitted
+    # while the owner's aggregate count is below this; every other lookup (Chat turns,
+    # fact-checks, assessments) still needs the aggregate below ``runaway_max_calls``. One
+    # owner-level count, two admission thresholds: Chat and Talk are not separate
+    # allowances, so the aggregate never exceeds the larger threshold. None: Talk uses
+    # ``runaway_max_calls`` (the code default keeps the historical behaviour exactly).
+    talk_runaway_max_calls: int | None = None
     lookup_abandon_after_s: int = LOOKUP_ABANDON_AFTER_S
     # CP9.8 Stage B: at most this many unsettled voice reservations per owner (two
     # recognition blocks overlapping at a rotation plus one synthesis allowance)
@@ -218,6 +226,9 @@ class BudgetConfig:
             count_conversation_lookups=p["count_conversation_lookups"],
             runaway_max_calls=_env_int("LUCY_RUNAWAY_MAX_CALLS", p["runaway_max_calls"]),
             runaway_window_s=_env_int("LUCY_RUNAWAY_WINDOW_S", p["runaway_window_s"]),
+            talk_runaway_max_calls=_env_int(
+                "LUCY_TALK_RUNAWAY_MAX_CALLS", p["talk_runaway_max_calls"]
+            ),
         )
 
 
@@ -227,12 +238,16 @@ class BudgetConfig:
 # looser than ``dev``. Financial ceilings are not part of a profile.
 LIMITS_PROFILES = {
     "dev": {"max_inflight_fact_checks": 1, "count_conversation_lookups": True,
-            "runaway_max_calls": 30, "runaway_window_s": 600},
+            "runaway_max_calls": 30, "runaway_window_s": 600, "talk_runaway_max_calls": 45},
     "private": {"max_inflight_fact_checks": 2, "count_conversation_lookups": False,
-                "runaway_max_calls": 30, "runaway_window_s": 600},
+                "runaway_max_calls": 30, "runaway_window_s": 600,
+                "talk_runaway_max_calls": 45},
     "beta": {"max_inflight_fact_checks": 1, "count_conversation_lookups": True,
-             "runaway_max_calls": 30, "runaway_window_s": 600},
+             "runaway_max_calls": 30, "runaway_window_s": 600, "talk_runaway_max_calls": 45},
 }  # fmt: skip
+# CP9.8 C3: the conversation channel a lookup reservation was made for ("voice": a spoken
+# Talk turn, or a fact-check inside one); anything else is "text"
+CHANNELS = ("text", "voice")
 
 
 def limits_profile(value: str | None) -> str:
@@ -294,6 +309,9 @@ class Reservation:
     nested_in_turn: bool = False
     # CP9.8 Stage B: for ``kind == "voice"``, the ledger operation (``stt`` or ``tts``)
     voice_operation: str | None = None
+    # CP9.8 C3: for lookups, the conversation channel ("voice" admits against the Talk
+    # threshold; recorded in the reservation row so the ledger shows it)
+    channel: str = "text"
 
 
 @dataclass
@@ -307,10 +325,32 @@ class BudgetState:
     # C3-M
     open_lookup_reserved: Decimal = Decimal(0)  # unsettled usage_v2 lookup reservations
     conversation_lookups_today: int = 0
-    recent_lookups: int = 0  # lookup reservations within the runaway window
+    # lookup reservations within the runaway window, all channels and activities (one
+    # owner-level count); C3: a reservation settled ``not_sent`` (definitively never
+    # dispatched, nothing charged) is not counted; an unsettled one always is
+    recent_lookups: int = 0
+    # C3: the times of those counted reservations, oldest first (for the resume time)
+    recent_lookup_times: tuple = ()
     # CP9.8 Stage B: unsettled voice reservations (any age) and their sealed amounts
     open_voice_reservations: int = 0
     open_voice_reserved: Decimal = Decimal(0)
+
+
+def runaway_limit(cfg: BudgetConfig, channel: str) -> int | None:
+    """The admission threshold on the owner's aggregate count for this channel (C3)."""
+    if channel == "voice" and cfg.talk_runaway_max_calls is not None:
+        return cfg.talk_runaway_max_calls
+    return cfg.runaway_max_calls
+
+
+def runaway_resume_at(state: BudgetState, cfg: BudgetConfig, limit: int) -> datetime | None:
+    """When the aggregate count next falls below ``limit``: the counted reservation that
+    must leave the window, plus the window (None when the times are not known)."""
+    times = sorted(state.recent_lookup_times or ())
+    k = state.recent_lookups - limit
+    if not times or k < 0 or k >= len(times):
+        return None
+    return times[k] + timedelta(seconds=cfg.runaway_window_s)
 
 
 def check(state: BudgetState, r: Reservation) -> None:
@@ -328,9 +368,13 @@ def check(state: BudgetState, r: Reservation) -> None:
         if state.inflight_fact_checks >= allowed:
             raise BudgetRefused("fact_check_running",
                                 f"{cfg.max_inflight_fact_checks} lookup(s) at a time")  # fmt: skip
-        if cfg.runaway_max_calls is not None and state.recent_lookups >= cfg.runaway_max_calls:
-            raise BudgetRefused("runaway_guard", f"{cfg.runaway_max_calls} paid calls in "
-                                f"{cfg.runaway_window_s // 60} minutes")  # fmt: skip
+        if r.channel not in CHANNELS:
+            raise ValueError("unknown lookup channel")
+        limit = runaway_limit(cfg, r.channel)
+        if limit is not None and state.recent_lookups >= limit:
+            raise BudgetRefused("runaway_guard", f"{limit} paid calls in "
+                                f"{cfg.runaway_window_s // 60} minutes",
+                                resume_at=runaway_resume_at(state, cfg, limit))  # fmt: skip
         if cfg.count_conversation_lookups:
             counted = state.fact_checks_today
         elif r.activity == "conversation":
@@ -463,6 +507,8 @@ def lookup_reservation_units(lookup_id: str, r: Reservation) -> dict:
     if r.charge_model == USAGE_V2:  # rows without the marker are historical precharge rows
         out["charge_model"] = USAGE_V2
         out["activity"] = r.activity
+    if r.channel != "text":  # C3: text rows stay exactly as before
+        out["channel"] = r.channel
     return out
 
 

@@ -47,6 +47,11 @@ MESSAGES = {
     "superseded": "Talk moved to another window, so it stopped here. Chat still works.",
     "disconnected": "Talk stopped because this window lost its connection.",
     "unavailable": "Talk is unavailable just now. Chat still works.",
+    # CP9.8 C2
+    "turn_detector": "Talk stopped because Lucy can't reliably tell when you've finished "
+    "speaking just now. Chat still works.",
+    "turn_detector_degraded": "Lucy is having trouble telling when you've finished "
+    "speaking, so she'll wait a little longer before answering.",
 }
 
 

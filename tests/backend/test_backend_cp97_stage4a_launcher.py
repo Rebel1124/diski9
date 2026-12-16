@@ -85,7 +85,9 @@ def test_reconcile_flags_an_application_in_a_session_that_did_not_turn_applying_
     _session(tmp_path, monkeypatch, pg_url, w.uid, before, apply=False)
     assert L.main(["reconcile"]) == 1
     out = capsys.readouterr().out
-    assert "CHECK:" in out and "without this session's switch" in out
+    # CP9.8 C6: the failed check is named, with its kind
+    assert "CHECK FAILED (functional): your_view_consistent" in out
+    assert "without this session's switch" in out
 
 
 def test_an_application_not_reflected_in_the_saved_your_view_is_reported(engine):

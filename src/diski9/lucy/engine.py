@@ -29,6 +29,7 @@ import logging
 import re
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 from uuid import uuid4
 
 from diski9.match_research import budget
@@ -134,6 +135,8 @@ class TurnResult:
     saved: bool | None = None
     unsaved: str | None = None
     fixture_id: int | None = None  # CP9.8 Stage B: the match the turn ran on (set by the worker)
+    # CP9.8 C3: for a runaway-guard refusal, when a turn can be admitted again (UTC)
+    resume_at: datetime | None = None
 
 
 _log = logging.getLogger(__name__)
@@ -244,6 +247,9 @@ MESSAGES = {
     # CP9.8 Stage B (D7): the owner spoke over Lucy, so this turn stopped before any further
     # step; the new words are answered next (never an error on the owner's side)
     "superseded": "You moved on, so Lucy stopped that answer and picked up your new point.",
+    # CP9.8 C1: a spoken turn arrived before Talk knew which match is selected (nothing ran)
+    "no_context": "Lucy couldn't confirm which match is selected, so she didn't answer. "
+    "Nothing was charged. Choose the match on screen, then ask again.",
 }
 CHARGED_NOTE = " This attempt still used a small amount of the month's AI allowance."
 # internal failure codes -> the owner-facing reason (the code itself goes to the log)
@@ -456,6 +462,8 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
         pricing.SAFETY_FACTOR,
         activity="conversation",
         charge_model=budget.USAGE_V2,
+        # C3: a spoken turn admits against the Talk threshold of the one owner-level count
+        channel="voice" if SPOKEN_MARK in owner_marks else "text",
     )
     lookup_id = str(uuid4())
     try:
@@ -468,7 +476,8 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
         )
     except budget.BudgetRefused as exc:
         slot.release_unused()
-        return TurnResult("refused", reason=exc.reason)
+        return TurnResult("refused", reason=exc.reason,
+                          resume_at=getattr(exc, "resume_at", None))  # fmt: skip
     except Exception:
         slot.release_unused()
         raise

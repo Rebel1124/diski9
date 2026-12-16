@@ -65,6 +65,7 @@ const { chromium } = require('playwright');
   await p.waitForFunction(() => window.__mic.length > 0, null, { timeout: 20000 });
   await p.waitForFunction(() => document.querySelector('[data-lucy-talk-state]').dataset.state === 'listening', null, { timeout: 20000 });
   out.started = { state: await state(), mic: await p.evaluate(() => window.__mic[0]), rpc: await p.evaluate(() => window.__rpc.map(x => x[0])),
+                  ctx: await p.evaluate(() => window.__rpc[0][1]),
                   startEnabled: await btn('start').isEnabled(), endEnabled: await btn('end').isEnabled() };
   await btn('mute').click();
   await p.waitForFunction(() => document.querySelector('[data-lucy-talk-state]').dataset.state === 'muted', null, { timeout: 20000 });
@@ -122,7 +123,9 @@ def test_browser_talk_controls_states_and_renewal(env, monkeypatch):  # noqa: F8
     assert "approved voice prices" in r["refused"]["state"]
     assert r["refused"]["mic"] == 0 and r["refused"]["rpc"] == 0  # nothing published or asked
     s = r["started"]
-    assert s["state"] == "Listening…" and s["rpc"] == ["lucy.set_mode"]
+    # CP9.8 C1: the selected match is sent and acknowledged before Talk starts listening
+    assert s["state"] == "Listening…" and s["rpc"] == ["lucy.context", "lucy.set_mode"]
+    assert s["ctx"]["seq"] == 1 and s["ctx"]["kind"] in ("match", "none")
     assert s["mic"] == [True, {"echoCancellation": True, "noiseSuppression": True,
                                "autoGainControl": True}]  # fmt: skip
     assert s["startEnabled"] is False and s["endEnabled"] is True

@@ -102,6 +102,7 @@ class FactCheckTool:
     runtime: object
     owner: object
     calls: int = 0
+    channel: str = "text"  # CP9.8 C3: "voice" inside a spoken turn (the Talk threshold)
 
     def __call__(self, args: dict) -> dict:
         from diski9.research_service import fact_check as fc
@@ -117,7 +118,7 @@ class FactCheckTool:
         if key is not None and (hit := _cached(key)) is not None:
             return {**hit, "cached": True}
         r = fc.fact_check(self.runtime, owner=self.owner, question=question,
-                          nested_in_turn=True)  # fmt: skip
+                          nested_in_turn=True, channel=self.channel)  # fmt: skip
         view = model_view(r)
         if key is not None and r.status in ("verified", "conflicting", "unavailable") \
                 and r.reason is None:  # fmt: skip
@@ -125,11 +126,11 @@ class FactCheckTool:
         return view
 
 
-def make(runtime, owner) -> FactCheckTool | None:
+def make(runtime, owner, channel: str = "text") -> FactCheckTool | None:
     """The tool for this turn, or ``None`` where no fact-check provider is configured."""
     if runtime is None or getattr(runtime, "fact_provider", None) is None:
         return None
-    return FactCheckTool(runtime, owner)
+    return FactCheckTool(runtime, owner, channel=channel)
 
 
 __all__ = ["DESCRIPTION", "PARAMETERS", "FactCheckTool", "make", "model_view"]

@@ -309,15 +309,27 @@ class PostgresResearchRepository:
                 "operation = 'lookup' AND units->>'kind' = 'reservation' AND "
                 "units->>'activity' = 'conversation' AND at >= :a AND at < :b", u=u,
                 a=per.day_start, b=per.day_end),
-            recent_lookups=one(
-                "SELECT count(*) FROM match_research.usage_ledger WHERE user_id = :u AND "
-                "operation = 'lookup' AND units->>'kind' = 'reservation' AND at > :since",
-                u=u, since=r.now - timedelta(seconds=r.config.runaway_window_s)),
+            recent_lookups=len(recent := self._recent_lookup_times(
+                conn, r.now - timedelta(seconds=r.config.runaway_window_s))),
+            recent_lookup_times=tuple(recent),
             # CP9.8 Stage B: unsettled voice reservations (any age) count against the ceiling
             open_voice_reservations=one(_OPEN_VOICE.format(sel="count(*)"), u=u),
             open_voice_reserved=Decimal(one(_OPEN_VOICE.format(
                 sel="coalesce(sum((r.units->>'reserved_usd')::numeric), 0)"), u=u)),
         )  # fmt: skip
+
+    def _recent_lookup_times(self, conn: Connection, since) -> list:
+        """CP9.8 C3: the owner's lookup reservations after ``since`` (all channels and
+        activities), oldest first, except those settled ``not_sent`` - definitively never
+        dispatched, nothing charged. Unsettled and every other settlement basis count
+        (a dispatched call counts even when its reported charge is zero)."""
+        return list(conn.execute(text(
+            "SELECT r.at FROM match_research.usage_ledger r WHERE r.user_id = :u AND "
+            "r.operation = 'lookup' AND r.units->>'kind' = 'reservation' AND r.at > :since "
+            "AND NOT EXISTS (SELECT 1 FROM match_research.usage_ledger s WHERE s.user_id = :u "
+            "AND s.units->>'kind' = 'settlement' AND s.units->>'lookup_id' = "
+            "r.units->>'lookup_id' AND s.units->>'charge_basis' = 'not_sent') ORDER BY r.at"),
+            {"u": self.user_id, "since": since}).scalars())  # fmt: skip
 
     def _sweep_lookups(self, conn: Connection, now, cfg) -> list[str]:
         """Settle unsettled usage_v2 lookup reservations older than the lookup abandon
