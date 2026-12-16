@@ -422,8 +422,11 @@ def test_an_interruption_notice_goes_to_the_turns_own_match(store):
         for _ in range(40):
             await asyncio.sleep(0.01)
         st.ctx.update({"kind": "match", "fixture_id": D.OTHER, "seq": 2})
+        st.c.stop_speaking(source="match_switch")  # what the lucy.context RPC does (K2)
         st.session().active = D.OTHER  # a later typed turn moved the session on
         await st.c.on_playback_finished(speech, interrupted=True, spoken_chars=5)
+        for _ in range(40):
+            await asyncio.sleep(0.01)
         return st
 
     st = asyncio.run(go())
@@ -792,11 +795,15 @@ def test_continuation_requests(text):
     assert classify(text) == "continue" and passes_over_speech(text)
 
 
-@pytest.mark.parametrize(
-    "text", ["Stop", "stop.", "wait", "Wait!", "hold on", "hang on", "stop talking", "one second"]
-)
+@pytest.mark.parametrize("text", ["Stop", "stop.", "stop talking", "be quiet"])
 def test_commands(text):
     assert classify(text) == "stop" and not passes_over_speech(text)
+
+
+@pytest.mark.parametrize("text", ["wait", "Wait!", "hold on", "hang on", "one second"])
+def test_wait_commands(text):
+    """K2 (review s.6.2): Wait / Hold on is its own class: a temporary pause."""
+    assert classify(text) == "wait" and not passes_over_speech(text)
 
 
 @pytest.mark.parametrize(
@@ -1335,13 +1342,51 @@ def test_the_stop_control_silences_but_the_analysis_completes_and_is_saved(store
         return st
 
     st = asyncio.run(go())
-    r, note = st.replies()
-    assert note["status"] == "notice" and note["fixture_id"] == D.MAIN
+    (r,) = st.replies()
     assert r["status"] == "completed" and r["saved"] is True and r["fixture_id"] == D.MAIN
     assert len(st.model.calls) == 2  # the analysis finished (tool, then reply)
+    # K2 (review s.6.1): Stop keeps the answer; nothing is spoken or recorded as lost
+    # until the owner re-engages ("go on" delivers it; something new releases it)
+    assert st.c.pause == "stop" and st.c.questions[0].outcome is None
     turns = st.session().thread(D.MAIN).turns
-    assert [t.role for t in turns] == ["owner", "lucy", "notice"]
-    assert turns[2].text == V.UNSPOKEN_NOTICE  # nothing of it was heard
+    assert [t.role for t in turns] == ["owner", "lucy"]
+
+
+def test_after_the_stop_control_go_on_delivers_the_kept_answer_without_a_new_call(store):
+    gate = threading.Event()
+
+    async def go():
+        st = Stack(store, _gated_script(gate, reply("Ashford are first on Power.")))
+        st.ctx.update({"kind": "match", "fixture_id": D.MAIN, "seq": 1})
+        await st.c.set_mode("talk")
+        await _turn_with_transport_cut(st, "What do Power and Tempo say?", gate)
+        out = "".join([c async for c in st.c.respond("go on")])
+        return st, out
+
+    st, out = asyncio.run(go())
+    assert "Ashford are first on Power." in out and len(st.model.calls) == 2
+    assert st.c.pause is None and st.c.questions[0].outcome == "answered_spoken"
+
+
+def test_after_the_stop_control_a_new_question_releases_the_kept_answer(store):
+    gate = threading.Event()
+
+    async def go():
+        st = Stack(store, _gated_script(gate, reply("Ashford are first on Power."),
+                                        reply("Brookvale.")))  # fmt: skip
+        st.ctx.update({"kind": "match", "fixture_id": D.MAIN, "seq": 1})
+        await st.c.set_mode("talk")
+        await _turn_with_transport_cut(st, "What do Power and Tempo say?", gate)
+        out = "".join([c async for c in st.c.respond("Who wins it?")])
+        for _ in range(40):
+            await asyncio.sleep(0.01)
+        return st, out
+
+    st, out = asyncio.run(go())
+    assert "Ashford" not in out and "Brookvale." in out  # not played (review s.6.2)
+    assert st.c.questions[0].outcome == "stopped"
+    turns = st.session().thread(D.MAIN).turns
+    assert turns[2].role == "notice" and turns[2].text == V.UNSPOKEN_NOTICE
 
 
 def test_a_match_change_mid_answer_keeps_it_on_its_match_and_history_says_unheard(store):
@@ -1374,7 +1419,9 @@ def test_a_match_change_mid_answer_keeps_it_on_its_match_and_history_says_unhear
     assert UNHEARD_NOTE[:20] in back
 
 
-def test_a_barge_in_still_supersedes_the_running_turn(store):
+def test_a_transport_cut_alone_no_longer_supersedes_the_running_turn(store):
+    """K2 (was: a barge-in by voice activity and a cut superseded the turn). The
+    controller owns the question: the analysis completes once and the answer is owed."""
     gate = threading.Event()
 
     async def go():
@@ -1395,7 +1442,8 @@ def test_a_barge_in_still_supersedes_the_running_turn(store):
 
     st = asyncio.run(go())
     (r,) = st.replies()
-    assert r["reason"] == "superseded" and len(st.model.calls) == 1
+    assert r["status"] == "completed" and len(st.model.calls) == 2
+    assert st.c.questions[0].outcome is None  # still owed
 
 
 def test_lasting_refusals_are_spoken_once_then_shown(store):

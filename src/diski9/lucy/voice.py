@@ -41,7 +41,7 @@ from .engine import heard_mark
 from .exclusive import CONFIRM_TIMEOUT_S as CLAIM_CHECK_TIMEOUT_S
 from .model import StreamSink
 from .speech import SentenceStreamer, shape
-from .utterance import classify
+from .utterance import addressed_to_lucy, classify
 from .voice_budget import VoiceRefused
 from .voice_config import message as voice_message
 
@@ -120,11 +120,38 @@ class TurnSpeech(StreamSink):
         self.recorded = False
         self.stop_cause: str | None = None  # discarded | mismatch | owner (Stop control)
         self.turn: int | None = None  # C4: the controller's generation for this turn
+        # K2: segments are appended on the event loop; several delivery attempts may read
+        # them from any position (``wait`` wakes them); ``done`` once the turn has ended
+        self.done = False
+        self._waiters: list[asyncio.Future] = []
 
     # ---- called from the engine thread
     def _push(self, seg: Segment) -> None:
+        self.loop.call_soon_threadsafe(self._add, seg)
+
+    def _add(self, seg: Segment) -> None:
         self.segments.append(seg)
-        self.loop.call_soon_threadsafe(self.queue.put_nowait, seg)
+        self.queue.put_nowait(seg)
+        self.notify()
+
+    def notify(self) -> None:
+        """Wake every delivery attempt waiting on this turn (also the controller's own
+        changes: a pause, a supersession, a terminal outcome)."""
+        waiters, self._waiters = self._waiters, []
+        for f in waiters:
+            if not f.done():
+                f.set_result(None)
+
+    async def wait(self, timeout: float) -> None:
+        fut = self.loop.create_future()
+        self._waiters.append(fut)
+        try:
+            await asyncio.wait_for(fut, max(0.0, timeout))
+        except TimeoutError:
+            pass
+        finally:
+            with contextlib.suppress(ValueError):
+                self._waiters.remove(fut)
 
     def tool_started(self, name: str) -> None:
         self.tools += 1
@@ -184,7 +211,9 @@ class TurnSpeech(StreamSink):
                 seg = Segment("", spoken, "notice")
                 self.segments.append(seg)
                 self.queue.put_nowait(seg)
+        self.done = True
         self.queue.put_nowait(END)
+        self.notify()
 
     async def chunks(self) -> AsyncIterator[str]:
         while True:
@@ -466,9 +495,137 @@ def _timestamp(iso) -> float | None:
         return None
 
 
+# --------------------------------------------------------------- K2 lifecycle
+# The controller owns the owner's questions and their analytical outcome; the transport owns
+# speech delivery (owner review, section 2). A cancelled delivery is not a cancelled question.
+STILL_WORKING_S = 8.0  # "still working" shown while the engine genuinely runs
+DELAY_NOTICE_S = 45.0  # one spoken notice while the engine still runs, nothing said yet
+OWED_EXPIRY_S = 90.0  # an answer not yet started by then is no longer spoken
+MAX_ATTEMPTS = 4  # delivery attempts per question, every vehicle counted
+MAX_AUTO_RECOVERIES = 2  # of which started by the controller itself (``session.say``)
+RECOVERY_QUIET_S = 3.0  # quiet needed before an automatic recovery (max endpointing)
+FOLLOWUP_MAX_PARTS = 3
+FOLLOWUP_MAX_CHARS = 600
+PRESENCE_WORKING = "Yes, I'm here. I'm still working on that."
+PRESENCE_READY = "Yes, I'm here."
+PRESENCE_IDLE = "Yes, I'm here. What would you like to talk about?"
+DELAY_NOTICE = "This one's taking a little longer. I'm still on it."
+OVERFLOW_NOTICE = ("I've already got a few points from you to come back to, so I haven't "
+                   "taken that one. Please say it again once I've answered.")  # fmt: skip
+FOLLOWUP_REFUSED = "So I haven't covered your last point in my earlier answer."
+DELIVERY_UNKNOWN_NOTICE = ("Lucy's reply above may not have been spoken in full: the voice "
+                           "connection didn't confirm it.")  # fmt: skip
+EXHAUSTED_SCREEN = "Lucy couldn't get her answer across by voice. It's shown above."
+EXPIRED_SCREEN = "That answer is on screen; it's been a while, so Lucy won't read it out now."
+PAUSED_SCREEN = {"stop": "Lucy has stopped. Say \"go on\" to hear the rest, or ask "
+                         "something new.",
+                 "wait": "Lucy is waiting. Say \"go on\" when you're ready, or say \"Lucy\" "
+                         "and your question."}  # fmt: skip
+# terminal question outcomes (closed list; also timeline codes)
+OUTCOMES = ("answered_spoken", "answered_partial", "answered_unspoken", "delivery_unknown",
+            "superseded_by_owner", "refused", "failed", "expired", "delivery_exhausted",
+            "match_switched", "stopped", "ended")  # fmt: skip
+
+
+@dataclass(eq=False)
+class Question:
+    """One admitted question (or combined follow-up) and its analytical operation."""
+
+    qid: int
+    speech: TurnSpeech
+    admitted_at: float
+    kind: str = "ordinary"  # ordinary | follow_up
+    fixture_id: int | None = None
+    task: asyncio.Future | None = None
+    superseded: bool = False
+    outcome: str | None = None  # one of OUTCOMES once terminal
+    heard: set = field(default_factory=set)  # segment indexes confirmed heard
+    unknown: bool = False  # a delivery of it could not be confirmed either way
+    released_all: object = None  # the attempt that released every segment, awaiting report
+    attempts: int = 0
+    recoveries: int = 0
+    audible: bool = False  # a reply sentence of it was playing
+    delay_noticed: bool = False
+    still_working: bool = False
+    recorded: bool = False
+    attempt_list: list = field(default_factory=list)  # every attempt that carried it
+
+    @property
+    def terminal(self) -> bool:
+        return self.outcome is not None
+
+    @property
+    def running(self) -> bool:
+        return self.task is not None and not self.task.done()
+
+    def resume_index(self) -> int:
+        """The first segment not confirmed heard: a sentence cut part-way is repeated
+        (repetition over omission)."""
+        i = 0
+        while i in self.heard:
+            i += 1
+        return i
+
+    def all_heard(self) -> bool:
+        segs = self.speech.segments
+        return self.speech.done and all(
+            i in self.heard for i, s in enumerate(segs) if s.kind != "ack"
+        )  # fmt: skip
+
+    def heard_reply_chars(self) -> int:
+        """Reply characters in the contiguous heard prefix (acknowledgements skipped)."""
+        n = 0
+        for i, seg in enumerate(self.speech.segments):
+            if seg.kind == "ack" and i not in self.heard:
+                continue
+            if i not in self.heard:
+                break
+            n += len(seg.raw)
+        return n
+
+
+@dataclass(eq=False)
+class Attempt:
+    """One delivery vehicle: an utterance's ``llm_node`` stream or a ``session.say``."""
+
+    aid: int
+    vehicle: str  # reply | follow_on | recovery
+    binding: object = None  # voice_binding.Binding, or None (no transport: offline tests)
+    items: list = field(default_factory=list)  # (question | None, segment index | None, text)
+    started: bool = False  # LiveKit was speaking while this attempt was current
+    closed: bool = False
+    completed: bool = False  # the stream ran to its end (not cancelled)
+    reported: bool = False
+    carried: list = field(default_factory=list)  # questions it set out to deliver
+    refused: bool = False  # the synthesis gate refused part of it (nothing more is said)
+
+    def questions(self) -> list:
+        out: list = []
+        for q, _, _ in self.items:
+            if q is not None and q not in out:
+                out.append(q)
+        return out
+
+
+@dataclass
+class FollowUp:
+    """At most one pending combined follow-up (review section 8)."""
+
+    parts: list
+    snap: object
+    of: Question
+
+    @property
+    def chars(self) -> int:
+        return sum(len(p) for p in self.parts)
+
+
 class VoiceController:
     """One room's Talk state. ``bridge`` is the room's TextBridge; ``meter`` a
-    :class:`~diski9.lucy.voice_budget.VoiceMeter`; the callables are the transport's."""
+    :class:`~diski9.lucy.voice_budget.VoiceMeter`; the callables are the transport's.
+    ``say_fn`` (set by the transport) starts a controller-initiated delivery and returns
+    its :class:`~diski9.lucy.voice_binding.Binding`; without it, nothing is recovered
+    automatically."""
 
     def __init__(self, *, bridge, meter, publish_state: Callable[[dict], object],
                  set_audio_input: Callable[[bool], object],
@@ -478,48 +635,115 @@ class VoiceController:
                  event: Callable[..., None] | None = None, context=None,
                  wall: Callable[[], float] = time.time):  # fmt: skip
         self.bridge, self.meter = bridge, meter
-        # C1: the room's selected-match context (``lucy.talk_context.TalkContext``); every
-        # admitted utterance captures a snapshot of it. None only in tests without it (the
-        # real bridge then refuses every spoken turn: fail closed)
-        self.context = context
-        self.wall = wall  # UTC wall clock (resume times)
-        self.barge_at: float | None = None  # C3: the owner last spoke over Lucy
-        self.user_speech_end: float | None = None  # C5: set by the transport (wall clock)
-        self.user_speech_end_source = "state_change"  # or "vad_speech_end"
-        self.guard_quiet_until = 0.0  # C3: frequency refusal already spoken until then
-        self._spoken_refusals: set = set()  # refusals lasting the session, already said
-        self._not_ready_spoken: set = set()  # C1: (state, seq) already explained aloud
-        # Gate L1 preparation: content-free timeline events (``lucy.voice_timeline``)
+        self.context = context  # C1: the room's selected-match context
+        self.wall = wall
+        self.barge_at: float | None = None
+        self.user_speech_end: float | None = None
+        self.user_speech_end_source = "state_change"
+        self.guard_quiet_until = 0.0
+        self._spoken_refusals: set = set()
+        self._not_ready_spoken: set = set()
         self._event = event
-        # B1: the owner's Talk claim (``lucy.exclusive``), taken before any audio and
-        # required by every voice reservation; None in tests that do not exercise it
         self.claim_fn = claim
         self.talk_claim = None
         if claim is not None:
             meter.exclusive = self.holds_claim
         self.publish_state, self.set_audio_input = publish_state, set_audio_input
         self.clock, self.idle_s = clock, idle_s
-        self.renew_check = renew_check  # True while the handoff is valid
+        self.renew_check = renew_check
         self.mode = "chat"
         self.muted = False
         self.gen = 0
-        self.superseded_upto = 0  # every generation <= this is superseded
         self.acks = Acknowledger()
         self.gate = UtteranceGate(clock=clock)
         self.last_activity = clock()
-        self.current: TurnSpeech | None = None
         self.last_interrupt_at: float | None = None
         self.state = "off"
-        self.timelines: list[dict] = []  # content-free per-turn measures (diagnostics)
+        self.detail = "off"
+        self.timelines: list[dict] = []
+        # K2
+        self.questions: list[Question] = []  # admitted, newest last (terminal ones pruned)
+        self.followup: FollowUp | None = None
+        self.pause: str | None = None  # "stop" | "wait": no delivery until re-engagement
+        self.attempt: Attempt | None = None  # the delivery vehicle now streaming
+        self._aid = 0
+        self.say_fn: Callable | None = None
+        self.user_speaking = False
+        self.user_quiet_since = clock()
+        self.agent_speaking = False
+        self._recovery: asyncio.Task | None = None
+        self._last_published: tuple | None = None
 
-    # ---- states
+    # ---------------------------------------------------------------- compatibility
+    @property
+    def current(self) -> TurnSpeech | None:
+        """The newest question's speech (C4 captions and the K1 diagnostics)."""
+        return self.questions[-1].speech if self.questions else None
+
+    @property
+    def superseded_upto(self) -> int:
+        return max((q.qid for q in self.questions if q.superseded), default=0)
+
+    def live_for(self, gen: int) -> Callable[[], bool]:
+        q = self._question(gen)
+        return (lambda: not q.superseded) if q is not None else (lambda: False)
+
+    def _question(self, qid: int | None) -> Question | None:
+        return next((q for q in self.questions if q.qid == qid), None)
+
+    # ---------------------------------------------------------------- states
     async def _state(self, state: str, reason: str | None = None, **extra) -> None:
         self.state = state
-        self.event("state", state=state, reason=reason, turn=extra.get("turn"))  # K1
-        out = {"state": state, "mode": self.mode, "muted": self.muted, **extra}
+        self.detail = extra.pop("detail", state)
+        self.event("state", state=state, reason=reason, turn=extra.get("turn"),
+                   detail=self.detail)  # fmt: skip
+        out = {"state": state, "detail": self.detail, "mode": self.mode, "muted": self.muted,
+               **extra}  # fmt: skip
         if reason:
             out |= {"reason": reason, "message": voice_message(reason)}
+        self._last_published = (state, self.detail, None)
         await _maybe_await(self.publish_state(out))
+
+    def _derive(self) -> tuple[str, str, dict]:
+        """(page state, lifecycle detail, extras) from the actual lifecycle (review s.9)."""
+        if self.mode != "talk":
+            return "off", "off", {}
+        if self.muted:
+            return "muted", "muted", {}
+        owed = [q for q in self.questions if not q.terminal]
+        if self.pause is not None:
+            extra = {"notice": PAUSED_SCREEN[self.pause]}
+            return "listening", f"paused_{self.pause}", extra | (
+                {"working": True} if any(q.running for q in owed) else {})  # fmt: skip
+        a = self.attempt
+        if self.agent_speaking or (
+            a is not None and not a.closed and a.binding is None and a.items
+        ):  # LiveKit is playing; offline (no transport reports): released = speaking
+            return "speaking", "speaking", {}
+        running = [q for q in owed if q.running and not q.superseded]
+        if running:
+            q = running[0]
+            busy = "checking" if (q.speech.tools and not q.speech.reply_started) else "thinking"
+            return busy, busy, ({"working": "still"} if q.still_working else {})
+        if a is not None and not a.closed and any(q.speech.done for q in owed):
+            return "thinking", "preparing_voice", {}  # synthesis/transport, not analysis
+        return "listening", "listening", {}
+
+    def _publish(self, **extra) -> None:
+        """Publish the derived state when it changed (or when ``extra`` carries news)."""
+        if self.mode != "talk" and not extra:
+            return
+        state, detail, more = self._derive()
+        key = (state, detail, tuple(sorted(more.items())))
+        if key == self._last_published and not extra:
+            return
+        self._last_published = key
+        self.state, self.detail = state, detail
+        self.event("state", state=state, reason=None, turn=extra.get("turn"), detail=detail)
+        out = {"state": state, "detail": detail, "mode": self.mode, "muted": self.muted,
+               **more, **extra}  # fmt: skip
+        with contextlib.suppress(Exception):
+            asyncio.ensure_future(_maybe_await(self.publish_state(out)))
 
     def event(self, name: str, /, **fields) -> None:
         """A content-free timeline event (never raises; names, numbers and codes only)."""
@@ -527,11 +751,7 @@ class VoiceController:
             with contextlib.suppress(Exception):  # diagnostics never affect Talk
                 self._event(name, **fields)
 
-    def live_for(self, gen: int) -> Callable[[], bool]:
-        return lambda: gen > self.superseded_upto
-
     def holds_claim(self) -> bool:
-        """In memory, never blocks: the claim's lease is current (``exclusive``)."""
         c = self.talk_claim
         if c is None:
             return False
@@ -543,19 +763,19 @@ class VoiceController:
         if c is not None:
             c.release()
 
-    # ---- mode, mute
+    # ---------------------------------------------------------------- mode, mute
     async def set_mode(self, mode: str) -> bool:
         if mode == self.mode:
             return True
         if mode == "talk":
-            if self.claim_fn is not None:  # B1: one Talk session per owner (newest wins)
+            if self.claim_fn is not None:
                 self.talk_claim = await asyncio.to_thread(self.claim_fn)
                 if self.talk_claim is None:
                     self.event("talk", state="refused", reason="voice_busy")
                     await self._state("paused", "voice_busy")
                     return False
             try:
-                self.meter.start_listening()  # a block is reserved before any audio flows
+                self.meter.start_listening()
             except VoiceRefused as exc:
                 self._release_claim()
                 self.event("talk", state="refused", reason=exc.reason)
@@ -575,14 +795,13 @@ class VoiceController:
     async def _stop_talk(self, reason: str | None) -> None:
         self.event("talk", state="off", reason=reason or "ended")
         self.mode = "chat"
-        self.supersede("talk_off")  # no further speech for anything in flight
+        self._end_all("ended", cause="talk_off")
         await _maybe_await(self.set_audio_input(False))
         self.meter.stop_listening()
-        self._release_claim()  # after the meter has settled what ran
+        self._release_claim()
         await self._state("paused" if reason else "off", reason)
 
     async def stop(self, reason: str | None = None) -> None:
-        """End Talk from the transport (participant gone, job shutting down)."""
         if self.mode == "talk":
             await self._stop_talk(reason)
         self._release_claim()
@@ -595,13 +814,26 @@ class VoiceController:
             await self._state("muted" if self.muted else "listening")
 
     def supersede(self, cause: str = "unspecified") -> None:
-        """Everything generated so far is superseded: no further dispatch for a running
-        turn, no further speech, no actionable result offered from it. ``cause`` is a
-        diagnostic code only (K1 timeline)."""
-        self.superseded_upto = self.gen
+        """Every question so far is superseded by the owner (or Talk ended): no further
+        dispatch for a running operation, no further speech, no actionable result."""
+        for q in self.questions:
+            if not q.superseded and not q.terminal:
+                q.superseded = True
+                q.speech.notify()
         self.event("supersede", upto=self.gen, cause=cause)
 
-    # ---- periodic
+    def _end_all(self, outcome: str, *, cause: str) -> None:
+        """Talk off, disconnection, shutdown: nothing further is delivered."""
+        self.supersede(cause)
+        for q in list(self.questions):
+            self._terminal(q, outcome)
+        self._drop_followup("talk_off")
+        self.pause = None
+        if self._recovery is not None:
+            self._recovery.cancel()
+            self._recovery = None
+
+    # ---------------------------------------------------------------- periodic
     async def tick(self) -> None:
         if self.mode != "talk":
             return
@@ -609,8 +841,6 @@ class VoiceController:
             await self._stop_talk("not_authorised")
             return
         if self.talk_claim is not None:
-            # confirms the claim on its own connection (renewing its lease) and asks whether
-            # another window wants Talk; a check that hangs or fails loses the claim
             try:
                 gone = await asyncio.wait_for(asyncio.to_thread(self.talk_claim.superseded),
                                               CLAIM_CHECK_TIMEOUT_S)  # fmt: skip
@@ -621,133 +851,325 @@ class VoiceController:
             if gone:
                 lost = getattr(self.talk_claim, "lost", False)
                 self.event("claim", state="lost" if lost else "superseded")
-                # another window took Talk over (D-7), or the claim connection was lost
                 await self._stop_talk("superseded")
                 return
-        if self.clock() - self.last_activity >= self.idle_s:
+        if self.clock() - self.last_activity >= self.idle_s and not self._busy():
             await self._stop_talk("idle")
             return
+        self._timers()
         if self.meter.tick() == "stop_audio":
             await self._stop_talk(self.meter.stop_reason or "not_renewed")
 
-    # ---- one utterance
+    def _busy(self) -> bool:
+        return any(q.running for q in self.questions) or (
+            self.attempt is not None and not self.attempt.closed)  # fmt: skip
+
+    def _timers(self) -> None:
+        """Still working (8 s) and expiry (90 s) for answers no attempt is streaming."""
+        now = self.clock()
+        for q in list(self.questions):
+            if q.terminal:
+                continue
+            age = now - q.admitted_at
+            if q.running and age >= STILL_WORKING_S and not q.still_working:
+                q.still_working = True
+                self.event("lifecycle", turn=q.qid, step="still_working")
+            if age >= OWED_EXPIRY_S and not self._streaming(q):
+                self._expire(q)
+        self._publish()
+
+    def _streaming(self, q: Question) -> bool:
+        a = self.attempt
+        return a is not None and not a.closed and any(x is q for x, _, _ in a.items[-1:])
+
+    def _expire(self, q: Question) -> None:
+        self._terminal(q, "expired")
+        self._publish(notice=EXPIRED_SCREEN, turn=q.qid, playback="interrupted")
+        if self.followup is not None and self.followup.of is q:
+            self._drop_followup("expired")
+
+    # ---------------------------------------------------------------- one utterance
     async def respond(self, text: str, *, segment_id: str | None = None,
-                      timeline: TurnTimeline | None = None) -> AsyncIterator[str]:  # fmt: skip
-        """The spoken answer to one recognised utterance (the worker's ``llm_node``).
-        Superseding the previous generation first means a turn still running stops
-        before its next dispatch; this turn then waits for the room lock as a typed
-        message would (single flight is unchanged)."""
-        words = len((text or "").split())  # K1: a count only; never the words
+                      timeline: TurnTimeline | None = None,
+                      binding=None) -> AsyncIterator[str]:  # fmt: skip
+        """One recognised utterance (the worker's ``llm_node``). Its stream is a delivery
+        vehicle: it may carry a new answer, an answer still owed from earlier, or a short
+        fixed reply; LiveKit cancelling it never cancels the question behind it."""
+        words = len((text or "").split())  # a count only; never the words
         if self.mode != "talk":
             self.event("admission", outcome="not_talk", words=words, segment=segment_id)
             return
-        if not self.gate.admit(text, segment_id):
-            self.event("admission", outcome="empty" if not words else "duplicate",
-                       words=words, segment=segment_id)  # fmt: skip
+        duplicate = not self.gate.admit(text, segment_id)
+        if duplicate and not words:
+            self.event("admission", outcome="empty", words=0, segment=segment_id)
             return
         self.last_activity = self.clock()
         overlapped = self.barge_at is not None and \
             self.clock() - self.barge_at <= BARGE_WINDOW_S  # fmt: skip
         self.barge_at = None
-        kind = classify(text)  # C3: deterministic, no provider call
-        if kind == "stop":  # "stop", "wait": Lucy stops and listens; nothing to answer
-            self.event("admission", outcome="stop", words=words, overlapped=overlapped,
-                       segment=segment_id, turn=self.gen)  # fmt: skip
-            self.event("utterance", kind="stop", turn=self.gen)
-            self.supersede("stop_phrase")
-            if self.current is not None:
-                self.current.stopped = True
-                self.current.stop_cause = self.current.stop_cause or "owner"
-            await self._state("muted" if self.muted else "listening")
+        kind = "duplicate" if duplicate else classify(text)
+        await self._settle_reports()
+        head = self._head()
+
+        def admit_event(outcome: str, **more) -> None:
+            self.event("admission", outcome=outcome, words=words, overlapped=overlapped,
+                       segment=segment_id, turn=getattr(head, "qid", None), **more)  # fmt: skip
+
+        # ---- pauses (review s.6)
+        if kind in ("stop", "wait"):
+            admit_event(kind)
+            self.event("utterance", kind=kind, turn=getattr(head, "qid", None))
+            self._pause_now(kind, source="phrase")
             return
-        if kind == "ack" and overlapped:
-            # an acknowledgement said over Lucy that reached here (the transport's own
-            # back-channel gate normally keeps it from taking the turn): no paid turn
-            self.event("admission", outcome="ack_overlap", words=words, overlapped=True,
-                       segment=segment_id, turn=self.gen)  # fmt: skip
-            self.event("utterance", kind="ack", turn=self.gen)
-            await self._state("muted" if self.muted else "listening")
+        if self.pause == "wait" and kind not in ("continue", "presence") and \
+                not addressed_to_lucy(text):  # fmt: skip
+            admit_event("ignored_while_paused")  # not for Lucy: no paid turn, no resumption
             return
+        if kind == "continue" and (self.pause is not None or head is not None):
+            admit_event("resume")
+            self._resume("continue")
+            async for c in self._deliver(self._new_attempt("follow_on", binding)):
+                yield c
+            return
+        if kind in ("ack", "duplicate"):
+            if head is not None or overlapped or self.pause is not None:
+                admit_event("ack" if kind == "ack" else "duplicate")
+                self.event("utterance", kind="ack", turn=getattr(head, "qid", None))
+                if self.pause is None and head is not None:  # deliver what is owed
+                    async for c in self._deliver(self._new_attempt("follow_on", binding)):
+                        yield c
+                else:
+                    self._publish()
+                return
+            if kind == "duplicate":
+                admit_event("duplicate")
+                return
+        if kind == "presence":
+            admit_event("presence")
+            if self.pause is not None or head is None:
+                prefix = PRESENCE_IDLE if head is None and self.pause is None else PRESENCE_READY
+                async for c in self._deliver(self._new_attempt("follow_on", binding),
+                                             prefix=prefix, owed=False):  # fmt: skip
+                    yield c
+                return
+            prefix = PRESENCE_READY if head.speech.done else PRESENCE_WORKING
+            async for c in self._deliver(self._new_attempt("follow_on", binding), prefix=prefix):
+                yield c
+            return
+
+        # ---- substantive speech
         snap = None
-        if self.context is not None:  # C1: the match this utterance is admitted under
+        if self.context is not None:  # C1
             snap = await self.context.settled()
             if not snap.admitted:
-                self.event("admission", outcome="context_not_ready", words=words,
-                           overlapped=overlapped, segment=segment_id)  # fmt: skip
+                admit_event("context_not_ready")
                 self.event("context", state=snap.state)
                 from .talk_context import NOT_READY
 
                 note = NOT_READY.get(snap.state, NOT_READY["unset"])
-                await _maybe_await(
-                    self.publish_state(
-                        {
-                            "state": "muted" if self.muted else "listening",
-                            "mode": self.mode,
-                            "muted": self.muted,
-                            "notice": note,
-                            "context": snap.state,
-                        }
-                    )
-                )
+                self._publish(notice=note, context=snap.state)
                 key = (snap.state, snap.seq)
-                if key not in self._not_ready_spoken:  # spoken once per context state
+                if key not in self._not_ready_spoken:
                     self._not_ready_spoken.add(key)
                     spoken = shape(note)
                     if spoken:
                         yield spoken + " "
                 return
-        previous_running = self.current is not None and self.current.result is None
-        self.supersede("new_turn")
+        if self.pause is not None:
+            # deliberate re-engagement with something new: the retained answer is not
+            # played (review s.6.2); it stays on screen with what was heard recorded
+            admit_event("reengaged")
+            self._release_retained()
+            self._resume("reengaged")
+            head = None
+        if kind == "change" and head is not None:
+            self.supersede("change_of_intention")
+            for q in self._owed():
+                self._terminal(q, "superseded_by_owner")
+            self._drop_followup("change_of_intention")
+            head = None
+        if head is not None and not head.audible and not head.superseded:
+            # a continuation or addition before any of the answer was heard: kept with
+            # the question; one combined follow-up turn answers it after the answer
+            outcome = self._add_followup(text, snap, head)
+            admit_event(outcome)
+            prefix = OVERFLOW_NOTICE if outcome == "overflow" else None
+            async for c in self._deliver(self._new_attempt("follow_on", binding),
+                                         prefix=prefix):  # fmt: skip
+                yield c
+            return
+        if head is not None:
+            # a barge-in once the answer was being heard: the existing policy (D7) - the
+            # new question replaces the rest of that answer
+            self.supersede("barge_in")
+            self._terminal(head, "answered_partial")
+            self._drop_followup("barge_in")
+        q = self._admit(text, snap, timeline=timeline, kind="ordinary")
+        head = q
+        admit_event("admitted", previous_running=any(x.running for x in self.questions
+                                                     if x is not q))  # fmt: skip
+        async for c in self._deliver(self._new_attempt("reply", binding)):
+            yield c
+
+    async def _settle_reports(self, timeout: float = 0.5) -> None:
+        """LiveKit reports a cut-off handle as it starts the next one; wait briefly for an
+        outstanding report so an utterance is judged on what was actually heard."""
+        for _ in range(int(timeout / 0.02)):
+            pending = [
+                a
+                for q in self._owed()
+                for a in q.attempt_list
+                if a.closed and getattr(a.binding, "bound", False) and not a.reported
+            ]
+            if not pending:
+                return
+            await asyncio.sleep(0.02)
+
+    # ---------------------------------------------------------------- questions
+    def _owed(self) -> list[Question]:
+        return [q for q in self.questions if not q.terminal]
+
+    def _head(self) -> Question | None:
+        """The oldest question still owed (not superseded)."""
+        return next((q for q in self._owed() if not q.superseded), None)
+
+    def _admit(self, text: str, snap, *, timeline=None, kind: str = "ordinary") -> Question:
         self.gen += 1
         gen = self.gen
-        self.event("admission", outcome="admitted", turn=gen, words=words,
-                   overlapped=overlapped, previous_running=previous_running,
-                   segment=segment_id)  # fmt: skip
         tl = timeline or TurnTimeline(clock=self.clock)
         tl.interrupted_previous_at, self.last_interrupt_at = self.last_interrupt_at, None
         tl.mark("turn_start")
         if "speech_end" not in tl.marks and self.user_speech_end is not None \
                 and self.user_speech_end <= tl.marks["turn_start"]:  # fmt: skip
-            tl.mark("speech_end", self.user_speech_end)  # C5: from the session's own event
+            tl.mark("speech_end", self.user_speech_end)
             tl.speech_end_source = self.user_speech_end_source
-        speech = TurnSpeech(asyncio.get_running_loop(), self.live_for(gen), self.acks, tl)
-        speech.turn = gen  # C4: the page matches the reply to this turn's playback
-        self.current = speech
-        await self._state("thinking")
+        q = Question(qid=gen, speech=None, admitted_at=self.clock(), kind=kind,  # type: ignore[arg-type]
+                     fixture_id=getattr(snap, "fixture_id", None))  # fmt: skip
+        speech = TurnSpeech(asyncio.get_running_loop(), lambda: not q.superseded, self.acks, tl)
+        speech.turn = gen
+        q.speech = speech
+        keep = [x for x in self.questions if not x.terminal]
+        done = [x for x in self.questions if x.terminal][-(16 - len(keep)) :]
+        self.questions = [x for x in self.questions if x in keep or x in done] + [q]
+        self.event("question", turn=gen, phase="admitted", kind=kind)
         extra = {"context": snap, "turn": gen} if self.context is not None else {}
         tl.mark("engine_start")
-        task = asyncio.ensure_future(
-            self.bridge.on_voice(
-                text, sink=speech, superseded=lambda: not speech.live(), **extra
-            )  # fmt: skip
+        q.task = asyncio.ensure_future(
+            self.bridge.on_voice(text, sink=speech, superseded=lambda: q.superseded, **extra)
         )
-        task.add_done_callback(lambda f: self._turn_done(f, speech))
-        chunks = 0
-        completed = False
-        try:
-            async for chunk in speech.chunks():
-                if self.state != "speaking":
-                    await self._state("speaking")
-                chunks += 1
-                yield chunk
-            completed = True
-        finally:
-            # K1: how this turn's speech stream ended (diagnostics only)
-            if completed:
-                outcome = "released"
-            elif speech.stop_cause == "owner":
-                outcome = "owner_stop"
-            else:
-                outcome = "cancelled_during_audio" if chunks else "cancelled_before_audio"
-            self.event("delivery", turn=gen, outcome=outcome, chunks=chunks,
-                       engine_running=not task.done())  # fmt: skip
-            # the transport stopped consuming us. A barge-in supersedes the running turn;
-            # the Stop control or a change of match (``stop_speaking``) silences it only,
-            # so its analysis completes against its own match and is saved there
-            if not task.done() and speech.stop_cause != "owner":
-                self.supersede("transport")
+        q.task.add_done_callback(lambda f: self._turn_done(f, q))
+        self._publish()
+        return q
 
-    def _turn_done(self, fut, speech: TurnSpeech) -> None:
+    def _add_followup(self, text: str, snap, head: Question) -> str:
+        f = self.followup
+        if f is None:
+            if len(text) > FOLLOWUP_MAX_CHARS:
+                self.event("followup", action="overflow", parts=0, chars=len(text),
+                           of=head.qid)  # fmt: skip
+                self._publish(notice=OVERFLOW_NOTICE)
+                return "overflow"
+            self.followup = FollowUp([text], snap, head)
+            self.event("followup", action="added", parts=1, chars=len(text), of=head.qid)
+            return "addition"
+        if len(f.parts) >= FOLLOWUP_MAX_PARTS or f.chars + len(text) > FOLLOWUP_MAX_CHARS:
+            self.event("followup", action="overflow", parts=len(f.parts), chars=f.chars,
+                       of=f.of.qid)  # fmt: skip
+            self._publish(notice=OVERFLOW_NOTICE)
+            return "overflow"
+        f.parts.append(text)
+        f.snap = snap or f.snap
+        self.event("followup", action="added", parts=len(f.parts), chars=f.chars, of=f.of.qid)
+        return "addition"
+
+    def _drop_followup(self, reason: str) -> None:
+        f, self.followup = self.followup, None
+        if f is not None:
+            self.event("followup", action="dropped", parts=len(f.parts), chars=f.chars,
+                       of=f.of.qid, reason=reason)  # fmt: skip
+            if reason in ("expired", "match_switch"):
+                self._publish(notice="Lucy didn't get to your follow-up point. Please ask "
+                                     "it again.")  # fmt: skip
+
+    def _start_followup(self) -> Question | None:
+        """Admit the pending follow-up once its question is settled (an ordinary turn:
+        its own reservation, frequency guard, context check and approvals)."""
+        f = self.followup
+        if f is None or not (f.of.terminal or f.of.all_heard() or f.of.released_all is not None):
+            return None  # the original answer comes first (released in full, or settled)
+        self.followup = None
+        if f.of.outcome in ("superseded_by_owner", "expired", "match_switched", "ended",
+                            "stopped"):  # fmt: skip
+            self.event("followup", action="dropped", parts=len(f.parts), chars=f.chars,
+                       of=f.of.qid, reason=f.of.outcome)  # fmt: skip
+            return None
+        if self.context is not None and (
+            f.snap is None or not f.snap.admitted or (self.context.fixture_id != f.snap.fixture_id)
+        ):
+            self._drop_followup_obj(f, "context_changed")
+            return None
+        q = self._admit(" ".join(f.parts), f.snap, kind="follow_up")
+        self.event("followup", action="admitted", parts=len(f.parts), chars=f.chars,
+                   of=f.of.qid, turn=q.qid)  # fmt: skip
+        return q
+
+    def _drop_followup_obj(self, f: FollowUp, reason: str) -> None:
+        self.event("followup", action="dropped", parts=len(f.parts), chars=f.chars,
+                   of=f.of.qid, reason=reason)  # fmt: skip
+        self._publish(notice="Lucy didn't get to your follow-up point. Please ask it again.")
+
+    def _terminal(self, q: Question, outcome: str) -> None:
+        """Exactly one terminal outcome per question; never revived."""
+        if q.terminal:
+            return
+        q.outcome = outcome
+        q.speech.notify()
+        tl = q.speech.timeline
+        tl.mark("playout_end")
+        m = tl.measures()
+        self.timelines.append(m)
+        heard = sum(1 for i in q.heard if i < len(q.speech.segments))
+        self.event("question", turn=q.qid, phase="terminal", outcome=outcome, kind=q.kind,
+                   attempts=q.attempts, recoveries=q.recoveries, heard=heard,
+                   segments=len(q.speech.segments))  # fmt: skip
+        self.event("turn", interrupted=outcome != "answered_spoken", turn=q.qid,
+                   spoken_chars=None, **m)  # fmt: skip
+        log_timeline(tl)
+        if self.mode == "talk":
+            self._publish(turn=q.qid, playback="done" if outcome == "answered_spoken"
+                          else "interrupted")  # fmt: skip
+        if q.task is not None and q.task.done():
+            asyncio.ensure_future(self._record(q))
+
+    async def _record(self, q: Question) -> None:
+        """Once per question, when terminal and its result is known: what was heard of a
+        completed reply (D5), across every delivery attempt."""
+        out = getattr(q.speech, "result", None)
+        if q.recorded or out is None or not q.terminal:
+            return
+        q.recorded = True
+        for _ in range(30):  # a cut-off attempt's playback report may still be on its way
+            if not any(getattr(a.binding, "bound", False) and not a.reported
+                       for a in q.attempt_list):  # fmt: skip
+                break
+            await asyncio.sleep(0.1)
+        if out.get("status") != "completed":
+            return
+        reply = (out.get("text") or "").strip()
+        if q.unknown and not q.heard:
+            text, heard = DELIVERY_UNKNOWN_NOTICE, 0
+        else:
+            heard = q.heard_reply_chars()
+            if heard >= len(reply):
+                return
+            # the heard mark counts whole sentences only (repetition over omission); the
+            # wording says whether any of the answer was playing when it was cut
+            text = INTERRUPTED_NOTICE if (heard > 0 or q.audible) else UNSPOKEN_NOTICE
+        await self.bridge.record_notice(text, (heard_mark(heard),),
+                                        fixture_id=out.get("fixture_id"))  # fmt: skip
+
+    def _turn_done(self, fut, q: Question) -> None:
+        speech = q.speech
         speech.timeline.mark("engine_done")
         try:
             out = fut.result()
@@ -756,49 +1178,42 @@ class VoiceController:
         speech.result = out or {"status": "failed"}
         notice = None
         if speech.result.get("reason") == "runaway_guard":
-            notice = self._guard(speech.result)  # C3: spoken once, then on screen only
+            notice = self._guard(speech.result)
         elif speech.result.get("reason") in SPOKEN_ONCE:
-            notice = self._once(speech.result)  # limits that last the session: said once
+            notice = self._once(speech.result)
         elif speech.result.get("status") != "completed" and \
                 speech.result.get("reason") != "superseded":  # fmt: skip
-            notice = speech.result.get("text")  # a refusal or failure the owner should hear
+            notice = speech.result.get("text")
         elif speech.result.get("confirm_on_screen"):
-            notice = CONFIRM_ON_SCREEN  # B2: nothing paid starts from speech alone
+            notice = CONFIRM_ON_SCREEN
+        if q.kind == "follow_up" and speech.result.get("status") == "refused" and notice:
+            notice = f"{notice} {FOLLOWUP_REFUSED}"  # review s.8
         if speech.reply_yielded and speech.stop_cause in ("discarded", "mismatch"):
-            # section 7: part of an answer was already heard and cannot be withdrawn; say
-            # so (this notice is itself authorised by the synthesis gate, or not spoken)
             notice = CUT_SHORT if speech.stop_cause == "discarded" else CORRECTED
         if speech.tools:
             speech.timeline.kind = "analytical"
-        with contextlib.suppress(Exception):  # diagnostics never affect the turn
+        with contextlib.suppress(Exception):
             self.event("turn_result", status=str(speech.result.get("status") or "failed"),
                        reason=speech.result.get("reason"), tools=int(speech.tools or 0),
-                       notice=_notice_code(notice), turn=getattr(speech, "turn", None),
-                       replied=bool(speech.reply_yielded))  # fmt: skip
+                       notice=_notice_code(notice), turn=q.qid,
+                       replied=bool(speech.reply_started))  # fmt: skip
         self.acks.last_turn_acked = speech.acked
         speech.finish(notice)
         self.last_activity = self.clock()
-        asyncio.ensure_future(self._maybe_record(speech))
+        status = speech.result.get("status")
+        if q.superseded and not q.terminal:
+            self._terminal(q, "superseded_by_owner")
+        elif not q.terminal and not speech.segments:
+            # nothing to say (a superseded or silent result): settle it now
+            self._terminal(q, "failed" if status == "failed" else "answered_unspoken")
+        elif q.terminal:
+            asyncio.ensure_future(self._record(q))
+        self._publish()
+        self._maybe_recover()
 
     def _once(self, result: dict) -> str | None:
-        """A refusal that will not lift during this Talk session (the day's or the month's
-        allowance): spoken the first time, then shown on screen only, so repeated attempts
-        create no further synthesis."""
         reason = result.get("reason")
-        with contextlib.suppress(Exception):
-            asyncio.ensure_future(
-                _maybe_await(
-                    self.publish_state(
-                        {
-                            "state": "muted" if self.muted else "listening",
-                            "mode": self.mode,
-                            "muted": self.muted,
-                            "notice": result.get("text"),
-                            "reason": reason,
-                        }
-                    )
-                )
-            )
+        self._publish(notice=result.get("text"), reason=reason)
         if reason in self._spoken_refusals:
             self.event("refusal", reason=reason, spoken=False)
             return None
@@ -807,15 +1222,10 @@ class VoiceController:
         return result.get("text")
 
     def _guard(self, result: dict) -> str | None:
-        """C3: the frequency-limit refusal. Spoken once per restriction period; while it
-        lasts, later refusals are shown on screen only, with the resume time."""
         now = self.wall()
         resume = _timestamp(result.get("resume_at"))
-        screen = {"state": "muted" if self.muted else "listening", "mode": self.mode,
-                  "muted": self.muted, "notice": GUARD_SCREEN,
-                  "resume_at": result.get("resume_at"), "reason": "runaway_guard"}  # fmt: skip
-        with contextlib.suppress(Exception):
-            asyncio.ensure_future(_maybe_await(self.publish_state(screen)))
+        self._publish(notice=GUARD_SCREEN, resume_at=result.get("resume_at"),
+                      reason="runaway_guard")  # fmt: skip
         if now < self.guard_quiet_until:
             self.event("guard", spoken=False)
             return None
@@ -823,75 +1233,367 @@ class VoiceController:
         self.event("guard", spoken=True)
         return guard_notice(resume, now)
 
+    # ---------------------------------------------------------------- delivery
+    def _new_attempt(self, vehicle: str, binding) -> Attempt:
+        self._aid += 1
+        a = Attempt(self._aid, vehicle, binding)
+        if binding is not None:
+            binding.on_done(lambda i, s, st: self._attempt_report(a, i, s, st))
+        return a
+
+    def _deliverable(self, q: Question) -> bool:
+        return (not q.terminal and not q.superseded and self.pause is None
+                and self.mode == "talk" and q.released_all is None)  # fmt: skip
+
+    def _next_question(self) -> Question | None:
+        for q in self._owed():
+            if not self._deliverable(q):
+                continue
+            if q.attempts >= MAX_ATTEMPTS:
+                self._exhaust(q)
+                continue
+            if self.clock() - q.admitted_at >= OWED_EXPIRY_S and not q.audible:
+                self._expire(q)
+                continue
+            return q
+        return None
+
+    async def _deliver(self, a: Attempt, *, prefix: str | None = None,
+                       owed: bool = True) -> AsyncIterator[str]:  # fmt: skip
+        """Stream what is owed through vehicle ``a``: an optional fixed prefix, then each
+        owed answer from its first unheard segment, then the pending follow-up's answer.
+        Returns when nothing more is owed; stops at once on a pause, supersession, match
+        switch or the end of Talk."""
+        prev = self.attempt
+        if prev is not None and prev is not a and not prev.closed:
+            prev.closed = True  # LiveKit has moved on to this vehicle
+        self.attempt = a
+        self.event("attempt", attempt=a.aid, phase="start", vehicle=a.vehicle,
+                   handle=getattr(a.binding, "handle_id", None),
+                   binding=getattr(a.binding, "status", "none"))  # fmt: skip
+        try:
+            if prefix:
+                spoken = shape(prefix)
+                if spoken:
+                    a.items.append((None, None, spoken))
+                    yield spoken + " "
+            while owed and self.mode == "talk":
+                q = self._next_question()
+                if q is None:
+                    q = self._start_followup()
+                    if q is None:
+                        break
+                q.attempts += 1
+                async for chunk in self._stream(q, a):
+                    yield chunk
+                if not self._deliverable(q) and q.released_all is not a:
+                    break  # paused, superseded or ended mid-way
+            a.completed = True
+        finally:
+            a.closed = True
+            if self.attempt is a:
+                self.attempt = None
+            self._attempt_closed(a)
+
+    async def _stream(self, q: Question, a: Attempt) -> AsyncIterator[str]:
+        idx = q.resume_index()
+        sent_here = False
+        q.attempt_list.append(a)
+        a.carried.append(q)
+        while self._deliverable(q) and not a.closed:
+            segs = q.speech.segments
+            if idx < len(segs):
+                seg = segs[idx]
+                if idx in q.heard or (
+                    seg.kind == "ack" and q.attempts > 1  # filler is not repeated
+                ):
+                    idx += 1
+                    continue
+                if seg.kind == "reply" and self.agent_speaking:
+                    q.audible = True
+                a.items.append((q, idx, seg.spoken))
+                sent_here = True
+                q.speech.yielded += 1
+                if seg.kind == "reply":
+                    q.speech.reply_yielded += 1
+                idx += 1
+                yield seg.spoken + " "
+                continue
+            if q.speech.done:
+                q.released_all = a
+                self._publish()
+                return
+            age = self.clock() - q.admitted_at
+            if age >= OWED_EXPIRY_S and not q.audible:
+                self._expire(q)
+                return
+            if age >= DELAY_NOTICE_S and not q.delay_noticed and not sent_here and \
+                    not q.speech.reply_started:  # fmt: skip
+                q.delay_noticed = True
+                self.event("lifecycle", turn=q.qid, step="delay_notice")
+                spoken = shape(DELAY_NOTICE)
+                a.items.append((None, None, spoken))
+                yield spoken + " "
+                continue
+            if age >= STILL_WORKING_S and not q.still_working and q.running:
+                q.still_working = True
+                self.event("lifecycle", turn=q.qid, step="still_working")
+            self._publish()
+            nxt = min((t for t in (STILL_WORKING_S, DELAY_NOTICE_S, OWED_EXPIRY_S)
+                       if t > age), default=1.0) - age  # fmt: skip
+            await q.speech.wait(max(0.05, min(nxt, 1.0)))
+
+    def _attempt_closed(self, a: Attempt) -> None:
+        released = len(a.items)
+        outcome = "released" if a.completed else (
+            "cancelled_during_audio" if a.started else (
+                "cancelled_before_audio" if released else "empty"))  # fmt: skip
+        self.event("delivery", turn=max((q.qid for q in a.carried), default=0),
+                   outcome=outcome, chunks=released, attempt=a.aid,
+                   engine_running=any(q.running for q in a.questions()))  # fmt: skip
+        if a.binding is not None and not getattr(a.binding, "bound", False):
+            # no handle to report on: what was released is never counted as heard
+            for q in a.questions():
+                q.unknown = True
+                if q.released_all is a:
+                    q.released_all = None
+                    if not q.terminal and a.completed:
+                        self._terminal(q, "delivery_unknown")
+        elif a.binding is None and a.completed:
+            # no transport reports (offline): what ran to its end counts as played; a later
+            # ``on_playback_finished`` may still say otherwise before anything else happens
+            self._attempt_report(a, False, None, False, provisional=True)
+            return
+        elif not a.completed:
+            for q in a.questions():
+                if q.released_all is a:
+                    q.released_all = None  # cut off: the rest is still owed
+        self._publish()
+        self._maybe_recover()
+
+    def _attempt_report(self, a: Attempt, interrupted: bool, spoken: int | None,
+                        started: bool, *, provisional: bool = False) -> None:  # fmt: skip
+        """LiveKit finished (or cut off) attempt ``a``'s handle. Late or stale reports only
+        ever update the questions this attempt carried; a terminal question never revives."""
+        if a.reported:
+            return
+        a.reported = not provisional
+        a.started = a.started or started
+        heard = 0
+        if a.refused:
+            # LiveKit's transcript is not gated by the meter: text it reports for a refused
+            # synthesis may never have been voiced. Nothing counts as heard, and the answer
+            # is not offered again (no recovery loop against a refusal; review s.4.2)
+            for q in a.questions():
+                q.unknown = True
+                if not q.terminal:
+                    self._terminal(q, "delivery_exhausted")
+            self.event("attempt", attempt=a.aid, phase="report", interrupted=bool(interrupted),
+                       heard=0, items=len(a.items))  # fmt: skip
+            self._publish()
+            return
+        if not interrupted:
+            for q, idx, _ in a.items:
+                if q is not None and idx is not None:
+                    q.heard.add(idx)
+                    heard += 1
+        else:
+            left = spoken or 0
+            for q, idx, text in a.items:
+                size = len(text) + 1
+                if left < size:
+                    break  # the sentence cut part-way is not counted (repeat over omit)
+                left -= size
+                if q is not None and idx is not None:
+                    q.heard.add(idx)
+                    heard += 1
+        self.event("attempt", attempt=a.aid, phase="report", interrupted=bool(interrupted),
+                   heard=heard, items=len(a.items))  # fmt: skip
+        for q in a.questions():
+            if q.terminal:
+                continue
+            if q.released_all is a and not interrupted:
+                q.released_all = None
+            if q.all_heard():
+                self._terminal(q, self._answered_outcome(q))
+            elif interrupted and q.released_all is a:
+                q.released_all = None
+        self._publish()
+        self._maybe_recover()
+
+    def _answered_outcome(self, q: Question) -> str:
+        status = (q.speech.result or {}).get("status")
+        if status == "refused":
+            return "refused"
+        if status == "failed":
+            return "failed"
+        return "answered_spoken"
+
     async def on_playback_finished(self, speech: TurnSpeech, *, interrupted: bool,
                                    spoken_chars: int | None) -> None:  # fmt: skip
-        """The transport finished (or cut off) a turn's audio: the timeline is logged and
-        what was heard of the reply is recorded when it was not heard in full (D5)."""
-        speech.playback = (bool(interrupted), spoken_chars)
-        tl = speech.timeline
-        if interrupted:
-            tl.mark("playback_stopped")  # C5: the transport reported the cut-off
-        tl.mark("playout_end")
-        self.timelines.append(tl.measures())
-        self.event("turn", interrupted=bool(interrupted), turn=getattr(speech, "turn", None),
-                   spoken_chars=spoken_chars, **tl.measures())  # fmt: skip
-        log_timeline(tl)
-        if self.mode == "talk":
-            await self._state("muted" if self.muted else "listening",
-                              turn=speech.turn,
-                              playback="interrupted" if interrupted else "done")  # fmt: skip
-        await self._maybe_record(speech)
+        """Compatibility (offline tests without a transport binding): report the newest
+        attempt that carried ``speech`` as played (or cut off at ``spoken_chars``)."""
+        q = next((x for x in self.questions if x.speech is speech), None)
+        if q is None:
+            return
+        a = q.attempt_list[-1] if q.attempt_list else None
+        if a is None:
+            a = Attempt(-1, "reply")
+            a.items = [(q, i, s.spoken) for i, s in enumerate(speech.segments)]
+        self._attempt_report(a, interrupted, spoken_chars, True)
+        await asyncio.sleep(0)
 
-    async def _maybe_record(self, speech: TurnSpeech) -> None:
-        """Once both the turn's result and its playback outcome are known (or the turn was
-        superseded before anything of it was played), record an interruption notice for
-        a completed reply that was not heard in full. Exactly once per turn."""
-        out = speech.result
-        if out is None or speech.recorded:
+    # ---------------------------------------------------------------- recovery
+    def _maybe_recover(self) -> None:
+        """Schedule an automatic delivery (``session.say``) for an owed answer no vehicle
+        carries, once the owner has been quiet. Bounded per question (review s.4.3)."""
+        if self.say_fn is None or self.mode != "talk" or self.pause is not None:
             return
-        if speech.playback is None and (speech.yielded or (speech.live() and not speech.stopped)):
-            return  # still playing, or the transport will report what was played
-        speech.recorded = True
-        if out.get("status") != "completed":
-            return  # a failed or refused turn has no reply to mark
-        reply = (out.get("text") or "").strip()
-        interrupted, spoken = speech.playback or (True, 0)
-        if interrupted:
-            heard = speech.heard_reply_chars(spoken or 0)
-        elif not speech.live() or speech.stopped:
-            heard = speech.reply_chars  # what was released before speech stopped
-        else:
-            return  # played in full
-        if heard >= len(reply):
+        if self.attempt is not None and not self.attempt.closed:
             return
-        text = UNSPOKEN_NOTICE if heard <= 0 else INTERRUPTED_NOTICE
-        await self.bridge.record_notice(text, (heard_mark(heard),),
-                                        fixture_id=out.get("fixture_id"))  # fmt: skip
+        if not any(self._deliverable(q) for q in self._owed()) and self.followup is None:
+            return
+        if self._recovery is None or self._recovery.done():
+            self._recovery = asyncio.ensure_future(self._recover())
+
+    async def _recover(self) -> None:
+        while True:
+            await asyncio.sleep(0.25)
+            if self.mode != "talk" or self.pause is not None:
+                return
+            if self.attempt is not None and not self.attempt.closed:
+                return  # a vehicle took over
+            if self.user_speaking or self.clock() - self.user_quiet_since < RECOVERY_QUIET_S:
+                continue
+            q = next((x for x in self._owed() if self._deliverable(x)), None)
+            if q is None:
+                if self.followup is None or not (
+                    self.followup.of.terminal or self.followup.of.all_heard()
+                ):
+                    return
+            elif q.recoveries >= MAX_AUTO_RECOVERIES or q.attempts >= MAX_ATTEMPTS:
+                self._exhaust(q)
+                continue
+            else:
+                q.recoveries += 1
+            self.event("recovery", turn=getattr(q, "qid", None), action="started")
+            a = self._new_attempt("recovery", None)
+            try:
+                binding = self.say_fn(self._deliver(a))
+            except Exception:  # noqa: BLE001 - no vehicle: the answer stays on screen
+                if q is not None:
+                    self._exhaust(q)
+                return
+            a.binding = binding
+            if binding is not None:
+                binding.on_done(lambda i, s, st, a=a: self._attempt_report(a, i, s, st))
+            return
+
+    def _exhaust(self, q: Question) -> None:
+        self.event("recovery", turn=q.qid, action="exhausted")
+        self._terminal(q, "delivery_exhausted")
+        self._publish(notice=EXHAUSTED_SCREEN, turn=q.qid, playback="interrupted")
+
+    # ---------------------------------------------------------------- Stop / Wait
+    def _pause_now(self, kind: str, *, source: str) -> None:
+        """Stop or Wait: no further speech now; owed answers are kept (their operations
+        finish and settle) and are never spoken again until the owner re-engages."""
+        self.pause = kind
+        a = self.attempt
+        if a is not None:
+            a.closed = True
+        for q in self._owed():
+            q.speech.notify()
+        if self._recovery is not None:
+            self._recovery.cancel()
+            self._recovery = None
+        self.event("pause", kind=kind, action="start", source=source)
+        self._publish()
+
+    def _resume(self, how: str) -> None:
+        if self.pause is not None:
+            self.event("pause", kind=self.pause, action="resume", source=how)
+            self.pause = None
+
+    def _release_retained(self) -> None:
+        """Re-engagement with something new after Stop/Wait: retained answers are not
+        played; they stay on screen, with what was heard recorded."""
+        for q in self._owed():
+            self.event("pause", kind=self.pause or "stop", action="released", source="new")
+            self._terminal(q, "stopped")
+        self._drop_followup("stopped")
 
     def stop_speaking(self, source: str = "owner_control") -> None:
-        """The Stop control: silence the current reply only. The turn's analysis still
-        finishes and its full reply is shown (cancelling speech is not cancelling work);
-        what was heard is recorded when the transport reports the playback. ``source``
-        (K1, diagnostics only): "owner_control" or "match_switch"."""
-        cur = self.current
-        self.event("stop_speaking", source=source, turn=getattr(cur, "turn", None),
-                   audio_started=bool(cur.yielded) if cur is not None else None)  # fmt: skip
-        if self.current is not None:
-            self.current.stopped = True
-            self.current.stop_cause = "owner"
+        """The Stop control (speech only): delivery stops; the analysis finishes and its
+        full reply is shown; nothing more is spoken until the owner re-engages."""
+        q = self._head()
+        self.event("stop_speaking", source=source, turn=getattr(q, "qid", None),
+                   audio_started=bool(q.audible) if q is not None else None)  # fmt: skip
+        if source == "match_switch":
+            self.match_switched()
+            return
+        self._pause_now("stop", source=source)
+
+    def match_switched(self) -> None:
+        """The owner moved to another match: obsolete pending speech is invalidated. Its
+        analysis still completes and is saved to the match it was asked about."""
+        for q in self._owed():
+            self._terminal(q, "match_switched")
+        self._drop_followup("match_switch")
+        self.pause = None
+        if self._recovery is not None:
+            self._recovery.cancel()
+            self._recovery = None
+        if self.attempt is not None:
+            self.attempt.closed = True
+        self._publish()
+
+    # ---------------------------------------------------------------- transport events
+    def on_synthesis_refused(self) -> None:
+        """The synthesis gate refused text of the current attempt (allowance used up)."""
+        a = self.attempt
+        if a is not None:
+            a.refused = True
+            self.event("lifecycle", turn=max((q.qid for q in a.carried), default=0),
+                       step="synthesis_refused")  # fmt: skip
 
     async def on_interrupt(self, at: float | None = None) -> None:
-        """The owner started speaking over Lucy (the transport pauses playback itself).
-
-        C3: this no longer supersedes the running turn by itself - it may be only an
-        acknowledgement ("yeah"), after which Lucy carries on. The turn is superseded when
-        the owner's words are admitted as a new turn (``respond``) or when the transport
-        cuts the reply off (the end of ``respond``'s stream)."""
-        self.event("interrupt", turn=getattr(self.current, "turn", None))
-        if self.current is not None:
-            self.current.timeline.mark("interrupt", at)
+        """The owner started speaking over Lucy. This changes nothing by itself: the
+        utterance is judged when it is recognised (``respond``)."""
+        q = self._head()
+        self.event("interrupt", turn=getattr(q, "qid", None))
+        if q is not None:
+            q.speech.timeline.mark("interrupt", at)
         self.last_interrupt_at = self.clock() if at is None else at
         self.barge_at = self.clock()
+
+    def _playing(self) -> Attempt | None:
+        """The attempt LiveKit is playing: the open one, else the newest one whose stream
+        has ended (text is released before audio starts) and whose report is still due."""
+        if self.attempt is not None and not self.attempt.closed:
+            return self.attempt
+        recent = [a for q in self.questions for a in q.attempt_list if a.items and not a.reported]
+        return max(recent, key=lambda a: a.aid) if recent else None
+
+    def on_agent_state(self, state: str | None) -> None:
+        self.agent_speaking = state == "speaking"
+        a = self._playing()
+        if self.agent_speaking and a is not None:
+            a.started = True
+            for q, idx, _ in a.items:
+                if q is not None and idx is not None and \
+                        q.speech.segments[idx].kind == "reply":  # fmt: skip
+                    q.audible = True
+                    q.speech.timeline.mark("reply_audio")
+                if q is not None:
+                    q.speech.timeline.mark("first_audio")
+        self._publish()
+
+    def on_user_state(self, state: str | None) -> None:
+        speaking = state == "speaking"
+        if self.user_speaking and not speaking:
+            self.user_quiet_since = self.clock()
+        self.user_speaking = speaking
 
 
 def _notice_code(notice: str | None) -> str | None:

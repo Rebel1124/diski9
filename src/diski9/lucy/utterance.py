@@ -15,8 +15,13 @@ punctuation), never a length or word-count rule:
 * ``continue``: "go on", "carry on", "keep going"... While Lucy is speaking, she simply
   carries on; once she has stopped, it is an ordinary turn (she continues from the
   conversation, including the "interrupted here" record).
-* ``stop``: "stop", "wait", "hold on"... Lucy stops speaking and listens; no paid turn
-  (there is nothing to answer).
+* ``stop``: "stop", "stop talking"... Lucy stops speaking; an answer she owes is kept, and
+  she speaks again only when the owner deliberately re-engages (K2, review s.6.1).
+* ``wait``: "wait", "hold on", "hang on"... a temporary pause: only "go on" (and the like)
+  or speech that names Lucy ends it (K2, review s.6.2).
+* ``presence``: "Lucy?", "are you there?": a fixed short reply; an owed answer is kept.
+* ``change``: an explicit change of intention ("forget that", "never mind", "let's talk
+  about ..."), optionally after a lead word; "actually" or "instead" alone is not one.
 * ``turn``: everything else, including any utterance with a question mark, any
   disagreement or negation, and anything not on the lists.
 """
@@ -42,16 +47,41 @@ CONTINUE_PHRASES = frozenset({
     "go on", "carry on", "keep going", "continue", "go ahead", "please continue",
     "please go on", "yeah go on", "yes go on", "go on then", "okay go on", "ok go on",
     "carry on please", "go on please", "keep talking", "and then", "please carry on",
+    "you can carry on", "you can continue", "you can go on", "carry on lucy", "go on lucy",
+    "continue lucy", "lucy go on", "lucy carry on", "lucy continue", "sorry go on",
+    "sorry carry on", "okay carry on", "ok carry on", "right go on", "right carry on",
 })  # fmt: skip
+# K2 (owner review s.6): Stop ends speech and keeps the answer, with no automatic resumption;
+# Wait / Hold on is a temporary pause (the owner may be talking to an audience).
 STOP_PHRASES = frozenset({
     "stop", "stop it", "stop please", "please stop", "stop talking", "stop there",
-    "okay stop", "ok stop", "wait", "wait wait", "wait a second", "wait a moment",
-    "wait a minute", "wait a sec", "hold on", "hang on", "hold on a second",
-    "hang on a second", "hold on a sec", "hang on a sec", "one moment", "one second",
-    "just a second", "just a moment", "pause", "quiet", "be quiet", "shush", "shh",
-    "enough", "that's enough", "lucy stop", "stop lucy", "wait lucy", "hold on lucy",
+    "okay stop", "ok stop", "quiet", "be quiet", "shush", "shh", "enough", "that's enough",
+    "lucy stop", "stop lucy",
 })  # fmt: skip
-KINDS = ("ack", "continue", "stop", "turn")
+WAIT_PHRASES = frozenset({
+    "wait", "wait wait", "wait a second", "wait a moment", "wait a minute", "wait a sec",
+    "hold on", "hang on", "hold on a second", "hang on a second", "hold on a sec",
+    "hang on a sec", "one moment", "one second", "just a second", "just a moment", "pause",
+    "wait lucy", "hold on lucy", "hang on lucy", "lucy wait", "lucy hold on",
+    "lucy hang on",
+})  # fmt: skip
+# "Lucy?", "are you there?": answered with a fixed short reply; an owed answer is kept
+PRESENCE_PHRASES = frozenset({
+    "lucy", "hello", "hello lucy", "hi lucy", "hey lucy", "are you there",
+    "are you still there", "you there", "you still there", "still there",
+    "lucy are you there", "are you there lucy", "lucy you there", "lucy are you still there",
+    "are you still there lucy", "can you hear me", "lucy can you hear me", "anyone there",
+})  # fmt: skip
+# An explicit change of intention replaces the waiting question. "Actually" or "instead"
+# alone never does (review s.3.2): only these openings, after an optional lead word.
+CHANGE_OPENINGS = (
+    "forget that", "forget it", "forget about that", "never mind", "nevermind",
+    "scrap that", "ignore that", "ignore what i said", "change of subject",
+    "different question", "let's talk about", "let's move on", "lets talk about",
+    "lets move on", "moving on", "new question", "that's not what i asked",
+)  # fmt: skip
+_LEAD_WORDS = ("actually", "no", "sorry", "okay", "ok", "oh", "right", "lucy", "well")
+KINDS = ("ack", "continue", "stop", "wait", "presence", "change", "turn")
 _KEEP = re.compile(r"[^a-z0-9'\-\s]")
 
 
@@ -61,16 +91,33 @@ def normalise(text: str) -> str:
     return " ".join(t.split())
 
 
+def _change(t: str) -> bool:
+    words = t.split()
+    while words and words[0] in _LEAD_WORDS:
+        words = words[1:]
+    rest = " ".join(words)
+    return any(rest == o or rest.startswith(o + " ") for o in CHANGE_OPENINGS)
+
+
 def classify(text: str) -> str:
-    """``ack`` | ``continue`` | ``stop`` | ``turn`` (see the module notes)."""
+    """``ack`` | ``continue`` | ``stop`` | ``wait`` | ``presence`` | ``change`` | ``turn``.
+
+    Presence checks are recognised before the question-mark rule ("Lucy?", "are you
+    there?"); otherwise a question mark makes the utterance an ordinary turn."""
     raw = text or ""
-    if "?" in raw:  # "right?", "and?", "really?" are questions: ordinary turns
-        return "turn"
     t = normalise(raw)
     if not t:
         return "turn"  # nothing recognisable: never treated as a command
+    if t in PRESENCE_PHRASES:
+        return "presence"
+    if _change(t):
+        return "change"
+    if "?" in raw:  # "right?", "and?", "really?" are questions: ordinary turns
+        return "turn"
     if t in STOP_PHRASES:
         return "stop"
+    if t in WAIT_PHRASES:
+        return "wait"
     if t in CONTINUE_PHRASES:
         return "continue"
     if t in ACK_PHRASES:
@@ -81,11 +128,17 @@ def classify(text: str) -> str:
     return "turn"
 
 
+def addressed_to_lucy(text: str) -> bool:
+    """While Lucy waits (Wait / Hold on): only speech that names her is for her."""
+    return "lucy" in normalise(text).split()
+
+
 def passes_over_speech(text: str) -> bool:
     """While Lucy is speaking or preparing an answer: an utterance that should not take
     the turn (she carries on). Commands and everything else do take it."""
     return classify(text) in ("ack", "continue")
 
 
-__all__ = ["ACK_PHRASES", "ACK_WORDS", "CONTINUE_PHRASES", "KINDS", "STOP_PHRASES",
+__all__ = ["ACK_PHRASES", "ACK_WORDS", "CHANGE_OPENINGS", "CONTINUE_PHRASES", "KINDS",
+           "PRESENCE_PHRASES", "STOP_PHRASES", "WAIT_PHRASES", "addressed_to_lucy",
            "classify", "normalise", "passes_over_speech"]  # fmt: skip

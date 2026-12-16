@@ -175,7 +175,7 @@ class Session:
             "unsaved": sum(1 for r in self.replies() if r.get("saved") is False),
             "refused": [r["reason"] for r in self.replies() if r["status"] == "refused"],
             "carried_on": sum(1 for e in self.events if e[2] == "carried_on"),
-            "stops": sum(1 for e in self.events if e[2] == "stop"),
+            "stops": sum(1 for e in self.events if e[2] in ("stop", "wait")),  # K2: two kinds
             "peak_600s": self.peak_window(),
             "charged_usd": s["committed_usd"],
             "voice_usd": s["voice"]["settled_cap_relevant_usd"],
@@ -217,7 +217,10 @@ def natural_plan():
                                              "Really?")]  # fmt: skip
     acks = [(5, t, None, {"over_speech": True}) for t in ("yeah", "mm-hmm", "right",
                                                           "okay", "go on", "I see")]  # fmt: skip
-    stops = [(4, t, None, {}) for t in ("Stop.", "Wait.")]
+    # K2: "Wait." now holds Lucy until "go on" or her name (review s.6.2), so a plan that
+    # carries straight on after it would leave the rest unanswered by design; the capacity
+    # card uses two Stops (Stop re-engages on the next question). Wait: test_k2_controller
+    stops = [(4, t, None, {}) for t in ("Stop.", "Stop talking.")]
     barges = [(8, f"Sorry, but what about {t}?", ORDINARY, {"barge": True})
               for t in ("Newcastle's press", "the draw", "Tempo", "home form")]  # fmt: skip
     plan, extra = [], short + acks + stops + barges

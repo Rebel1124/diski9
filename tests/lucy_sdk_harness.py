@@ -41,6 +41,9 @@ SAMPLE_RATE = 24000
 FRAME_S = 0.01
 SECONDS_PER_CHAR = 0.004  # scaled speech: a 250-character reply plays for 1 s
 VAD_STEP_S = 0.05
+# the synchroniser paces text at a human speaking rate (about 0.06 s a character); harness
+# speech plays at SECONDS_PER_CHAR, so text is paced faster by the same ratio
+SYNC_SPEED = 15.0
 DEFAULT_CONN = APIConnectOptions()
 
 
@@ -239,6 +242,7 @@ class FakeAudioOutput(lk_io.AudioOutput):
         self._cleared = asyncio.Event()
         self.paused = False
         self.pauses = 0
+        self.pause_times: list[float] = []
 
     def _new_segment(self) -> Playback:
         seg = Playback()
@@ -293,9 +297,24 @@ class FakeAudioOutput(lk_io.AudioOutput):
     def pause(self) -> None:
         self.paused = True
         self.pauses += 1
+        self.pause_times.append(time.time())
 
     def resume(self) -> None:
         self.paused = False
+
+
+class CapturedText(lk_io.TextOutput):
+    """The end of the transcription chain (the room's text stream in production)."""
+
+    def __init__(self):
+        super().__init__(label="harness-text", next_in_chain=None)
+        self.chunks: list[str] = []
+
+    async def capture_text(self, text: str) -> None:
+        self.chunks.append(text)
+
+    def flush(self) -> None:
+        pass
 
 
 # ------------------------------------------------------------------ the engine stand-in
@@ -321,6 +340,8 @@ class FakeBridge:
     notices: list[tuple] = field(default_factory=list)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     think_for: dict = field(default_factory=dict)  # text -> seconds (overrides think_s)
+    fail: dict = field(default_factory=dict)  # text -> "failed" | "refused" (K2)
+    calls: int = 0  # analytical operations started (stands in for model calls)
 
     async def on_voice(self, text, *, sink, superseded, context=None, turn=None):
         t = FakeTurn(text=text, turn=turn or 0)
@@ -330,9 +351,15 @@ class FakeBridge:
             if superseded():
                 t.status, t.finished = "superseded", time.time()
                 return {"status": "superseded", "reason": "superseded"}
+            self.calls += 1
             await asyncio.sleep(self.think_for.get(text, self.think_s))
             t.finished = time.time()
-            reply = ("Answer to " + text + ". ").ljust(self.answer_chars, "x")[: self.answer_chars]
+            if text in self.fail:
+                t.status = self.fail[text]
+                return {"status": self.fail[text], "reason": "model_failed"
+                        if self.fail[text] == "failed" else "runaway_guard",
+                        "text": "Lucy couldn't get an answer just now."}  # fmt: skip
+            reply = answer_text(text, self.answer_chars)
             if superseded():
                 # the engine's own rule: a single-call answer superseded mid-call still
                 # completes; its text is not given to the sink
@@ -346,15 +373,29 @@ class FakeBridge:
         self.notices.append((text, marks, fixture_id))
 
 
+def answer_text(text: str, chars: int) -> str:
+    """Whole sentences of about 50 characters, numbered, up to ``chars``."""
+    out, n = [], 1
+    while sum(len(x) + 1 for x in out) < chars:
+        out.append(f"Point {n} of the answer to {len(text)} letters is here and clear.")
+        n += 1
+    return " ".join(out)
+
+
 class FakeMeter:
     listening = True
     exclusive = None
     on_event = None
+    tts_chars = 0  # characters authorised for synthesis (K2: redelivery is metered)
+    tts_limit: int | None = None
 
     def admit_audio(self, seconds: float) -> bool:
         return True
 
     def authorise_tts(self, chars: int) -> bool:
+        if self.tts_limit is not None and self.tts_chars + chars > self.tts_limit:
+            return False
+        self.tts_chars += chars
         return True
 
     def start_listening(self) -> None:
@@ -403,6 +444,7 @@ class Recorder:
 
 
 async def build(*, bridge: FakeBridge | None = None, timeline=None, min_interruption=0.5,
+                min_words: int = 0, meter: FakeMeter | None = None,
                 endpointing=(0.5, 3.0), can_pause: bool = True):  # fmt: skip
     """A started real ``AgentSession`` with Diski 9's ``LucyVoiceAgent`` and controller."""
     from livekit.agents import AgentSession
@@ -412,7 +454,7 @@ async def build(*, bridge: FakeBridge | None = None, timeline=None, min_interrup
 
     mic = ScriptedMic()
     bridge = bridge or FakeBridge()
-    meter = FakeMeter()
+    meter = meter or FakeMeter()
     rec = Recorder()
     log = timeline if isinstance(timeline, EventLog) else EventLog(timeline)
     states: list[dict] = []
@@ -429,14 +471,22 @@ async def build(*, bridge: FakeBridge | None = None, timeline=None, min_interrup
         stt=FakeSTT(mic), vad=FakeVAD(mic), llm=classes()["EngineLLM"](), tts=tts_, tools=[],
         turn_handling={
             "turn_detection": FakeTurnDetector(),
-            "interruption": {"enabled": True, "mode": "vad"},
+            "interruption": {"enabled": True, "mode": "vad", "min_words": min_words},
             "endpointing": {"min_delay": endpointing[0], "max_delay": endpointing[1]},
         },
         preemptive_generation=False,
         min_interruption_duration=min_interruption,
     )  # fmt: skip
     session.input.audio = SilentMicInput()
-    session.output.audio = speaker
+    # as RoomIO does (sync_transcription on): LiveKit's TranscriptSynchronizer wraps the
+    # audio and text outputs, so an interrupted reply reports only the text played so far
+    from livekit.agents.voice.transcription import TranscriptSynchronizer
+
+    texts = CapturedText()
+    sync = TranscriptSynchronizer(next_in_chain_audio=speaker, next_in_chain_text=texts,
+                                  speed=SYNC_SPEED)  # fmt: skip
+    session.output.audio = sync.audio_output
+    session.output.transcription = sync.text_output
 
     @session.on("speech_created")
     def _created(ev):
@@ -457,8 +507,9 @@ async def build(*, bridge: FakeBridge | None = None, timeline=None, min_interrup
         if ev.is_final:
             rec.add("final_transcript")
 
-    watch_session_states(session, controller)  # production wiring (voice_worker)
+    binder = watch_session_states(session, controller)  # production wiring (voice_worker)
     agent = classes()["LucyVoiceAgent"](controller, meter, lambda: None)
+    agent.binder = binder
     await session.start(agent, record=False)
     gate = install_turn_gate(session, controller, log)  # production wiring
     _trace_llm_node(agent, session, rec)

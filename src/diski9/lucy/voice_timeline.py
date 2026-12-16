@@ -69,6 +69,16 @@ CONTROLLER_STATES = frozenset({"off", "listening", "thinking", "checking", "spea
 CONTEXT_STATES = frozenset({"unset", "pending", "match", "invalid", "general", "none"})
 TURN_KINDS = frozenset({"ordinary", "analytical", "research"})
 SPEECH_END_SOURCES = frozenset({"message_metrics", "vad_speech_end", "state_change"})
+# K2
+BINDING_STATUSES = frozenset({"bound", "unsupported", "unavailable", "not_announced",
+                              "claimed", "fifo_mismatch"})  # fmt: skip
+DETAILS = frozenset({"off", "listening", "thinking", "checking", "preparing_voice",
+                     "speaking", "muted", "paused", "paused_stop", "paused_wait",
+                     "unavailable"})  # fmt: skip
+OUTCOMES = frozenset({"answered_spoken", "answered_partial", "answered_unspoken",
+                      "delivery_unknown", "superseded_by_owner", "refused", "failed",
+                      "expired", "delivery_exhausted", "match_switched", "stopped",
+                      "ended"})  # fmt: skip
 
 
 def _bool(v):
@@ -107,10 +117,15 @@ def _enum(choices):
     return f
 
 
+# K2 (review s.10): identifiers must come from a trusted generator. LiveKit makes speech
+# handle and chat item ids as ``speech_``/``item_`` + the first 12 hex digits of a UUID4
+# (``utils.shortuuid``); nothing else is accepted. The controller's own ids are integers.
+TRUSTED_ID = re.compile(r"^(speech|item)_[0-9a-f]{12}$")
+
+
 def _ident(v):
-    """An identifier the code generated (a speech handle or message id), never content."""
-    return v if isinstance(v, str) and re.fullmatch(r"[A-Za-z]{1,12}_[A-Za-z0-9]{1,40}", v) \
-        else _DROP  # fmt: skip
+    """An identifier LiveKit generated (a speech handle or chat item id), never content."""
+    return v if isinstance(v, str) and TRUSTED_ID.fullmatch(v) else _DROP
 
 
 _SECS = _opt(_num(-60.0, 3600.0))
@@ -161,7 +176,10 @@ SCHEMA: dict[str, dict] = {
     "voice_refused": {"op": _enum({"stt", "tts"}), "reason": _enum(REASONS)},
     "browser": {"measure": _enum(BROWSER_MEASURES), "s": _num(0, BROWSER_MAX_S)},
     # emitted since C1-C3 but dropped by schema version 1 (D-TIMELINE)
-    "utterance": {"kind": _enum({"stop", "ack", "ack_over_speech"}), "turn": _opt(_TURN)},
+    "utterance": {
+        "kind": _enum({"stop", "wait", "ack", "ack_over_speech"}),
+        "turn": _opt(_TURN),
+    },
     "context": {
         "state": _enum(CONTEXT_STATES),
         "ok": _opt(_bool),
@@ -182,6 +200,15 @@ SCHEMA: dict[str, dict] = {
                 "stop",
                 "ack_overlap",
                 "context_not_ready",
+                # K2
+                "wait",
+                "ack",
+                "presence",
+                "resume",
+                "addition",
+                "overflow",
+                "ignored_while_paused",
+                "reengaged",
             }
         ),
         "turn": _opt(_TURN),
@@ -192,24 +219,29 @@ SCHEMA: dict[str, dict] = {
     },  # fmt: skip
     "supersede": {
         "upto": _TURN,
-        "cause": _enum({"new_turn", "stop_phrase", "transport", "talk_off"}),
+        "cause": _enum(
+            {"new_turn", "stop_phrase", "transport", "talk_off", "change_of_intention", "barge_in"}
+        ),
     },  # fmt: skip
     # how a turn's speech stream to LiveKit ended (the transport may cancel it)
     "delivery": {
         "turn": _TURN,
         "outcome": _enum(
-            {"released", "cancelled_before_audio", "cancelled_during_audio", "owner_stop"}
+            {"released", "cancelled_before_audio", "cancelled_during_audio", "owner_stop", "empty"}
         ),
         "chunks": _int(0, 100_000),
         "engine_running": _bool,
+        "attempt": _opt(_int(0, 1_000_000)),
     },  # fmt: skip
     # which LiveKit speech handle a turn's reply was bound to, by each available route
+    # K2: how a delivery attempt's speech handle was identified (voice_binding)
     "binding": {
         "turn": _opt(_TURN),
-        "context": _opt(_ident),
-        "current": _opt(_ident),
-        "match": _enum({"same", "current_none", "context_none", "different", "unsupported"}),
-    },  # fmt: skip
+        "route": _enum({"reply", "say"}),
+        "status": _enum(BINDING_STATUSES),
+        "handle": _opt(_ident),
+        "oldest": _opt(_ident),
+    },
     "speech": {
         "phase": _enum({"created", "done"}),
         "handle": _ident,
@@ -223,7 +255,60 @@ SCHEMA: dict[str, dict] = {
         "state": _enum(CONTROLLER_STATES),
         "reason": _opt(_enum(REASONS)),
         "turn": _opt(_TURN),
-    },  # fmt: skip
+        "detail": _opt(_enum(DETAILS)),
+    },
+    # K2 lifecycle: questions, delivery attempts, the follow-up, pauses, recovery
+    "question": {
+        "turn": _TURN,
+        "phase": _enum({"admitted", "terminal"}),
+        "kind": _enum({"ordinary", "follow_up"}),
+        "outcome": _opt(_enum(OUTCOMES)),
+        "attempts": _opt(_int(0, 1000)),
+        "recoveries": _opt(_int(0, 1000)),
+        "heard": _opt(_int(0, 100_000)),
+        "segments": _opt(_int(0, 100_000)),
+    },
+    "attempt": {
+        "attempt": _int(0, 1_000_000),
+        "phase": _enum({"start", "report"}),
+        "vehicle": _opt(_enum({"reply", "follow_on", "recovery"})),
+        "handle": _opt(_ident),
+        "binding": _opt(_enum(BINDING_STATUSES | {"none"})),
+        "interrupted": _opt(_bool),
+        "heard": _opt(_int(0, 100_000)),
+        "items": _opt(_int(0, 100_000)),
+    },
+    "followup": {
+        "action": _enum({"added", "overflow", "dropped", "admitted"}),
+        "parts": _int(0, 100),
+        "chars": _int(0, 1_000_000),
+        "of": _TURN,
+        "turn": _opt(_TURN),
+        "reason": _opt(
+            _enum(
+                OUTCOMES
+                | {
+                    "talk_off",
+                    "change_of_intention",
+                    "barge_in",
+                    "expired",
+                    "match_switch",
+                    "stopped",
+                    "context_changed",
+                }
+            )
+        ),
+    },
+    "pause": {
+        "kind": _enum({"stop", "wait"}),
+        "action": _enum({"start", "resume", "released"}),
+        "source": _enum({"phrase", "owner_control", "continue", "reengaged", "new"}),
+    },
+    "recovery": {"turn": _opt(_TURN), "action": _enum({"started", "exhausted"})},
+    "lifecycle": {
+        "turn": _TURN,
+        "step": _enum({"still_working", "delay_notice", "synthesis_refused"}),
+    },
     # an event name the schema does not know (the name only if code-shaped)
     "schema_miss": {"name": _enum(set())},
 }
@@ -381,7 +466,14 @@ def summarise(rows: list[dict]) -> dict:
         "utterances": count([r for r in rows if r["event"] == "utterance"], "kind"),
         "deliveries": count([r for r in rows if r["event"] == "delivery"], "outcome"),
         "supersede_causes": count([r for r in rows if r["event"] == "supersede"], "cause"),
-        "bindings": count([r for r in rows if r["event"] == "binding"], "match"),
+        "bindings": count([r for r in rows if r["event"] == "binding"], "status"),
+        "question_outcomes": count(
+            [r for r in rows if r["event"] == "question" and r.get("phase") == "terminal"],
+            "outcome",
+        ),
+        "followups": count([r for r in rows if r["event"] == "followup"], "action"),
+        "pauses": count([r for r in rows if r["event"] == "pause"], "action"),
+        "recoveries": count([r for r in rows if r["event"] == "recovery"], "action"),
         "speech_handles": {
             "created": sum(
                 1 for r in rows if r["event"] == "speech" and r.get("phase") == "created"

@@ -51,7 +51,8 @@ def test_the_scan_finds_the_known_emitters():
     # the six names run 3 lost, and the K1 additions, are all emitted somewhere
     for n in ("utterance", "context", "refusal", "guard", "turn_detector", "backchannel_gate",
               "admission", "delivery", "supersede", "binding", "speech", "state",
-              "voice_reserved", "voice_settled", "turn_result", "turn", "stop_speaking"):  # fmt: skip
+              "voice_reserved", "voice_settled", "turn_result", "turn", "stop_speaking",
+              "question", "attempt", "followup", "pause", "recovery", "lifecycle"):  # fmt: skip
         assert n in names, n
 
 
@@ -62,8 +63,8 @@ def test_every_emitted_event_and_field_is_in_the_schema():
         assert name in T.SCHEMA, f"{file}: event {name!r} is not in the timeline schema"
         undeclared = fields - set(T.SCHEMA[name])
         assert not undeclared, f"{file}: {name} fields {undeclared} are not declared"
-        if star:  # only the turn measures are passed as **kwargs
-            assert name == "turn", (file, name)
+        if star:  # only the turn measures, and one admission flag (K2), use **kwargs
+            assert name in ("turn", "admission"), (file, name)
 
 
 def test_the_turn_measures_are_all_declared():
@@ -153,7 +154,19 @@ def test_identifiers_are_generated_ids_only():
     tl = T.Timeline(None)
     assert tl.line("speech", phase="created", handle="speech_0b311aee6b1f")["handle"] == \
         "speech_0b311aee6b1f"  # fmt: skip
-    for bad in ("What about Newcastle?", "speech 123", "a" * 60, "speech_", "_abc"):
+    # K2: only LiveKit's generator shape (speech_/item_ + 12 hex digits) is trusted
+    for bad in (
+        "What about Newcastle?",
+        "speech 123",
+        "a" * 60,
+        "speech_",
+        "_abc",
+        "speech_newcastlewin",
+        "item_0b311aee6b1",
+        "speech_0B311AEE6B1F",
+        "token_0b311aee6b1f",
+        "speech_0b311aee6b1f0",
+    ):
         assert "handle" not in tl.line("speech", phase="created", handle=bad), bad
 
 
@@ -166,14 +179,15 @@ def test_the_summary_reports_the_k1_outcomes(tmp_path):
              engine_running=True)  # fmt: skip
     tl.event("supersede", upto=1, cause="transport")
     tl.event("admission", outcome="duplicate", words=3)
-    tl.event("binding", turn=None, context="speech_ab12", current=None, match="current_none")
+    tl.event("binding", turn=None, route="reply", status="fifo_mismatch",
+             handle="speech_0123456789ab", oldest=None)  # fmt: skip
     tl.event("stop_speaking", source="match_switch", turn=1, audio_started=False)
     tl.event("turn_result", status="completed", reason=None, tools=0, turn=1, replied=False)
     s = T.summarise(T.read(p))
     assert s["admissions"] == {"admitted": 1, "duplicate": 1}
     assert s["deliveries"] == {"cancelled_before_audio": 1}
     assert s["supersede_causes"] == {"transport": 1}
-    assert s["bindings"] == {"current_none": 1}
+    assert s["bindings"] == {"fifo_mismatch": 1}
     assert s["stop_sources"] == {"match_switch": 1}
     assert s["schema_misses"] == 0
 
@@ -208,17 +222,6 @@ def test_the_sdk_adapter_fails_safe_on_another_version(monkeypatch):
     assert sdk_compat.context_speech_handle() == (None, "unavailable")  # outside a speech
     monkeypatch.setattr(sdk_compat, "sdk_version", lambda: "1.10.0")
     assert sdk_compat.context_speech_handle() == (None, "unsupported")
-
-
-def test_binding_codes():
-    from diski9.lucy.voice_worker import binding_match
-
-    a, b = object(), object()
-    assert binding_match(a, a, "ok") == "same"
-    assert binding_match(None, a, "ok") == "current_none"
-    assert binding_match(a, None, "unavailable") == "context_none"
-    assert binding_match(a, b, "ok") == "different"
-    assert binding_match(a, a, "unsupported") == "unsupported"
 
 
 def test_stop_sources_are_distinguished_in_the_worker():

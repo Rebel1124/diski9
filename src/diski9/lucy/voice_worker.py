@@ -33,7 +33,6 @@ import time
 from datetime import UTC, datetime
 
 from . import voice_log
-from .sdk_compat import context_speech_handle
 from .voice import TurnTimeline, VoiceController, authorised_text, listening_stt
 from .voice_budget import VoiceLimits, VoiceMeter, VoiceRefused
 from .voice_config import VOICE_FEATURE, VoiceConfig, VoiceUnavailable, require_talk
@@ -235,30 +234,13 @@ def classes():
             tl = TurnTimeline(clock=time.time)
             if ended is not None:
                 tl.mark("speech_end", ended)
-            try:  # the speech handle this reply belongs to (playback outcome, first audio)
-                handle = self.session.current_speech
-            except RuntimeError:  # not inside a running session (offline tests)
-                handle = None
-            seen = {"speech": None}
-            ctx_handle, ctx_status = context_speech_handle()  # K1: diagnostics only
-
-            try:
-                async for chunk in self.controller.respond(text, segment_id=msg_id,
-                                                           timeline=tl):  # fmt: skip
-                    if seen["speech"] is None:
-                        seen["speech"] = self.controller.current
-                        if handle is not None:
-                            _watch(handle, self.controller, seen["speech"])
-                    yield chunk
-            finally:
-                # K1: which speech handle this reply was bound to (the public
-                # ``current_speech`` route used today) against the handle LiveKit runs
-                # this node under; logged also when nothing was spoken
-                self.controller.event(
-                    "binding", turn=getattr(seen["speech"], "turn", None),
-                    context=getattr(ctx_handle, "id", None),
-                    current=getattr(handle, "id", None),
-                    match=binding_match(handle, ctx_handle, ctx_status))  # fmt: skip
+            # K2: this node's speech handle, from ``speech_created`` checked against the
+            # handle LiveKit runs the node under (``voice_binding``); never current_speech
+            binder = getattr(self, "binder", None)
+            binding = binder.bind_reply() if binder is not None else None
+            async for chunk in self.controller.respond(text, segment_id=msg_id, timeline=tl,
+                                                       binding=binding):  # fmt: skip
+                yield chunk
 
         async def stt_node(self, audio, model_settings):
             """6.1: audio reaches Deepgram only while a reserved block covers it; and
@@ -302,17 +284,6 @@ def classes():
     return _CLASSES
 
 
-def binding_match(current, context, status: str) -> str:
-    """K1 timeline code comparing the two routes to a reply's speech handle."""
-    if status == "unsupported":
-        return "unsupported"
-    if context is None:
-        return "context_none"
-    if current is None:
-        return "current_none"
-    return "same" if current is context else "different"
-
-
 def _last_user_message(chat_ctx):
     """(text, id, stopped_speaking_at) of the newest user message, or None."""
     for item in reversed(list(getattr(chat_ctx, "items", []) or [])):
@@ -321,26 +292,6 @@ def _last_user_message(chat_ctx):
             metrics = getattr(item, "metrics", None) or {}
             return text, getattr(item, "id", None), metrics.get("stopped_speaking_at")
     return None
-
-
-def _watch(handle, controller: VoiceController, speech) -> None:
-    """When LiveKit finishes (or cuts off) this speech: first audio, what was played."""
-
-    def done(h):
-        interrupted, spoken, started = bool(getattr(h, "interrupted", False)), None, None
-        for item in getattr(h, "chat_items", []) or []:
-            if getattr(item, "role", None) == "assistant":
-                spoken = len(getattr(item, "text_content", "") or "")
-                started = (getattr(item, "metrics", None) or {}).get("started_speaking_at")
-        if started is not None:
-            speech.timeline.mark("first_audio", started)
-        asyncio.ensure_future(
-            controller.on_playback_finished(
-                speech, interrupted=interrupted, spoken_chars=spoken if interrupted else None
-            )
-        )
-
-    handle.add_done_callback(done)
 
 
 def build_session(cfg: VoiceConfig, vad, keys: dict, limits: VoiceLimits, detector=None):
@@ -496,6 +447,7 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
               "reply is on screen."}  # fmt: skip
 
     def refused() -> None:  # a visual notice: nothing further is synthesised
+        controller.on_synthesis_refused()  # K2: what was refused is never counted as heard
         asyncio.ensure_future(state(paused | {"mode": controller.mode}))
 
     def uncovered() -> None:  # 6.1: frames were dropped; the next tick stops listening
@@ -512,7 +464,7 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
 
     leave_when_owner_gone(ctx, owner.user_id, _gone, grace_s=RECONNECT_GRACE_S)
 
-    watch_session_states(session, controller)
+    agent.binder = watch_session_states(session, controller)
 
     async def rpc(data, method: str) -> str:
         try:
@@ -590,9 +542,11 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
     ctx.add_shutdown_callback(stop)
 
 
-def watch_session_states(session, controller: VoiceController) -> None:
+def watch_session_states(session, controller: VoiceController):
     """The session events the controller follows (registered before ``session.start``).
-    Module level since K1 so the offline real-SDK harness exercises the same wiring."""
+    Module level since K1 so the offline real-SDK harness exercises the same wiring.
+    Returns the room's :class:`~diski9.lucy.voice_binding.SpeechBinder` (K2), which the
+    agent uses in ``llm_node``."""
 
     @session.on("user_state_changed")
     def _user(ev):
@@ -606,13 +560,18 @@ def watch_session_states(session, controller: VoiceController) -> None:
             controller.user_speech_end = at or getattr(ev, "created_at", None) or time.time()
             controller.user_speech_end_source = "vad_speech_end" if at else "state_change"
 
+    from .voice_binding import SpeechBinder
+
+    binder = SpeechBinder(event=controller.event)
+
     @session.on("speech_created")
-    def _created(ev):  # K1: every LiveKit speech handle, by id (content-free)
+    def _created(ev):  # K1: every LiveKit speech handle, by id (content-free); K2: binding
         h = getattr(ev, "speech_handle", None)
         hid = getattr(h, "id", None)
         controller.event("speech", phase="created", handle=hid,
                          source=getattr(ev, "source", None),
                          user_initiated=getattr(ev, "user_initiated", None))  # fmt: skip
+        binder.on_created(ev)
         if h is not None:
             h.add_done_callback(
                 lambda d: controller.event(
@@ -621,17 +580,21 @@ def watch_session_states(session, controller: VoiceController) -> None:
             )
 
     @session.on("user_state_changed")
-    def _user_state(ev):  # K1
+    def _user_state(ev):  # K1; K2: recovery waits for the owner to be quiet
         controller.event("user_state", state=getattr(ev, "new_state", None))
+        controller.on_user_state(getattr(ev, "new_state", None))
 
     @session.on("agent_state_changed")
     def _agent(ev):  # C5: LiveKit captured the turn's first audio frame for the room
         # (released to WebRTC by the worker; not browser playback, which is browser_*)
         controller.event("agent_state", state=getattr(ev, "new_state", None))  # K1
-        if ev.new_state == "speaking" and controller.current is not None:
-            controller.current.timeline.mark(
-                "first_audio", getattr(ev, "created_at", None) or time.time()
-            )
+        controller.on_agent_state(getattr(ev, "new_state", None))  # K2: delivery states
+
+    def say(text_stream):  # K2: a controller-initiated delivery (already generated text)
+        return binder.bind_say(session.say(text_stream, allow_interruptions=True))
+
+    controller.say_fn = say
+    return binder
 
 
 def timeline_header(timeline) -> None:
@@ -684,7 +647,7 @@ def _vad():  # pragma: no cover - LiveKit
 
 
 __all__ = ["DETECTOR_MAX_FAILURES", "KEYS", "RPC", "STATE_TOPIC", "TURN_RUNNER",
-           "DetectorHealth", "binding_match", "build_session", "classes", "detector_probe",
+           "DetectorHealth", "build_session", "classes", "detector_probe",
            "install_backchannel_gate", "install_turn_gate", "meter_for", "prepare_worker",
            "prewarm", "provider_keys", "talk_entrypoint", "timeline_header",
            "turn_detector_ready", "watch_session_states"]  # fmt: skip

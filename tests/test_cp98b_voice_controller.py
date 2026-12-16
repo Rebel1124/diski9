@@ -243,13 +243,17 @@ def test_acknowledgements_are_selective_and_never_repetitive():
 
 # ------------------------------------------------------------------ interruptions (D7)
 def test_interrupting_a_spoken_answer_stops_speech_and_records_what_was_heard():
+    """K2: a barge-in with a new question, once part of the answer was heard, ends that
+    answer as partly heard (the D7 policy) and records what was heard, exactly once."""
+
     async def go():
-        c, h, room, *_ = controller(Script())
+        c, h, room, *_ = controller(Script(), Script(reply="On Leeds: a draw."))
         await c.set_mode("talk")
         speech_ref = {}
 
         async def interrupt():
             speech_ref["s"] = c.current
+            c.questions[-1].audible = True  # the transport was playing it
             await c.on_interrupt()
 
         out = await collect(c.respond("Talk me through Newcastle."), stop_after=1,
@@ -257,18 +261,23 @@ def test_interrupting_a_spoken_answer_stops_speech_and_records_what_was_heard():
         await settle()
         s = speech_ref["s"]
         await c.on_playback_finished(s, interrupted=True, spoken_chars=len(out[0]) - 1)
+        await collect(c.respond("Hang on, what about Leeds?"))
         await settle()
-        return h, s, out
+        return c, h, s, out
 
-    h, s, out = run(go())
+    c, h, s, out = run(go())
     assert len(out) == 1
     ((text, marks),) = h.notices
     heard = heard_of(type("T", (), {"checked": marks})())
     first_sentence = LONG.split(". ")[0] + ". "
-    assert text == V.INTERRUPTED_NOTICE and 0 < heard <= len(first_sentence)
+    assert text == V.INTERRUPTED_NOTICE and 0 <= heard <= len(first_sentence)
+    assert c.questions[0].outcome == "answered_partial"
 
 
-def test_interrupting_an_acknowledgement_stops_the_turn_before_its_next_dispatch():
+def test_a_transport_cut_during_the_acknowledgement_keeps_the_question_owed():
+    """K2 (was: the cut stopped the turn before its next dispatch). The controller owns
+    the question; LiveKit cutting the speech is not the owner withdrawing it: the analysis
+    finishes once, and the answer is still owed (nothing recorded as heard or lost)."""
     gate = threading.Event()
 
     async def go():
@@ -282,39 +291,72 @@ def test_interrupting_an_acknowledgement_stops_the_turn_before_its_next_dispatch
         await c.set_mode("talk")
         out = await collect(c.respond("Compare my swaps."), stop_after=1, on_stop=interrupt)
         await settle()
-        return h, room, out
+        await asyncio.sleep(0.2)
+        return c, h, room, out
 
-    h, room, out = run(go())
+    c, h, room, out = run(go())
     assert out[0].strip() in V.ACK_PHRASES["portfolio"]
-    assert h.dispatches == ["portfolio_snapshot"]  # nothing dispatched after barge-in
+    assert h.dispatches == ["portfolio_snapshot", "portfolio_what_if", "reply"]
     ((_, reply),) = room.sent
-    assert reply["status"] == "failed" and reply["reason"] == "superseded"
-    assert h.notices == []  # no reply was produced, so nothing to mark
+    assert reply["status"] == "completed"
+    assert c.questions[0].outcome is None  # still owed: delivered on the next vehicle
+    assert h.notices == []
 
 
-def test_clarifying_or_changing_subject_supersedes_and_the_next_turn_answers():
+def test_a_clarification_before_any_audio_is_a_follow_up_after_the_answer():
+    """K2 (review s.8): a continuation before any of the answer was heard keeps the
+    question; one combined follow-up turn answers it after the original answer."""
+
     async def go():
         c, h, room, *_ = controller(Script(pause=0.05, tools=("portfolio_snapshot",)),
                                     Script(reply="The second swap lowers it."))  # fmt: skip
         await c.set_mode("talk")
+        c.acks.last_turn_acked = True  # no acknowledgement: nothing audible yet
         first = c.respond("Compare both swaps.")
         a = asyncio.ensure_future(collect(first))
         await asyncio.sleep(0.02)
         await c.on_interrupt()
+        a.cancel()  # the transport cut the first vehicle for the new words
+        with contextlib.suppress(asyncio.CancelledError):
+            await a
         b = await collect(c.respond("I meant only the second one."))
-        await a
         await settle()
         return c, h, room, b
 
     c, h, room, b = run(go())
-    assert "".join(b).strip() == shape("The second swap lowers it.")
-    assert h.max_active == 1  # single flight: the second turn waited for the first
+    spoken = "".join(b)
+    assert spoken.index(shape(LONG).split(".")[0]) < spoken.index("The second swap lowers it.")
+    assert h.max_active == 1  # single flight
+    assert [x[0] for x in h.calls] == ["Compare both swaps.", "I meant only the second one."]
+    assert [q.kind for q in c.questions] == ["ordinary", "follow_up"]
+
+
+def test_an_explicit_change_of_intention_replaces_the_waiting_question():
+    async def go():
+        c, h, room, *_ = controller(Script(pause=0.05, tools=("portfolio_snapshot",)),
+                                    Script(reply="Your portfolio looks balanced."))  # fmt: skip
+        await c.set_mode("talk")
+        c.acks.last_turn_acked = True
+        a = asyncio.ensure_future(collect(c.respond("Compare both swaps.")))
+        await asyncio.sleep(0.02)
+        a.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await a
+        b = await collect(c.respond("Actually, forget that. Let's talk about my portfolio."))
+        await settle()
+        return c, room, b
+
+    c, room, b = run(go())
+    assert "".join(b).strip() == "Your portfolio looks balanced."
+    assert c.questions[0].outcome == "superseded_by_owner"
     assert room.sent[0][1]["reason"] == "superseded" or room.sent[0][1].get("superseded")
-    assert room.sent[-1][1]["text"] == "The second swap lowers it."
-    assert c.timelines == [] or all("interrupt_to_next_s" in t for t in c.timelines)
 
 
-def test_a_false_interruption_from_noise_stops_speech_and_is_recorded_not_lost():
+def test_a_false_interruption_from_noise_is_not_lost_the_rest_is_delivered():
+    """K2 (was: recorded as interrupted). A cut with no new question keeps the answer owed;
+    the next vehicle (here an acknowledgement) delivers the rest from the first sentence
+    not confirmed heard - nothing recorded as lost."""
+
     async def go():
         c, h, room, states, _ = controller(Script())
         await c.set_mode("talk")
@@ -324,18 +366,41 @@ def test_a_false_interruption_from_noise_stops_speech_and_is_recorded_not_lost()
             ref["s"] = c.current
             await c.on_interrupt()
 
-        await collect(c.respond("Tell me more."), stop_after=1, on_stop=noise)
+        first = await collect(c.respond("Tell me more."), stop_after=1, on_stop=noise)
         await settle()
         await c.on_playback_finished(ref["s"], interrupted=True, spoken_chars=10)
+        rest = await collect(c.respond("yeah"))
         await settle()
-        return h, states
+        return c, h, states, first, rest
 
-    h, states = run(go())
-    assert len(h.notices) == 1  # the model will know the rest was not heard (resume: Stage C)
+    c, h, states, first, rest = run(go())
+    assert h.notices == []
+    assert "".join(first + rest).count(shape(LONG).split(".")[0]) == 2  # repeated, not lost
+    assert c.questions[0].outcome == "answered_spoken"
     assert states[-1]["state"] == "listening"
 
 
-def test_an_interrupted_reply_never_offers_its_action_card():
+def test_a_superseded_reply_never_offers_its_action_card():
+    """The owner explicitly replaced the question before it completed: no card (D7).
+    (K2: a transport cut alone no longer supersedes; see the next test.)"""
+
+    async def go():
+        c, h, room, *_ = controller(Script(pause=0.05, tools=("draft_challenge",),
+                                           card="signed-card"), Script(reply="Sure."))  # fmt: skip
+        await c.set_mode("talk")
+        a = asyncio.ensure_future(collect(c.respond("I think Newcastle deserve +0.1.")))
+        await asyncio.sleep(0.02)
+        await barge(c, a)
+        await collect(c.respond("Never mind, let's talk about Leeds."))
+        await settle()
+        return room
+
+    room = run(go())
+    first = room.sent[0][1]
+    assert "card" not in first
+
+
+def test_a_transport_cut_alone_still_offers_the_card_of_the_owed_answer():
     async def go():
         c, h, room, *_ = controller(Script(pause=0.05, tools=("draft_challenge",),
                                            card="signed-card"))  # fmt: skip
@@ -344,11 +409,12 @@ def test_an_interrupted_reply_never_offers_its_action_card():
         await asyncio.sleep(0.02)
         await barge(c, a)
         await settle()
+        await asyncio.sleep(0.2)
         return room
 
     room = run(go())
     ((_, reply),) = room.sent
-    assert "card" not in reply
+    assert reply.get("card") == "signed-card"  # once, from the one analytical operation
 
 
 async def barge(c, task):
@@ -382,7 +448,10 @@ def test_voice_activity_alone_does_not_cancel_the_turn():
     assert "".join(out).strip().startswith(shape(LONG).split(".")[0])
 
 
-def test_repeated_interruptions_leave_only_the_last_answer_spoken():
+def test_rapid_follow_ups_combine_into_one_follow_up_turn():
+    """K2 (was: only the last answer spoken, three paid turns). Two follow-ups before any
+    audio join the pending follow-up: two analytical turns in all, both answers spoken."""
+
     async def go():
         c, h, room, *_ = controller(*[Script(reply=f"Answer {i}.", pause=0.03,
                                              tools=("team_ratings",)) for i in range(3)])  # fmt: skip
@@ -393,13 +462,17 @@ def test_repeated_interruptions_leave_only_the_last_answer_spoken():
             await asyncio.sleep(0.005)
             if i < 2:
                 await c.on_interrupt()
-        outs = [await t for t in tasks]
+                tasks[-1].cancel()
+        outs = []
+        for t in tasks:
+            with contextlib.suppress(asyncio.CancelledError):
+                outs.append(await t)
         await settle()
-        return h, outs
+        return c, h, outs
 
-    h, outs = run(go())
-    assert outs[0] == [] and outs[1] == []
-    assert "".join(outs[2]).strip() == "Answer 2."
+    c, h, outs = run(go())
+    assert [x[0] for x in h.calls] == ["Question 0", "Question 1 Question 2"]
+    assert "".join(outs[-1]).split() == ["Answer", "0.", "Answer", "1."]
     assert h.max_active == 1
 
 
@@ -590,30 +663,34 @@ def test_heard_mapping_is_monotonic_and_complete():
     assert s.heard_reply_chars(ack) == 0  # hearing the acknowledgement is not the reply
 
 
-def test_a_new_utterance_while_lucy_is_thinking_supersedes_without_an_interrupt_event():
-    """The owner speaks again before any audio (so the transport reports no interruption):
-    the running turn still stops before its next dispatch and stays silent."""
+def test_actually_alone_is_an_addition_not_a_change_of_intention():
+    """Review s.3.2: "Actually, ..." alone never cancels the waiting question; the first
+    question's analysis completes and the addition is answered after it."""
     gate = threading.Event()
 
     async def go():
         c, h, room, *_ = controller(
-            Script(tools=("portfolio_snapshot", "portfolio_what_if"), gate=gate),
+            Script(tools=("portfolio_snapshot", "portfolio_what_if"), gate=gate,
+                   reply="First answer."),
             Script(reply="Second answer."),
-        )
+        )  # fmt: skip
         await c.set_mode("talk")
-        c.acks.last_turn_acked = True  # no acknowledgement: nothing audible yet
+        c.acks.last_turn_acked = True
         first = asyncio.ensure_future(collect(c.respond("Compare both swaps.")))
         await asyncio.sleep(0.02)
+        first.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await first
         second = asyncio.ensure_future(collect(c.respond("Actually, just the first one.")))
         await asyncio.sleep(0.02)
         gate.set()
-        a, b = await first, await second
+        b = await second
         await settle()
-        return h, a, b
+        return h, b
 
-    h, a, b = run(go())
-    assert a == [] and "".join(b).strip() == "Second answer."
-    assert h.dispatches.count("portfolio_what_if") == 0  # no further step after the new words
+    h, b = run(go())
+    assert "".join(b).split() == ["First", "answer.", "Second", "answer."]
+    assert h.dispatches.count("portfolio_what_if") == 1
 
 
 def test_a_repeated_segment_id_is_refused_even_after_the_text_window():
