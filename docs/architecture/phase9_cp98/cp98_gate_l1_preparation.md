@@ -1,5 +1,7 @@
 # CP9.8 Gate L1 preparation report
 
+> **Accepted offline (owner, 16 Dec 2026; P9-CP98-L1-PREP-ACCEPT)**, pushed (`a32b0ba`, `e75cd54`). Superseded where they differ by the final readiness report ([`cp98_gate_l1_readiness.md`](cp98_gate_l1_readiness.md)): the prices are approved and active, recognition is charged on connection time, and the **Mac procedure in §11 is replaced** by the one in the readiness report message.
+
 - **Date:** 16 December 2026
 - **Prepared by:** Claude Code, for independent review and owner decision
 - **Authority:** P9-CP98-B-ACCEPT, P9-CP98-L1-CAP, P9-CP98-L1-PREP

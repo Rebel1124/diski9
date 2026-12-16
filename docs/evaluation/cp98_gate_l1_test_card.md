@@ -8,7 +8,16 @@ This card is a guide, not a script. Talk to Lucy as you would about a match you 
 
 - Use the microphone and room you intend to use for YouTube (D12). Headphones make the interruption timings cleaner. With speakers, echo cancellation is on, but loud playback can register as you speaking.
 - Choose one match with sealed research, Power and Tempo, and a saved portfolio in the evaluation round. The Newcastle fixture used in CP9.7 works.
+- Nothing else paid should run during the session: no other Lucy window or worker, and no research. The launcher refuses to start if another Lucy process is running.
+- Note the **WebRTC participant minutes** on the LiveKit billing page before you start. This is the one provider number needed beforehand.
 - Open `http://127.0.0.1:8050/lucy`, sign in, open that match, then press **Talk**.
+
+## Connectivity checkpoint (first 30 seconds)
+
+The launcher's READY line already confirms that the worker connected to LiveKit. Pressing **Talk** then creates the room, connects your browser and brings in the worker. Talk is working when the status reads **Listening…**.
+
+- If it says "Talk couldn't start", or the launcher window shows a LiveKit connection, quota or limit error: **stop**. Press Ctrl-C, run the reconcile command and send its output. Nothing paid has started by then except, at most, a few seconds of recognition. Don't retry, and don't change the LiveKit plan; that is a separate decision.
+- Otherwise start with prompt 1.
 
 ## The conversation (about 12 minutes, 22 things you say)
 
@@ -39,6 +48,8 @@ This card is a guide, not a script. Talk to Lucy as you would about a match you 
 | 21 | "Sum up our disagreement in two sentences." **I** | Interruption 9 |
 | 22 | "Thanks Lucy, that's all for today." **I** if she runs on | Interruption 10; close |
 
+**What counts as a turn.** Every time you speak and Lucy answers, that is a paid turn. A cut-in such as "Sorry, just the short version" is a turn of its own. The 22 prompts plus 10 cut-ins therefore come to about 32 turns. The budget was checked for 32 turns (expected about US$1.90, at least US$0.51 headroom) and for 40 turns (about US$2.22). If you pass that, the US$2.50 limit stops Lucy safely and says so. Don't add turns just to reach 10 interruptions: the reconciliation counts the actual turns and interruptions, and fewer samples are simply recorded as fewer.
+
 Keep talking past the **10-minute** mark: the room's sign-in renews by itself at about 8.5 minutes, and that renewal is part of the test. Then press **End**.
 
 If you hear "voice paused" or see a budget notice, stop there: the safeguard did its job, and the reconciliation shows why. Don't start research or click any reassessment card.
@@ -46,7 +57,14 @@ If you hear "voice paused" or see a budget notice, stop there: the safeguard did
 ## After the session (5 minutes)
 
 1. Press Ctrl-C in the launcher window, then run the reconcile command from the instructions. Every timing, interruption, renewal and charge is in its output.
-2. Fill in the checklist below. Short answers are enough.
+2. **One provider check (all four numbers at once):**
+   - LiveKit WebRTC participant minutes now (compare with before);
+   - Deepgram: the session's request cost and audio duration (Usage → Logs);
+   - Cartesia credits remaining;
+   - OpenAI project spend today.
+3. Fill in the checklist below. Short answers are enough.
+
+**Recognition accuracy:** the 90 % threshold needs a word-level count against what you actually said. This session can't establish it quantitatively, so it stays an open acceptance item unless a separate transcript check is agreed. The checklist's recognition row records your impression only.
 
 ## Experience checklist
 
