@@ -49,7 +49,7 @@ All commits are on `feature/phase-9-lucy`, local and unpushed. The remote is at 
 | `78c9537` | Timeline reconciliation |
 | `dd942ab` | K1 implementation |
 | `ab10548` | K1 report: commit id recorded |
-| **K2** | The commit that adds this report (on top of `ab10548`; recorded in decision row P9-CP98-K2) |
+| **K2** | `1f9b814` (on top of `ab10548`), then one documentation commit recording that id |
 
 **Corrections and unchanged items:**
 - The K1 report's "four local commits" predated `ab10548`; there are five before K2.
@@ -479,4 +479,4 @@ Unchanged, as approved.
 4. **K2-D1:** keep `min_words` = 0 (recommended); do not enable 2.
 5. **Recovery bounds:** accept 2 automatic recoveries and 4 attempts per question as initial evaluation defaults.
 6. **AEC after reconnection:** accept the 3 s non-interruptible window, with the Stop control effective.
-7. **Push:** keep all six local commits local until you say otherwise.
+7. **Push:** keep all seven local commits (`713048e`, `14cd77f`, `78c9537`, `dd942ab`, `ab10548`, `1f9b814` and the documentation commit after it) local until you say otherwise.
