@@ -1,5 +1,7 @@
 # CP9.8 Lucy personality preview (Chat only): plan, scorecard and Mac procedure
 
+> **Superseded as the evaluation plan by [`cp98_comprehensive_evaluation_plan.md`](cp98_comprehensive_evaluation_plan.md) (K7, 17 Dec 2026), which recalculates the costs. Its scorecard, Mac procedure, provider checklist and stop conditions are still referred to there.**
+>
 > **DEFERRED, NOT RUN (owner, 17 Dec 2026, P9-CP98-EVAL-STRATEGY).** The standalone Chat preview is replaced by one comprehensive paid evaluation after K4, K5, K7 and integrated CI, starting with a Chat segment and then Talk. This plan, its scenarios, scorecard, profile procedure and provider checklist are kept as evaluation material. Its cost figures predate K4 (the recall index, rules and tool add about 800-1,000 tokens to every call) and must be recalculated; its allowance, fact-check and residual-risk sections are superseded by the final evaluation authority.
 
 
