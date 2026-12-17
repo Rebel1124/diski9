@@ -90,7 +90,34 @@ The alternative, installing the voice extras in CI, would change the workflow an
 - No assertion is weakened: a message that never appeared, or vanished mid-turn, still fails.
 - Effort: minutes, then one further integrated CI run (about 70 minutes).
 
-**Status:** integrated CI is **not green**. The evaluation's precondition of "successful integrated CI" is therefore not met at `8038628`. Options for the owner are in §6.
+**Status at the time:** integrated CI was not green at `8038628`. The owner then authorised the test-only timing correction and one further run (§0c).
+
+## 0c. CI #247 timing correction and CI #248 (17 Dec 2026)
+
+**Correction (owner-authorised, test-only), `tests/backend/test_backend_cp97_stage4c_chat_browser.py`:**
+- After clicking Send, the journey **waits for the owner's message to appear** in the transcript (`waitForFunction` on the exact message, bounded to `DRAW_MS` = 1,000 ms, inside the 3 s turn) and records how long the draw took. Only then does it take its existing **10** in-flight samples.
+- The test now asserts that the draw happened within the bound and that all 10 samples were taken. Every original assertion is kept.
+- The journey is shared by the file's four tests, so the same race is corrected in all four.
+- No product code, product delay, global timeout or sample count changed.
+
+**Intent preserved:**
+- Every sample must still show the message **and** "Thinking". If the turn ended during sampling, "Thinking" would be gone and the test would fail, so the samples always lie inside the in-flight turn.
+- Injected defects are all still caught (5/5): the message never drawn (the journey times out), "Thinking" absent, the message removed mid-turn, the wrong crash notice, the composer not restored.
+
+**Verification (CI-equivalent environment):**
+- the four tests **24/24** over six rounds, three of them under heavy CPU load;
+- neighbouring CP9.7 browser tests **8/8**.
+
+A product contribution to the draw latency (K5 page changes) is **not conclusively excluded**: the original CI #247 evidence is retained (§0b).
+
+**Outstanding reliability issue (tracked, not corrected):** `tests/backend/test_backend_cp7_integration.py::test_computer_only_mixed_and_void_rounds_through_publication`.
+- It failed in several complete local runs under sharded parallel load today.
+- It passed in isolation (twice), in the frozen regression and in CI #245 and #247.
+- Possible explanations: data isolation between tests sharing a database, a championship display-name collision ("Championship Dec-26" in the development stream), or ordering.
+- **The root cause is not established.** Targeted investigation of test isolation and championship lookup is recommended.
+- Not modified, skipped or weakened; not resolved because CI #247 passed.
+
+**CI #248:** one integrated run on the commit pushed with this correction. Its outcome is recorded after the run and reported with its run identifier. The evaluation proceeds only on a green run.
 
 ## 0a. CI #246 correction and revised authorities: verification before the push (17 Dec 2026)
 
@@ -231,8 +258,9 @@ The K4 overhead is included in both. The difference comes from changed assumptio
 | F1 | **Owner rehearsal**: a natural 10–15 minute conversation covering research, collaborative reasoning, portfolio, interruption and text/voice switching (Stage A §12 F) | Everything except voice research is exercisable now | Research by voice (D1), and re-checking the Stage C tuning | **Mostly.** Tomorrow's Talk covers it except voice research | D1, then C3 tuning | **One final combined live session** after C/D: rehearsal + voice research + D5 | 2–3 |
 | F2 | **Privacy verification**: no raw audio, no interim recognition persisted, no content in logs, no browser storage, provider retention | Offline accepted (K-series) | A live checklist on the evaluation's own records | **Yes** (reconcile, diagnostics, page storage) | No | No | 0.5–1 |
 | F3 | **Financial reconciliation** including voice units and provider cash | `reconcile` implemented | Live reconciliation; Run 3 cash reconciliation still outstanding | **Yes**, after the session | No | No | 1 |
-| F4 | **Integrated verification**: one consolidated CI run | Run #246 on `e75e74d` **failed at collection** (§0: test-only defects; correction proposed) | A green CI after the correction, then a final CI after the Stage C/D changes | — | — | No | CI machine time only |
-| F5 | **Gate L1 acceptance** (D11; Stage A §12 L1): both first-audio measures and interruption against the targets, no functional regression, spend within its cap and reconciled, natural conversation as an explicit criterion | Attempted three times; not accepted | One valid live session with the K-series fixes | **Yes, if the owner designates tomorrow's Talk segment as the Gate L1 re-run** in the execution authority. Its cap is the US$10.00 Talk allowance (P9-CP98-AUTH-25-35).8 closure**: owner acceptance of Gate L1 and Stages C, D and F, decision records, closure report | Open | Everything above | — | — | — | 2–4 |
+| F4 | **Integrated verification**: one consolidated CI run | Run #246 (`e75e74d`) failed at collection: optional-SDK test guards, corrected (P9-CP98-CI-CORRECTION). Run #247 (`8038628`): 7,092 passed, 21 skipped, **1 failed**: a CP9.7 browser test timing race, corrected test-only (§0c). Run #248 records the outcome (§0c) | A green integrated run on the final candidate, then a final CI after the Stage C/D changes | — | — | No | CI machine time only |
+| F5 | **Gate L1 acceptance** (D11; Stage A §12 L1): both first-audio measures and interruption against the targets, no functional regression, spend within its cap and reconciled, natural conversation as an explicit criterion | Attempted three times; not accepted | One valid live session with the K-series fixes | **Yes, if the owner designates tomorrow's Talk segment as the Gate L1 re-run** in the execution authority. Its cap is the US$10.00 Talk allowance (P9-CP98-AUTH-25-35); no separate probe is needed. Designation is not acceptance | No | No | Inside C1 + 1 (record) |
+| F6 | **CP9.8 closure**: owner acceptance of Gate L1 and Stages C, D and F, decision records, closure report | Open | Everything above | — | — | — | 2–4 |
 
 **Satisfied by K1–K7, not reopened:**
 - the lifecycle (Stop, Wait, Resume, recovery, corrections, expiry);
@@ -318,7 +346,7 @@ So at least two more evaluation rounds are planned, but **not** necessarily only
 | CP9.9 / CP9.10 | 22–36 / 20–32 (unchanged) |
 | **Phase 9 remaining** | **73–128 h** |
 
-**Reconciliation with the K7 report (35–64 h):** K7's "before the evaluation" part (3–7 h) is largely done (the push, the CI diagnosis and this readiness work); the test-only CI correction (about 0.5 h) and one further CI run remain. Gate L1 is folded into tomorrow instead of a separate session. Nothing is counted twice: Stage F's earlier 5–8 h now includes the final-session support. The Phase 9 figure is CP9.8 + refinements + CP9.9 + CP9.10.
+**Reconciliation with the K7 report (35–64 h):** K7's "before the evaluation" part (3–7 h) is done: the pushes, the CI #246 and #247 diagnoses and corrections (optional-SDK guards, the browser timing wait), the financial-authority amendments and this readiness work, about 5–6 h in total, within the figure. The CI #248 outcome is recorded in §0c. Gate L1 is folded into tomorrow instead of a separate session. Nothing is counted twice: Stage F's earlier 5–8 h now includes the final-session support. The Phase 9 figure is CP9.8 + refinements + CP9.9 + CP9.10.
 
 **Owner time:**
 - tomorrow about 1.5–2.5 h, plus provider checks about 0.5 h;
@@ -338,7 +366,7 @@ All commands are one line, ASCII, macOS zsh, and stop at the first failure. **St
    - LiveKit Ship status.
 
    Send amounts only.
-2. **Update the Mac** (fast-forward only). No dependency changed since the Mac's `15aee2c`, so no `uv sync`. Use `<COMMIT>` = the commit named in the execution authority (expected `e75e74d` or a later docs-only commit):
+2. **Update the Mac** (fast-forward only). No dependency changed since the Mac's `15aee2c`, so no `uv sync`. Use `<COMMIT>` = **the final commit that integrated CI tested green**, named in the execution authority. It includes the approved financial-authority changes: programme US$25.00, month US$35 (P9-CP98-AUTH-25-35). Do not use an earlier commit.
 
    ```bash
    cd ~/Desktop/diski9-p9 && [ "$(git branch --show-current)" = "feature/phase-9-lucy" ] && [ -z "$(git status --porcelain)" ] && git fetch origin feature/phase-9-lucy && git merge --ff-only FETCH_HEAD && echo "updated to $(git rev-parse --short HEAD)"
@@ -388,4 +416,4 @@ All commands are one line, ASCII, macOS zsh, and stop at the first failure. **St
 4. **The scenario-guide additions** (§3): about 10 natural cut-ins, never manufactured; one unclicked spoken reconsideration.
 5. **The residual capacity risk:** confirm it (P9-CP98-CAPACITY-RESIDUAL-K7).
 6. **The execution authority itself:** the CI-tested commit, the provider checks reconciled against the application allowances, and both preflights passing.
-7. **CI #247 (§0b):** authorise the test-only timing correction and one further integrated CI run. Its 70 minutes can overlap tomorrow's provider checks, Mac update and profile set-up. The evaluation would use the commit that run tests; its product code is identical to `8038628`. Alternatively, accept `8038628` with this one documented test-timing failure as an explicit exception; that is not recommended.
+7. **Integrated CI:** the evaluation needs the green run (§0c). The successful-CI requirement is **not** waived.
