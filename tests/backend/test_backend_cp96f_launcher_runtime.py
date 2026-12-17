@@ -39,7 +39,7 @@ def launcher_env(pg_url: str, store_file: Path) -> dict[str, str]:
         creds={"OPENAI_API_KEY": "sk-offline-dummy", "LIVEKIT_URL": "wss://offline.invalid",
                "LIVEKIT_API_KEY": "k", "LIVEKIT_API_SECRET": "s" * 40},
         auth={}, appdb_url=pg_url, store_url=f"sqlite:///{store_file}", secret="x" * 48,
-        ceiling=L.session_ceiling(Decimal("9.029403")),
+        ceiling=L.session_ceiling(Decimal("9.029403"), Decimal("3.00")),
     )  # fmt: skip
     env["OPENAI_BASE_URL"] = DEAD
     return env
@@ -92,6 +92,6 @@ def test_web_runtime_is_owner_only_production_and_ready(pg_url, store_file, monk
     rt = svc.runtime
     assert lucy_ready(svc) and rt.enabled and rt.production
     assert is_authoritative(rt.authorise) and rt.authorise.require_role == "owner"
-    assert rt.config.monthly_ceiling_usd == Decimal("12.03")  # month to date + US$3
+    assert rt.config.monthly_ceiling_usd == Decimal("12.029403")  # month to date + US$3, exact (K6)
     assert rt.config.profile == "dev"
     assert "DEEPGRAM_API_KEY" not in os.environ and "DISKI9_API_FOOTBALL_KEY" not in os.environ

@@ -378,3 +378,19 @@ def test_the_session_summary_counts_synthesis_from_the_ledger():
                    "reported": {"cartesia_characters": 700}}},
     ]  # fmt: skip
     assert L.summarise(rows)["synthesis_characters"] == 700
+
+
+def test_a_chat_session_also_needs_a_settled_ledger(tmp_path, monkeypatch, capsys):
+    """K6 preview readiness: open reservations refuse a Chat session too (not only Talk)."""
+    from tests.test_cp98l1_prep import _checks_env
+
+    _checks_env(tmp_path, monkeypatch)
+    monkeypatch.setattr(L, "_programme", lambda url, owner: {
+        "programme_spent": Decimal("5.715722"), "open_usd": Decimal("0.30"),
+        "running_research": 0})  # fmt: skip
+    assert L.checks(cap=Decimal("4.00")) is None
+    assert "no open reservations in the ledger" in capsys.readouterr().out
+    monkeypatch.setattr(L, "_programme", lambda url, owner: {
+        "programme_spent": Decimal("5.715722"), "open_usd": Decimal("0"),
+        "running_research": 0})  # fmt: skip
+    assert L.checks(cap=Decimal("4.00")) is not None

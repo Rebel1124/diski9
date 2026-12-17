@@ -83,7 +83,7 @@ def test_workspace_layout_and_usage_wording(env):
         page = lucy_ui.page()
         t = _text(page)
         assert "Your football research companion" in t and "No match selected" in t
-        assert lucy_ui.USAGE_NOTE in t and "US$20.00" in t
+        assert lucy_ui.USAGE_NOTE in t and "US$30.00" in t  # K6: the demo shows the US$30 authority
         assert "Scripted demo replies (offline, no AI)" in t
         log = _find(page, lambda c: getattr(c, "role", None) == "log")
         assert len(log) == 1 and getattr(log[0], "aria-live") == "polite"
@@ -464,7 +464,7 @@ def test_browser_workspace_dock_and_switching(env):
         assert r["loading"] == {"typing": True, "thinking": True, "disabled": True}, (w, r)
         t = r["transcript"]
         assert "stronger side" in t and "L W W L W" in t and r["checked"] >= 2, (w, t)
-        assert r["usage"].startswith("US$0.0") and "US$20.00" in r["usage"], (w, r["usage"])
+        assert r["usage"].startswith("US$0.0") and "US$30.00" in r["usage"], (w, r["usage"])
         assert "stronger side" not in r["switched"] and "Glenmoor v Carrow" in r["switched"], w
         # the reference follows the match: nothing of the first match remains
         assert "Brookvale" in r["refFirst"] and "Estimated goals" in r["refFirst"], w

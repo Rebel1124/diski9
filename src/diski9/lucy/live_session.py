@@ -599,9 +599,10 @@ def checks(your_view_apply: bool = False, development_rounds: bool = False,
                f"{figures['month_left_usd']}")  # fmt: skip
     for pr in pproblems:
         ok &= _say(False, pr + " - nothing starts; the owner decides (no limit is raised)")
-    if voice:  # CP9.8 Gate L1 readiness: settled ledger and today's lookups
-        ok &= _say(pos["open_usd"] == 0, "no open reservations in the ledger (every earlier "
-                   f"reservation settled; open US${pos['open_usd']})")  # fmt: skip
+    # K6 (preview readiness): every session, Chat or Talk, starts from a settled ledger
+    ok &= _say(pos["open_usd"] == 0, "no open reservations in the ledger (every earlier "
+               f"reservation settled; open US${pos['open_usd']})")  # fmt: skip
+    if voice:  # CP9.8 Gate L1 readiness: today's lookups
         try:
             used = _lookups_today(appdb_url, owner)
         except Exception:  # noqa: BLE001 - unknown means refuse
