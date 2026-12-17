@@ -19,6 +19,7 @@ It enforces, on the server, everything the interface merely reflects:
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -719,6 +720,20 @@ class LucyService:
             return {"outcome": "invalid", "message": YV_WORDS["invalid"]}
         if bound is None or not self.is_current(bound) or bound.get("f") != int(fixture_id):
             return {"outcome": "context_changed", "message": YV_WORDS["context_changed"]}
+        corrected = False if card.get("outcome") is not None else \
+            self._corrected_after(p.user_id, int(fixture_id), int(reply_seq))  # fmt: skip
+        if corrected is not False:
+            # K2/K3 verification (C4): the owner corrected the question this proposal
+            # answered (or the record can't be read): it is retired, nothing is saved
+            if corrected and card.get("nonce"):
+                with contextlib.suppress(Exception):
+                    self.your_view.book.retire(p.user_id, fixture_id, card["nonce"])
+            key = "corrected" if corrected else "unavailable"
+            res = {"outcome": key, "message": YV_WORDS[key]}
+            if corrected:
+                with s.lock:
+                    card["outcome"] = res
+            return res
         res = self.your_view.apply(
             p,
             owner,
@@ -731,6 +746,24 @@ class LucyService:
             with s.lock:
                 card["outcome"] = res
         return res
+
+    def _corrected_after(self, user_id: str, fixture_id: int, reply_seq: int) -> bool | None:
+        """Whether a correction notice (``voice:corrected``, recorded by the voice controller
+        when the owner corrects a question whose reply was published with an actionable
+        result) follows reply ``reply_seq`` in this week's thread. ``None``: the thread
+        could not be read (Apply refuses: fail closed). No store: no voice notices exist."""
+        h = self.sessions.history
+        if h is None:
+            return False
+        from .voice import CORRECTED_MARK
+
+        try:
+            rows = h.bind(user_id, self.assistant.key).load_week().get(fixture_id) or ()
+        except Exception:  # noqa: BLE001 - unreadable: never apply on an unknown state
+            _log.warning("lucy: conversation unreadable for a Your View apply")
+            return None
+        return any(r.get("role") == "notice" and r.get("seq", 0) > reply_seq
+                   and CORRECTED_MARK in (r.get("checked") or ()) for r in rows)  # fmt: skip
 
     def dismiss_your_view(self, fixture_id, reply_seq: int) -> None:
         """Not now: the proposal is retired; nothing was saved."""

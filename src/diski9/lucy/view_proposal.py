@@ -65,6 +65,10 @@ WORDS = {
     "invalid": "This proposal can't be used, so nothing was saved.",
     "context_changed": "The match changed on screen, so nothing was saved.",
     "cancelled": "Nothing was saved.",
+    # K2/K3 verification (C4): the question this proposal answered was corrected
+    "corrected": "You corrected the question this suggestion answered, so it no longer "
+    "applies. Nothing was saved.",
+    "unavailable": "Lucy couldn't check this suggestion is still current, so nothing was saved.",
 }
 
 

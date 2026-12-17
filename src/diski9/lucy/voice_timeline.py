@@ -320,7 +320,9 @@ SCHEMA: dict[str, dict] = {
     "recovery": {"turn": _opt(_TURN), "action": _enum({"started", "exhausted"})},
     "lifecycle": {
         "turn": _TURN,
-        "step": _enum({"still_working", "delay_notice", "synthesis_refused"}),
+        "step": _enum(
+            {"still_working", "delay_notice", "synthesis_refused", "actionable_withdrawn"}
+        ),
     },
     # an event name the schema does not know (the name only if code-shaped)
     "schema_miss": {"name": _enum(set())},

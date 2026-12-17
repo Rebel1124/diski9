@@ -531,6 +531,14 @@ CORRECTION_OVERFLOW = (
 CORRECTED_REFUSED = "So I haven't answered your corrected question yet."
 CORRECTED_NOTICE = ("Lucy didn't read this reply out: you corrected the question, so it is "
                     "based on the earlier assumption.")  # fmt: skip
+# K2/K3 verification (C4 after publication): a correction of a question whose reply was
+# already published with an actionable result. The notice is a Lucy-side turn in that
+# match, so the existing newest-reply rule refuses that reply's cards at once (before any
+# corrected answer exists), and Your View refuses a proposal a correction followed.
+CORRECTED_MARK = "voice:corrected"
+CORRECTION_WITHDRAWN = ("You corrected the question, so the suggestion with Lucy's earlier "
+                        "reply no longer applies.")  # fmt: skip
+ACTIONABLE_KEYS = ("card", "your_view", "confirm_on_screen")
 RESUME_EXPIRED = "That one's timed out, but we can come back to it if you'd like."
 NOTHING_PENDING = "I've got nothing pending. What shall we look at next?"
 # C4: a question that ended so before its result was published offers no actionable result
@@ -570,6 +578,7 @@ class Question:
     delay_noticed: bool = False
     still_working: bool = False
     recorded: bool = False
+    withdrawn: bool = False  # its published actionable result was withdrawn (correction)
     attempt_list: list = field(default_factory=list)  # every attempt that carried it
 
     @property
@@ -696,6 +705,7 @@ class VoiceController:
         self._recovery: asyncio.Task | None = None
         self._last_published: tuple | None = None
         self._expired_unacknowledged = False  # C3: an answer expired since the last turn
+        self._invalidation: asyncio.Future | None = None  # C4: ordered before the next turn
         self.owner_name: str | None = None  # K3: from the validated private profile only
         self._presence_count = 0
 
@@ -1058,6 +1068,8 @@ class VoiceController:
             self._release_retained()
             self._resume("reengaged")
             head = None
+        if kind == "correction":
+            self._withdraw_published(head, snap)
         if kind == "correction" and head is not None:
             q = self._correct(head, text, snap, timeline)
             if q is None:
@@ -1109,6 +1121,35 @@ class VoiceController:
         ) as stream:
             async for c in stream:
                 yield c
+
+    def _withdraw_published(self, head: Question | None, snap) -> None:
+        """C4 after publication: the corrected question (the owed one, else the most recent)
+        already published an actionable result in this match. A notice is recorded in that
+        match before the corrected turn can start (``_admit`` waits for it), so a card from
+        that reply is refused by the newest-reply rule and a Your View proposal from it by
+        the correction check on Apply, while no replacement reply exists yet. Nothing
+        already applied is touched; other matches and later replies are unaffected."""
+        target = head if head is not None else (self.questions[-1] if self.questions else None)
+        out = getattr(getattr(target, "speech", None), "result", None) or {}
+        if target is None or target.withdrawn or out.get("status") != "completed":
+            return
+        if out.get("withheld") or not any(out.get(k) for k in ACTIONABLE_KEYS):
+            return
+        fid = out.get("fixture_id")
+        if fid is None or (snap is not None and getattr(snap, "fixture_id", fid) != fid):
+            return  # a correction on another match does not concern this reply
+        target.withdrawn = True
+        self.event("lifecycle", turn=target.qid, step="actionable_withdrawn")
+        prev = self._invalidation
+
+        async def record() -> None:
+            if prev is not None:
+                with contextlib.suppress(Exception):
+                    await prev
+            await self.bridge.record_notice(CORRECTION_WITHDRAWN, (CORRECTED_MARK,),
+                                            fixture_id=fid)  # fmt: skip
+
+        self._invalidation = asyncio.ensure_future(record())
 
     def _correct(self, head: Question, text: str, snap, timeline) -> Question | None:
         """C1: a material correction or revised assumption to ``head``. The outdated answer
@@ -1183,15 +1224,21 @@ class VoiceController:
         self.event("question", turn=gen, phase="admitted", kind=kind)
         extra = {"context": snap, "turn": gen} if self.context is not None else {}
         tl.mark("engine_start")
-        q.task = asyncio.ensure_future(
-            self.bridge.on_voice(
+        first, self._invalidation = self._invalidation, None
+
+        async def dispatch():
+            if first is not None:  # C4: the withdrawal is recorded before this turn starts
+                with contextlib.suppress(Exception):
+                    await first
+            return await self.bridge.on_voice(
                 text,
                 sink=speech,
                 superseded=lambda: q.superseded,
                 withhold=lambda: q.outcome in WITHHOLD_OUTCOMES,
                 **extra,
             )  # fmt: skip
-        )
+
+        q.task = asyncio.ensure_future(dispatch())
         q.task.add_done_callback(lambda f: self._turn_done(f, q))
         self._publish()
         return q

@@ -65,7 +65,7 @@ Every delegation in `respond` to the delivery stream uses `contextlib.aclosing`,
 2. **Active delivery.** A streaming answer never expires mid-stream.
 3. **Retention for deliberate resumption.** 90 s from the end of the **last legitimate delivery**.
 
-**What counts as a legitimate delivery:** an attempt that voiced at least one reply or notice sentence of *this* answer, confirmed played by LiveKit's report (or offline completion), from that answer's **newest** attempt.
+**What counts as a legitimate delivery:** an attempt that voiced at least one sentence of *this answer's reply text*, confirmed played by LiveKit's report (or offline completion), from that answer's **newest** attempt. *(Corrected in the K2/K3 targeted verification: an earlier version said "reply or notice sentence". The code has always counted reply sentences only. A fixed notice, an acknowledgement, a presence line, Lucy's opening filler and a progress message are not part of the answer and never refresh the window; the preparation deadline is never extended by them. Evidence: `test_cp98k2_verification`.)*
 
 **What never refreshes the window:**
 - acknowledgements;

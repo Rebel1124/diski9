@@ -286,7 +286,96 @@ def owner_profile_path() -> str | None:
     from .owner_profile import DEFAULT_NAME
 
     p = EVAL.parent / DEFAULT_NAME
-    return str(p) if p.is_file() else None
+    return str(p) if p.is_file() else None  # validated (and refused) by the processes
+
+
+# K2/K3 verification (owner review s.5): the owner's private profile, created and checked by
+# the owner on the Mac. The template names no preference (a neutral profile until the owner
+# edits it); the owner's user id is read from the evaluation database and written into the
+# file only - never printed, logged or asked for.
+PROFILE_TEMPLATE = {
+    "preferred_name": None,
+    "forms_of_address": [],
+    "familiarity": "friendly",
+    "banter": "light",
+    "favourite_teams": [],
+    "football_interests": [],
+}
+
+
+def profile_path() -> Path:
+    from .owner_profile import DEFAULT_NAME
+
+    return EVAL.parent / DEFAULT_NAME
+
+
+def create_profile(path: Path, owner_user_id: str) -> str:
+    """Create ``path`` owner-only from the outset (mode 600, exclusive create, no symlink
+    followed), never replacing anything already there. Returns ``created`` or ``exists``."""
+    from .owner_profile import SCHEMA_VERSION
+
+    body = json.dumps({"version": SCHEMA_VERSION, "owner_user_id": owner_user_id,
+                       **PROFILE_TEMPLATE}, indent=2) + "\n"  # fmt: skip
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    old = os.umask(0o077)
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL
+                     | getattr(os, "O_NOFOLLOW", 0), 0o600)  # fmt: skip
+    except FileExistsError:
+        return "exists"
+    finally:
+        os.umask(old)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(body)
+    return "created"
+
+
+def _profile_owner() -> str | None:
+    if not APPDB_ENV.is_file():
+        _say(False, f"{APPDB_ENV} exists")
+        return None
+    url = read_env_file(APPDB_ENV).get("DISKI9_APP_DATABASE_URL", "")
+    from sqlalchemy.engine import make_url
+
+    if not url or make_url(url).database != EVAL_DATABASE:
+        _say(False, f"application database is {EVAL_DATABASE}")
+        return None
+    try:
+        owner, _ = _owner_and_month(url)
+    except Exception:  # noqa: BLE001 - unknown: nothing is written
+        owner = None
+    if owner is None:
+        _say(False, "one owner account with Lucy research access")
+    return owner
+
+
+def cmd_profile_init(_args) -> int:
+    """Create the private profile template (neutral: no name, no forms of address). Prints
+    the path and status only; never the owner's id or any preference."""
+    owner = _profile_owner()
+    if owner is None:
+        print("REFUSED: nothing was written.")
+        return 1
+    path = profile_path()
+    if create_profile(path, owner) == "exists":
+        print(f"{path} already exists; it was NOT changed. Check it with profile-check.")
+        return 1
+    print(f"Created {path} (owner-only, mode 600) with neutral settings. Edit it with "
+          "nano, then run profile-check.")  # fmt: skip
+    return 0
+
+
+def cmd_profile_check(_args) -> int:
+    """The profile's status only (``loaded``, ``missing`` or ``invalid:<reason>``)."""
+    from .owner_profile import load
+
+    owner = _profile_owner()
+    if owner is None:
+        return 1
+    status = load(profile_path(), owner).status
+    print(f"owner profile: {status}" + ("" if status == "loaded" else
+                                       " (Lucy uses neutral settings)"))  # fmt: skip
+    return 0 if status == "loaded" else 1
 
 
 def child_env(
@@ -1516,6 +1605,8 @@ def main(argv: list[str] | None = None) -> int:
     fc.add_argument("--away", help="part of the away team's name")
     fc.add_argument("--list", action="store_true", help="every eligible upcoming fixture")
     fc.set_defaults(func=cmd_fixture_check)
+    sub.add_parser("profile-init").set_defaults(func=cmd_profile_init)  # K3 owner profile
+    sub.add_parser("profile-check").set_defaults(func=cmd_profile_check)
     args = p.parse_args(argv)
     return args.func(args)
 
