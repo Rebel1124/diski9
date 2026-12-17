@@ -148,3 +148,12 @@ These are collected without owner effort:
 2. Score the sheet (§2).
 3. Review the sizing calibration (§9).
 4. Agree the refinements (3–8 h contingency), then the remaining CP9.8 stages.
+
+## 11. Clarifications (17 Dec 2026, after K7 acceptance)
+
+- **Allocation and stopping.** The provider-failure contingency splits Chat US$0.25 and Talk US$0.50. Whether a US$3.00 Chat allowance covers Chat, the stopping strategy, the programme fit at each start, and why the 40-turn figures differ from the preview's are set out in [`cp98_evaluation_readiness.md`](../architecture/phase9_cp98/cp98_evaluation_readiness.md) §1. Chat is planned against the higher, preview conservative rate, about US$0.09 a turn.
+- **Simulated durations.** Total simulated duration is listening plus Lucy's speech. Recognition is metered almost all of it, because the microphone stays open while she speaks; synthesis time **overlaps** recognition and does not add to it. Model latency was simulated as zero, so a real session fits fewer turns into the same minutes. The simulations show no provider failures or real supersession, and the conservative one is not an absolute worst case.
+- **Scenario-guide additions** (no extra cost):
+  - in Talk, about **10 natural cut-ins** across the segment, for the Stage C interruption sample;
+  - **one spoken reconsideration request** with its card left unclicked.
+- **Gate L1.** The owner may designate the Talk segment as the Gate L1 re-run (readiness §2, F5).
