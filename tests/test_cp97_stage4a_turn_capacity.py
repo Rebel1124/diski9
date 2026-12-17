@@ -228,7 +228,7 @@ def test_snapshot_then_what_if_then_reply_completes_and_failed_at_24k(store, wor
     res, rows = turn(store, world, p, question="What if I swapped my second pick?")
     assert res.status == "completed", (res.reason, res.detail)
     # 21 tools: Stage 4D adds the read-only selection_value
-    assert res.model_calls == 3 and p.seen[0]["tools"] == 21
+    assert res.model_calls == 3 and p.seen[0]["tools"] == 22  # K4: + earlier_discussion
     # the three calls together (CP9.8 K3: Personality v1.0 restored in full adds about 2,000
     # tokens of instructions to every call)
     assert 30_000 < res.usage["openai_input"] < 48_000
@@ -238,7 +238,9 @@ def test_snapshot_then_what_if_then_reply_completes_and_failed_at_24k(store, wor
     old = Provider([snapshot()], [what_if(world, 1)], "Here is the comparison.")
     res_old, _ = turn(store, world, old, question="What if I swapped my second pick?")
     assert res_old.reason == "turn_limit"
-    assert res_old.detail == "turn_limit:reserved_room_call_3"
+    # CP9.8 K4: the conservatively sized second request no longer fits what is left, so it
+    # is refused before it is sent (previously the third call, after spending more)
+    assert res_old.detail == "turn_limit:estimated_input_call_2"
 
 
 def test_overview_then_detail_then_reply_completes(store, world):

@@ -64,7 +64,51 @@ REUSABLE_TOOLS = frozenset({
     "portfolio_snapshot", "selection_value", "my_your_view",
     "research_findings", "resolve_fixture", "resolve_team", "fixture_facts", "standings",
     "head_to_head", "team_matches", "recent_form", "team_ratings", "store_coverage",
-    "challenge_overview", "my_selections", "my_portfolio_review"})  # fmt: skip
+    "challenge_overview", "my_selections", "my_portfolio_review",
+    "earlier_discussion"})  # fmt: skip
+# CP9.8 K4: conservative pre-dispatch sizing. Characters per token by part of the request:
+# the Stage 4A stress ratios (about 20% more tokens than the o200k measurement). An
+# ESTIMATE used for admission, never a guaranteed provider token count.
+SIZING_RATIOS = {"instructions": 4.15, "tools": 3.35, "output": 2.2, "other": 3.75}
+# the adapter's own framing (tool-schema wrappers, item envelopes) is not visible here; K4's
+# capacity test measured the engine-side estimate 0.7-1.3% below the stress count of the
+# payload actually sent, so a 5% margin is added
+SIZING_MARGIN = 1.05
+
+
+def estimate_input_tokens(instructions: str, items: list, tools: list) -> int:
+    """A conservative estimate of one request's input tokens (see ``SIZING_RATIOS``)."""
+    import math
+
+    r = SIZING_RATIOS
+    n = len(instructions or "") / r["instructions"] + len(json.dumps(tools)) / r["tools"]
+    for it in items:
+        if isinstance(it, dict) and it.get("type") == "function_call_output":
+            n += len(str(it.get("output") or "")) / r["output"]
+        else:
+            n += len(json.dumps(it, default=str)) / r["other"]
+    return math.ceil(n * SIZING_MARGIN)
+
+
+def _trim_recall(work: list, recall_calls: set) -> bool:
+    """Withhold optional recall context (a prefetched excerpt, earlier_discussion results)
+    before refusing a turn for its size. Never touches analytical tool results, the owner's
+    words or the window. Returns whether anything was withheld."""
+    from .recall import OMITTED, PREFETCH_PREFIX
+
+    changed = False
+    for i, it in enumerate(work):
+        if it.get("role") == "developer" and str(it.get("content", "")).startswith(PREFETCH_PREFIX):
+            work[i] = {"role": "developer", "content": PREFETCH_PREFIX + json.dumps(OMITTED)}
+            changed = changed or it["content"] != work[i]["content"]
+        elif it.get("type") == "function_call_output" and it.get("call_id") in recall_calls:
+            out = json.dumps(OMITTED)
+            if it.get("output") != out:
+                work[i] = {**it, "output": out}
+                changed = True
+    return changed
+
+
 _LOOKUP_TOOLS = ("resolve_fixture", "resolve_team")
 _QUERY_WORD = re.compile(r"[^a-z0-9 ]+")
 
@@ -298,14 +342,19 @@ def _items(
     text: str,
     registry,
     mode: str = "chat",
+    recall=None,
 ) -> list[dict]:
     """The model's input: trusted context first, then the thread's window, then the
-    owner's message. Earlier turns of OTHER matches are never included."""
+    owner's message. K4: the index of this research week's other discussions is part of the
+    context, and an earlier match the owner names is attached as a labelled conversation
+    record (never current analysis)."""
     ctx = {
         "match_in_context": context.model_view() if context else None,
         "tools_available": registry.names,
         "recent_matches_discussed": len(session.recent_matches()),
     }
+    if recall is not None:
+        ctx["earlier_discussions"] = recall.index()
     if context is None:
         ctx["note"] = (
             "No match is in context. Help the owner choose one, or answer general "
@@ -317,6 +366,17 @@ def _items(
             "content": "Application context (trusted): " + json.dumps(ctx, default=str),
         }
     ]
+    if recall is not None:
+        from .recall import PREFETCH_PREFIX
+
+        attached = recall.prefetch(text)
+        if attached:
+            items.append(
+                {
+                    "role": "developer",
+                    "content": PREFETCH_PREFIX + json.dumps(attached, default=str),
+                }
+            )
     thread = session.thread()
     heard = _heard_map(thread.turns)  # CP9.8 (D5): interrupted replies as actually heard
     from .sessions import TALK_HISTORY_CHARS, TALK_HISTORY_TURNS
@@ -378,6 +438,7 @@ def run_turn(
     sink=None,
     superseded=None,
     owner_marks: tuple[str, ...] = (),
+    history=None,
 ) -> TurnResult:
     """Run one turn and record it in the session's current thread. ``research`` and
     ``owner_tools`` (CP9.6-E) are supplied by the trusted service for this owner;
@@ -424,23 +485,36 @@ def run_turn(
             sink,
             superseded,
             tuple(owner_marks or ()),
+            history,
         )
 
 
 def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
                  research=None, owner_tools=None, drafts=None, scenarios=None,
                  fact_check=None, your_view=None, market=None, sink=None,
-                 superseded=None, owner_marks=()) -> TurnResult:  # fmt: skip
+                 superseded=None, owner_marks=(), history=None) -> TurnResult:  # fmt: skip
     context = None
     if session.active is not None:
         try:
             context = resolve_context(store, session.active)
         except ContextError:
             context = None  # e.g. the match kicked off: facts-only conversation
+    recall = None
+    if assistant.key == "lucy":  # K4: read-only memory of this research week (Lucy only)
+        from .recall import Recall
+
+        rows = None
+        if history is not None:
+            bound = history.bind(owner.user_id, assistant.key)  # the owner's own rows only
+
+            def rows(fid, bound=bound):
+                return bound.load_week().get(int(fid)) or []
+
+        recall = Recall(session, store, active=session.active, rows=rows)
     registry = build_registry(store, context, research=research, owner_tools=owner_tools,
                               drafts=drafts, scenarios=scenarios,
                               fact_check=fact_check, your_view=your_view,
-                              market=market)  # fmt: skip
+                              market=market, recall=recall)  # fmt: skip
     tools = registry.describe()
     thread = session.thread()
     # CP9.8 K3: the mode (a spoken turn is Talk) and the owner's private profile shape the
@@ -452,7 +526,7 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
 
         profile = for_owner(owner.user_id)
     instructions = assistant.instructions_for(mode, profile)
-    items = _items(assistant, context, session, text, registry, mode)
+    items = _items(assistant, context, session, text, registry, mode, recall)
     try:
         slot = rt.workers.acquire()
     except ProviderBusy:
@@ -501,7 +575,8 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
         raise
 
     # --- no provider call above this line: the turn's reservation is committed ---
-    state = {"usage": {}, "checked": [], "calls": 0, "tools": 0, "names": []}
+    state = {"usage": {}, "checked": [], "calls": 0, "tools": 0, "names": [],
+             "recall_calls": set(), "trimmed": 0, "sizing": []}  # fmt: skip
     reused: dict = {}  # Stage 4F (C1): (name, arguments) -> result, this turn only
     started = time.monotonic()
 
@@ -516,6 +591,20 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
             per_call = {k: v // MAX_MODEL_CALLS for k, v in TURN_RESERVATION.items()}
             if not _within(_add(_budget_units(state["usage"]), per_call), TURN_RESERVATION):
                 raise ModelFailure("turn_limit", detail=f"reserved_room_call_{state['calls'] + 1}")
+            # K4: the request itself, conservatively sized before it is sent, must also fit
+            # what is left of the reservation; optional recall is withheld first, analytical
+            # results never; otherwise nothing is sent (no automatic retry)
+            payload = work + [FINAL_CALL_NOTE] if final else work
+            used = _budget_units(state["usage"]).get("openai_input", 0)
+            room = TURN_RESERVATION["openai_input"] - used
+            est_next = estimate_input_tokens(instructions, payload, tools)
+            if est_next > room and _trim_recall(work, state["recall_calls"]):
+                state["trimmed"] += 1
+                payload = work + [FINAL_CALL_NOTE] if final else work
+                est_next = estimate_input_tokens(instructions, payload, tools)
+            if est_next > room:
+                n = state["calls"] + 1
+                raise ModelFailure("turn_limit", detail=f"estimated_input_call_{n}")
             if not h.commit_dispatch():
                 raise ModelFailure("cancelled")
             state["calls"] += 1
@@ -530,6 +619,11 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
                 state["usage"] = _add(state["usage"], exc.usage)
                 raise
             state["usage"] = _add(state["usage"], step.usage)
+            reported = _budget_units(step.usage or {}).get("openai_input", 0)
+            state["sizing"].append([est_next, reported])  # K7 calibration evidence
+            if reported > est_next:
+                _log.info("lucy sizing: reported input above the estimate (%s > %s)",
+                          reported, est_next)  # fmt: skip
             if not step.wants_tools:
                 if not step.text:
                     raise ModelFailure("empty_reply")
@@ -569,6 +663,8 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
                 state["names"].append(
                     f"{name}:{'reused' if again else outcome}:{len(fitted)}{hint}"
                 )
+                if call.name == "earlier_discussion":
+                    state["recall_calls"].add(call.call_id)
                 work.append(
                     {
                         "type": "function_call",
@@ -622,6 +718,8 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
         "usage": dict(state["usage"]),
         "basis": st.charge_basis,
         "ms": int((time.monotonic() - started) * 1000),
+        "sizing": list(state["sizing"]),  # K4: [estimated, reported] input per call
+        "recall_trimmed": state["trimmed"],
     }
     if out.status != "completed":
         err = out.error

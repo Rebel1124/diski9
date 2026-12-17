@@ -136,6 +136,8 @@ class Session:
     # with a notice, cleared at the research-week boundary; never sent to the model.
     unsaved: dict = field(default_factory=dict)
     unsaved_week: datetime | None = None
+    # K4: the research week this session's unsaved general conversation belongs to
+    general_week: datetime | None = None
 
     def thread(self, fixture_id: int | None = None) -> Thread:
         key = self.active if fixture_id is None else fixture_id
@@ -188,6 +190,13 @@ class SessionStore:
             threads[fid] = t
         if s.unsaved_week is not None and s.unsaved_week != wk:
             s.unsaved, s.unsaved_week = {}, None  # an earlier week's exchanges are gone
+        # K4: this session's general conversation (no match) is never saved; it stays in
+        # memory across the turn-by-turn reloads of the same research week (it used to be
+        # dropped by every reload), and goes at the week boundary like everything else
+        if s.week_start is None and s.threads.get(None) is not None and \
+                s.general_week == wk:  # fmt: skip
+            threads[None] = s.threads[None]
+        s.general_week = wk
         s.threads, s.week_start = threads, wk
 
     def _purge_once(self, wk) -> None:

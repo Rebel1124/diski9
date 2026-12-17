@@ -1,5 +1,8 @@
 # CP9.8 Lucy personality preview (Chat only): plan, scorecard and Mac procedure
 
+> **DEFERRED, NOT RUN (owner, 17 Dec 2026, P9-CP98-EVAL-STRATEGY).** The standalone Chat preview is replaced by one comprehensive paid evaluation after K4, K5, K7 and integrated CI, starting with a Chat segment and then Talk. This plan, its scenarios, scorecard, profile procedure and provider checklist are kept as evaluation material. Its cost figures predate K4 (the recall index, rules and tool add about 800-1,000 tokens to every call) and must be recalculated; its allowance, fact-check and residual-risk sections are superseded by the final evaluation authority.
+
+
 **Status: PREPARED, NOT AUTHORISED, NOT RUN.** Running it needs: the owner's provider checks (§5), the Mac updated to the reviewed commit (§4), a passing preflight with `--cap 10.00`, the owner's decision on autonomous fact-checks (§3a), the owner's confirmation of the token-reservation residual risk (§3b), and then separate execution authority. Nothing here authorises a paid call.
 
 **What it is:** a typed Chat conversation with Lucy (about 40 turns as the planning scenario; you may carry on naturally within the allowance - there is no 40-turn stop, and no reason to spend the allowance for its own sake), to judge her personality as restored in K3 (Personality v1.0 and the private profile).

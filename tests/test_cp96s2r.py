@@ -225,8 +225,19 @@ def test_diagnostics_are_structured_and_content_free(store, caplog):
     assert diag["calls"] == 1 and diag["tools"][0].startswith("team_ratings:")
     assert diag["usage"]["openai_cached_input"] == 20_000 and diag["fixture"] == D.MAIN
     assert QUESTION not in line and "Brookvale" not in line  # no message or tool content
-    assert set(diag) == {"lookup", "fixture", "history", "calls", "tools", "usage", "basis",
-                         "ms"}  # fmt: skip
+    assert set(diag) == {
+        "lookup",
+        "fixture",
+        "history",
+        "calls",
+        "tools",
+        "usage",
+        "basis",
+        "ms",
+        "sizing",
+        "recall_trimmed",
+    }  # fmt: skip (K4: numbers only)
+    assert all(isinstance(x, int) for pair in diag["sizing"] for x in pair)
     # tool outcomes are codes only: free text in a tool result is never logged
     assert eng._code("tool_error") == "tool_error" and eng._code("The data could not") == "other"
 

@@ -197,6 +197,7 @@ class TextHandler:
             sink=sink,
             superseded=superseded,
             owner_marks=owner_marks,
+            history=self.sessions.history,  # K4: research-week recall (read only)
         )
         result.fixture_id = fid
         stale = superseded is not None and superseded()  # D7: no stale actionable result
@@ -331,6 +332,9 @@ class TextBridge:
     _seen: deque = field(default_factory=lambda: deque(maxlen=256))
     _in_flight: list = field(default_factory=list)
     _renewals: set = field(default_factory=set)  # CP9.8: accepted renewal nonces
+    # CP9.8 K4 (typed correction parity): per match, whether the latest reply published in
+    # this room offered an actionable result (a card or a Your View proposal)
+    _actionable: dict = field(default_factory=dict)
 
     def owner_id(self) -> str | None:
         meta = self.handler.verify(self.metadata)
@@ -363,6 +367,9 @@ class TextBridge:
         self._in_flight.append(same)
         try:
             async with self._lock:  # one turn at a time in a room
+                refused = await self._withdraw_if_corrected(text, fid, rid)
+                if refused is not None:
+                    return refused
                 res = await asyncio.to_thread(self.handler.on_text, self.metadata, text,
                                               fixture_id=fid)  # fmt: skip
         finally:
@@ -384,8 +391,43 @@ class TextBridge:
             **({"scenario": res.scenario} if getattr(res, "scenario", None) else {}),
             **({"your_view": res.your_view} if getattr(res, "your_view", None) else {}),
         }
+        self._note_actionable(out, fid)
         await self.send(json.dumps(out, default=str), REPLY_TOPIC)
         return out
+
+    def _note_actionable(self, out: dict, fid) -> None:
+        if out.get("status") == "completed" and fid is not None:
+            self._actionable[fid] = bool(out.get("card") or out.get("your_view"))
+
+    async def _withdraw_if_corrected(self, text: str, fid, rid) -> dict | None:
+        """CP9.8 K4 typed correction parity (the spoken rule, K2 C4 and K6 readiness): a
+        typed message the deterministic classifier calls a correction, in a match whose
+        latest reply here offered an actionable result, first records the authoritative
+        withdrawal (``voice:corrected``; the newest-reply rule and Your View's check then
+        refuse it). Called under the room's turn lock, before the turn. If it can't be
+        saved the turn does not run (nothing reserved) and the owner is told. Additions,
+        comparisons, new questions and different opinions are not corrections."""
+        from .utterance import classify
+        from .voice import CORRECTED_MARK, CORRECTION_WITHDRAWN, WITHDRAWAL_FAILED
+
+        if fid is None or not self._actionable.get(fid) or classify(text) != "correction":
+            return None
+        try:
+            ok = await asyncio.to_thread(self.handler.record_notice, self.metadata,
+                                         CORRECTION_WITHDRAWN, (CORRECTED_MARK,),
+                                         fixture_id=fid, required=True)  # fmt: skip
+        except Exception:  # noqa: BLE001 - not recorded
+            log.warning("lucy worker: a typed correction's withdrawal could not be recorded")
+            ok = False
+        if not ok:
+            out = {"status": "refused", "reason": "withdrawal_failed", "fixture_id": fid,
+                   "text": WITHDRAWAL_FAILED, "rid": rid}  # fmt: skip
+            await self.send(json.dumps(out), REPLY_TOPIC)
+            return out
+        self._actionable[fid] = False  # withdrawn once; the corrected turn runs now
+        await self.send(json.dumps({"status": "notice", "text": CORRECTION_WITHDRAWN,
+                                    "fixture_id": fid}), REPLY_TOPIC)  # fmt: skip
+        return None
 
     # ------------------------------------------------- CP9.8 Stage B (Talk)
     def renew(self, offered: str) -> bool:
@@ -478,6 +520,7 @@ class TextBridge:
             for k in ("card", "scenario", "your_view", "confirm_on_screen"):
                 out.pop(k, None)
             out["withheld"] = True
+        self._note_actionable(out, fid)
         await self.send(json.dumps(out, default=str), REPLY_TOPIC)
         return out
 

@@ -265,6 +265,7 @@ class LucyService:
             fact_check=self._fact_check_tool(owner),
             your_view=yv_req,
             market=self.market_reference,
+            history=self.sessions.history,  # K4: research-week recall (read only)
         )
         if result.status == "refused" and result.reason not in ("empty_message",):
             text = owner_message(result.reason)

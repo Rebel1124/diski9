@@ -249,7 +249,11 @@ def test_switching_match_never_carries_context(store):
     svc.send(s.session_id, "Now this one")
     last = json.dumps(model.calls[-1]["items"])
     assert "Brookvale secret note" not in last and "Glenmoor v Carrow" in last
-    assert "Brookvale v Ashford" not in last
+    # CP9.8 K4: the earlier match is only listed in the index (a label, no content), never
+    # as context of the active match; its content comes only when the owner names it
+    ctx = json.loads(model.calls[-1]["items"][0]["content"].split(": ", 1)[1])
+    assert [e["match"] for e in ctx["earlier_discussions"]] == ["Brookvale v Ashford"]
+    assert last.count("Brookvale v Ashford") == 1
     # coming back resumes that match's own thread
     svc.set_context(s.session_id, D.MAIN)
     svc.send(s.session_id, "Back again")

@@ -60,6 +60,7 @@ CHECKED = {
     "explore_scenario": "your scenario",
     "propose_your_view": "a Your View proposal",
     "fact_check": "an outside source",
+    "earlier_discussion": "your earlier conversation",
 }
 
 
@@ -588,6 +589,7 @@ def build_registry(
     fact_check: Callable[[dict], dict] | None = None,
     your_view: Callable[[int, dict], dict] | None = None,
     market: Callable[[int], dict] | None = None,
+    recall: Callable[[dict], dict] | None = None,
 ) -> Registry:
     """The tools the model may use for this turn, decided by the server.
 
@@ -742,6 +744,12 @@ def build_registry(
                     lambda a: your_view(c.fixture_id, a),
                 )  # fmt: skip
             )
+    if recall is not None:
+        # CP9.8 K4: read-only recall of this research week's conversations (any match, the
+        # general chat, the portfolio); a conversation record, never evidence
+        from . import recall as rc
+
+        specs.append(ToolSpec(rc.TOOL_NAME, rc.DESCRIPTION, rc.PARAMETERS, recall))
     if fact_check is not None and context is not None:
         # owner refinement R6: one bounded, paid outside fact-check per reply, when it
         # genuinely matters; never sealed research evidence
