@@ -341,3 +341,32 @@ def test_approve_racing_decline_decides_once(engine, engine2):
 
     out = in_threads(2, go)
     assert sorted(out) == ["already", "decided"]
+
+
+# ----------------------------------------------------------------- CP9.8 K6 readiness
+def test_the_state_bound_hold_shares_the_writer_lock_and_reads_a_correction(engine, engine2):
+    """Your View's Apply holds the same writer lock without the newest-reply check: a
+    correction notice from another process waits until the Apply has finished, and one
+    already recorded is visible to the check made under the lock."""
+    uid, *_ = setup(engine)
+    a = PostgresConversationStore(engine, db_role=WEB).bind(uid)
+    b = PostgresConversationStore(engine2, db_role=WEB).bind(uid)
+    a.append(FIXTURE, [Turn("owner", "q", datetime.now(UTC)),
+                       Turn("lucy", "a", datetime.now(UTC))])  # fmt: skip
+    order = []
+
+    def correction():
+        b.append(FIXTURE, [Turn("notice", "corrected", datetime.now(UTC),
+                                checked=("voice:corrected",))])  # fmt: skip
+        order.append("notice")
+
+    with a.hold(FIXTURE):
+        t = threading.Thread(target=correction)
+        t.start()
+        time.sleep(0.5)
+        order.append("apply")
+    t.join(5)
+    assert order == ["apply", "notice"]
+    with a.hold(FIXTURE):
+        rows = a.load_week()[FIXTURE]
+    assert rows[-1]["role"] == "notice" and "voice:corrected" in rows[-1]["checked"]

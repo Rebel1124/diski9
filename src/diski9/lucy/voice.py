@@ -539,6 +539,11 @@ CORRECTED_MARK = "voice:corrected"
 CORRECTION_WITHDRAWN = ("You corrected the question, so the suggestion with Lucy's earlier "
                         "reply no longer applies.")  # fmt: skip
 ACTIONABLE_KEYS = ("card", "your_view", "confirm_on_screen")
+# K6 readiness (C4): the withdrawal could not be recorded. The corrected question is not
+# sent (nothing reserved or charged) and nothing claims the earlier suggestion is gone.
+WITHDRAWAL_FAILED = ("I couldn't record your correction just now, so my earlier suggestion "
+                     "may still show as available. Please don't use it, and say your "
+                     "correction again in a moment.")  # fmt: skip
 RESUME_EXPIRED = "That one's timed out, but we can come back to it if you'd like."
 NOTHING_PENDING = "I've got nothing pending. What shall we look at next?"
 # C4: a question that ended so before its result was published offers no actionable result
@@ -1139,15 +1144,20 @@ class VoiceController:
         if fid is None or (snap is not None and getattr(snap, "fixture_id", fid) != fid):
             return  # a correction on another match does not concern this reply
         target.withdrawn = True
-        self.event("lifecycle", turn=target.qid, step="actionable_withdrawn")
         prev = self._invalidation
 
-        async def record() -> None:
+        async def record() -> bool:
             if prev is not None:
                 with contextlib.suppress(Exception):
                     await prev
-            await self.bridge.record_notice(CORRECTION_WITHDRAWN, (CORRECTED_MARK,),
-                                            fixture_id=fid)  # fmt: skip
+            try:
+                ok = await self.bridge.record_notice(CORRECTION_WITHDRAWN, (CORRECTED_MARK,),
+                                                     fixture_id=fid, required=True)  # fmt: skip
+            except Exception:  # noqa: BLE001 - not recorded: the turn below is not sent
+                ok = False
+            self.event("lifecycle", turn=target.qid,
+                       step="actionable_withdrawn" if ok else "withdrawal_failed")  # fmt: skip
+            return bool(ok)
 
         self._invalidation = asyncio.ensure_future(record())
 
@@ -1228,8 +1238,19 @@ class VoiceController:
 
         async def dispatch():
             if first is not None:  # C4: the withdrawal is recorded before this turn starts
-                with contextlib.suppress(Exception):
-                    await first
+                try:
+                    withdrawn = await first
+                except Exception:  # noqa: BLE001
+                    withdrawn = False
+                if not withdrawn:
+                    # K6 readiness: never proceed as though the earlier suggestion were gone
+                    out = {"status": "refused", "reason": "withdrawal_failed",
+                           "text": WITHDRAWAL_FAILED, "channel": "voice"}  # fmt: skip
+                    from .worker import REPLY_TOPIC
+
+                    with contextlib.suppress(Exception):
+                        await self.bridge.send(json.dumps(out), REPLY_TOPIC)
+                    return out
             return await self.bridge.on_voice(
                 text,
                 sink=speech,

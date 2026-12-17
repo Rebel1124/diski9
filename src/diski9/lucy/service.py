@@ -720,6 +720,21 @@ class LucyService:
             return {"outcome": "invalid", "message": YV_WORDS["invalid"]}
         if bound is None or not self.is_current(bound) or bound.get("f") != int(fixture_id):
             return {"outcome": "context_changed", "message": YV_WORDS["context_changed"]}
+        # K6 readiness (C4): the correction check and the application run under the match
+        # thread's writer lock, so a correction notice is recorded either before (refused
+        # here) or after the application completes (the applied decision stands)
+        h = self.sessions.history
+        held = contextlib.ExitStack()
+        try:
+            if h is not None:
+                held.enter_context(h.bind(p.user_id, self.assistant.key).hold(int(fixture_id)))
+        except Exception:  # noqa: BLE001 - the lock can't be taken: never apply
+            _log.warning("lucy: conversation lock unavailable for a Your View apply")
+            return {"outcome": "unavailable", "message": YV_WORDS["unavailable"]}
+        with held:
+            return self._apply_your_view_held(p, owner, s, card, fixture_id, reply_seq)
+
+    def _apply_your_view_held(self, p, owner, s, card, fixture_id, reply_seq) -> dict:
         corrected = False if card.get("outcome") is not None else \
             self._corrected_after(p.user_id, int(fixture_id), int(reply_seq))  # fmt: skip
         if corrected is not False:

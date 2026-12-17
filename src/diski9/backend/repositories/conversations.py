@@ -131,6 +131,15 @@ class _Bound:
                 raise StaleReply("a newer reply exists")
             yield
 
+    @contextmanager
+    def hold(self, fixture_id: int) -> Iterator[None]:
+        """K6 readiness (C4): this match thread's writer lock (the advisory lock every
+        ``append`` takes) for the body, without the newest-reply check - for a confirmation
+        bound to state (Your View). A correction notice lands before it or after it."""
+        with self.store._tx(self.user_id) as conn:
+            self._lock(conn, fixture_id)
+            yield
+
     def load_week(self) -> dict[int, list[dict]]:
         out: dict[int, list[dict]] = {}
         with self.store._tx(self.user_id) as conn:

@@ -109,7 +109,11 @@ class Handler:
             with self._mx:
                 self.active_turns -= 1
 
-    def record_notice(self, metadata, text, marks, *, fixture_id=None):
+    notice_ok = True  # K6 readiness: whether an authoritative notice is recorded
+
+    def record_notice(self, metadata, text, marks, *, fixture_id=None, required=False):
+        if required and not self.notice_ok:
+            return False
         self.notices.append((text, marks))
         return True
 

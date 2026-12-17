@@ -128,6 +128,14 @@ class _Bound:
                 raise StaleReply("a newer reply exists")
             yield
 
+    @contextmanager
+    def hold(self, fixture_id: int):
+        """K6 readiness (C4): this thread's writer lock (the one ``append`` takes) without
+        the newest-reply check, for a confirmation that is bound to state (Your View): a
+        correction notice is recorded either before it (and refuses it) or after it."""
+        with self.store._lock:
+            yield
+
     def load_week(self) -> dict[int, list[dict]]:
         """This user's turns of the current week by fixture (previous weeks invisible)."""
         s = self.store

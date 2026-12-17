@@ -321,7 +321,13 @@ SCHEMA: dict[str, dict] = {
     "lifecycle": {
         "turn": _TURN,
         "step": _enum(
-            {"still_working", "delay_notice", "synthesis_refused", "actionable_withdrawn"}
+            {
+                "still_working",
+                "delay_notice",
+                "synthesis_refused",
+                "actionable_withdrawn",
+                "withdrawal_failed",
+            }
         ),
     },
     # an event name the schema does not know (the name only if code-shaped)

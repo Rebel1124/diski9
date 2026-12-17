@@ -246,7 +246,7 @@ class TextHandler:
         return result
 
     def record_notice(self, metadata: str, text: str, marks: tuple,
-                      *, fixture_id=ACTIVE) -> bool:  # fmt: skip
+                      *, fixture_id=ACTIVE, required: bool = False) -> bool:  # fmt: skip
         """CP9.8 Stage B (D5): a notice in the owner's weekly history (an interruption
         record: ``voice:heard:<n>`` after the reply it concerns). No provider call.
         C1: the notice goes to the turn's own match (``None``: the no-match thread, which
@@ -268,9 +268,14 @@ class TextHandler:
         else:
             session.thread(fid).add(turn)
         try:
-            self.sessions.persist(session, fid, [turn])
+            saved = self.sessions.persist(session, fid, [turn])
         except Exception:  # noqa: BLE001 - the in-memory record still guides this session
             log.warning("lucy worker: an interruption notice was not saved")
+            saved = []
+        if required:
+            # K6 readiness (C4): an authoritative notice (a correction's withdrawal) counts
+            # only once it is in the shared history the web process confirms against
+            return fid is not None and self.sessions.history is not None and len(saved) == 1
         return True
 
 
@@ -476,12 +481,23 @@ class TextBridge:
         await self.send(json.dumps(out, default=str), REPLY_TOPIC)
         return out
 
-    async def record_notice(self, text: str, marks: tuple, *, fixture_id=None) -> None:
+    async def record_notice(self, text: str, marks: tuple, *, fixture_id=None,
+                            required: bool = False) -> bool:  # fmt: skip
+        """A notice in the owner's history, then on the page. ``required`` (K6 readiness,
+        C4): returns whether it was saved where the web process confirms against, and
+        shows it only then (a withdrawal is never announced before it holds)."""
+        kw = {"required": True} if required else {}
         async with self._lock:  # ordered before the next turn (FIFO lock)
-            await asyncio.to_thread(self.handler.record_notice, self.metadata, text, marks,
-                                    fixture_id=fixture_id)  # fmt: skip
-        await self.send(json.dumps({"status": "notice", "text": text, "channel": "voice",
-                                    "fixture_id": fixture_id}), REPLY_TOPIC)  # fmt: skip
+            try:
+                ok = await asyncio.to_thread(self.handler.record_notice, self.metadata, text,
+                                             marks, fixture_id=fixture_id, **kw)  # fmt: skip
+            except Exception:  # noqa: BLE001 - not recorded
+                log.warning("lucy worker: a notice could not be recorded")
+                ok = False
+        if ok or not required:
+            await self.send(json.dumps({"status": "notice", "text": text, "channel": "voice",
+                                        "fixture_id": fixture_id}), REPLY_TOPIC)  # fmt: skip
+        return bool(ok) if required else True
 
 
 # ------------------------------------------------------------------ LiveKit agent
