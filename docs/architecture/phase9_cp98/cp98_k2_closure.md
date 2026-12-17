@@ -141,4 +141,4 @@ It never says "expired" when nothing expired, and never says "in the chat". K3 m
 
 ## Commit inventory (local, unpushed)
 
-`713048e`, `14cd77f`, `78c9537`, `dd942ab`, `ab10548`, `1f9b814`, `8e124f4`, `05c213e`, then the closure commit and the acceptance-record commit (K3 report section 3 gives the final list).
+`713048e`, `14cd77f`, `78c9537`, `dd942ab`, `ab10548`, `1f9b814`, `8e124f4`, `05c213e`, `1d8a39c` (closure), then the acceptance-record commit (K3 report section 3 gives the final list).
