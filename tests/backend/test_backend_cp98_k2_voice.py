@@ -15,6 +15,8 @@ import time
 from decimal import Decimal
 from pathlib import Path
 
+import pytest
+
 from diski9.lucy import voice as V
 from diski9.lucy.voice import authorised_text
 from diski9.lucy.voice_budget import VoiceMeter
@@ -29,6 +31,11 @@ from tests.backend.test_backend_research_budget import (  # noqa: E402
     owner,  # noqa: F401 - fixture
     repo,
 )
+from tests.optional_sdk import LUCY_VOICE, installed  # noqa: E402
+
+if not installed(LUCY_VOICE):  # CI #246: the harness needs the voice SDK (absent: skip)
+    pytest.skip("the optional lucy-voice extra is not installed here", allow_module_level=True)
+
 from tests.lucy_sdk_harness import FakeBridge  # noqa: E402
 
 P = vp.VoicePricing(vp.TEST_FIXTURE)

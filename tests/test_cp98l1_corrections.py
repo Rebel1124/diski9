@@ -33,6 +33,7 @@ from diski9.lucy.utterance import classify, passes_over_speech
 from diski9.lucy.web import signed_metadata
 from diski9.lucy.worker import REPLY_TOPIC, TextBridge, TextHandler
 from diski9.match_research import budget
+from tests.optional_sdk import needs_voice_sdk
 
 SECRET = "s" * 40
 
@@ -935,6 +936,7 @@ def test_the_gate_reports_when_the_sdk_shape_is_not_there():
     assert install_backchannel_gate(type("S", (), {})(), passes_over_speech) is False
 
 
+@needs_voice_sdk  # CI #246: needs the pinned SDK
 def test_the_gate_matches_the_pinned_livekit_end_of_turn_hook():
     """The installed SDK still has the hook, the current-speech attribute and the
     preemptive-cancel method the gate relies on, and its own min-words branch returns
@@ -953,6 +955,7 @@ def test_the_gate_matches_the_pinned_livekit_end_of_turn_hook():
 
 
 # ================================================================== C2: turn detection
+@needs_voice_sdk  # CI #246: needs the pinned SDK
 def test_the_worker_registers_the_detector_before_the_server_starts(monkeypatch):
     """R2 corrected: ``prepare_worker`` (called by ``worker.run`` with Talk on) registers
     the runner, so LiveKit's server creates the inference executor; ``prewarm`` is the
@@ -981,6 +984,7 @@ def test_the_worker_registers_the_detector_before_the_server_starts(monkeypatch)
     )
 
 
+@needs_voice_sdk  # CI #246: needs the pinned SDK
 def test_the_real_livekit_server_creates_the_executor_once_registered():
     """The SDK's own rule (worker.py): an inference executor exists only for runners
     registered when the server is built. Checked against the installed source."""
@@ -1029,6 +1033,7 @@ def test_detector_health_degrades_then_stops_talk():
     assert stopped and h.total_failures == DETECTOR_MAX_FAILURES + 2
 
 
+@needs_voice_sdk  # CI #246: needs the pinned SDK
 def test_a_failed_prediction_is_answered_not_finished_never_a_silent_commit():
     from diski9.lucy import voice_worker as VW
 

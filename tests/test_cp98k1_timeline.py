@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from diski9.lucy import voice_timeline as T
+from tests.optional_sdk import needs_voice_sdk
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "diski9" / "lucy"
 # the receivers that reach a Timeline (controller.event, timeline.event, meter._emit ...)
@@ -205,6 +206,7 @@ def test_a_version_1_timeline_still_summarises(tmp_path):
     assert s["admissions"] == {} and s["schema_misses"] == 0
 
 
+@needs_voice_sdk  # CI #246: needs the pinned SDK
 def test_the_header_records_schema_and_sdk_versions(tmp_path):
     from diski9.lucy.voice_worker import timeline_header
 
@@ -215,6 +217,7 @@ def test_the_header_records_schema_and_sdk_versions(tmp_path):
     assert row["sdk"] == "1.9.1" and row["sdk_supported"] is True
 
 
+@needs_voice_sdk  # CI #246: needs the pinned SDK
 def test_the_sdk_adapter_fails_safe_on_another_version(monkeypatch):
     from diski9.lucy import sdk_compat
 

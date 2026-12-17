@@ -15,7 +15,6 @@ the engine-path and isolation tests always run. No LiveKit server, no provider.
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import pathlib
 import subprocess
 import sys
@@ -29,6 +28,7 @@ from diski9.lucy.model import ModelStep, ScriptedModel
 from diski9.lucy.sessions import SessionStore
 from diski9.lucy.web import signed_metadata
 from diski9.lucy.worker import TextBridge, TextHandler
+from tests.optional_sdk import needs_voice_sdk
 
 from . import demo_store as D
 
@@ -130,8 +130,8 @@ def test_no_livekit_llm_plugin_is_a_dependency_or_imported():
 
 
 # ------------------------------------------------------------------ with LiveKit installed
-lk = pytest.mark.skipif(importlib.util.find_spec("livekit.plugins.deepgram") is None,
-                        reason="the optional lucy-voice extra is not installed here")  # fmt: skip
+# CI #246: an absent parent package no longer raises during collection (tests.optional_sdk)
+lk = needs_voice_sdk
 
 
 @lk
