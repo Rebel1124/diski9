@@ -117,7 +117,12 @@ A product contribution to the draw latency (K5 page changes) is **not conclusive
 - **The root cause is not established.** Targeted investigation of test isolation and championship lookup is recommended.
 - Not modified, skipped or weakened; not resolved because CI #247 passed.
 
-**CI #248:** one integrated run on the commit pushed with this correction. Its outcome is recorded after the run and reported with its run identifier. The evaluation proceeds only on a green run.
+**CI #248: GREEN.** Run ID 50116926830, `workflow_dispatch` on `02e41bab9c8ea5cc412a9dfb18cb43387f932c12`, which is exactly the pushed commit. It ran 17:42:04Z–18:58:51Z.
+- Lint, formatting, migrations, Supabase Auth, browser tooling: passed.
+- Test suite: **7,093 passed, 21 skipped, 0 failed, 0 errors** in 1:15:23.
+- The corrected browser test and the tracked championship test both passed. The championship issue stays open: a pass is not a root cause.
+
+**The evaluation baseline (Mac `<COMMIT>`) is `02e41ba`.** Its production code is identical to `8038628`, and it includes the approved financial authorities.
 
 ## 0a. CI #246 correction and revised authorities: verification before the push (17 Dec 2026)
 
@@ -258,7 +263,7 @@ The K4 overhead is included in both. The difference comes from changed assumptio
 | F1 | **Owner rehearsal**: a natural 10–15 minute conversation covering research, collaborative reasoning, portfolio, interruption and text/voice switching (Stage A §12 F) | Everything except voice research is exercisable now | Research by voice (D1), and re-checking the Stage C tuning | **Mostly.** Tomorrow's Talk covers it except voice research | D1, then C3 tuning | **One final combined live session** after C/D: rehearsal + voice research + D5 | 2–3 |
 | F2 | **Privacy verification**: no raw audio, no interim recognition persisted, no content in logs, no browser storage, provider retention | Offline accepted (K-series) | A live checklist on the evaluation's own records | **Yes** (reconcile, diagnostics, page storage) | No | No | 0.5–1 |
 | F3 | **Financial reconciliation** including voice units and provider cash | `reconcile` implemented | Live reconciliation; Run 3 cash reconciliation still outstanding | **Yes**, after the session | No | No | 1 |
-| F4 | **Integrated verification**: one consolidated CI run | Run #246 (`e75e74d`) failed at collection: optional-SDK test guards, corrected (P9-CP98-CI-CORRECTION). Run #247 (`8038628`): 7,092 passed, 21 skipped, **1 failed**: a CP9.7 browser test timing race, corrected test-only (§0c). Run #248 records the outcome (§0c) | A green integrated run on the final candidate, then a final CI after the Stage C/D changes | — | — | No | CI machine time only |
+| F4 | **Integrated verification**: one consolidated CI run | Run #246 (`e75e74d`) failed at collection: optional-SDK test guards, corrected (P9-CP98-CI-CORRECTION). Run #247 (`8038628`): 7,092 passed, 21 skipped, **1 failed**: a CP9.7 browser test timing race, corrected test-only (§0c). Run #248 (`02e41ba`): **green**, 7,093 passed, 21 skipped (§0c) | A final CI after the Stage C/D changes | — | — | No | CI machine time only |
 | F5 | **Gate L1 acceptance** (D11; Stage A §12 L1): both first-audio measures and interruption against the targets, no functional regression, spend within its cap and reconciled, natural conversation as an explicit criterion | Attempted three times; not accepted | One valid live session with the K-series fixes | **Yes, if the owner designates tomorrow's Talk segment as the Gate L1 re-run** in the execution authority. Its cap is the US$10.00 Talk allowance (P9-CP98-AUTH-25-35); no separate probe is needed. Designation is not acceptance | No | No | Inside C1 + 1 (record) |
 | F6 | **CP9.8 closure**: owner acceptance of Gate L1 and Stages C, D and F, decision records, closure report | Open | Everything above | — | — | — | 2–4 |
 
