@@ -91,18 +91,24 @@ These are application charges, not provider cash.
 
 Conservative Talk at 20 and 25 minutes is scaled from the 30-minute conservative simulation.
 
-## 5. Allocation options
+## 5. Allocations (owner-approved, P9-CP98-AUTH-25-35)
 
-The **allowance** is a session's ceiling (`--cap`). It is **not a spending target**, and nothing has to be spent. Each session's cap must fit what is left of the programme when it starts (the launcher checks, with open reservations counted in full). Each session also needs about **US$0.50 of headroom** above its expected spend: the US$0.30 turn reservation, a US$0.15625 nested check and open voice reservations.
+| Session | Allowance (`--cap`) | Workload (guidance, not a quota) | Emphasis |
+|---|---|---|---|
+| **Chat** | **US$5.00** | About 30 turns | Personality, analytical judgement, communication, memory |
+| **Talk** | **US$10.00** | About 20–25 minutes; proposed **Gate L1 re-run** | Conversational quality, voice lifecycle, latency, interruptions, recall, integrated usability |
 
-Programme figures are the last reported planning positions (spent US$5.715722, left **US$10.784278**), not a fresh ledger check. December has US$14.400258 left under US$30. A January start resets the month but **never** the programme.
-
-| Option | Sessions and allowances | Expected | Conservative (incl. contingency) | Programme left after (expected / conservative) |
-|---|---|---|---|---|
-| **1. Concise Chat, then representative Talk** (recommended) | Chat 30 turns, `--cap 3.00`; Talk 20–25 min, `--cap 6.00` (the representative Talk allowance) | **US$4.30–4.97** | **US$6.15–6.90** | about US$6.5–5.8 / US$4.6–3.9 |
-| **2. Longer combined evaluation** | Chat 40 turns, `--cap 4.00`; Talk 30 min, `--cap 6.00` | **US$6.02** | **US$8.36** | about US$4.8 / US$2.4 |
-
-**Option 1** leaves room for a short follow-up evaluation after refinements. **Option 2** is justified only if the owner wants the longest Talk session in one sitting: its two caps (US$10.00) use almost the whole remaining programme as ceilings, though the expected spend is about 60% of that. A single combined session (`--cap` up to US$10.00) is possible but not recommended, because separate sessions isolate Chat and give a programme check in between.
+- **These are ceilings, not targets.** The higher allowances avoid interruptions from reservation headroom and add no workload. Don't spend for its own sake.
+- **Costs** (§4) are unchanged, with Chat planned on the more cautious preview rate:
+  - expected combined **US$4.30–4.97**;
+  - conservative **US$6.15–6.90**, including contingency of Chat US$0.25 and Talk US$0.50.
+- **Programme** (maximum US$25.00; last reported left US$19.284278):
+  - about US$14.31–14.98 left after the expected spend;
+  - about US$12.38–13.13 after the conservative spend;
+  - US$4.284278 if both allowances were fully spent.
+- **December** (ceiling US$35; left US$19.400258): US$4.400258 left if both allowances were fully spent.
+- **Not replenished:** a January month reset never refills the programme. The remaining programme also funds voice research validation, recognition-only testing, the final rehearsal and refinement testing; it is reassessed after actual spend.
+- **The US$6.00 representative Talk planning allowance** remains for later sessions; US$10.00 applies to this evaluation only.
 
 ## 6. Fact-checks (Option B in principle)
 
@@ -151,9 +157,37 @@ These are collected without owner effort:
 
 ## 11. Clarifications (17 Dec 2026, after K7 acceptance)
 
-- **Allocation and stopping.** The provider-failure contingency splits Chat US$0.25 and Talk US$0.50. Whether a US$3.00 Chat allowance covers Chat, the stopping strategy, the programme fit at each start, and why the 40-turn figures differ from the preview's are set out in [`cp98_evaluation_readiness.md`](../architecture/phase9_cp98/cp98_evaluation_readiness.md) §1. Chat is planned against the higher, preview conservative rate, about US$0.09 a turn.
+- **Allocation and stopping.** The provider-failure contingency splits Chat US$0.25 and Talk US$0.50. The headroom of the US$5.00 Chat and US$10.00 Talk allowances, the stopping strategy, the programme fit at each start, and why the 40-turn figures differ from the preview's are set out in [`cp98_evaluation_readiness.md`](../architecture/phase9_cp98/cp98_evaluation_readiness.md) §1. Chat is planned against the higher, preview conservative rate, about US$0.09 a turn.
 - **Simulated durations.** Total simulated duration is listening plus Lucy's speech. Recognition is metered almost all of it, because the microphone stays open while she speaks; synthesis time **overlaps** recognition and does not add to it. Model latency was simulated as zero, so a real session fits fewer turns into the same minutes. The simulations show no provider failures or real supersession, and the conservative one is not an absolute worst case.
 - **Scenario-guide additions** (no extra cost):
   - in Talk, about **10 natural cut-ins** across the segment, for the Stage C interruption sample;
   - **one spoken reconsideration request** with its card left unclicked.
 - **Gate L1.** The owner may designate the Talk segment as the Gate L1 re-run (readiness §2, F5).
+
+## 12. Stopping and reconciliation (unchanged by the higher allowances)
+
+**Stop on:**
+- a financial or frequency refusal;
+- an unexpected provider failure;
+- unexpected context or token-capacity behaviour;
+- a material analytical error;
+- an approval or privacy breach;
+- an unauthorised paid analytical operation;
+- a material lifecycle defect;
+- or your request.
+
+No failed paid operation is retried.
+
+**After each session, reconcile:**
+- allowance against settled spend;
+- open reservations;
+- programme and month;
+- provider cash where available;
+- model, tool and fact-check usage;
+- recognition seconds and synthesis characters;
+- recovery overhead;
+- saved exchanges;
+- latency and interruption diagnostics;
+- the scorecard.
+
+Then decide whether to go on. **Talk needs its own fresh preflight on what is actually left after Chat.** If a preflight refuses, stop: no allowance is lowered or raised, and no safeguard bypassed.

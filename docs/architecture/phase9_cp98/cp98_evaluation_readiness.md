@@ -60,6 +60,26 @@ The alternative, installing the voice extras in CI, would change the workflow an
 
 **Infrastructure incidents during diagnosis.** The container restarted twice today; each time the local PostgreSQL clusters came back with stale pid or lock files and only appeared to run. The affected runs were discarded and the clusters restarted cleanly. Every result above comes from complete runs on verified databases.
 
+## 0a. CI #246 correction and revised authorities: verification before the push (17 Dec 2026)
+
+**Test-only correction (P9-CP98-CI-CORRECTION):**
+- A single helper tells an absent optional SDK (skip) from a broken one (fails loudly).
+- **Environment A** (CI-identical, without the voice extras): collection clean, 7,099 tests; exactly 11 SDK-dependent tests skip; the SDK-independent tests in the same files run.
+- **Environment B** (all extras): the four files pass with no skips (178); real-SDK suites 22/22.
+- No assertion changed.
+
+**Revised authorities (P9-CP98-AUTH-25-35):**
+- Two constants changed, programme maximum US$25.00 and monthly ceiling US$35, with earlier values kept for the records.
+- 20 superseded value expectations updated.
+- 8 new boundary tests through the real launcher and admission paths.
+- 7/7 boundary mutations caught.
+
+**Complete suite in Environment A at the candidate commit:**
+- 7,034 passed, 79 skipped, **1 failed**: `test_backend_cp7_integration::test_computer_only_mixed_and_void_rounds_through_publication`.
+- This is the intermittent championship test recorded under CI #246. It is pre-existing (Phase 8, 2 Dec), untouched, and failed identically before the financial change. It passes in isolation, and it passed in the frozen full-extras regression and in the last green CI (#245).
+- Per the owner's instruction it is **not modified, skipped or weakened**. If it fails in CI, the evidence is preserved and it is investigated separately.
+- Likely cause (not yet established): data or ordering dependence. `champions` is empty only when the leaders have zero points, or when the board lookup by display name ("Championship Dec-26", development stream) finds another championship of the same name created by an earlier test in the same database.
+
 ## 1. Evaluation cost-allocation clarifications
 
 **1.1 The US$0.75 provider-failure contingency.** It is three turns whose usage is unknown, each settled at the whole US$0.30 reservation instead of about US$0.05, so about US$0.25 extra each. Proposed split, roughly by turns:
@@ -71,23 +91,30 @@ The alternative, installing the voice extras in CI, would change the workflow an
 
 Capacity never moves between sessions. Each session has its own `--cap` and is checked separately.
 
-**1.2 Does US$3.00 cover Chat?**
-- **Headroom.** A Chat turn is admitted only while committed + US$0.30 ≤ the ceiling, and a nested fact-check only while committed + US$0.15625 still fits beside its turn. Chat has no voice reservations. Turns therefore run until about **US$2.70** is committed; a fact-check can be refused from about US$2.54.
-- **K7 conservative case:** US$2.65 with contingency. It fits, but **only by about US$0.05**.
-- **Preview-model conservative case:** about US$0.0925 a turn, from stress ratios, 700 output tokens every call and a heavier portfolio mix. Thirty turns would be about US$2.78 plus US$0.25, more than the US$2.70 usable. Chat would then be **shortened by about 2–4 turns**: refused truthfully, never charged.
-- **Conclusion.** US$3.00 covers the expected case comfortably (about US$1.57) and the K7 conservative case narrowly. It does not fully cover the preview-model conservative case. Options are in §1.6.
+**1.2 Allowances (owner-approved, P9-CP98-AUTH-25-35; supersede the earlier US$3.00 / US$3.50 Chat and US$6.00 Talk proposals).** Chat **US$5.00**, Talk **US$10.00**: ceilings, not targets. The workload stays about 30 Chat turns and 20–25 minutes of Talk.
+- **Chat headroom.** A turn is admitted only while committed + US$0.30 fits; a nested fact-check needs US$0.15625 more; Chat has no voice reservations. About **US$4.70** can therefore be used before turns are refused. That covers the more cautious preview-model conservative case (about US$2.78 for 30 turns, + US$0.25 contingency = US$3.03) with about **US$1.67 to spare**, and the K7 conservative case (US$2.65) comfortably.
+- **Talk headroom.** In-flight reservations are the turn (US$0.30), a nested check (US$0.15625) and the open recognition and synthesis reservations. About **US$9.4** is usable against conservative 20–25 minutes of US$3.50–4.25 with contingency.
+- **Contingency** (§1.1) is unchanged: Chat US$0.25, Talk US$0.50.
 
-**1.3 Stopping or shortening if Chat approaches its ceiling.** The page's AI allowance card shows what is left of the session.
-- **At about US$0.60 left** (about two turns): wrap up. Skip the remaining optional scenario items (general chat, the second match) and use the last turns on scorecard areas not yet seen.
-- **Below US$0.456:** Lucy can no longer fact-check, and says so. Ordinary turns continue.
-- **Below US$0.30:** every turn is refused before any call, with the allowance message. Nothing is charged; stop there.
-- Never restart Chat with a new allowance to continue; that needs a new decision.
-- The Talk session is unaffected: separate allowance, separate preflight.
+**1.3 Stopping or shortening.** It is now unlikely to be needed for the planned workload. The rules are unchanged:
+- At about US$0.60 left of a session's allowance, wrap up.
+- Below US$0.456, no fact-checks.
+- Below US$0.30, every turn is refused and nothing is charged.
+- Never restart a session with a new allowance.
+- The higher allowances do not weaken any stopping condition (evaluation plan §12).
 
-**1.4 Does each cap fit the programme when its session starts?** The planning figures (programme left US$10.784278; December left US$14.400258) are not a fresh ledger read. The preflight reads the real figures and refuses a cap that doesn't fit, counting open reservations in full.
-- **Chat start:** 3.00 ≤ 10.784278. Fits.
-- **Talk start:** the programme left is 10.784278 minus the Chat spend. Worst case, Chat spends its full 3.00: 7.784278 ≥ 6.00. Fits. Expected Chat spend (1.57) leaves 9.21.
-- **Month:** both caps together (9.00) fit December's 14.400258. A January start would reset the month but **not** the programme.
+**1.4 Does each cap fit the programme and the month when its session starts?** These are last reported positions, not a fresh ledger read; each preflight reads the real ledger and refuses a cap that doesn't fit, counting open reservations in full.
+
+| Point | Programme (max US$25.00) | December (ceiling US$35) |
+|---|---|---|
+| Last reported | spent 5.715722, **left 19.284278** | spent 15.599742, **left 19.400258** |
+| Chat start (cap 5.00) | fits | fits |
+| Talk start after Chat spent its whole 5.00 (cap 10.00) | 14.284278 left: fits | 14.400258 left: fits |
+| After both allowances fully spent | **4.284278** | **4.400258** |
+| After the evaluation, expected (US$4.30–4.97) | about **14.31–14.98** | about 14.43–15.10 |
+| After the evaluation, conservative incl. contingency (US$6.15–6.90) | about **12.38–13.13** | about 12.50–13.25 |
+
+A January start would reset the month, but **never** the programme. Application accounting is not provider cash: §7 of the evaluation plan reconciles both.
 
 **1.5 Why the 40-turn Chat estimate is lower than the preview's.**
 - Preview: US$2.25 expected, US$3.70 conservative.
@@ -106,14 +133,7 @@ The K4 overhead is included in both. The difference comes from changed assumptio
 
 **Recommendation:** plan Chat against the **higher of the two models**. That is the preview's conservative rate, about US$0.09 a turn, because the K7 representative model has not yet been checked against live usage of the current payload.
 
-**1.6 Chat allocation options (owner decision; no ceiling changes in either).**
-
-| Option | Chat cap | Talk cap | Total of caps | Covers |
-|---|---|---|---|---|
-| **A** (as preferred) | US$3.00 | US$6.00 | US$9.00 | Expected and K7 conservative. Under the preview conservative model Chat may stop about 2–4 turns early, which is accepted and truthful |
-| **B** | US$3.50 | US$6.00 | US$9.50 | The preview conservative model with contingency (about US$3.03 + US$0.30 headroom) |
-
-**The independent reviewer's preference (A) is workable.** B is offered only if the owner prefers not to risk a shortened Chat.
+**1.6 Allocation.** Settled by the owner: Chat US$5.00, Talk US$10.00 (§1.2). The earlier options A (US$3.00) and B (US$3.50) are superseded.
 
 **1.7 Simulated durations: how they relate.**
 - **Total simulated duration** = owner listening gaps + Lucy's speech (synthesised characters ÷ about 14 per second). Model processing is simulated as **zero time**.
@@ -180,8 +200,7 @@ The K4 overhead is included in both. The difference comes from changed assumptio
 | F2 | **Privacy verification**: no raw audio, no interim recognition persisted, no content in logs, no browser storage, provider retention | Offline accepted (K-series) | A live checklist on the evaluation's own records | **Yes** (reconcile, diagnostics, page storage) | No | No | 0.5–1 |
 | F3 | **Financial reconciliation** including voice units and provider cash | `reconcile` implemented | Live reconciliation; Run 3 cash reconciliation still outstanding | **Yes**, after the session | No | No | 1 |
 | F4 | **Integrated verification**: one consolidated CI run | Run #246 on `e75e74d` **failed at collection** (§0: test-only defects; correction proposed) | A green CI after the correction, then a final CI after the Stage C/D changes | — | — | No | CI machine time only |
-| F5 | **Gate L1 acceptance** (D11; Stage A §12 L1): both first-audio measures and interruption against the targets, no functional regression, spend within its cap and reconciled, natural conversation as an explicit criterion | Attempted three times; not accepted | One valid live session with the K-series fixes | **Yes, if the owner designates tomorrow's Talk segment as the Gate L1 re-run** in the execution authority. Its cap is the US$6.00 allowance; no separate probe is needed | No | No | Inside C1 + 1 (record) |
-| F6 | **CP9.8 closure**: owner acceptance of Gate L1 and Stages C, D and F, decision records, closure report | Open | Everything above | — | — | — | 2–4 |
+| F5 | **Gate L1 acceptance** (D11; Stage A §12 L1): both first-audio measures and interruption against the targets, no functional regression, spend within its cap and reconciled, natural conversation as an explicit criterion | Attempted three times; not accepted | One valid live session with the K-series fixes | **Yes, if the owner designates tomorrow's Talk segment as the Gate L1 re-run** in the execution authority. Its cap is the US$10.00 Talk allowance (P9-CP98-AUTH-25-35).8 closure**: owner acceptance of Gate L1 and Stages C, D and F, decision records, closure report | Open | Everything above | — | — | — | 2–4 |
 
 **Satisfied by K1–K7, not reopened:**
 - the lifecycle (Stop, Wait, Resume, recovery, corrections, expiry);
@@ -245,7 +264,13 @@ None of these is folded into tomorrow, and no research or reassessment is added.
    - a region comparison only if C2 calls for it.
 4. **Closure:** final CI, decision records, CP9.8 acceptance (F4–F6).
 
-This plans **two paid live sessions in total** from now, plus the cents-level recognition run, instead of separate sessions per stage.
+**Evaluation rounds and launcher sessions.**
+- Tomorrow's evaluation round is **two separate launcher sessions**: Chat, then Talk.
+- A later round holds the final combined rehearsal; it may itself need more than one launcher session.
+- The recognition-only test is authorised separately.
+- A region comparison and any refinement testing happen only if the evidence calls for them.
+
+So at least two more evaluation rounds are planned, but **not** necessarily only two provider-billed launcher sessions.
 
 ## 4. Remaining effort (planning estimates, not measured)
 
@@ -294,12 +319,12 @@ All commands are one line, ASCII, macOS zsh, and stop at the first failure. **St
 4. **Chat preflight** (read only; every line `OK`):
 
    ```bash
-   cd ~/Desktop/diski9-p9 && uv run --no-sync python -m diski9.lucy.live_session preflight --cap 3.00
+   cd ~/Desktop/diski9-p9 && uv run --no-sync python -m diski9.lucy.live_session preflight --cap 5.00
    ```
 5. **Only with execution authority, start Chat**, then end it at a natural point or by §1.3, and reconcile:
 
    ```bash
-   cd ~/Desktop/diski9-p9 && uv run --no-sync python -m diski9.lucy.live_session start --cap 3.00
+   cd ~/Desktop/diski9-p9 && uv run --no-sync python -m diski9.lucy.live_session start --cap 5.00
    ```
 
    ```bash
@@ -308,12 +333,12 @@ All commands are one line, ASCII, macOS zsh, and stop at the first failure. **St
 6. **Talk preflight**, which reads the programme after Chat:
 
    ```bash
-   cd ~/Desktop/diski9-p9 && uv run --no-sync python -m diski9.lucy.live_session preflight --voice --cap 6.00
+   cd ~/Desktop/diski9-p9 && uv run --no-sync python -m diski9.lucy.live_session preflight --voice --cap 10.00
    ```
 7. **Only with execution authority, start Talk**, then reconcile:
 
    ```bash
-   cd ~/Desktop/diski9-p9 && uv run --no-sync python -m diski9.lucy.live_session start --voice --cap 6.00
+   cd ~/Desktop/diski9-p9 && uv run --no-sync python -m diski9.lucy.live_session start --voice --cap 10.00
    ```
 
    ```bash
@@ -325,8 +350,9 @@ All commands are one line, ASCII, macOS zsh, and stop at the first failure. **St
 
 ## 6. Owner decisions for the execution authority
 
-1. **Chat allowance:** A (US$3.00) or B (US$3.50). Talk is US$6.00 in both.
-2. **Fact-checks:** Option B (bounded autonomous) confirmed for both segments.
-3. **Gate L1:** designate the Talk segment as the Gate L1 re-run, against the unchanged targets and exceptions.
-4. **Scenario-guide additions** (§3): about 10 natural cut-ins; one unclicked spoken reconsideration.
-5. **The execution authority itself**: commit, allowances, and confirmation of the provider checks.
+1. **Allowances** are settled: Chat US$5.00, Talk US$10.00 (P9-CP98-AUTH-25-35).
+2. **Fact-checks:** confirm Option B (bounded autonomous) for both sessions.
+3. **Gate L1:** confirm the Talk session as the Gate L1 re-run, against the unchanged targets and exceptions. Designation does not imply acceptance.
+4. **The scenario-guide additions** (§3): about 10 natural cut-ins, never manufactured; one unclicked spoken reconsideration.
+5. **The residual capacity risk:** confirm it (P9-CP98-CAPACITY-RESIDUAL-K7).
+6. **The execution authority itself:** the CI-tested commit, the provider checks reconciled against the application allowances, and both preflights passing.
