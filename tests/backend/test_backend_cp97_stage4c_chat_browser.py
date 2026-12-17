@@ -43,6 +43,13 @@ const { chromium } = require('playwright');
   const tx = () => p.locator('.lucy-page .lucy-transcript').innerText();
   await box.fill(MESSAGE);
   await p.locator('.lucy-page .lucy-send').click();
+  // CI #247: the page draws the owner's message (with Thinking) asynchronously after the
+  // click; sampling starts once that draw is seen. Bounded well inside the 3 s turn, so the
+  // samples still cover the turn in flight; never drawn within it: the journey fails
+  const sent = Date.now();
+  await p.waitForFunction((m) => { const t = document.querySelector('.lucy-page .lucy-transcript');
+    return !!t && t.innerText.includes(m); }, MESSAGE, { timeout: DRAW_MS, polling: 'raf' });
+  out.drawnMs = Date.now() - sent;
   out.samples = [];
   for (let i = 0; i < 10; i++) {          // about 2.5 s while the turn runs
     const t = await tx();
@@ -100,7 +107,7 @@ def _run(engine, tmp_path, mode, *, repeat=False, message="Does that change the 
     srv, base = _serve(create_app(data, lucy=svc))
     try:
         head = (f"const BASE = '{base}'; const MESSAGE = {json.dumps(message)}; "
-                f"const REPEAT = {json.dumps(repeat)};\n")  # fmt: skip
+                f"const REPEAT = {json.dumps(repeat)}; const DRAW_MS = {DRAW_MS};\n")  # fmt: skip
         out = _node(JOURNEY, head)
     finally:
         srv.shutdown()
@@ -108,7 +115,15 @@ def _run(engine, tmp_path, mode, *, repeat=False, message="Does that change the 
     return out, calls
 
 
+# CI #247: the longest the page may take to draw the owner's message after Send. Bounded
+# well inside the 3 s turn (``_page``), so the 10 samples (about 2.5 s) still run while it
+# is in flight; a message that never appears fails the journey
+DRAW_MS = 1000
+
+
 def _visible_throughout(out):
+    assert 0 <= out["drawnMs"] <= DRAW_MS, out["drawnMs"]
+    assert len(out["samples"]) == 10
     assert all(s["owner"] and s["thinking"] for s in out["samples"]), out["samples"]
 
 
