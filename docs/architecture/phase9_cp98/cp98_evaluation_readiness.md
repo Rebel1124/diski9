@@ -60,6 +60,38 @@ The alternative, installing the voice extras in CI, would change the workflow an
 
 **Infrastructure incidents during diagnosis.** The container restarted twice today; each time the local PostgreSQL clusters came back with stale pid or lock files and only appeared to run. The affected runs were discarded and the clusters restarted cleanly. Every result above comes from complete runs on verified databases.
 
+## 0b. Push and integrated CI #247 (17 Dec 2026)
+
+**Push:** fast-forward `e75e74d..8038628` after the pre-push checks:
+- product code differs from `d693d17` **only** in the two authority constants and their comments;
+- no dependency, workflow or migration change (`app_0016`);
+- the sensitive-data scan was clean;
+- no deployment step exists.
+
+**CI run #247**, ID 50094966812, `workflow_dispatch` on `8038628c6c1e20a9df2a66cd1fec883bc2108ea7`, which is exactly the pushed commit. It ran 15:57:26Z–17:06:42Z; the test step took 1:07:52. **Result: FAILURE, 1 test.**
+- Lint, formatting, migrations, Supabase Auth and Node set-up: passed.
+- Test suite: **7,092 passed, 21 skipped, 1 failed, 0 errors.**
+- **The CI #246 collection failure is resolved:** collection was clean and the 11 SDK tests skipped as designed.
+- **The intermittent championship test passed.**
+
+**The failure:** `tests/backend/test_backend_cp97_stage4c_chat_browser.py::test_a_crash_gives_the_message_back`, from CP9.7 Stage 4C (`d4556ad`, 14 Dec).
+- The assertion is that the owner's message and "Thinking" are visible in every one of 10 samples while a crashing turn runs.
+- **Sample 0 was `{owner: False, thinking: False}`**; samples 1–9 were all correct. The message then went back into the box as designed.
+- The test reads the transcript **immediately** after clicking Send, with no wait for the page's optimistic draw. On the CI runner the first read came before the draw.
+
+**Diagnosis: a timing race in the test.**
+- It does not reproduce locally: 6/6 passes in the CI-equivalent environment, 3 of them under heavy CPU load. It passed in today's frozen regression, the CI-equivalent complete run and the last green CI (#245).
+- It is unrelated to the optional-dependency guards and the financial authorities. Neither touches the page's send path; the demo's usage text is the only visible change, in another component.
+- **Not excluded:** K5's page changes (pushed at `e75e74d`; not exercised by CI before today because #246 stopped at collection) may add a few milliseconds before that draw. The **product behaviour the test protects held throughout the turn** (samples 1–9).
+- Classification: a **test defect** (timing), exposed in CI. It is not a product defect, as far as the evidence shows.
+
+**Proposed narrow correction (test-only; not applied, needs separate authority):**
+- Before sampling, wait for the owner's message to appear (`waitForFunction` on the transcript containing it, a few seconds at most). The 10 samples then check that it **stays** visible with "Thinking" throughout the turn, which is the test's stated purpose.
+- No assertion is weakened: a message that never appeared, or vanished mid-turn, still fails.
+- Effort: minutes, then one further integrated CI run (about 70 minutes).
+
+**Status:** integrated CI is **not green**. The evaluation's precondition of "successful integrated CI" is therefore not met at `8038628`. Options for the owner are in §6.
+
 ## 0a. CI #246 correction and revised authorities: verification before the push (17 Dec 2026)
 
 **Test-only correction (P9-CP98-CI-CORRECTION):**
@@ -356,3 +388,4 @@ All commands are one line, ASCII, macOS zsh, and stop at the first failure. **St
 4. **The scenario-guide additions** (§3): about 10 natural cut-ins, never manufactured; one unclicked spoken reconsideration.
 5. **The residual capacity risk:** confirm it (P9-CP98-CAPACITY-RESIDUAL-K7).
 6. **The execution authority itself:** the CI-tested commit, the provider checks reconciled against the application allowances, and both preflights passing.
+7. **CI #247 (§0b):** authorise the test-only timing correction and one further integrated CI run. Its 70 minutes can overlap tomorrow's provider checks, Mac update and profile set-up. The evaluation would use the commit that run tests; its product code is identical to `8038628`. Alternatively, accept `8038628` with this one documented test-timing failure as an explicit exception; that is not recommended.
