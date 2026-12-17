@@ -307,41 +307,50 @@ def test_the_timeline_path_is_given_to_talk_sessions_only():
 
 # ------------------------------------------------------------------ the programme check
 def check(cap, spent="5.715722", open_="0", month="15.599742", running=0):
-    # CP9.8 K6: the last reported settled position (programme US$5.715722, December
-    # US$15.599742), under the US$16.50 programme maximum and the US$30 ceiling (P9-CP98-K6).
+    # The last reported settled position (programme US$5.715722, December US$15.599742),
+    # under the US$25.00 programme maximum and the US$35 ceiling (P9-CP98-AUTH-25-35; US$16.50
+    # and US$30 from K6).
     # Planning figures only: the preflight reads the real ledger.
     return L.programme_check(Decimal(cap), programme_spent=Decimal(spent),
                              open_usd=Decimal(open_), month_committed=Decimal(month),
                              running_research=running)  # fmt: skip
 
 
-def test_the_programme_maximum_is_the_approved_sixteen_fifty():
-    assert Decimal("16.50") == L.PROGRAMME_MAX_USD  # US$6.50 before K6
+def test_the_programme_maximum_is_the_approved_twenty_five():
+    # P9-CP98-AUTH-25-35 (owner); earlier maxima kept for the records only
+    assert Decimal("25.00") == L.PROGRAMME_MAX_USD
+    assert (Decimal("5.5675"), Decimal("6.50"), Decimal("16.50")) == L.PREVIOUS_PROGRAMME_MAX_USD
+    assert L.PROGRAMME_ANCHOR == "2026-12-14T10:37:12+00:00"  # the same programme
+    assert Decimal("1.023722") == L.PROGRAMME_BEFORE_ANCHOR_USD
 
 
-def test_the_last_reported_position_leaves_room_for_the_representative_allowance():
-    figures, problems = check("6.00")
+def test_the_last_reported_position_leaves_room_for_the_evaluation_allowances():
+    figures, problems = check("5.00")  # the comprehensive Chat allowance
     assert problems == []
-    assert figures["programme_left_usd"] == "10.784278"  # US$10 more, not a new programme
-    assert figures["month_left_usd"] == "14.400258"
-    assert figures["effective_allowance_usd"] == "6.00"
-    assert check("4.00")[1] == []  # the proposed personality preview allowance
+    assert figures["programme_left_usd"] == "19.284278"  # 25.00 - 5.715722: the same programme
+    assert figures["month_left_usd"] == "19.400258"  # 35 - 15.599742
+    assert figures["effective_allowance_usd"] == "5.00"
+    assert check("10.00")[1] == [] and check("6.00")[1] == []  # Talk; representative Talk
+    # Talk after a Chat session that spent its whole US$5.00: both still fit exactly enough
+    figures, problems = check("10.00", spent="10.715722", month="20.599742")
+    assert problems == []
+    assert (figures["programme_left_usd"], figures["month_left_usd"]) == ("14.284278", "14.400258")
 
 
 def test_a_cap_above_the_programme_left_is_refused_not_lowered():
-    _, problems = check("10.00", spent="7.00")  # 16.50 - 7.00 = 9.50 left
+    _, problems = check("10.00", spent="15.50")  # 25.00 - 15.50 = 9.50 left
     assert problems and "programme allowance" in problems[0]
 
 
 def test_open_reservations_count_at_their_full_amount():
-    assert check("6.00", spent="10.00", open_="0.50")[1] == []  # exactly 6.00 left
-    _, problems = check("6.00", spent="10.00", open_="0.500001")
-    assert problems  # 16.50 - 10.00 - 0.500001 = 5.999999 < 6.00
+    assert check("6.00", spent="18.50", open_="0.50")[1] == []  # exactly 6.00 left
+    _, problems = check("6.00", spent="18.50", open_="0.500001")
+    assert problems  # 25.00 - 18.50 - 0.500001 = 5.999999 < 6.00
 
 
 def test_the_month_left_also_binds():
-    assert check("5.50", spent="1.0", month="24.50")[1] == []  # exactly the month left
-    _, problems = check("5.51", spent="1.0", month="24.50")
+    assert check("5.50", spent="1.0", month="29.50")[1] == []  # exactly the month left (35)
+    _, problems = check("5.51", spent="1.0", month="29.50")
     assert problems and "month allowance" in problems[0]
 
 

@@ -48,7 +48,7 @@ Safeguards:
   most an unknown-usage settlement can charge) and any running research. The session's
   allowance (``--cap``) must fit inside both the remaining programme allowance and the
   remaining month (the application ceiling less month-to-date commitments); otherwise
-  nothing starts and the owner decides. Programme maximum US$16.50 since K6. The cap
+  nothing starts and the owner decides. Programme maximum US$25.00 (P9-CP98-AUTH-25-35). The cap
   becomes the session ceiling as before, so the lowest
   applicable allowance is what every reservation is checked against.
 * One evaluation session at a time: ``start`` holds a PostgreSQL advisory lock on the
@@ -108,9 +108,12 @@ EVALUATION_SESSION_TTS_CHARS = 50_000
 # US$5.5675 until 16 Dec 2026; US$6.50 from P9-CP98-L1-CORR-AUTH (owner); US$16.50 from
 # P9-CP98-K6 (owner, 17 Dec 2026: US$10.00 more of programme capacity, the same programme -
 # the anchor and every charge since it still count; a new month never replenishes it).
-# Raising it does not authorise a paid session: each evaluation still needs its own
-# authorisation and preflight.
-PROGRAMME_MAX_USD = Decimal("16.50")
+# US$25.00 from P9-CP98-AUTH-25-35 (owner, 17 Dec 2026: the same programme again - anchor,
+# history and every charge since unchanged). Raising it does not authorise a paid session:
+# each evaluation still needs its own authorisation and preflight.
+PROGRAMME_MAX_USD = Decimal("25.00")
+# earlier programme maxima, for the records only (never enforced again)
+PREVIOUS_PROGRAMME_MAX_USD = (Decimal("5.5675"), Decimal("6.50"), Decimal("16.50"))
 PROGRAMME_ANCHOR = "2026-12-14T10:37:12+00:00"
 PROGRAMME_BEFORE_ANCHOR_USD = Decimal("1.023722")
 SESSION_LOCK = "diski9.evaluation.session"  # one launcher session at a time

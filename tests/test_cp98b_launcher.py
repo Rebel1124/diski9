@@ -65,7 +65,8 @@ def test_a_probe_cap_can_only_lower_the_session_cap():
         with pytest.raises(ValueError):
             L.probe_cap(bad)
     assert L.session_ceiling(Decimal("12.80"), L.probe_cap("1.00")) == Decimal("13.80")
-    assert L.session_ceiling(Decimal("29.50"), L.probe_cap("1.00")) == Decimal("30")  # never above
+    # never above the authority (US$35, P9-CP98-AUTH-25-35; US$30 from K6)
+    assert L.session_ceiling(Decimal("34.50"), L.probe_cap("1.00")) == Decimal("35")
 
 
 def test_the_cap_option_reaches_the_checks_only_when_given(monkeypatch):

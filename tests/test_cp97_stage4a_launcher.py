@@ -167,7 +167,8 @@ def test_the_switch_is_written_to_no_file_and_the_record_holds_only_a_boolean():
 def test_unchanged_safeguards():
     from diski9.match_research.budget import APPLICATION_CEILING_USD
 
-    # K6 (P9-CP98-K6): maximum session allowance US$10.00, ceiling US$30 (US$3.00 / US$20)
+    # maximum session allowance US$10.00 (US$3.00 before K6); ceiling US$35
+    # (P9-CP98-AUTH-25-35; US$30 from K6, US$20 before)
     assert L.EVAL_DATABASE == "diski9_phase9" and Decimal("10.00") == L.SESSION_CAP_USD
-    assert Decimal("30") == APPLICATION_CEILING_USD and L.SESSION_LIMITS_PROFILE == "dev"
+    assert Decimal("35") == APPLICATION_CEILING_USD and L.SESSION_LIMITS_PROFILE == "dev"
     assert "DISKI9_" in L.STRIP and tuple(CREDS) == L.LIVE_KEYS

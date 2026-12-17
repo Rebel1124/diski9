@@ -42,9 +42,10 @@ def test_the_revised_values_and_what_stays_unchanged():
     from diski9.lucy import engine as E
     from diski9.research_providers import pricing
 
-    assert Decimal("30") == budget.APPLICATION_CEILING_USD
+    # P9-CP98-AUTH-25-35 (owner) superseded K6's US$30 and US$16.50; the rest is K6's
+    assert Decimal("35") == budget.APPLICATION_CEILING_USD
     assert Decimal("24") == budget.MONTHLY_REVIEW_POINT_USD
-    assert Decimal("16.50") == L.PROGRAMME_MAX_USD
+    assert Decimal("25.00") == L.PROGRAMME_MAX_USD
     assert Decimal("10.00") == L.SESSION_CAP_USD
     assert Decimal("6.00") == L.REPRESENTATIVE_TALK_ALLOWANCE_USD
     assert L.EVALUATION_SESSION_TTS_CHARS == VB.MAX_SESSION_TTS_CHARS == 50_000
@@ -119,30 +120,31 @@ def test_open_reservations_count_against_the_session_and_the_month():
 
 
 def test_the_allowance_never_overrides_the_programme_the_month_or_the_authority():
-    # programme: US$16.50 - 6.00 spent - 0.60 open = 9.90 < 10.00
-    _, problems = L.programme_check(Decimal("10.00"), programme_spent=Decimal("6.00"),
+    # programme: US$25.00 - 14.50 spent - 0.60 open = 9.90 < 10.00
+    _, problems = L.programme_check(Decimal("10.00"), programme_spent=Decimal("14.50"),
                                     open_usd=Decimal("0.60"), month_committed=Decimal("0"),
                                     running_research=0)  # fmt: skip
     assert problems and "programme allowance" in problems[0]
-    # month: 30 - 24.000001 committed = 5.999999 < 6.00
+    # month: 35 - 29.000001 committed = 5.999999 < 6.00
     _, problems = L.programme_check(Decimal("6.00"), programme_spent=Decimal("1"),
                                     open_usd=Decimal("0"),
-                                    month_committed=Decimal("24.000001"),
+                                    month_committed=Decimal("29.000001"),
                                     running_research=0)  # fmt: skip
     assert problems and "month allowance" in problems[0]
-    # the authority: month to date + allowance can never pass US$30
-    assert L.session_ceiling(Decimal("25"), Decimal("10.00")) == Decimal("30")
+    # the authority: month to date + allowance can never pass US$35
+    assert L.session_ceiling(Decimal("30"), Decimal("10.00")) == Decimal("35")
+    assert L.session_ceiling(Decimal("25"), Decimal("10.00")) == Decimal("35")
 
 
 def test_a_new_month_never_replenishes_the_programme():
     """The programme is read from the ledger since its anchor, whatever the month: on
     1 January the month restarts at zero but what the programme has left does not."""
-    spent = Decimal("15.90")
+    spent = Decimal("24.40")
     figures, problems = L.programme_check(Decimal("1.00"), programme_spent=spent,
                                           open_usd=Decimal("0"),
                                           month_committed=Decimal("0"),  # a new month
                                           running_research=0)  # fmt: skip
-    assert figures["month_left_usd"] == "30.000000"
+    assert figures["month_left_usd"] == "35.000000"
     assert figures["programme_left_usd"] == "0.600000" and problems
     src = L.programme_position.__code__.co_consts
     assert not any("month" in str(x).lower() for x in src)  # no month bound in the read
@@ -158,7 +160,7 @@ def test_the_review_point_is_a_notice_never_a_refusal(tmp_path, monkeypatch, cap
     out = capsys.readouterr().out
     assert c is not None  # admitted: informational only
     assert "NOTICE the US$24 monthly review point could be reached" in out
-    assert "never above US$30" in out and "US$20" not in out.replace("US$20.00", "")
+    assert "never above US$35" in out and "US$30" not in out.replace("US$30.00", "")
     c = L.checks(cap=Decimal("3.99"))
     assert c is not None and "review point" not in capsys.readouterr().out
 
@@ -354,7 +356,7 @@ def test_reconciliation_uses_the_sessions_own_allowance_and_synthesis():
     assert checks["within_session_cap"]["ok"]
     assert "of the US$6.00 session cap" in checks["within_session_cap"]["detail"]
     assert checks["within_synthesis_allowance"]["ok"]
-    assert checks["within_programme_max"]["detail"].endswith("of US$16.50")
+    assert checks["within_programme_max"]["detail"].endswith("of US$25.00")
     over = {c["name"]: c for c in L.reconcile_checks(
         _summary(charged_usd="6.000001", synthesis_characters=50_001), ACC, PROG, None, None,
         marker)}  # fmt: skip

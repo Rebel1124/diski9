@@ -33,15 +33,15 @@ def test_sign_in_settings_are_allowlisted():
 
 def test_session_ceiling_is_month_to_date_plus_cap_never_above_the_authority():
     # K6: the allowance is explicit (no default), exact to the ledger's precision (never
-    # rounded up) and never above the US$30 authority
+    # rounded up) and never above the US$35 authority (P9-CP98-AUTH-25-35; US$30 from K6)
     cap = Decimal("3.00")
     assert L.session_ceiling(Decimal("1.234"), cap) == Decimal("4.234")
     assert L.session_ceiling(Decimal("1.2345678"), cap) == Decimal("4.234567")  # down
     assert L.session_ceiling(Decimal("0"), cap) == Decimal("3.00")
-    assert L.session_ceiling(Decimal("28.50"), cap) == Decimal("30")
+    assert L.session_ceiling(Decimal("33.50"), cap) == Decimal("35")
     from diski9.match_research.budget import require_authorised_ceiling
 
-    assert require_authorised_ceiling(str(L.session_ceiling(Decimal("29.99"), cap))) <= 30
+    assert require_authorised_ceiling(str(L.session_ceiling(Decimal("34.99"), cap))) <= 35
 
 
 def test_child_environment_strips_voice_and_football_keys():

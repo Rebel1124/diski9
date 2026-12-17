@@ -86,13 +86,17 @@ LOOKUP_ABANDON_AFTER_S = 300
 # checked against. Lucy is owner-only (``lucy.research`` entitlement) and runs only under the
 # owner's evaluation launcher, which sets month-to-date + the session's own allowance (never
 # the authority itself); no deployment sets the variable. No public or beta exposure.
-APPLICATION_CEILING_USD = Decimal("30")
+# CP9.8 (P9-CP98-AUTH-25-35, owner, 17 Dec 2026): US$30 -> US$35, same scope and checks.
+APPLICATION_CEILING_USD = Decimal("35")
 # earlier authorities, for the records only (never enforced again)
-PREVIOUS_APPLICATION_CEILINGS_USD = (Decimal("20"),)  # 10 Dec 2026 - 17 Dec 2026 (P9-CEILING-20)
+PREVIOUS_APPLICATION_CEILINGS_USD = (
+    Decimal("20"),  # 10 Dec 2026 - 17 Dec 2026 (P9-CEILING-20)
+    Decimal("30"),  # 17 Dec 2026, K6 (P9-CP98-K6) until P9-CP98-AUTH-25-35
+)
 # the US$10 ceiling that applied to C2a, C2b, C3-L and the final C3 calibration (records)
 HISTORICAL_APPLICATION_CEILING_USD = Decimal("10")
-# informational monthly review point (80 % of the ceiling): a notice, never a cutoff or gate
-# (K6: US$16 -> US$24 with the ceiling)
+# informational monthly review point: a notice, never a cutoff or gate (K6: US$16 -> US$24
+# with the US$30 ceiling; retained at US$24 by the owner when the ceiling became US$35)
 MONTHLY_REVIEW_POINT_USD = Decimal("24")
 
 

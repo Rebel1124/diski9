@@ -27,12 +27,13 @@ USER = str(uuid.uuid4())
 
 # ------------------------------------------------------------------ ceiling authority
 def test_single_authority_values():
-    # CP9.8 K6 (P9-CP98-K6): US$30 and the US$24 review point (US$20 / US$16 before)
-    assert Decimal("30") == budget.APPLICATION_CEILING_USD
-    assert (Decimal("20"),) == budget.PREVIOUS_APPLICATION_CEILINGS_USD
+    # P9-CP98-AUTH-25-35 (owner): US$35, the US$24 review point retained by the owner
+    # (US$30 from K6, US$20 before; the review point is no longer tied to 80 % of the ceiling)
+    assert Decimal("35") == budget.APPLICATION_CEILING_USD
+    assert (Decimal("20"), Decimal("30")) == budget.PREVIOUS_APPLICATION_CEILINGS_USD
     assert Decimal("10") == budget.HISTORICAL_APPLICATION_CEILING_USD
     assert Decimal("24") == budget.MONTHLY_REVIEW_POINT_USD
-    assert budget.APPLICATION_CEILING_USD * Decimal("0.8") == budget.MONTHLY_REVIEW_POINT_USD
+    assert budget.MONTHLY_REVIEW_POINT_USD < budget.APPLICATION_CEILING_USD
     assert budget.BudgetConfig().monthly_ceiling_usd == Decimal("50")  # P9-D7 default kept
     # the closed C2/C3 runners keep their historical pin, read from the authority
     assert c2a.C2A_APPLICATION_CEILING_USD is budget.HISTORICAL_APPLICATION_CEILING_USD
@@ -42,12 +43,14 @@ def test_single_authority_values():
     )  # historical, records unchanged
 
 
-@pytest.mark.parametrize("raw", ["30", "20", "10", "0.50", " 30 "])
+@pytest.mark.parametrize("raw", ["35", "30", "20", "10", "0.50", " 35 "])
 def test_guard_accepts_explicit_values_up_to_the_authority(raw):
     assert budget.require_authorised_ceiling(raw) == Decimal(raw.strip())
 
 
-@pytest.mark.parametrize("raw", [None, "", "abc", "0", "-1", "NaN", "Infinity", "30.01", "50"])
+@pytest.mark.parametrize(
+    "raw", [None, "", "abc", "0", "-1", "NaN", "Infinity", "35.01", "35.000001", "50"]
+)
 def test_guard_fails_closed(raw):
     with pytest.raises(budget.CeilingNotAuthorised):
         budget.require_authorised_ceiling(raw)
@@ -64,7 +67,7 @@ def test_production_runtime_refuses_an_unset_or_excessive_ceiling(monkeypatch):
         "diski9.research_providers.openai_responses.build_client",
         lambda: pytest.fail("must refuse before building a client"),
     )
-    for value in (None, "50", "30.01"):
+    for value in (None, "50", "35.01"):
         if value is None:
             monkeypatch.delenv("LUCY_MONTHLY_BUDGET_USD", raising=False)
         else:
