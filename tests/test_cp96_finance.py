@@ -27,9 +27,12 @@ USER = str(uuid.uuid4())
 
 # ------------------------------------------------------------------ ceiling authority
 def test_single_authority_values():
-    assert Decimal("20") == budget.APPLICATION_CEILING_USD
+    # CP9.8 K6 (P9-CP98-K6): US$30 and the US$24 review point (US$20 / US$16 before)
+    assert Decimal("30") == budget.APPLICATION_CEILING_USD
+    assert (Decimal("20"),) == budget.PREVIOUS_APPLICATION_CEILINGS_USD
     assert Decimal("10") == budget.HISTORICAL_APPLICATION_CEILING_USD
-    assert Decimal("16") == budget.MONTHLY_REVIEW_POINT_USD
+    assert Decimal("24") == budget.MONTHLY_REVIEW_POINT_USD
+    assert budget.APPLICATION_CEILING_USD * Decimal("0.8") == budget.MONTHLY_REVIEW_POINT_USD
     assert budget.BudgetConfig().monthly_ceiling_usd == Decimal("50")  # P9-D7 default kept
     # the closed C2/C3 runners keep their historical pin, read from the authority
     assert c2a.C2A_APPLICATION_CEILING_USD is budget.HISTORICAL_APPLICATION_CEILING_USD
@@ -39,12 +42,12 @@ def test_single_authority_values():
     )  # historical, records unchanged
 
 
-@pytest.mark.parametrize("raw", ["20", "10", "0.50", " 20 "])
+@pytest.mark.parametrize("raw", ["30", "20", "10", "0.50", " 30 "])
 def test_guard_accepts_explicit_values_up_to_the_authority(raw):
     assert budget.require_authorised_ceiling(raw) == Decimal(raw.strip())
 
 
-@pytest.mark.parametrize("raw", [None, "", "abc", "0", "-1", "NaN", "Infinity", "20.01", "50"])
+@pytest.mark.parametrize("raw", [None, "", "abc", "0", "-1", "NaN", "Infinity", "30.01", "50"])
 def test_guard_fails_closed(raw):
     with pytest.raises(budget.CeilingNotAuthorised):
         budget.require_authorised_ceiling(raw)
@@ -61,7 +64,7 @@ def test_production_runtime_refuses_an_unset_or_excessive_ceiling(monkeypatch):
         "diski9.research_providers.openai_responses.build_client",
         lambda: pytest.fail("must refuse before building a client"),
     )
-    for value in (None, "50", "25"):
+    for value in (None, "50", "30.01"):
         if value is None:
             monkeypatch.delenv("LUCY_MONTHLY_BUDGET_USD", raising=False)
         else:
@@ -71,11 +74,11 @@ def test_production_runtime_refuses_an_unset_or_excessive_ceiling(monkeypatch):
 
 
 def test_review_point_is_informational_not_a_cutoff():
-    c = budget.BudgetConfig(monthly_ceiling_usd=Decimal("20"))
-    state = budget.BudgetState(month_cap_used=Decimal("17"))  # past the review point
+    c = budget.BudgetConfig(monthly_ceiling_usd=Decimal("30"))
+    state = budget.BudgetState(month_cap_used=Decimal("25"))  # past the review point
     budget.check(state, _res(JAN_LATE, c))  # still admitted: only the ceiling refuses
-    assert budget.review_point_reached(Decimal("16")) and not budget.review_point_reached(
-        Decimal("15.99")
+    assert budget.review_point_reached(Decimal("24")) and not budget.review_point_reached(
+        Decimal("23.99")
     )
 
 

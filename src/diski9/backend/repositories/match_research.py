@@ -513,6 +513,20 @@ class PostgresResearchRepository:
             self._settle_row(conn, None, settlement, at)
             return True
 
+    def tts_rows_since(self, since, *, user_id) -> list[dict]:
+        """CP9.8 K6: this owner's synthesis reservations made since ``since`` and their
+        settlements (read only; one statement)."""
+        self._owner(user_id)
+        with self._tx() as conn:
+            rows = conn.execute(text(
+                "SELECT r.operation, r.units FROM match_research.usage_ledger r "
+                "WHERE r.user_id = :u AND r.operation = 'tts' AND r.units->>'lookup_id' IN ("
+                "SELECT x.units->>'lookup_id' FROM match_research.usage_ledger x "
+                "WHERE x.user_id = :u AND x.operation = 'tts' "
+                "AND x.units->>'kind' = 'reservation' AND x.at >= :t)"),
+                {"u": self.user_id, "t": since}).mappings().all()  # fmt: skip
+            return [dict(r) for r in rows]
+
     def reconcile_abandoned(self, now, config, *, user_id, reconcile) -> list[str]:
         self._owner(user_id)
         with self._tx() as conn:

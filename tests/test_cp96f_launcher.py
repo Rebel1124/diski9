@@ -234,10 +234,11 @@ def test_launcher_refuses_busy_ports_and_strips_provider_keys(tmp_path, monkeypa
         creds={"OPENAI_API_KEY": "o", "LIVEKIT_URL": "wss://x", "LIVEKIT_API_KEY": "k",
                "LIVEKIT_API_SECRET": "s" * 40},
         auth={}, appdb_url="postgresql+psycopg://u@h/diski9_phase9", store_url="sqlite:///f",
-        secret="x" * 48, ceiling=L.session_ceiling(L.Decimal("9.029403")),
+        secret="x" * 48, ceiling=L.session_ceiling(L.Decimal("9.029403"), L.Decimal("3.00")),
     )  # fmt: skip
     assert env["LUCY_RESEARCH_ENABLED"] == "1" and env["LUCY_LIMITS_PROFILE"] == "dev"
-    assert env["LUCY_MONTHLY_BUDGET_USD"] == "12.03"
+    # K6: exact to the ledger precision (was "12.03": rounded UP, 0.000597 above the cap)
+    assert env["LUCY_MONTHLY_BUDGET_USD"] == "12.029403"
     for k in ("DEEPGRAM_API_KEY", "CARTESIA_API_KEY", "DISKI9_API_FOOTBALL_KEY"):
         assert k not in env
     with socket.socket() as s:
@@ -247,10 +248,12 @@ def test_launcher_refuses_busy_ports_and_strips_provider_keys(tmp_path, monkeypa
 
 
 def test_session_cap_and_application_ceiling_unchanged():
+    # CP9.8 K6 (P9-CP98-K6): maximum session allowance US$10.00 (never a default; --cap is
+    # required) and application ceiling US$30 (US$3.00 and US$20 before K6)
     from diski9.match_research.budget import APPLICATION_CEILING_USD
 
-    assert L.Decimal("3.00") == L.SESSION_CAP_USD and L.Decimal("20") == APPLICATION_CEILING_USD
-    assert L.session_ceiling(L.Decimal("19.5")) == L.Decimal("20")
+    assert L.Decimal("10.00") == L.SESSION_CAP_USD and L.Decimal("30") == APPLICATION_CEILING_USD
+    assert L.session_ceiling(L.Decimal("29.5"), L.Decimal("3.00")) == L.Decimal("30")
     assert (L.READINESS_TIMEOUT_S, L.CIRCUIT_BREAKER_ERRORS, L.WORKER_PORT) == (60, 3, 8081)
 
 

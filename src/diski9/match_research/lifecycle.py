@@ -269,6 +269,8 @@ class Repository(Protocol):
     # CP9.8 Stage B voice usage (``stt``/``tts`` rows; one ceiling)
     def reserve_voice(self, voice_id, reservation, *, user_id, assistant) -> None: ...
     def settle_voice(self, voice_id, settlement, *, user_id, assistant, at) -> bool: ...
+    # CP9.8 K6: the owner's synthesis rows since an evaluation session started (read only)
+    def tts_rows_since(self, since: datetime, *, user_id) -> list[dict]: ...
     def reconcile_abandoned(self, now, config, *, user_id, reconcile) -> list: ...
     def usage_summary(self, now: datetime, config, *, user_id) -> dict: ...
     def runs_for_fixture(self, user_id: str, assistant: str, fixture_id: int) -> list[Run]: ...
@@ -535,6 +537,16 @@ class InMemoryRepository:
                              settlement.estimated_usd, settlement.safety_factor,
                              settlement.cap_relevant_usd, at)  # fmt: skip
             return True
+
+    def tts_rows_since(self, since, *, user_id) -> list[dict]:
+        """CP9.8 K6: this owner's synthesis reservations made since ``since`` and their
+        settlements (read only)."""
+        with self._lock:
+            mine = [x for x in self.ledger if x["user_id"] == user_id
+                    and x["operation"] == "tts"]  # fmt: skip
+            ids = {x["units"].get("lookup_id") for x in mine
+                   if x["units"].get("kind") == "reservation" and x["at"] >= since}  # fmt: skip
+            return [copy.deepcopy(x) for x in mine if x["units"].get("lookup_id") in ids]
 
     def reconcile_abandoned(self, now, config, *, user_id, reconcile) -> list[str]:
         with self._lock:

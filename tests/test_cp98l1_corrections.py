@@ -1226,7 +1226,9 @@ PROG = {"programme_spent": Decimal("3.595470"), "open_usd": Decimal(0)}
 
 def test_reconcile_shows_the_sessions_own_cap():
     assert L.session_cap({"session_cap_usd": "2.50"}) == Decimal("2.50")
-    assert L.session_cap({}) == L.SESSION_CAP_USD  # older records only
+    # older records (before C6 recorded the cap) had the US$3.00 cap of the time - never
+    # today's maximum (K6)
+    assert L.session_cap({}) == L.HISTORICAL_SESSION_CAP_USD == Decimal("3.00")
 
 
 def test_a_settled_session_that_lost_exchanges_names_the_functional_failure():

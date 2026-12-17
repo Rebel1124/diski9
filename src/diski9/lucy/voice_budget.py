@@ -55,6 +55,18 @@ log = logging.getLogger(__name__)
 STT_CLOSE_MARGIN_S = 2  # a closing recognition stream, counted at settlement
 
 
+# CP9.8 K6 (owner, approved 17 Dec 2026): the most synthesis one owner evaluation session
+# may be allowed. The code default (``VoiceLimits.session_tts_chars``, 20,000) is unchanged
+# for every other runtime; only the evaluation launcher sets ``LUCY_SESSION_TTS_CHARS``, and
+# no value above this is ever accepted. Characters are never a promise of money: every
+# synthesis chunk is still reserved against the session's monetary allowance first.
+MAX_SESSION_TTS_CHARS = 50_000
+SESSION_TTS_ENV = "LUCY_SESSION_TTS_CHARS"
+# when the evaluation session started (set by the launcher): a new Talk room in the same
+# session continues its synthesis count from the ledger instead of starting again at zero
+SESSION_STARTED_ENV = "LUCY_EVAL_SESSION_STARTED_AT"
+
+
 @dataclass(frozen=True)
 class VoiceLimits:
     stt_block_s: int = 120
@@ -66,6 +78,38 @@ class VoiceLimits:
     idle_s: int = 600  # design record §10.1 (10 minutes)
     session_tts_chars: int = 20_000  # a runaway bound on synthesis per session
     participants: int = 2  # the owner and the agent (LiveKit participant seconds)
+
+
+def limits_from_env(env=None) -> VoiceLimits:
+    """The session's voice limits: the defaults, with the evaluation launcher's synthesis
+    allowance when it set one. Fails closed (``ValueError``) on anything not a whole number
+    in 1..``MAX_SESSION_TTS_CHARS``."""
+    import os
+
+    raw = (os.environ if env is None else env).get(SESSION_TTS_ENV)
+    if raw in (None, ""):
+        return VoiceLimits()
+    try:
+        chars = int(str(raw).strip())
+    except ValueError:
+        raise ValueError(f"{SESSION_TTS_ENV} must be a whole number") from None
+    if not 0 < chars <= MAX_SESSION_TTS_CHARS:
+        raise ValueError(f"{SESSION_TTS_ENV} must be 1..{MAX_SESSION_TTS_CHARS}")
+    return VoiceLimits(session_tts_chars=chars)
+
+
+def session_tts_used(repo, owner_id: str, started_at: str | None) -> int:
+    """CP9.8 K6: synthesis characters this evaluation session has already accounted for in
+    the ledger (open reservations in full), so a new Talk room continues the session's
+    count. 0 outside a launcher session. Any failure raises: Talk does not start."""
+    if not started_at:
+        return 0
+    from datetime import datetime
+
+    since = datetime.fromisoformat(started_at)
+    if since.tzinfo is None:
+        raise ValueError("the session start must be timezone-aware")
+    return budget.tts_characters(repo.tts_rows_since(since, user_id=owner_id))
 
 
 class VoiceRefused(RuntimeError):
@@ -92,7 +136,8 @@ class VoiceMeter:
 
     def __init__(self, *, repo, config, clock: Callable, monotonic: Callable[[], float],
                  owner_id: str, assistant: str, pricing, authorise: Callable[[], None],
-                 limits: VoiceLimits = VoiceLimits(), models: dict | None = None):  # fmt: skip
+                 limits: VoiceLimits = VoiceLimits(), models: dict | None = None,
+                 prior_tts_chars: int = 0):  # fmt: skip
         self.repo, self.config, self.clock, self.mono = repo, config, clock, monotonic
         self.owner_id, self.assistant, self.pricing = owner_id, assistant, pricing
         self.authorise, self.limits = authorise, limits
@@ -103,7 +148,8 @@ class VoiceMeter:
         self.next: _Open | None = None
         self.tts: _Open | None = None
         self.started_at: float | None = None
-        self.tts_sent = 0
+        # K6: what earlier Talk rooms of this evaluation session already used (never reset)
+        self.tts_sent = max(0, int(prior_tts_chars))
         self.stop_reason: str | None = None  # why recognition will stop (refused renewal)
         self.exhausted = False  # no block covers further audio
         self.closed = False
@@ -373,4 +419,12 @@ def worst_case(pricing, limits: VoiceLimits = VoiceLimits()) -> dict:
             "session_max_usd": sess_stt + sess_tts}  # fmt: skip
 
 
-__all__ = ["VoiceLimits", "VoiceMeter", "VoiceRefused", "worst_case"]
+__all__ = [
+    "MAX_SESSION_TTS_CHARS",
+    "VoiceLimits",
+    "VoiceMeter",
+    "VoiceRefused",
+    "limits_from_env",
+    "session_tts_used",
+    "worst_case",
+]

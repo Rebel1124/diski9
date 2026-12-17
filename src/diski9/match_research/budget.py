@@ -82,11 +82,18 @@ LOOKUP_ABANDON_AFTER_S = 300
 # application ceiling. Lucy runtimes must set ``LUCY_MONTHLY_BUDGET_USD`` explicitly to a
 # value no higher than this (``require_authorised_ceiling``); the ``BudgetConfig`` default
 # (US$50, P9-D7) can therefore never apply silently. Raising it needs a reviewed commit.
-APPLICATION_CEILING_USD = Decimal("20")
+# CP9.8 K6 (P9-CP98-K6, owner): US$20 -> US$30. Scope: the authority every Lucy runtime is
+# checked against. Lucy is owner-only (``lucy.research`` entitlement) and runs only under the
+# owner's evaluation launcher, which sets month-to-date + the session's own allowance (never
+# the authority itself); no deployment sets the variable. No public or beta exposure.
+APPLICATION_CEILING_USD = Decimal("30")
+# earlier authorities, for the records only (never enforced again)
+PREVIOUS_APPLICATION_CEILINGS_USD = (Decimal("20"),)  # 10 Dec 2026 - 17 Dec 2026 (P9-CEILING-20)
 # the US$10 ceiling that applied to C2a, C2b, C3-L and the final C3 calibration (records)
 HISTORICAL_APPLICATION_CEILING_USD = Decimal("10")
 # informational monthly review point (80 % of the ceiling): a notice, never a cutoff or gate
-MONTHLY_REVIEW_POINT_USD = Decimal("16")
+# (K6: US$16 -> US$24 with the ceiling)
+MONTHLY_REVIEW_POINT_USD = Decimal("24")
 
 
 class CeilingNotAuthorised(TypeError):
@@ -485,6 +492,32 @@ def settle(
                       model_tag)  # fmt: skip
 
 
+def tts_characters(rows) -> int:
+    """CP9.8 K6: the synthesis characters a set of ledger rows accounts for - each settled
+    ``tts`` reservation at its reported characters (in full when abandoned or its usage is
+    unknown, nothing when never sent), each still-open one at its reserved characters.
+    Rows are ledger dicts with ``operation`` and ``units`` (either repository)."""
+    reserved: dict[str, int] = {}
+    settled: dict[str, dict] = {}
+    for r in rows:
+        if r.get("operation") != "tts":
+            continue
+        u = r.get("units") or {}
+        lid = u.get("lookup_id")
+        if u.get("kind") == "reservation":
+            reserved[lid] = int((u.get("reserved") or {}).get("cartesia_characters") or 0)
+        elif u.get("kind") == "settlement":
+            settled[lid] = u
+    total = 0
+    for lid, size in reserved.items():
+        s = settled.get(lid)
+        if s is None or s.get("charge_basis") in ("abandoned", "unreported_reservation"):
+            total += size  # open, or charged in full: counted in full
+        elif s.get("charge_basis") == "reported":
+            total += int((s.get("reported") or {}).get("cartesia_characters") or 0)
+    return total
+
+
 def reservation_metadata(r: Reservation) -> dict:
     """Sealed with the run's provider metadata: what was reserved, under which prices."""
     return {
@@ -704,6 +737,7 @@ __all__ = [
     "VOICE_OPERATIONS",
     "CeilingNotAuthorised",
     "HISTORICAL_APPLICATION_CEILING_USD",
+    "PREVIOUS_APPLICATION_CEILINGS_USD",
     "MONTHLY_REVIEW_POINT_USD",
     "LEGACY_INVESTIGATION_RESERVED_USD",
     "BudgetConfig",
@@ -721,6 +755,7 @@ __all__ = [
     "require_authorised_ceiling",
     "reservation_record",
     "review_point_reached",
+    "tts_characters",
     "sealed_reservation",
     "settle",
 ]

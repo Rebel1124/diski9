@@ -14,6 +14,8 @@ from pathlib import Path
 
 from diski9.lucy import live_session as L
 
+CAP = Decimal("2.00")  # K6: every preflight names its own allowance (--cap)
+
 CREDS = {"OPENAI_API_KEY": "k", "LIVEKIT_URL": "wss://x", "LIVEKIT_API_KEY": "a",
          "LIVEKIT_API_SECRET": "s"}  # fmt: skip
 
@@ -114,22 +116,22 @@ def test_checks_for_an_ordinary_session_accept_either_migration_and_stay_preview
     _files(tmp_path, monkeypatch)
     for current in ("app_0015", "app_0016"):
         seen = _db(monkeypatch, current)
-        c = L.checks()
+        c = L.checks(cap=CAP)
         assert c is not None and c["your_view_apply"] is False, current
         assert seen == []  # the Your View check belongs to the applying session only
         assert "Your View applying: off (proposals preview only)" in capsys.readouterr().out
-        assert c["ceiling"] == Decimal("12.88")
+        assert c["ceiling"] == Decimal("11.88")  # month to date 9.88 + the explicit 2.00
 
 
 def test_checks_for_an_applying_session_fail_closed(tmp_path, monkeypatch, capsys):
     _files(tmp_path, monkeypatch)
     _db(monkeypatch, "app_0015")
-    assert L.checks(your_view_apply=True) is None  # not yet migrated
+    assert L.checks(your_view_apply=True, cap=CAP) is None  # not yet migrated
     assert "needs app_0016" in capsys.readouterr().out
     _db(monkeypatch, "app_0016", ready=False)
-    assert L.checks(your_view_apply=True) is None  # wrong database or no tables
+    assert L.checks(your_view_apply=True, cap=CAP) is None  # wrong database or no tables
     _db(monkeypatch, "app_0016", ready=True)
-    c = L.checks(your_view_apply=True)
+    c = L.checks(your_view_apply=True, cap=CAP)
     assert c is not None and c["your_view_apply"] is True
     assert "ON for this session only, in diski9_phase9" in capsys.readouterr().out
 
@@ -137,7 +139,7 @@ def test_checks_for_an_applying_session_fail_closed(tmp_path, monkeypatch, capsy
 def test_checks_refuse_when_the_main_checkout_turns_applying_on(tmp_path, monkeypatch, capsys):
     _files(tmp_path, monkeypatch, main_extra=f"{L.YOUR_VIEW_APPLY_FLAG}=1\n")
     _db(monkeypatch, "app_0016")
-    assert L.checks() is None and L.checks(your_view_apply=True) is None
+    assert L.checks(cap=CAP) is None and L.checks(your_view_apply=True, cap=CAP) is None
     out = capsys.readouterr().out
     assert "PROBLEM Your View applying is not turned on in the main checkout" in out
 
@@ -165,6 +167,7 @@ def test_the_switch_is_written_to_no_file_and_the_record_holds_only_a_boolean():
 def test_unchanged_safeguards():
     from diski9.match_research.budget import APPLICATION_CEILING_USD
 
-    assert L.EVAL_DATABASE == "diski9_phase9" and Decimal("3.00") == L.SESSION_CAP_USD
-    assert Decimal("20") == APPLICATION_CEILING_USD and L.SESSION_LIMITS_PROFILE == "dev"
+    # K6 (P9-CP98-K6): maximum session allowance US$10.00, ceiling US$30 (US$3.00 / US$20)
+    assert L.EVAL_DATABASE == "diski9_phase9" and Decimal("10.00") == L.SESSION_CAP_USD
+    assert Decimal("30") == APPLICATION_CEILING_USD and L.SESSION_LIMITS_PROFILE == "dev"
     assert "DISKI9_" in L.STRIP and tuple(CREDS) == L.LIVE_KEYS

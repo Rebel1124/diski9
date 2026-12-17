@@ -4,7 +4,7 @@ One place builds the live pieces from the deployment's configuration, so the wor
 any later web wiring cannot drift apart. It is never called on import, by the app
 factory or by the demonstration; it fails closed unless the operator has enabled Lucy
 explicitly (``LUCY_ENABLED=1``), the research runtime's own production checks pass
-(``runtime_from_env``: key, explicit US$20 ceiling, accepted model configuration,
+(``runtime_from_env``: key, explicit ceiling within the authority, accepted model configuration,
 authoritative entitlement authoriser) and a session secret exists. Using it costs money
 and therefore needs the owner's authorisation of a live session.
 

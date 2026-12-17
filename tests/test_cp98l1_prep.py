@@ -27,6 +27,8 @@ from diski9.lucy import voice as V
 from diski9.lucy import voice_budget as VB
 from diski9.lucy import voice_timeline as T
 
+CAP = Decimal("2.00")  # K6: every preflight names its own allowance (--cap)
+
 OWNER = "00000000-0000-0000-0000-0000000000a1"
 
 
@@ -304,40 +306,42 @@ def test_the_timeline_path_is_given_to_talk_sessions_only():
 
 
 # ------------------------------------------------------------------ the programme check
-def check(cap, spent="3.595470", open_="0", month="13.479490", running=0):
-    # the position after the Gate L1 retry (P9-CP98-L1-RETRY1), under the US$6.50
-    # programme maximum (P9-CP98-L1-CORR-AUTH)
+def check(cap, spent="5.715722", open_="0", month="15.599742", running=0):
+    # CP9.8 K6: the last reported settled position (programme US$5.715722, December
+    # US$15.599742), under the US$16.50 programme maximum and the US$30 ceiling (P9-CP98-K6).
+    # Planning figures only: the preflight reads the real ledger.
     return L.programme_check(Decimal(cap), programme_spent=Decimal(spent),
                              open_usd=Decimal(open_), month_committed=Decimal(month),
                              running_research=running)  # fmt: skip
 
 
-def test_the_programme_maximum_is_the_approved_six_fifty():
-    assert Decimal("6.50") == L.PROGRAMME_MAX_USD
+def test_the_programme_maximum_is_the_approved_sixteen_fifty():
+    assert Decimal("16.50") == L.PROGRAMME_MAX_USD  # US$6.50 before K6
 
 
-def test_the_last_recorded_programme_leaves_room_for_the_approved_cap():
-    figures, problems = check("2.50")
+def test_the_last_reported_position_leaves_room_for_the_representative_allowance():
+    figures, problems = check("6.00")
     assert problems == []
-    assert figures["programme_left_usd"] == "2.904530"
-    assert figures["effective_allowance_usd"] == "2.50"
-    assert figures["month_left_usd"] == "6.520510"
-    # a full US$2.50 session would leave US$0.404530: not another full retry
-    assert Decimal("2.904530") - Decimal("2.50") == Decimal("0.404530")
+    assert figures["programme_left_usd"] == "10.784278"  # US$10 more, not a new programme
+    assert figures["month_left_usd"] == "14.400258"
+    assert figures["effective_allowance_usd"] == "6.00"
+    assert check("4.00")[1] == []  # the proposed personality preview allowance
 
 
 def test_a_cap_above_the_programme_left_is_refused_not_lowered():
-    _, problems = check("3.00")
+    _, problems = check("10.00", spent="7.00")  # 16.50 - 7.00 = 9.50 left
     assert problems and "programme allowance" in problems[0]
 
 
 def test_open_reservations_count_at_their_full_amount():
-    _, problems = check("2.50", open_="0.45")
-    assert problems  # 6.50 - 3.595470 - 0.45 = 2.454530 < 2.50
+    assert check("6.00", spent="10.00", open_="0.50")[1] == []  # exactly 6.00 left
+    _, problems = check("6.00", spent="10.00", open_="0.500001")
+    assert problems  # 16.50 - 10.00 - 0.500001 = 5.999999 < 6.00
 
 
 def test_the_month_left_also_binds():
-    _, problems = check("2.50", spent="1.0", month="18.00")
+    assert check("5.50", spent="1.0", month="24.50")[1] == []  # exactly the month left
+    _, problems = check("5.51", spent="1.0", month="24.50")
     assert problems and "month allowance" in problems[0]
 
 
@@ -489,19 +493,19 @@ def _checks_env(tmp_path, monkeypatch, main_extra=""):
 
 def test_a_competing_lucy_process_refuses_the_session(tmp_path, monkeypatch, capsys):
     _checks_env(tmp_path, monkeypatch)
-    assert L.checks() is not None
+    assert L.checks(cap=CAP) is not None
     monkeypatch.setattr(L, "_foreign_now", lambda: [4242])
-    assert L.checks() is None
+    assert L.checks(cap=CAP) is None
     assert "no other Lucy launcher, worker or web app is running (found: [4242])" in \
         capsys.readouterr().out  # fmt: skip
     monkeypatch.setattr(L, "_foreign_now", lambda: None)  # could not check: refuse
-    assert L.checks() is None
+    assert L.checks(cap=CAP) is None
 
 
 def test_the_main_checkout_must_not_use_the_evaluation_database(tmp_path, monkeypatch):
     _checks_env(tmp_path, monkeypatch,
                 main_extra="DISKI9_APP_DATABASE_URL=postgresql+psycopg://u@h/diski9_phase9\n")  # fmt: skip
-    assert L.checks() is None
+    assert L.checks(cap=CAP) is None
 
 
 # ------------------------------------------------------------------ LiveKit lifecycle (readiness)
@@ -556,3 +560,11 @@ def test_both_pages_leave_a_room_the_worker_has_left():
         js = (base / name).read_text()
         assert "RoomEvent.ParticipantDisconnected" in js, name
         assert "remoteParticipants.size === 0" in js, name
+
+
+def test_k6_a_session_without_an_explicit_allowance_is_refused(tmp_path, monkeypatch, capsys):
+    """CP9.8 K6: the US$10.00 maximum is never allocated by default."""
+    _checks_env(tmp_path, monkeypatch)
+    assert L.checks() is None
+    assert "explicitly authorised session allowance is given (--cap" in capsys.readouterr().out
+    assert L.checks(cap=CAP) is not None

@@ -34,8 +34,9 @@ Safeguards:
   same evaluation round (synthetic market prices). Never inherited, never written to a file,
   refused in production by the app and the worker.
 * The session ceiling is enforced by the existing monthly ceiling: it is set to the
-  month-to-date committed amount plus the session cap (US$3.00), never above the
-  authorised US$20 (``require_authorised_ceiling``).
+  month-to-date committed amount plus the session's explicitly authorised allowance
+  (``--cap``, required; at most ``SESSION_CAP_USD``, US$10.00 since K6), never above the
+  authorised application ceiling (US$30 since K6; ``require_authorised_ceiling``).
 * Sign-in settings come from the main checkout's ``.env`` by an allowlist (Supabase Auth
   and the app's session keys only; never its database URL or any provider key).
 * CP9.8 Gate L1 preparation - the evaluation programme (P9-CP98-L1-CAP). The programme
@@ -44,10 +45,11 @@ Safeguards:
   ``preflight`` and ``start`` now establish it from the ledger, read-only: the recorded
   total (US$1.023722 before 14 Dec 2026 10:37:12 UTC, the CP9.7 programme anchor, plus every
   cap-relevant ledger amount since), every still-open reservation at its full amount (the
-  most an unknown-usage settlement can charge) and any running research. The session cap
-  (``--cap`` or US$3) must fit inside both the remaining programme allowance and the
-  remaining month (US$20 less month-to-date commitments); otherwise nothing starts and
-  the owner decides. The cap becomes the session ceiling as before, so the lowest
+  most an unknown-usage settlement can charge) and any running research. The session's
+  allowance (``--cap``) must fit inside both the remaining programme allowance and the
+  remaining month (the application ceiling less month-to-date commitments); otherwise
+  nothing starts and the owner decides. Programme maximum US$16.50 since K6. The cap
+  becomes the session ceiling as before, so the lowest
   applicable allowance is what every reservation is checked against.
 * One evaluation session at a time: ``start`` holds a PostgreSQL advisory lock on the
   evaluation database for the whole session; a second ``start`` is refused, so no
@@ -89,12 +91,26 @@ YOUR_VIEW_MIGRATION = "app_0016"  # the Your View application tables (Stage 2c+)
 YOUR_VIEW_APPLY_FLAG = "DISKI9_LUCY_YOUR_VIEW_APPLY"
 # development-round visibility (``diski9.backend.dev_visibility.FLAG``; a test keeps them equal)
 DEV_ROUNDS_FLAG = "DISKI9_SHOW_DEVELOPMENT_ROUNDS"
-SESSION_CAP_USD = Decimal("3.00")
+# CP9.8 K6 (P9-CP98-K6, owner): the MAXIMUM allowance one evaluation session may be given
+# (US$3.00 until K6). Never a default: every ``preflight`` and ``start`` names its own
+# explicitly authorised allowance with ``--cap`` (at most this), and that allowance is also
+# limited by what is left of the programme and of the month.
+SESSION_CAP_USD = Decimal("10.00")
+# the allowance approved for the standard representative Talk evaluation (US$2.50 until K6);
+# it is passed as ``--cap 6.00`` when that evaluation is separately authorised
+REPRESENTATIVE_TALK_ALLOWANCE_USD = Decimal("6.00")
+# CP9.8 K6: the synthesis allowance of one evaluation session (``LUCY_SESSION_TTS_CHARS``,
+# set only with ``--voice``; at most ``voice_budget.MAX_SESSION_TTS_CHARS``). Every chunk is
+# still reserved against the session's monetary allowance first.
+EVALUATION_SESSION_TTS_CHARS = 50_000
 # CP9.7 evaluation programme (P9-CP97-4C-ACCEPT; carried into CP9.8 by P9-CP98-L1-CAP):
 # the total recorded before the anchor plus every cap-relevant ledger amount since.
-# US$5.5675 until 16 Dec 2026; US$6.50 from P9-CP98-L1-CORR-AUTH (owner). Raising it does not
-# authorise a paid session: each evaluation still needs its own authorisation and preflight.
-PROGRAMME_MAX_USD = Decimal("6.50")
+# US$5.5675 until 16 Dec 2026; US$6.50 from P9-CP98-L1-CORR-AUTH (owner); US$16.50 from
+# P9-CP98-K6 (owner, 17 Dec 2026: US$10.00 more of programme capacity, the same programme -
+# the anchor and every charge since it still count; a new month never replenishes it).
+# Raising it does not authorise a paid session: each evaluation still needs its own
+# authorisation and preflight.
+PROGRAMME_MAX_USD = Decimal("16.50")
 PROGRAMME_ANCHOR = "2026-12-14T10:37:12+00:00"
 PROGRAMME_BEFORE_ANCHOR_USD = Decimal("1.023722")
 SESSION_LOCK = "diski9.evaluation.session"  # one launcher session at a time
@@ -166,8 +182,8 @@ def auth_settings(values: Mapping[str, str]) -> dict[str, str]:
 
 
 def probe_cap(raw) -> Decimal:
-    """CP9.8: a lower cap for a separately authorised probe (Gate L1). Only ever LOWERS the
-    session cap: positive and no higher than ``SESSION_CAP_USD``; anything else refuses."""
+    """CP9.8 (K6): the session's explicitly authorised allowance: positive and no higher than
+    the ``SESSION_CAP_USD`` maximum; anything else refuses."""
     try:
         cap = Decimal(str(raw))
     except Exception:  # noqa: BLE001
@@ -177,13 +193,17 @@ def probe_cap(raw) -> Decimal:
     return cap.quantize(Decimal("0.01"))
 
 
-def session_ceiling(committed_usd: Decimal, cap: Decimal = SESSION_CAP_USD) -> Decimal:
-    """The month-to-date committed amount plus the session cap, never above the authorised
-    application ceiling. Enforced by the existing monthly-ceiling check on every
-    reservation."""
+def session_ceiling(committed_usd: Decimal, cap: Decimal) -> Decimal:
+    """The month-to-date committed amount plus the session's allowance, never above the
+    authorised application ceiling. Enforced by the existing monthly-ceiling check on every
+    reservation. K6: rounded DOWN to the ledger's precision, so the session can never be
+    allowed even a fraction of a cent more than its allowance."""
+    from decimal import ROUND_DOWN
+
     from diski9.match_research.budget import APPLICATION_CEILING_USD
 
-    return min(APPLICATION_CEILING_USD, (committed_usd + cap).quantize(Decimal("0.01")))
+    exact = (committed_usd + cap).quantize(Decimal("0.000001"), rounding=ROUND_DOWN)
+    return min(APPLICATION_CEILING_USD, exact)
 
 
 def programme_check(
@@ -392,6 +412,7 @@ def child_env(
     voice_creds: Mapping[str, str] | None = None,
     timeline_path: str | None = None,
     owner_profile: str | None = None,
+    session_started: str | None = None,
 ) -> dict[str, str]:
     """The environment for the web app and the worker: the shell's environment without any
     provider, database or Lucy setting, then exactly the session's settings. The Your View
@@ -425,6 +446,10 @@ def child_env(
     if voice_creds:  # CP9.8 Stage B: Talk for this session only (``--voice``)
         env.update(voice_creds)
         env["LUCY_VOICE_ENABLED"] = "1"
+        # K6: the evaluation synthesis allowance, counted across the session's Talk rooms
+        env["LUCY_SESSION_TTS_CHARS"] = str(EVALUATION_SESSION_TTS_CHARS)
+        if session_started:
+            env["LUCY_EVAL_SESSION_STARTED_AT"] = session_started
         if timeline_path:  # Gate L1: the content-free timeline beside the session record
             env["LUCY_TIMELINE_PATH"] = timeline_path
     return env
@@ -444,7 +469,11 @@ def summarise(rows: list[dict]) -> dict:
     vset = {r["units"].get("lookup_id") for r in st if r["operation"] in ("stt", "tts")}
     voice_usd = sum((Decimal(str(r["cap_relevant_usd"])) for r in st
                      if r["operation"] in ("stt", "tts")), Decimal(0))  # fmt: skip
+    from diski9.match_research.budget import tts_characters
+
     return {
+        # K6: synthesis characters the session's ledger accounts for (open ones in full)
+        "synthesis_characters": tts_characters(rows),
         # CP9.8 Stage B: voice reservations (inside the same ceiling and session cap)
         "voice_reserved": len(vres),
         "unsettled_voice": sorted(x for x in vres - vset if x),
@@ -554,7 +583,10 @@ def checks(your_view_apply: bool = False, development_rounds: bool = False,
     ok &= _say(owner is not None, "one owner account with Lucy research access")
     if not ok:
         return None
-    cap = SESSION_CAP_USD if cap is None else cap
+    if cap is None:  # K6: never a default allocation of the maximum
+        _say(False, f"an explicitly authorised session allowance is given (--cap, at most "
+             f"US${SESSION_CAP_USD})")  # fmt: skip
+        return None
     try:
         pos = _programme(appdb_url, owner)
     except Exception:  # noqa: BLE001 - unknown means refuse
@@ -588,22 +620,28 @@ def checks(your_view_apply: bool = False, development_rounds: bool = False,
     now = datetime.now(UTC)
     ok &= _say(month_ok(now), f"at least {MONTH_MARGIN_H} h before the budget month ends "
                f"({month_end(now).isoformat()})")  # fmt: skip
-    from diski9.match_research.budget import review_point_reached
+    from diski9.match_research.budget import (
+        APPLICATION_CEILING_USD,
+        MONTHLY_REVIEW_POINT_USD,
+        review_point_reached,
+    )
 
     if review_point_reached(committed + cap):
-        _say(True, "NOTICE the US$16 monthly review point could be reached in this session "
-             "(a notice, not a limit)")  # fmt: skip
+        _say(True, f"NOTICE the US${MONTHLY_REVIEW_POINT_USD} monthly review point could be "
+             "reached in this session (a notice, not a limit)")  # fmt: skip
     if not ok:
         return None
     ceiling = session_ceiling(committed, cap)
-    _say(True, f"month to date US${committed:.2f}; session ceiling US${ceiling:.2f} "
-               f"(cap US${cap:.2f}, never above US$20)")  # fmt: skip
+    _say(True, f"month to date US${committed:.6f}; session ceiling US${ceiling} "
+               f"(allowance US${cap:.2f}, never above US${APPLICATION_CEILING_USD})")  # fmt: skip
     _say(True, "Your View applying: ON for this session only, in " + EVAL_DATABASE
          if your_view_apply else "Your View applying: off (proposals preview only)")  # fmt: skip
     _say(True, "Development rounds: VISIBLE for this session only (synthetic odds, "
          "evaluation only)" if development_rounds else "Development rounds: hidden")  # fmt: skip
-    _say(True, "Talk: ON for this session only (voice inside the same session cap)"
-         if voice else "Talk: off (Chat only)")  # fmt: skip
+    _say(True, "Talk: ON for this session only (voice inside the same allowance; synthesis "
+         f"at most {EVALUATION_SESSION_TTS_CHARS:,} characters this session)"
+         if voice else "Talk: off (Chat only: no recognition or synthesis; Chat still uses "
+         "LiveKit's data channel)")  # fmt: skip
     return {"creds": creds, "auth": auth, "appdb_url": appdb_url, "owner": owner,
             "committed": committed, "ceiling": ceiling,
             "your_view_apply": your_view_apply,
@@ -1087,7 +1125,9 @@ def _start(args, c: dict) -> int:
                                   "committed_before_usd": str(c["committed"]),
                                   "your_view_apply": c["your_view_apply"],
                                   "development_rounds": c["development_rounds"],
-                                  "session_cap_usd": str(c.get("cap", SESSION_CAP_USD)),
+                                  "session_cap_usd": str(c["cap"]),
+                                  "synthesis_chars_allowance": EVALUATION_SESSION_TTS_CHARS
+                                  if c.get("voice_creds") else 0,
                                   "programme_before": c.get("programme"),
                                   "status": "starting"}))  # fmt: skip
     timeline = marker.with_name(marker.stem + "-timeline.jsonl")
@@ -1097,7 +1137,8 @@ def _start(args, c: dict) -> int:
                     ceiling=c["ceiling"], your_view_apply=c["your_view_apply"],
                     development_rounds=c["development_rounds"],
                     voice_creds=c.get("voice_creds") or None,
-                    timeline_path=str(timeline) if c.get("voice_creds") else None)  # fmt: skip
+                    timeline_path=str(timeline) if c.get("voice_creds") else None,
+                    session_started=started.isoformat())  # fmt: skip
     check_env = {**env, "PGOPTIONS": "-c default_transaction_read_only=on"}
     rc = subprocess.run([sys.executable, "-m", "diski9.lucy.live_session", "buildcheck"],
                         env=check_env, timeout=180).returncode  # fmt: skip
@@ -1190,6 +1231,7 @@ def cmd_reconcile(_args) -> int:
                           <= PROGRAMME_MAX_USD},
                       "voice_timeline": tl,
                       "conversation_turns": turns, "session_cap_usd": str(cap),
+                      "synthesis_chars_allowance": int(m.get("synthesis_chars_allowance") or 0),
                       "your_view_apply": bool(m.get("your_view_apply")),
                       "development_rounds": bool(m.get("development_rounds")),
                       "your_view": yv,
@@ -1202,10 +1244,15 @@ def cmd_reconcile(_args) -> int:
     return 0 if all(c["ok"] for c in checks) else 1
 
 
+# the session cap that applied to every record written before C6 recorded each session's own
+HISTORICAL_SESSION_CAP_USD = Decimal("3.00")
+
+
 def session_cap(marker: dict) -> Decimal:
-    """CP9.8 C6: the cap this session was started with (``--cap``), from its record; the
-    launcher default only for records written before the cap was recorded."""
-    return Decimal(str(marker.get("session_cap_usd") or SESSION_CAP_USD))
+    """CP9.8 C6: the allowance this session was started with (``--cap``), from its record.
+    K6: records written before the cap was recorded had the US$3.00 cap of the time, never
+    today's maximum."""
+    return Decimal(str(marker.get("session_cap_usd") or HISTORICAL_SESSION_CAP_USD))
 
 
 def reconcile_checks(s: dict, acc: dict, prog_after: dict, yv, tl, marker: dict) -> list[dict]:
@@ -1215,6 +1262,8 @@ def reconcile_checks(s: dict, acc: dict, prog_after: dict, yv, tl, marker: dict)
     diagnostic only (the ledger is authoritative) and never fails the reconciliation."""
     cap = session_cap(marker)
     charged = Decimal(s["charged_usd"])
+    allowance = int(marker.get("synthesis_chars_allowance") or 0)
+    tts_chars = int(s.get("synthesis_characters") or 0)
     spent = prog_after["programme_spent"] + prog_after["open_usd"]
     out = [
         {"name": "conversation_reservations_settled", "kind": "financial",
@@ -1227,6 +1276,9 @@ def reconcile_checks(s: dict, acc: dict, prog_after: dict, yv, tl, marker: dict)
          "detail": f"charged US${charged} of the US${cap} session cap"},
         {"name": "within_programme_max", "kind": "financial", "ok": spent <= PROGRAMME_MAX_USD,
          "detail": f"programme US${spent} of US${PROGRAMME_MAX_USD}"},
+        {"name": "within_synthesis_allowance", "kind": "financial",
+         "ok": not allowance or tts_chars <= allowance,
+         "detail": f"{tts_chars} synthesis characters of the session's {allowance}"},
         {"name": "charged_exchanges_saved", "kind": "functional",
          "ok": not acc["missing_or_partial"],
          "detail": f"{len(acc['missing_or_partial'])} charged conversation exchange(s) without "
@@ -1589,8 +1641,9 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--your-view-apply", action="store_true", help=yv_help)
     s.add_argument("--development-rounds", action="store_true", help=dev_help)
     s.add_argument("--voice", action="store_true", help=voice_help)
-    cap_help = ("CP9.8 Gate L1 (when authorised): a LOWER session cap in US$ (at most the "
-                "US$3.00 session cap)")  # fmt: skip
+    cap_help = ("CP9.8 K6: REQUIRED - this session's explicitly authorised allowance in US$ "
+                f"(at most US${SESSION_CAP_USD}; e.g. {REPRESENTATIVE_TALK_ALLOWANCE_USD} for "
+                "the representative Talk evaluation)")  # fmt: skip
     s.add_argument("--cap", type=probe_cap, help=cap_help)  # refused cleanly if invalid
     pf.add_argument("--cap", type=probe_cap, help=cap_help)
     s.set_defaults(func=cmd_start)

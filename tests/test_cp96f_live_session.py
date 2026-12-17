@@ -31,13 +31,17 @@ def test_sign_in_settings_are_allowlisted():
                                      "DISKI9_APP_SECRET_KEY": "s"}  # fmt: skip
 
 
-def test_session_ceiling_is_month_to_date_plus_cap_never_above_twenty():
-    assert L.session_ceiling(Decimal("1.234")) == Decimal("4.23")
-    assert L.session_ceiling(Decimal("0")) == Decimal("3.00")
-    assert L.session_ceiling(Decimal("18.50")) == Decimal("20")
+def test_session_ceiling_is_month_to_date_plus_cap_never_above_the_authority():
+    # K6: the allowance is explicit (no default), exact to the ledger's precision (never
+    # rounded up) and never above the US$30 authority
+    cap = Decimal("3.00")
+    assert L.session_ceiling(Decimal("1.234"), cap) == Decimal("4.234")
+    assert L.session_ceiling(Decimal("1.2345678"), cap) == Decimal("4.234567")  # down
+    assert L.session_ceiling(Decimal("0"), cap) == Decimal("3.00")
+    assert L.session_ceiling(Decimal("28.50"), cap) == Decimal("30")
     from diski9.match_research.budget import require_authorised_ceiling
 
-    assert require_authorised_ceiling(str(L.session_ceiling(Decimal("19.99")))) <= 20
+    assert require_authorised_ceiling(str(L.session_ceiling(Decimal("29.99"), cap))) <= 30
 
 
 def test_child_environment_strips_voice_and_football_keys():

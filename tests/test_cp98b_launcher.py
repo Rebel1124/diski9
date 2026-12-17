@@ -58,12 +58,14 @@ def test_the_reconcile_summary_includes_voice_and_flags_unsettled_reservations()
 def test_a_probe_cap_can_only_lower_the_session_cap():
     import pytest
 
+    # K6: any explicit allowance up to the US$10.00 maximum; never above it
     assert L.probe_cap("1.00") == Decimal("1.00") and L.probe_cap("2.5") == Decimal("2.50")
-    for bad in ("0", "-1", "3.01", "20", "nan", "lots"):
+    assert L.probe_cap("6.00") == Decimal("6.00") and L.probe_cap("10") == Decimal("10.00")
+    for bad in ("0", "-1", "10.01", "10.001", "20", "nan", "lots"):
         with pytest.raises(ValueError):
             L.probe_cap(bad)
     assert L.session_ceiling(Decimal("12.80"), L.probe_cap("1.00")) == Decimal("13.80")
-    assert L.session_ceiling(Decimal("19.50"), L.probe_cap("1.00")) == Decimal("20")  # never above
+    assert L.session_ceiling(Decimal("29.50"), L.probe_cap("1.00")) == Decimal("30")  # never above
 
 
 def test_the_cap_option_reaches_the_checks_only_when_given(monkeypatch):

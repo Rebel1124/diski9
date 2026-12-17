@@ -5,7 +5,7 @@ than the read-only football store:
 
 * scripted demo replies (``demo_model``), positively offline;
 * the offline research runtime: synthetic authoriser (refused by the runtime for anything
-  that could reach a provider), in-memory ledger, offline fake providers, the US$20
+  that could reach a provider), in-memory ledger, offline fake providers, the application
   ceiling and the ``private`` limits profile values;
 * a synthetic signed-in owner principal holding ``lucy.research``.
 

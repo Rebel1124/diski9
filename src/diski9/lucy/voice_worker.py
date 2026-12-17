@@ -34,7 +34,14 @@ from datetime import UTC, datetime
 
 from . import voice_log
 from .voice import TurnTimeline, VoiceController, authorised_text, listening_stt
-from .voice_budget import VoiceLimits, VoiceMeter, VoiceRefused
+from .voice_budget import (
+    SESSION_STARTED_ENV,
+    VoiceLimits,
+    VoiceMeter,
+    VoiceRefused,
+    limits_from_env,
+    session_tts_used,
+)
 from .voice_config import VOICE_FEATURE, VoiceConfig, VoiceUnavailable, require_talk
 from .voice_config import message as voice_message
 from .voice_timeline import Timeline
@@ -342,10 +349,15 @@ def meter_for(handler, bridge, owner, limits: VoiceLimits) -> VoiceMeter:
         require_runtime(handler.runtime, owner)
 
     rt = handler.runtime
-    return VoiceMeter(repo=rt.repo_for(owner), config=rt.config, clock=rt.clock,
+    repo = rt.repo_for(owner)
+    try:  # K6: a new Talk room continues the evaluation session's synthesis count
+        prior = session_tts_used(repo, owner.user_id, os.environ.get(SESSION_STARTED_ENV))
+    except Exception:  # noqa: BLE001 - unknown use: no Talk (Chat continues)
+        raise VoiceRefused("unavailable") from None
+    return VoiceMeter(repo=repo, config=rt.config, clock=rt.clock,
                       monotonic=time.monotonic, owner_id=owner.user_id,
                       assistant=handler.assistant.key, pricing=pricing, authorise=authorise,
-                      limits=limits)  # fmt: skip
+                      limits=limits, prior_tts_chars=prior)  # fmt: skip
 
 
 async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no cover - LiveKit
@@ -383,7 +395,7 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
         require_talk(principal, datetime.now(UTC).date())
         keys = provider_keys()
         cfg = VoiceConfig.from_env()
-        limits = VoiceLimits()
+        limits = limits_from_env()  # K6: the launcher's evaluation allowance, capped
         meter = meter_for(handler, bridge, owner, limits)
         # C2: no Talk without a working local turn detector in this job process
         turn_detector_ready()

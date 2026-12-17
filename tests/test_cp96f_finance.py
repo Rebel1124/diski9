@@ -63,9 +63,10 @@ def ledger(svc):
 
 
 def test_the_ceiling_authority_is_unchanged():
-    assert Decimal("20") == APPLICATION_CEILING_USD
-    assert require_authorised_ceiling("20") == Decimal("20")
-    for bad in (None, "", "0", "-1", "25", "20.01", "NaN", "abc"):
+    assert Decimal("30") == APPLICATION_CEILING_USD  # K6 (P9-CP98-K6); US$20 before
+    assert require_authorised_ceiling("30") == Decimal("30")
+    assert require_authorised_ceiling("20") == Decimal("20")  # a lower explicit value
+    for bad in (None, "", "0", "-1", "35", "30.01", "30.000001", "NaN", "abc"):
         with pytest.raises(CeilingNotAuthorised):
             require_authorised_ceiling(bad)
 
