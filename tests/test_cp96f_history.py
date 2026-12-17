@@ -98,13 +98,17 @@ def test_owner_isolation():
     assert hist.bind(DEMO_OWNER_ID, "jenkins").load_week() == {}
 
 
-def test_no_match_no_history(store):
+def test_general_chat_is_kept_for_the_week_under_its_reserved_number(store):
+    # CP9.8 K4 closure (owner decision P9-CP98-GENERAL-PERSIST; until then general chat
+    # was not kept): saved for the research week like match threads, never as a match
+    from diski9.lucy.sessions import GENERAL_THREAD_ID
+
     clock = Clock(D.NOW)
     hist = InMemoryConversationStore(clock)
     svc = service(store, clock, hist)
     s = svc.clear_context(None)
     svc.send(s.session_id, "Hello Lucy")
-    assert hist.bind(DEMO_OWNER_ID).load_week() == {}  # general chat is not kept
+    assert list(hist.bind(DEMO_OWNER_ID).load_week()) == [GENERAL_THREAD_ID]
 
 
 def test_week_boundary_hides_previous_week_before_cleanup(store):
