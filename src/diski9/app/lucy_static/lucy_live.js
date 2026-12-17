@@ -179,6 +179,8 @@
   /* K5: the orb while a typed message is with Lucy - "Thinking" only while its turn is
      genuinely awaited, then back to Talk's own state (or "Ready"). */
   function orb(state, words) {
+    // the orb is presentation only: a page without it (or no document) never breaks a send
+    if (typeof document === "undefined" || !document.querySelectorAll) { return; }
     var orbs = document.querySelectorAll("[data-lucy-orb]");
     for (var i = 0; i < orbs.length; i++) { orbs[i].setAttribute("data-state", state); }
     var labels = document.querySelectorAll("[data-lucy-orb-label]");
