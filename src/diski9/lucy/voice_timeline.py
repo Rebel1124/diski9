@@ -78,7 +78,7 @@ DETAILS = frozenset({"off", "listening", "thinking", "checking", "preparing_voic
 OUTCOMES = frozenset({"answered_spoken", "answered_partial", "answered_unspoken",
                       "delivery_unknown", "superseded_by_owner", "refused", "failed",
                       "expired", "delivery_exhausted", "match_switched", "stopped",
-                      "ended"})  # fmt: skip
+                      "ended", "corrected_by_owner"})  # fmt: skip
 
 
 def _bool(v):
@@ -209,6 +209,10 @@ SCHEMA: dict[str, dict] = {
                 "overflow",
                 "ignored_while_paused",
                 "reengaged",
+                # K2 closure
+                "correction",
+                "correction_overflow",
+                "resume_nothing",
             }
         ),
         "turn": _opt(_TURN),
@@ -220,7 +224,15 @@ SCHEMA: dict[str, dict] = {
     "supersede": {
         "upto": _TURN,
         "cause": _enum(
-            {"new_turn", "stop_phrase", "transport", "talk_off", "change_of_intention", "barge_in"}
+            {
+                "new_turn",
+                "stop_phrase",
+                "transport",
+                "talk_off",
+                "change_of_intention",
+                "barge_in",
+                "correction",
+            }
         ),
     },  # fmt: skip
     # how a turn's speech stream to LiveKit ended (the transport may cancel it)
@@ -261,7 +273,7 @@ SCHEMA: dict[str, dict] = {
     "question": {
         "turn": _TURN,
         "phase": _enum({"admitted", "terminal"}),
-        "kind": _enum({"ordinary", "follow_up"}),
+        "kind": _enum({"ordinary", "follow_up", "corrected"}),
         "outcome": _opt(_enum(OUTCOMES)),
         "attempts": _opt(_int(0, 1000)),
         "recoveries": _opt(_int(0, 1000)),
@@ -279,7 +291,7 @@ SCHEMA: dict[str, dict] = {
         "items": _opt(_int(0, 100_000)),
     },
     "followup": {
-        "action": _enum({"added", "overflow", "dropped", "admitted"}),
+        "action": _enum({"added", "overflow", "dropped", "admitted", "kept"}),
         "parts": _int(0, 100),
         "chars": _int(0, 1_000_000),
         "of": _TURN,

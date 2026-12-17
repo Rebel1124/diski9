@@ -411,7 +411,7 @@ class TextBridge:
             return False
 
     async def on_voice(self, text: str, *, sink, superseded, context=None,
-                       turn: int | None = None) -> dict:  # fmt: skip
+                       turn: int | None = None, withhold=None) -> dict:  # fmt: skip
         """One recognised utterance: the same handler, lock and reply publication as a
         typed message; the reply JSON says it was spoken, and a superseded turn's reply
         carries no actionable result.
@@ -462,6 +462,17 @@ class TextBridge:
             # B2: a spoken reassessment request waits for an on-screen click
             **({"confirm_on_screen": True} if res.card else {}),
         }
+        if (
+            withhold is not None
+            and withhold()
+            and (out.keys() & {"card", "scenario", "your_view", "confirm_on_screen"})
+        ):
+            # K2 closure C4: the question became obsolete (match switch, expiry, released
+            # after Stop, replaced, corrected, Talk ended) before this reply was published:
+            # the reply text is published and saved as usual, its actionable result is not
+            for k in ("card", "scenario", "your_view", "confirm_on_screen"):
+                out.pop(k, None)
+            out["withheld"] = True
         await self.send(json.dumps(out, default=str), REPLY_TOPIC)
         return out
 

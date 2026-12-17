@@ -86,15 +86,16 @@ def test_an_explicit_change_of_intention_replaces_the_question():
     assert out.strip() == "Second answer." and c.questions[0].outcome == "superseded_by_owner"
 
 
-def test_a_material_correction_is_treated_as_an_addition_current_gap():
-    """Example B and its kin: today the original answer (built on the corrected
-    assumption) is spoken first, unqualified, then the follow-up. Proposal C1 in the
-    clarification report would change this; not changed without approval."""
+def test_a_material_correction_is_never_answered_with_the_outdated_answer():
+    """Inverted by K2 closure C1 (was ``..._treated_as_an_addition_current_gap``): the
+    outdated answer is not spoken; one combined turn (original + correction) answers."""
     for second in ("Actually, assume he's unavailable for this discussion.",
                    "No, I meant Leeds, not Newcastle.",
                    "Sorry, that should be 0.1, not 0.05."):  # fmt: skip
         c, h, out = while_preparing(second)
-        assert out.split() == ["Original", "answer.", "Second", "answer."], second
+        assert "Original answer." not in out and out.strip().endswith("Second answer."), second
+        assert c.questions[0].outcome == "corrected_by_owner", second
+        assert h.calls[1][0] == f"{FIRST} {second}", second
 
 
 # ------------------------------------------------------------------ 2.2
@@ -124,14 +125,16 @@ def paused_then_expired(kind):
 def test_a_partly_delivered_answer_paused_by_stop_expires_and_never_revives():
     c, h, paused, after = paused_then_expired("stop")
     assert c.questions[0].outcome == "expired" and paused == "stop"  # pause persists
-    assert after == [] and len(h.calls) == 1  # no revival, no new call
+    # C3: "go on" revives nothing and starts no analysis; one truthful line instead
+    assert "".join(after).strip() == V.shape(V.RESUME_EXPIRED) and len(h.calls) == 1
     ((text, _),) = h.notices
     assert text == V.INTERRUPTED_NOTICE  # what was heard is recorded once
 
 
 def test_a_partly_delivered_answer_paused_by_wait_expires_and_wait_persists():
     c, h, paused, after = paused_then_expired("wait")
-    assert c.questions[0].outcome == "expired" and paused == "wait" and after == []
+    assert c.questions[0].outcome == "expired" and paused == "wait"
+    assert "".join(after).strip() == V.shape(V.RESUME_EXPIRED) and len(h.calls) == 1
 
 
 def test_a_completed_operation_awaiting_resumption_expires_but_still_settled():
@@ -157,27 +160,31 @@ def test_a_completed_operation_awaiting_resumption_expires_but_still_settled():
     assert room.sent[0][1]["status"] == "completed"  # settled and published once
 
 
-def test_a_stream_closed_between_chunks_closes_its_attempt_only_via_gc_current_gap():
-    """Defect D-K2-1 (proposal C2): when LiveKit closes the reply stream with ``aclose``
-    while it is suspended at a yield (rather than cancelling it), our code does not close
-    the inner delivery stream; the attempt stays open until asyncio's async-generator
-    finaliser closes it after garbage collection. CPython usually does that at once
-    (reference counting), but it is not guaranteed (a reference cycle defers it), and while
-    open the attempt blocks expiry and recovery for that answer."""
+def test_a_stream_closed_between_chunks_closes_its_attempt_at_once():
+    """Inverted by K2 closure C2 (was ``..._only_via_gc_current_gap``): closing the reply
+    stream closes the inner delivery stream explicitly, whatever the garbage collector
+    does; the attempt's outcome is recorded once."""
+    import gc
 
     async def go():
         c, h, *_ = controller(Script())
+        ev = []
+        c._event = lambda n, **f: ev.append((n, f))
         await c.set_mode("talk")
-        agen = c.respond("Talk me through Newcastle.", binding=Binding()).__aiter__()
-        await agen.__anext__()
-        await agen.aclose()
-        open_after_close = c.attempt is not None and not c.attempt.closed
+        gc.disable()  # no help from the collector
+        try:
+            agen = c.respond("Talk me through Newcastle.", binding=Binding()).__aiter__()
+            await agen.__anext__()
+            await agen.aclose()
+            closed_at_once = c.attempt is None
+        finally:
+            gc.enable()
         await settle()
-        return open_after_close, c.attempt
+        return closed_at_once, ev
 
-    open_after_close, later = run(go())
-    assert open_after_close  # the gap: still open when the outer stream is closed
-    assert later is None  # closed later by the finaliser (not by our code)
+    closed_at_once, ev = run(go())
+    assert closed_at_once
+    assert [f["outcome"] for n, f in ev if n == "delivery"] == ["cancelled_before_audio"]
 
 
 # ------------------------------------------------------------------ 2.3

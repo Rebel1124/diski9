@@ -517,6 +517,20 @@ DELIVERY_UNKNOWN_NOTICE = ("Lucy's reply above may not have been spoken in full:
                            "connection didn't confirm it.")  # fmt: skip
 EXHAUSTED_SCREEN = "Lucy couldn't get her answer across by voice. It's shown above."
 EXPIRED_SCREEN = "That answer is on screen; it's been a while, so Lucy won't read it out now."
+# K2 closure C1: corrections; C3: "go on" with nothing valid owed (no paid turn)
+CORRECTION_ACK = "Got it, I'll take that into account."
+CORRECTION_OVERFLOW = (
+    "That's quite a few changes to the question at once, so I haven't taken that one. "
+    "Please ask it again in one go once I've answered."
+)
+CORRECTED_REFUSED = "So I haven't answered the corrected question yet."
+CORRECTED_NOTICE = ("Lucy didn't read this reply out: you corrected the question, so it is "
+                    "based on the earlier assumption.")  # fmt: skip
+RESUME_EXPIRED = "That one's timed out, but we can come back to it if you'd like."
+NOTHING_PENDING = "I've got nothing pending. What shall we look at next?"
+# C4: a question that ended so before its result was published offers no actionable result
+WITHHOLD_OUTCOMES = frozenset({"match_switched", "expired", "stopped", "superseded_by_owner",
+                               "corrected_by_owner", "ended"})  # fmt: skip
 PAUSED_SCREEN = {"stop": "Lucy has stopped. Say \"go on\" to hear the rest, or ask "
                          "something new.",
                  "wait": "Lucy is waiting. Say \"go on\" when you're ready, or say \"Lucy\" "
@@ -524,7 +538,7 @@ PAUSED_SCREEN = {"stop": "Lucy has stopped. Say \"go on\" to hear the rest, or a
 # terminal question outcomes (closed list; also timeline codes)
 OUTCOMES = ("answered_spoken", "answered_partial", "answered_unspoken", "delivery_unknown",
             "superseded_by_owner", "refused", "failed", "expired", "delivery_exhausted",
-            "match_switched", "stopped", "ended")  # fmt: skip
+            "match_switched", "stopped", "ended", "corrected_by_owner")  # fmt: skip
 
 
 @dataclass(eq=False)
@@ -534,8 +548,11 @@ class Question:
     qid: int
     speech: TurnSpeech
     admitted_at: float
-    kind: str = "ordinary"  # ordinary | follow_up
+    kind: str = "ordinary"  # ordinary | follow_up | corrected
     fixture_id: int | None = None
+    text: str = ""  # the owner's words (in memory only; never logged): C1 combines them
+    correction_chars: int = 0  # owner words added by corrections (bounded, C1)
+    last_delivery_end: float | None = None  # C3: end of the last legitimate delivery
     task: asyncio.Future | None = None
     superseded: bool = False
     outcome: str | None = None  # one of OUTCOMES once terminal
@@ -673,6 +690,7 @@ class VoiceController:
         self.agent_speaking = False
         self._recovery: asyncio.Task | None = None
         self._last_published: tuple | None = None
+        self._expired_unacknowledged = False  # C3: an answer expired since the last turn
 
     # ---------------------------------------------------------------- compatibility
     @property
@@ -874,7 +892,7 @@ class VoiceController:
             if q.running and age >= STILL_WORKING_S and not q.still_working:
                 q.still_working = True
                 self.event("lifecycle", turn=q.qid, step="still_working")
-            if age >= OWED_EXPIRY_S and not self._streaming(q):
+            if self._expired(q):
                 self._expire(q)
         self._publish()
 
@@ -882,7 +900,15 @@ class VoiceController:
         a = self.attempt
         return a is not None and not a.closed and any(x is q for x, _, _ in a.items[-1:])
 
+    def _expired(self, q: Question) -> bool:
+        """C3: 90 s from the later of admission and the end of the last legitimate
+        delivery attempt (one that voiced part of this answer and was confirmed played);
+        before any, it is the preparation deadline (90 s from admission)."""
+        ref = max(q.admitted_at, q.last_delivery_end or q.admitted_at)
+        return self.clock() - ref >= OWED_EXPIRY_S and not self._streaming(q)
+
     def _expire(self, q: Question) -> None:
+        self._expired_unacknowledged = True
         self._terminal(q, "expired")
         self._publish(notice=EXPIRED_SCREEN, turn=q.qid, playback="interrupted")
         if self.followup is not None and self.followup.of is q:
@@ -925,19 +951,38 @@ class VoiceController:
                 not addressed_to_lucy(text):  # fmt: skip
             admit_event("ignored_while_paused")  # not for Lucy: no paid turn, no resumption
             return
+        if kind == "continue" and head is None:
+            # C3: nothing valid is owed. The pause ends (deliberate re-engagement), nothing
+            # is revived and no analysis starts: one short truthful line
+            admit_event("resume_nothing")
+            self._resume("continue")
+            line = RESUME_EXPIRED if self._expired_unacknowledged else NOTHING_PENDING
+            self._expired_unacknowledged = False
+            async with contextlib.aclosing(
+                self._deliver(self._new_attempt("follow_on", binding), prefix=line, owed=False)
+            ) as stream:
+                async for c in stream:
+                    yield c
+            return
         if kind == "continue" and (self.pause is not None or head is not None):
             admit_event("resume")
             self._resume("continue")
-            async for c in self._deliver(self._new_attempt("follow_on", binding)):
-                yield c
+            async with contextlib.aclosing(
+                self._deliver(self._new_attempt("follow_on", binding))
+            ) as stream:
+                async for c in stream:
+                    yield c
             return
         if kind in ("ack", "duplicate"):
             if head is not None or overlapped or self.pause is not None:
                 admit_event("ack" if kind == "ack" else "duplicate")
                 self.event("utterance", kind="ack", turn=getattr(head, "qid", None))
                 if self.pause is None and head is not None:  # deliver what is owed
-                    async for c in self._deliver(self._new_attempt("follow_on", binding)):
-                        yield c
+                    async with contextlib.aclosing(
+                        self._deliver(self._new_attempt("follow_on", binding))
+                    ) as stream:
+                        async for c in stream:
+                            yield c
                 else:
                     self._publish()
                 return
@@ -948,13 +993,20 @@ class VoiceController:
             admit_event("presence")
             if self.pause is not None or head is None:
                 prefix = PRESENCE_IDLE if head is None and self.pause is None else PRESENCE_READY
-                async for c in self._deliver(self._new_attempt("follow_on", binding),
-                                             prefix=prefix, owed=False):  # fmt: skip
-                    yield c
+                async with contextlib.aclosing(
+                    self._deliver(
+                        self._new_attempt("follow_on", binding), prefix=prefix, owed=False
+                    )
+                ) as stream:
+                    async for c in stream:
+                        yield c
                 return
             prefix = PRESENCE_READY if head.speech.done else PRESENCE_WORKING
-            async for c in self._deliver(self._new_attempt("follow_on", binding), prefix=prefix):
-                yield c
+            async with contextlib.aclosing(
+                self._deliver(self._new_attempt("follow_on", binding), prefix=prefix)
+            ) as stream:
+                async for c in stream:
+                    yield c
             return
 
         # ---- substantive speech
@@ -982,6 +1034,24 @@ class VoiceController:
             self._release_retained()
             self._resume("reengaged")
             head = None
+        if kind == "correction" and head is not None:
+            q = self._correct(head, text, snap, timeline)
+            if q is None:
+                admit_event("correction_overflow")
+                async with contextlib.aclosing(self._deliver(
+                        self._new_attempt("follow_on", binding),
+                        prefix=CORRECTION_OVERFLOW)) as stream:  # fmt: skip
+                    async for c in stream:
+                        yield c
+                return
+            head = q
+            admit_event("correction")
+            async with contextlib.aclosing(
+                self._deliver(self._new_attempt("reply", binding), prefix=CORRECTION_ACK)
+            ) as stream:
+                async for c in stream:
+                    yield c
+            return
         if kind == "change" and head is not None:
             self.supersede("change_of_intention")
             for q in self._owed():
@@ -994,9 +1064,11 @@ class VoiceController:
             outcome = self._add_followup(text, snap, head)
             admit_event(outcome)
             prefix = OVERFLOW_NOTICE if outcome == "overflow" else None
-            async for c in self._deliver(self._new_attempt("follow_on", binding),
-                                         prefix=prefix):  # fmt: skip
-                yield c
+            async with contextlib.aclosing(
+                self._deliver(self._new_attempt("follow_on", binding), prefix=prefix)
+            ) as stream:
+                async for c in stream:
+                    yield c
             return
         if head is not None:
             # a barge-in once the answer was being heard: the existing policy (D7) - the
@@ -1008,8 +1080,40 @@ class VoiceController:
         head = q
         admit_event("admitted", previous_running=any(x.running for x in self.questions
                                                      if x is not q))  # fmt: skip
-        async for c in self._deliver(self._new_attempt("reply", binding)):
-            yield c
+        async with contextlib.aclosing(
+            self._deliver(self._new_attempt("reply", binding))
+        ) as stream:
+            async for c in stream:
+                yield c
+
+    def _correct(self, head: Question, text: str, snap, timeline) -> Question | None:
+        """C1: a material correction or revised assumption to ``head``. The outdated answer
+        is never spoken: a running operation is superseded (no further dispatch, no
+        actionable result, what it used settles); a completed one keeps its saved record,
+        marked as answered under the earlier assumption. One ordinary combined turn
+        (original question + correction, the owner's own words) replaces it, with its own
+        reservation and every guard. Pending additions move to the corrected question.
+        Corrections to one question are bounded (600 characters)."""
+        extra = head.correction_chars + len(text)
+        if extra > FOLLOWUP_MAX_CHARS:
+            self.event("followup", action="overflow", parts=0, chars=extra, of=head.qid)
+            self._publish(notice=CORRECTION_OVERFLOW)
+            return None
+        audible = head.audible
+        if head.running and not head.superseded:
+            head.superseded = True  # this question only: others keep running
+            head.speech.notify()
+            self.event("supersede", upto=head.qid, cause="correction")
+        self._terminal(head, "answered_partial" if audible else "corrected_by_owner")
+        q = self._admit(f"{head.text} {text}".strip(), snap, timeline=timeline,
+                        kind="corrected")  # fmt: skip
+        q.correction_chars = extra
+        f = self.followup
+        if f is not None and f.of is head:
+            f.of = q  # the additions already accepted stay, now after the corrected answer
+            self.event("followup", action="kept", parts=len(f.parts), chars=f.chars,
+                       of=q.qid)  # fmt: skip
+        return q
 
     async def _settle_reports(self, timeout: float = 0.5) -> None:
         """LiveKit reports a cut-off handle as it starts the next one; wait briefly for an
@@ -1044,7 +1148,8 @@ class VoiceController:
             tl.mark("speech_end", self.user_speech_end)
             tl.speech_end_source = self.user_speech_end_source
         q = Question(qid=gen, speech=None, admitted_at=self.clock(), kind=kind,  # type: ignore[arg-type]
-                     fixture_id=getattr(snap, "fixture_id", None))  # fmt: skip
+                     fixture_id=getattr(snap, "fixture_id", None), text=text)  # fmt: skip
+        self._expired_unacknowledged = False
         speech = TurnSpeech(asyncio.get_running_loop(), lambda: not q.superseded, self.acks, tl)
         speech.turn = gen
         q.speech = speech
@@ -1055,7 +1160,13 @@ class VoiceController:
         extra = {"context": snap, "turn": gen} if self.context is not None else {}
         tl.mark("engine_start")
         q.task = asyncio.ensure_future(
-            self.bridge.on_voice(text, sink=speech, superseded=lambda: q.superseded, **extra)
+            self.bridge.on_voice(
+                text,
+                sink=speech,
+                superseded=lambda: q.superseded,
+                withhold=lambda: q.outcome in WITHHOLD_OUTCOMES,
+                **extra,
+            )  # fmt: skip
         )
         q.task.add_done_callback(lambda f: self._turn_done(f, q))
         self._publish()
@@ -1165,6 +1276,8 @@ class VoiceController:
             # the heard mark counts whole sentences only (repetition over omission); the
             # wording says whether any of the answer was playing when it was cut
             text = INTERRUPTED_NOTICE if (heard > 0 or q.audible) else UNSPOKEN_NOTICE
+            if q.outcome == "corrected_by_owner" and heard <= 0:
+                text = CORRECTED_NOTICE  # shown with it: the earlier assumption, superseded
         await self.bridge.record_notice(text, (heard_mark(heard),),
                                         fixture_id=out.get("fixture_id"))  # fmt: skip
 
@@ -1188,6 +1301,8 @@ class VoiceController:
             notice = CONFIRM_ON_SCREEN
         if q.kind == "follow_up" and speech.result.get("status") == "refused" and notice:
             notice = f"{notice} {FOLLOWUP_REFUSED}"  # review s.8
+        if q.kind == "corrected" and speech.result.get("status") == "refused" and notice:
+            notice = f"{notice} {CORRECTED_REFUSED}"  # C1: never the outdated answer
         if speech.reply_yielded and speech.stop_cause in ("discarded", "mismatch"):
             notice = CUT_SHORT if speech.stop_cause == "discarded" else CORRECTED
         if speech.tools:
@@ -1252,7 +1367,7 @@ class VoiceController:
             if q.attempts >= MAX_ATTEMPTS:
                 self._exhaust(q)
                 continue
-            if self.clock() - q.admitted_at >= OWED_EXPIRY_S and not q.audible:
+            if self._expired(q):
                 self._expire(q)
                 continue
             return q
@@ -1324,7 +1439,8 @@ class VoiceController:
                 self._publish()
                 return
             age = self.clock() - q.admitted_at
-            if age >= OWED_EXPIRY_S and not q.audible:
+            ref = max(q.admitted_at, q.last_delivery_end or q.admitted_at)
+            if self.clock() - ref >= OWED_EXPIRY_S:
                 self._expire(q)
                 return
             if age >= DELAY_NOTICE_S and not q.delay_noticed and not sent_here and \
@@ -1409,6 +1525,14 @@ class VoiceController:
                     heard += 1
         self.event("attempt", attempt=a.aid, phase="report", interrupted=bool(interrupted),
                    heard=heard, items=len(a.items))  # fmt: skip
+        voiced = {q for q, idx, _ in a.items if q is not None and idx is not None
+                  and idx in q.heard and q.speech.segments[idx].kind != "ack"}  # fmt: skip
+        for q in voiced:
+            # C3: only a confirmed, non-empty delivery of this answer by its newest attempt
+            # refreshes the resumption window (not acknowledgements, presence replies,
+            # notices, empty or refused attempts, or a stale report of an older attempt)
+            if q.attempt_list and q.attempt_list[-1] is a and not q.terminal:
+                q.last_delivery_end = self.clock()
         for q in a.questions():
             if q.terminal:
                 continue

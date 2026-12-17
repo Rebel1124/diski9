@@ -343,7 +343,7 @@ class FakeBridge:
     fail: dict = field(default_factory=dict)  # text -> "failed" | "refused" (K2)
     calls: int = 0  # analytical operations started (stands in for model calls)
 
-    async def on_voice(self, text, *, sink, superseded, context=None, turn=None):
+    async def on_voice(self, text, *, sink, superseded, context=None, turn=None, withhold=None):
         t = FakeTurn(text=text, turn=turn or 0)
         self.turns.append(t)
         async with self.lock:

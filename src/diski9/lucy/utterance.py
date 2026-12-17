@@ -20,6 +20,11 @@ punctuation), never a length or word-count rule:
 * ``wait``: "wait", "hold on", "hang on"... a temporary pause: only "go on" (and the like)
   or speech that names Lucy ends it (K2, review s.6.2).
 * ``presence``: "Lucy?", "are you there?": a fixed short reply; an owed answer is kept.
+* ``correction`` (K2 closure C1): a material correction or revised assumption ("Actually,
+  assume he's unavailable", "No, I meant Leeds, not Newcastle", "that should be 0.10, not
+  0.05", "make that the away team rather than the home team"); wording that asks for an
+  additional comparison or scenario ("And suppose...", "let's also assume... compare
+  both") is never one.
 * ``change``: an explicit change of intention ("forget that", "never mind", "let's talk
   about ..."), optionally after a lead word; "actually" or "instead" alone is not one.
 * ``turn``: everything else, including any utterance with a question mark, any
@@ -81,7 +86,27 @@ CHANGE_OPENINGS = (
     "lets move on", "moving on", "new question", "that's not what i asked",
 )  # fmt: skip
 _LEAD_WORDS = ("actually", "no", "sorry", "okay", "ok", "oh", "right", "lucy", "well")
-KINDS = ("ack", "continue", "stop", "wait", "presence", "change", "turn")
+# K2 closure C1: a material correction or revised assumption to the question Lucy is
+# preparing. Closed openings after optional lead words, or the contrast form "<A>, not
+# <B>" / "<A> rather than <B>". Wording that asks for an additional comparison or
+# scenario is an addition, never a correction; anything ambiguous stays an addition.
+CORRECTION_OPENINGS = (
+    "i meant", "what i meant", "sorry i meant", "correction", "let me correct that",
+    "assume", "let's assume", "lets assume", "suppose", "make that", "that should be",
+    "it should be", "i should have said",
+)  # fmt: skip
+_CORRECTION_LEADS = ("actually", "no", "sorry", "oh", "lucy", "wait", "okay", "ok")
+_ADDITIVE = re.compile(
+    r"\b(also|and|both|compare|compared|comparing|comparison|scenario|scenarios|"
+    r"as well|too|additionally|how would|how does|how do|what would|would that)\b"
+)
+# the contrast form is a correction only when the utterance IS the contrast ("Leeds, not
+# Newcastle."), never inside a longer opinion ("I think Newcastle, not Leeds, will win")
+_CONTRAST = re.compile(
+    r"^[\w' .-]{1,40}(?:, not| rather than) [\w' .-]{1,40}$"
+    r"|^not [\w' .-]{1,40}, (?:but )?[\w' .-]{1,40}$"
+)
+KINDS = ("ack", "continue", "stop", "wait", "presence", "change", "correction", "turn")
 _KEEP = re.compile(r"[^a-z0-9'\-\s]")
 
 
@@ -99,6 +124,25 @@ def _change(t: str) -> bool:
     return any(rest == o or rest.startswith(o + " ") for o in CHANGE_OPENINGS)
 
 
+def _correction(raw: str, t: str) -> bool:
+    words = t.split()
+    while words and words[0] in _CORRECTION_LEADS:
+        words = words[1:]
+    rest = " ".join(words)
+    if not rest or _ADDITIVE.search(rest) or "?" in (raw or ""):
+        # "And suppose...", "let's also assume ... compare both", "Suppose they draw?":
+        # an additional scenario or question, never a correction (ambiguity preserves)
+        return False
+    if any(rest == o or rest.startswith(o + " ") for o in CORRECTION_OPENINGS):
+        return True
+    if "?" in (raw or ""):
+        return False
+    words = (raw or "").casefold().replace("’", "'").strip().rstrip(".!").split()
+    while words and words[0].strip(",") in _CORRECTION_LEADS:
+        words = words[1:]
+    return bool(_CONTRAST.match(" ".join(words)))
+
+
 def classify(text: str) -> str:
     """``ack`` | ``continue`` | ``stop`` | ``wait`` | ``presence`` | ``change`` | ``turn``.
 
@@ -112,6 +156,8 @@ def classify(text: str) -> str:
         return "presence"
     if _change(t):
         return "change"
+    if _correction(raw, t):
+        return "correction"
     if "?" in raw:  # "right?", "and?", "really?" are questions: ordinary turns
         return "turn"
     if t in STOP_PHRASES:
@@ -139,6 +185,7 @@ def passes_over_speech(text: str) -> bool:
     return classify(text) in ("ack", "continue")
 
 
-__all__ = ["ACK_PHRASES", "ACK_WORDS", "CHANGE_OPENINGS", "CONTINUE_PHRASES", "KINDS",
+__all__ = ["ACK_PHRASES", "ACK_WORDS", "CHANGE_OPENINGS", "CONTINUE_PHRASES",
+           "CORRECTION_OPENINGS", "KINDS",
            "PRESENCE_PHRASES", "STOP_PHRASES", "WAIT_PHRASES", "addressed_to_lucy",
            "classify", "normalise", "passes_over_speech"]  # fmt: skip

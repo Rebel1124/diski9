@@ -319,7 +319,7 @@ def test_a_clarification_before_any_audio_is_a_follow_up_after_the_answer():
         a.cancel()  # the transport cut the first vehicle for the new words
         with contextlib.suppress(asyncio.CancelledError):
             await a
-        b = await collect(c.respond("I meant only the second one."))
+        b = await collect(c.respond("And what about the second one on its own?"))
         await settle()
         return c, h, room, b
 
@@ -327,7 +327,8 @@ def test_a_clarification_before_any_audio_is_a_follow_up_after_the_answer():
     spoken = "".join(b)
     assert spoken.index(shape(LONG).split(".")[0]) < spoken.index("The second swap lowers it.")
     assert h.max_active == 1  # single flight
-    assert [x[0] for x in h.calls] == ["Compare both swaps.", "I meant only the second one."]
+    assert [x[0] for x in h.calls] == ["Compare both swaps.",
+                                       "And what about the second one on its own?"]  # fmt: skip
     assert [q.kind for q in c.questions] == ["ordinary", "follow_up"]
 
 

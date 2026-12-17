@@ -346,3 +346,19 @@ def test_aec_warm_up_is_one_shot_per_session_and_not_reapplied_by_talk_toggles()
     h = run(script)
     assert h.after_first == 0 and h.after_toggle == 0
     assert h.after_relink == 3.0  # reconnection re-arms it (LiveKit's own behaviour)
+
+
+# ================================================================ K2 closure C1 (real SDK)
+def test_a_correction_while_preparing_never_speaks_the_outdated_answer():
+    async def script(h):
+        await h.mic.say("What about Newcastle, assuming their striker plays?", 1.0)
+        await asyncio.sleep(0.8)
+        await h.mic.say("Actually, assume he's unavailable.", 1.0)
+        await asyncio.sleep(8.0)
+
+    h = run(script)
+    assert [a["outcome"] for a in ev(h, "admission")] == ["admitted", "correction"]
+    assert outcomes(h)[0] == "corrected_by_owner"
+    assert h.tts.synthesised[0].startswith("Got it")
+    assert h.bridge.turns[1].text.endswith("Actually, assume he's unavailable.")
+    assert len(h.speaker.segments) == 1  # only the corrected answer was played
