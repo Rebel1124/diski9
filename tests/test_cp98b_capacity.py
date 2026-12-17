@@ -97,7 +97,10 @@ def _capture(cls, world):  # noqa: F811
     return p, seen
 
 
-def test_busiest_turn_payloads_are_identical_in_text_and_talk(store, world):  # noqa: F811
+def test_busiest_turn_payloads_differ_only_by_mode_layer_and_window(store, world):  # noqa: F811
+    """CP9.8 K3 (was: identical in text and Talk). Talk now has its own mode layer and the
+    longer approved window (24 messages / 16,000 characters); tools, limits and model
+    configuration stay identical, and the busiest Talk turn still fits the reservation."""
     q = "With all that in mind, compare both swaps."
     tp, text_seen = _capture(T.Provider, world)
     vp, talk_seen = _capture(TalkProvider, world)
@@ -115,11 +118,16 @@ def test_busiest_turn_payloads_are_identical_in_text_and_talk(store, world):  # 
     assert res_t.status == res_v.status == "completed"
     assert res_t.model_calls == res_v.model_calls == 4
     assert len(text_seen) == len(talk_seen) == 4
+    from diski9.lucy.assistant import CHAT_LAYER, TALK_LAYER
+
     for a, b in zip(text_seen, talk_seen, strict=True):
-        assert a == b  # instructions, tools, input items, limits and configuration
+        same = {k for k in a if k not in ("instructions", "input")}
+        assert {k: a[k] for k in same} == {k: b[k] for k in same}  # tools, limits, config
+        assert CHAT_LAYER in a["instructions"] and TALK_LAYER not in a["instructions"]
+        assert TALK_LAYER in b["instructions"] and CHAT_LAYER not in b["instructions"]
     t_in = [x["input"] for x in tp.seen]
     v_in = [x["input"] for x in vp.seen]
-    assert t_in == v_in
+    assert all(v >= t for t, v in zip(t_in, v_in, strict=True))  # the longer window
     room = eng.TURN_RESERVATION["openai_input"] - T.PER_CALL["openai_input"] - sum(v_in[:3])
     assert room > 4_000, room
     assert sum(v_in) <= eng.TURN_RESERVATION["openai_input"]

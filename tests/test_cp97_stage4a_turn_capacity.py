@@ -229,7 +229,9 @@ def test_snapshot_then_what_if_then_reply_completes_and_failed_at_24k(store, wor
     assert res.status == "completed", (res.reason, res.detail)
     # 21 tools: Stage 4D adds the read-only selection_value
     assert res.model_calls == 3 and p.seen[0]["tools"] == 21
-    assert 30_000 < res.usage["openai_input"] < 40_000  # the three calls together
+    # the three calls together (CP9.8 K3: Personality v1.0 restored in full adds about 2,000
+    # tokens of instructions to every call)
+    assert 30_000 < res.usage["openai_input"] < 48_000
     _check_settlement(res, rows)
     # the defect, reproduced: the same turn under the old 24,000 reservation
     monkeypatch.setattr(eng, "TURN_RESERVATION", {"openai_input": 24_000, "openai_output": 2_400})

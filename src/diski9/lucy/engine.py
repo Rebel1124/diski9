@@ -292,7 +292,12 @@ def _budget_units(units: dict) -> dict:
 
 
 def _items(
-    assistant: Assistant, context: MatchContext | None, session: Session, text: str, registry
+    assistant: Assistant,
+    context: MatchContext | None,
+    session: Session,
+    text: str,
+    registry,
+    mode: str = "chat",
 ) -> list[dict]:
     """The model's input: trusted context first, then the thread's window, then the
     owner's message. Earlier turns of OTHER matches are never included."""
@@ -314,7 +319,11 @@ def _items(
     ]
     thread = session.thread()
     heard = _heard_map(thread.turns)  # CP9.8 (D5): interrupted replies as actually heard
-    for t in thread.history():
+    from .sessions import TALK_HISTORY_CHARS, TALK_HISTORY_TURNS
+
+    window = thread.history(TALK_HISTORY_TURNS, TALK_HISTORY_CHARS) if mode == "talk" \
+        else thread.history()  # fmt: skip
+    for t in window:
         content = t.text if t.role == "owner" else _as_heard(t.text, heard.get(id(t)))
         items.append({"role": "user" if t.role == "owner" else "assistant", "content": content})
     items.append({"role": "user", "content": text})
@@ -434,7 +443,16 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
                               market=market)  # fmt: skip
     tools = registry.describe()
     thread = session.thread()
-    items = _items(assistant, context, session, text, registry)
+    # CP9.8 K3: the mode (a spoken turn is Talk) and the owner's private profile shape the
+    # instructions; the profile is Lucy's only, read from the launcher's trusted path
+    mode = "talk" if SPOKEN_MARK in owner_marks else "chat"
+    profile = None
+    if assistant.key == "lucy":
+        from .owner_profile import for_owner
+
+        profile = for_owner(owner.user_id)
+    instructions = assistant.instructions_for(mode, profile)
+    items = _items(assistant, context, session, text, registry, mode)
     try:
         slot = rt.workers.acquire()
     except ProviderBusy:
@@ -504,7 +522,7 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
             try:
                 # R-4C-5: the last permitted call is kept for the reply - no further tool
                 # may be called, so the owner gets an answer from what is established
-                step = model.respond(assistant.instructions,
+                step = model.respond(instructions,
                                      work + [FINAL_CALL_NOTE] if final else work, tools,
                                      final=final,
                                      **({"sink": sink} if sink is not None else {}))  # fmt: skip

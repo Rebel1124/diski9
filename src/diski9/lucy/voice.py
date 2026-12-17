@@ -506,24 +506,29 @@ MAX_AUTO_RECOVERIES = 2  # of which started by the controller itself (``session.
 RECOVERY_QUIET_S = 3.0  # quiet needed before an automatic recovery (max endpointing)
 FOLLOWUP_MAX_PARTS = 3
 FOLLOWUP_MAX_CHARS = 600
-PRESENCE_WORKING = "Yes, I'm here. I'm still working on that."
-PRESENCE_READY = "Yes, I'm here."
-PRESENCE_IDLE = "Yes, I'm here. What would you like to talk about?"
-DELAY_NOTICE = "This one's taking a little longer. I'm still on it."
-OVERFLOW_NOTICE = ("I've already got a few points from you to come back to, so I haven't "
-                   "taken that one. Please say it again once I've answered.")  # fmt: skip
-FOLLOWUP_REFUSED = "So I haven't covered your last point in my earlier answer."
+# CP9.8 K3 fixed phrases (owner review of K2, s.3.2): Lucy's voice, truthful, no model call.
+# "I'm here" takes the owner's preferred name occasionally (``_address``); every line says
+# only what is established (working only while the engine runs; nothing promised back).
+PRESENCE_WORKING = "I'm here, just working through that."
+PRESENCE_READY = "I'm here."
+PRESENCE_IDLE = "I'm here. What shall we look at?"
+DELAY_NOTICE = "This one's taking me a little longer, but I'm still on it."
+OVERFLOW_NOTICE = ("Hang on, I've got a few points from you already. Let me answer those "
+                   "first. I haven't kept that last one, so ask me again after.")  # fmt: skip
+FOLLOWUP_REFUSED = "Just bear in mind, I haven't factored your last point into that answer."
 DELIVERY_UNKNOWN_NOTICE = ("Lucy's reply above may not have been spoken in full: the voice "
                            "connection didn't confirm it.")  # fmt: skip
-EXHAUSTED_SCREEN = "Lucy couldn't get her answer across by voice. It's shown above."
-EXPIRED_SCREEN = "That answer is on screen; it's been a while, so Lucy won't read it out now."
+EXHAUSTED_SCREEN = "I couldn't get that answer across properly, but you can read it in our chat."
+EXHAUSTED_UNPUBLISHED = "I couldn't get that answer across properly."
+EXPIRED_SCREEN = "That answer is in our chat; it's been a while, so I won't read it out now."
+EXPIRED_UNPUBLISHED = "That one's timed out, so I won't read it out now."
 # K2 closure C1: corrections; C3: "go on" with nothing valid owed (no paid turn)
 CORRECTION_ACK = "Got it, I'll take that into account."
 CORRECTION_OVERFLOW = (
-    "That's quite a few changes to the question at once, so I haven't taken that one. "
-    "Please ask it again in one go once I've answered."
+    "That's quite a few changes at once, so I haven't taken that last one. Ask me again in "
+    "one go once I've answered."
 )
-CORRECTED_REFUSED = "So I haven't answered the corrected question yet."
+CORRECTED_REFUSED = "So I haven't answered your corrected question yet."
 CORRECTED_NOTICE = ("Lucy didn't read this reply out: you corrected the question, so it is "
                     "based on the earlier assumption.")  # fmt: skip
 RESUME_EXPIRED = "That one's timed out, but we can come back to it if you'd like."
@@ -691,6 +696,8 @@ class VoiceController:
         self._recovery: asyncio.Task | None = None
         self._last_published: tuple | None = None
         self._expired_unacknowledged = False  # C3: an answer expired since the last turn
+        self.owner_name: str | None = None  # K3: from the validated private profile only
+        self._presence_count = 0
 
     # ---------------------------------------------------------------- compatibility
     @property
@@ -900,6 +907,20 @@ class VoiceController:
         a = self.attempt
         return a is not None and not a.closed and any(x is q for x, _, _ in a.items[-1:])
 
+    def _published(self, q: Question) -> bool:
+        """The reply's text reached the conversation (the bridge publishes before the
+        result is known here), so the chat really holds it."""
+        return (getattr(q.speech, "result", None) or {}).get("status") == "completed"
+
+    def _address(self, line: str) -> str:
+        """K3: the owner's preferred name (validated private profile) on every other
+        "I'm here" line - occasional and natural, never every time; none without one."""
+        self._presence_count += 1
+        name = self.owner_name
+        if not name or self._presence_count % 2 == 0 or not line.startswith("I'm here"):
+            return line
+        return line.replace("I'm here", f"I'm here, {name}", 1)
+
     def _expired(self, q: Question) -> bool:
         """C3: 90 s from the later of admission and the end of the last legitimate
         delivery attempt (one that voiced part of this answer and was confirmed played);
@@ -910,7 +931,8 @@ class VoiceController:
     def _expire(self, q: Question) -> None:
         self._expired_unacknowledged = True
         self._terminal(q, "expired")
-        self._publish(notice=EXPIRED_SCREEN, turn=q.qid, playback="interrupted")
+        self._publish(notice=EXPIRED_SCREEN if self._published(q) else EXPIRED_UNPUBLISHED,
+                      turn=q.qid, playback="interrupted")  # fmt: skip
         if self.followup is not None and self.followup.of is q:
             self._drop_followup("expired")
 
@@ -992,7 +1014,9 @@ class VoiceController:
         if kind == "presence":
             admit_event("presence")
             if self.pause is not None or head is None:
-                prefix = PRESENCE_IDLE if head is None and self.pause is None else PRESENCE_READY
+                prefix = self._address(
+                    PRESENCE_IDLE if head is None and self.pause is None else PRESENCE_READY
+                )
                 async with contextlib.aclosing(
                     self._deliver(
                         self._new_attempt("follow_on", binding), prefix=prefix, owed=False
@@ -1001,7 +1025,7 @@ class VoiceController:
                     async for c in stream:
                         yield c
                 return
-            prefix = PRESENCE_READY if head.speech.done else PRESENCE_WORKING
+            prefix = self._address(PRESENCE_READY if head.speech.done else PRESENCE_WORKING)
             async with contextlib.aclosing(
                 self._deliver(self._new_attempt("follow_on", binding), prefix=prefix)
             ) as stream:
@@ -1311,7 +1335,8 @@ class VoiceController:
             self.event("turn_result", status=str(speech.result.get("status") or "failed"),
                        reason=speech.result.get("reason"), tools=int(speech.tools or 0),
                        notice=_notice_code(notice), turn=q.qid,
-                       replied=bool(speech.reply_started))  # fmt: skip
+                       replied=bool(speech.reply_started),
+                       unlabelled_numbers=_lint(speech.result))  # fmt: skip
         self.acks.last_turn_acked = speech.acked
         speech.finish(notice)
         self.last_activity = self.clock()
@@ -1616,7 +1641,8 @@ class VoiceController:
     def _exhaust(self, q: Question) -> None:
         self.event("recovery", turn=q.qid, action="exhausted")
         self._terminal(q, "delivery_exhausted")
-        self._publish(notice=EXHAUSTED_SCREEN, turn=q.qid, playback="interrupted")
+        self._publish(notice=EXHAUSTED_SCREEN if self._published(q) else EXHAUSTED_UNPUBLISHED,
+                      turn=q.qid, playback="interrupted")  # fmt: skip
 
     # ---------------------------------------------------------------- Stop / Wait
     def _pause_now(self, kind: str, *, source: str) -> None:
@@ -1718,6 +1744,15 @@ class VoiceController:
         if self.user_speaking and not speaking:
             self.user_quiet_since = self.clock()
         self.user_speaking = speaking
+
+
+def _lint(result: dict | None) -> int | None:
+    """K3: runs of unlabelled numbers in a completed reply (a count; diagnostics only)."""
+    if not result or result.get("status") != "completed":
+        return None
+    from .number_lint import check
+
+    return check(result.get("text") or "").runs
 
 
 def _notice_code(notice: str | None) -> str | None:

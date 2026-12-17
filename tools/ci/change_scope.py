@@ -48,6 +48,8 @@ READ_BY_CODE = (
     "docs/research/",
     "docs/methodology.md",
     "docs/architecture/phase9_cp97/s6_checks/",
+    # CP9.8 K3: the runtime persona is checked word for word against the approved spec
+    "docs/product/phase9_specs/01_lucy_personality_v1.0.md",
 )
 
 

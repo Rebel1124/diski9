@@ -279,6 +279,16 @@ def main_checkout_applies(values: Mapping[str, str]) -> bool:
     return values.get(YOUR_VIEW_APPLY_FLAG, "").strip() == "1"
 
 
+def owner_profile_path() -> str | None:
+    """CP9.8 K3: the owner's private profile, if one exists beside the evaluation records
+    (``~/Diski9-Phase9-eval/owner_profile.json``). Only the path is passed on; the worker
+    and web app validate it (``lucy.owner_profile``) and fall back to neutral."""
+    from .owner_profile import DEFAULT_NAME
+
+    p = EVAL.parent / DEFAULT_NAME
+    return str(p) if p.is_file() else None
+
+
 def child_env(
     base: Mapping[str, str],
     *,
@@ -292,6 +302,7 @@ def child_env(
     development_rounds: bool = False,
     voice_creds: Mapping[str, str] | None = None,
     timeline_path: str | None = None,
+    owner_profile: str | None = None,
 ) -> dict[str, str]:
     """The environment for the web app and the worker: the shell's environment without any
     provider, database or Lucy setting, then exactly the session's settings. The Your View
@@ -318,6 +329,10 @@ def child_env(
         env[YOUR_VIEW_APPLY_FLAG] = "1"
     if development_rounds:
         env[DEV_ROUNDS_FLAG] = "1"
+    if owner_profile is None:
+        owner_profile = owner_profile_path()
+    if owner_profile:  # CP9.8 K3: the private profile's location only (never its content)
+        env["LUCY_OWNER_PROFILE"] = owner_profile
     if voice_creds:  # CP9.8 Stage B: Talk for this session only (``--voice``)
         env.update(voice_creds)
         env["LUCY_VOICE_ENABLED"] = "1"

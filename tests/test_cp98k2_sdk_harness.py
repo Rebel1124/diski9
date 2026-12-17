@@ -124,7 +124,7 @@ def test_a_presence_check_while_preparing_is_answered_and_keeps_the_answer():
         await asyncio.sleep(6.0)
 
     h = run(script)
-    assert h.tts.synthesised[0].startswith("Yes, I'm here")
+    assert h.tts.synthesised[0].startswith("I'm here, just working")  # K3 wording, truthful
     assert h.bridge.calls == 1 and outcomes(h) == ["answered_spoken"]
 
 

@@ -339,16 +339,20 @@ def test_what_could_change_this_is_a_popover_inside_the_recommendation(env):
 
 
 def test_conversation_rule_on_sources_follows_the_written_replies_rule():
-    from diski9.lucy.assistant import LUCY, WORKSPACE_RULES
+    # CP9.8 K3: the written-format rules moved to the Chat layer; the shared rule still names
+    # sources in words, and the Chat layer's link rule follows its written-replies rule
+    from diski9.lucy.assistant import CHAT_LAYER, LUCY, WORKSPACE_RULES
 
-    lines = WORKSPACE_RULES.split("\n")
+    lines = CHAT_LAYER.split("\n")
     k = next(i for i, x in enumerate(lines) if x.startswith("- Written replies"))
-    rule = lines[k + 1]
+    assert lines[k + 1].startswith("- Sources: if a link is genuinely needed")
+    rule = next(x for x in WORKSPACE_RULES.split("\n") if x.startswith("- Sources:"))
     assert rule.startswith("- Sources: name them in words")
-    for words in ("[source name](url)", "evidence numbers (such as E7)",
-                  "internal fixture ids", "raw URLs"):  # fmt: skip
+    for words in ("evidence numbers (such as E7)", "internal fixture ids", "raw URLs"):
         assert words in rule
-    assert rule in LUCY.instructions
+    assert "[source name](url)" in CHAT_LAYER
+    assert rule in LUCY.instructions and rule in LUCY.instructions_for("talk")
+    assert "[source name](url)" not in LUCY.instructions_for("talk")  # never spoken
     # the research methodology is not part of this change
     from diski9.match_research import methodology
 

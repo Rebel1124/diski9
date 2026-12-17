@@ -37,8 +37,12 @@ IDLE_TTL = timedelta(hours=12)
 # added), never by a position in the window: at a full window the position stays the
 # same while the turns change (the S6 defect: exchanges silently not saved).
 MAX_TURNS_PER_THREAD = 80  # the working window held in memory and shown to the owner
-HISTORY_TURNS = 12  # the window sent to the model
+HISTORY_TURNS = 12  # the window sent to the model (Chat)
 HISTORY_CHARS = 12_000
+# CP9.8 K3 (R2-D2, owner-approved): a spoken conversation moves in shorter turns, so Talk
+# sends a longer window of messages within a modest character bound
+TALK_HISTORY_TURNS = 24
+TALK_HISTORY_CHARS = 16_000
 ARGUMENT_MARK = "diagnostic:argument:"  # a recorded attempt's notice mark (R-4C-4)
 MAX_UNSAVED = 10  # charged exchanges that could not be saved, held in memory per match
 MAX_MESSAGE_CHARS = 2_000
@@ -84,14 +88,14 @@ class Thread:
             raise RuntimeError("more turns were added than the working window holds")
         return list(self.turns[-n:])
 
-    def history(self) -> list[Turn]:
+    def history(self, turns: int = HISTORY_TURNS, chars: int = HISTORY_CHARS) -> list[Turn]:
         """The model's window: the most recent owner/Lucy exchanges within the limits."""
         out, size = [], 0
         for t in reversed(
             [t for t in self.turns if t.role in ("owner", "lucy") and t.status == "ok"]
         ):
             size += len(t.text)
-            if len(out) >= HISTORY_TURNS or size > HISTORY_CHARS:
+            if len(out) >= turns or size > chars:
                 break
             out.append(t)
         return list(reversed(out))
@@ -287,6 +291,8 @@ class SessionStore:
 
 __all__ = [
     "HISTORY_CHARS",
+    "TALK_HISTORY_CHARS",
+    "TALK_HISTORY_TURNS",
     "HISTORY_TURNS",
     "IDLE_TTL",
     "MAX_MESSAGE_CHARS",

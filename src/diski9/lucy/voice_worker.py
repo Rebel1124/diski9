@@ -422,6 +422,9 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
                                  idle_s=limits.idle_s, renew_check=bridge.talk_allowed,
                                  claim=lambda: claim_talk(locks, owner.user_id),
                                  event=timeline.event, context=talk_ctx)  # fmt: skip
+    from .owner_profile import for_owner
+
+    controller.owner_name = for_owner(owner.user_id).preferred_name  # K3; never logged
 
     def degraded() -> None:  # C2: said on screen once; Lucy waits longer before answering
         timeline.event("turn_detector", state="degraded")

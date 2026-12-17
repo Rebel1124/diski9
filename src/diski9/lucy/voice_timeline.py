@@ -159,6 +159,7 @@ SCHEMA: dict[str, dict] = {
         "tools": _int(0, 100),
         "turn": _opt(_TURN),
         "replied": _opt(_bool),
+        "unlabelled_numbers": _opt(_int(0, 1000)),
         "notice": _opt(
             _enum({"confirm_on_screen", "cut_short", "corrected", "refusal_or_failure"})
         ),

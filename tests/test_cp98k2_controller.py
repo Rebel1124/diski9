@@ -273,7 +273,8 @@ def test_late_completion_after_expiry_is_never_spoken():
 
     c, h, states = run(go())
     assert outcomes(c) == ["expired"] and len(h.calls) == 1
-    assert any(s.get("notice") == V.EXPIRED_SCREEN for s in states)
+    # K3: truthful - the reply was not yet published when it expired
+    assert any(s.get("notice") == V.EXPIRED_UNPUBLISHED for s in states)
     assert h.notices and h.notices[0][0] == V.UNSPOKEN_NOTICE
 
 

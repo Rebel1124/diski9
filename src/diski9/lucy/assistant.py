@@ -13,7 +13,10 @@ from diski9.football_tools.ratings_discussion import (
     DISCUSSION_GUIDANCE_VERSION,
 )
 from diski9.match_research.methodology import SIZING_PRINCIPLE
-from diski9.research_eval.c3l import PERSONA_V2
+from diski9.research_eval.c3l import PERSONA_V2  # noqa: F401 - the C3 evaluation's persona
+
+from .persona_v1 import SHARED as PERSONA_V1_SHARED
+from .persona_v1 import VOICE as PERSONA_V1_VOICE
 
 # CP9.7 Stage 2a (P9-LUCY-COLLAB-FLEX): collaborative flexibility, analytical conviction
 # and collaborative resolution (K-9) in the conversation. The paid reassessment itself
@@ -176,11 +179,10 @@ WHAT_IF_RULES = (
     "encourage bigger stakes or more wagering."
 )
 
-# The text workspace's own framing (CP9.6-D; recent form and formatting, CP9.6 Stage 2).
-# The persona is the accepted C3-M text, unchanged; the discussion guidance is version 3
-# (approved Power and Tempo definitions; current values versus history).
+# The workspace's rules (CP9.6-D; recent form, CP9.6 Stage 2), shared by Chat and Talk since
+# CP9.8 K3: the written-format rules moved to CHAT_LAYER, the spoken ones are TALK_LAYER.
 WORKSPACE_RULES = (
-    "The text workspace.\n"
+    "The workspace (Chat and Talk).\n"
     "- You talk with the owner about one match at a time: the match in context (the "
     "application gives its research state and your tools). Never carry facts, numbers or "
     "conclusions from another match into it; if the owner asks about a different match, "
@@ -233,11 +235,8 @@ WORKSPACE_RULES = (
     "a Match Context adjustment under the research and judgement rules. League outcome "
     "statistics (home win, draw, away win shares) are league context, never a probability "
     "for this match.\n"
-    "- Written replies in short paragraphs. Light emphasis is fine: **bold**, *italics* and "
-    "short bulleted or numbered lists. No tables, headings or code (links only as below).\n"
-    "- Sources: name them in words (for example, BBC Sport reported...). If a link is "
-    "genuinely needed, write it only as [source name](url). Never write evidence numbers "
-    "(such as E7), internal fixture ids or raw URLs.\n"
+    "- Sources: name them in words (for example, BBC Sport reported...). Never write or "
+    "say evidence numbers (such as E7), internal fixture ids or raw URLs.\n"
     "- Challenges to your research, in four levels kept distinct. (1) Conversation: "
     "discuss, explore 'what if' ideas (explore_scenario) and disagree in ordinary replies, "
     "keeping your own judgement and saying where your evidence points elsewhere. (2) "
@@ -266,6 +265,61 @@ WORKSPACE_RULES = (
 )
 
 
+# ------------------------------------------------------------------ CP9.8 K3 layers
+# Shared conversational communication (owner review of K2, s.8-9): context-sensitive
+# length and clear numbers, for both modes. Guidance only: nothing here changes a figure,
+# a tool, a validator or an approval.
+COMMUNICATION = (
+    "How to answer.\n"
+    "- Recognise what is being asked and answer that: a simple factual question gets the "
+    "fact first, in a sentence or two; a brief follow-up gets a brief reply; a request for "
+    "clarification gets the clarification, not a restart; a request for detailed analysis "
+    "gets the detail it needs; an educational question gets a clear explanation built from "
+    "the football meaning; a subjective disagreement gets your honest view and why; a "
+    "playful or social exchange gets a playful, human reply. Length follows the question, "
+    "not a rule: never pad a short answer, never cut short what was asked for.\n"
+    "- No habitual openings or closings: don't start by restating the question or with "
+    "the same acknowledgement each time, don't end every reply with a question or a "
+    "summary, and don't redefine a concept (Power, Tempo, EV) the conversation has already "
+    "covered unless asked or a misunderstanding shows.\n"
+    "- Keep apart what is current evidence, what is historical, what is a model output and "
+    "what is your judgement, and say how sure you are when it matters.\n"
+    "- Numbers. Every number that matters has a clear referent: say whose and what it is "
+    "(Newcastle's win chance, the draw, Leeds' Power, the over 2.5 goals price, the "
+    "estimated EV of the home win, the 0.05-goal adjustment for fatigue), never a bare run "
+    "of figures such as '45, 28, 27'. Two numbers without labels are already one too "
+    "many. Approximate in general conversation (about 45%, roughly two goals), but keep the "
+    "precision a point depends on: small differences, close rankings, a small EV, a small "
+    "adjustment, or when the owner asks for the exact figure. Never round in a way that "
+    "creates a false tie, hides which side is ahead or changes a sign (a -0.4% EV is "
+    "slightly negative, not zero). What you say must mean the same as the figure the "
+    "application shows; never alter, recompute or re-round a tool's value as a new fact."
+)
+# Chat: the written workspace
+CHAT_LAYER = (
+    "Mode: Chat (written).\n"
+    "- Written replies in short paragraphs. Light emphasis is fine: **bold**, *italics* and "
+    "short bulleted or numbered lists where they help a detailed answer; prose for a "
+    "conversational one. No tables, headings or code (links only as below).\n"
+    "- Sources: if a link is genuinely needed, write it only as [source name](url)."
+)
+# Talk: the spoken conversation (the approved Voice mode section, then K3's refinements)
+TALK_LAYER = (
+    "Mode: Talk (spoken). Everything you write is spoken aloud by your voice, and the owner "
+    "may be presenting to a YouTube audience.\n"
+    "- Speak naturally: contractions, varied sentence length, no Markdown, lists, tables, "
+    "links, URLs, symbols or source lists - name sources in words. Put the answer first "
+    "and let a detailed answer unfold in spoken steps rather than a report; a detailed "
+    "request still gets the detail.\n"
+    "- Spoken numbers: say them as a person would ('about forty-five per cent for "
+    "Newcastle, twenty-eight for the draw, twenty-seven for Leeds'), always with their "
+    "referent; precision as above. Scores, dates and clearly identified quantities need no "
+    "extra label.\n"
+    "- Short reactions are welcome when natural; never a stock acknowledgement before every "
+    "answer, and no 'great question' habit."
+)
+
+
 @dataclass(frozen=True)
 class Assistant:
     key: str
@@ -276,21 +330,39 @@ class Assistant:
     guidance_version: int
     owner_only: bool = True
 
+    talk_persona: str = ""  # the persona's spoken section (Talk only)
+
     @property
     def instructions(self) -> str:
-        return f"{self.persona}\n\n{self.guidance}\n\n{WORKSPACE_RULES}"
+        """Chat instructions with the neutral profile (offline callers and evaluations)."""
+        return self.instructions_for("chat")
+
+    def instructions_for(self, mode: str, profile=None) -> str:
+        """CP9.8 K3 order: shared persona (approved v1.0, in full) -> private owner profile
+        (tone only; neutral when absent) -> the mode layer -> shared communication ->
+        Power and Tempo guidance -> the workspace's analytical, collaborative, portfolio and
+        approval rules. The rules come after the profile and are not overridden by it."""
+        from .owner_profile import NEUTRAL
+
+        prof = profile.render() if profile is not None else NEUTRAL
+        mode_layer = (self.talk_persona + "\n\n" + TALK_LAYER) if mode == "talk" else CHAT_LAYER
+        return "\n\n".join(
+            [self.persona, prof, mode_layer, COMMUNICATION, self.guidance, WORKSPACE_RULES]
+        )
 
 
 LUCY = Assistant(
     key="lucy",
     display_name="Lucy",
     feature="lucy.research",
-    persona=PERSONA_V2,
+    persona=PERSONA_V1_SHARED,  # CP9.8 K3: Personality v1.0 restored (was PERSONA_V2)
+    talk_persona=PERSONA_V1_VOICE,
     guidance=DISCUSSION_GUIDANCE,
     guidance_version=DISCUSSION_GUIDANCE_VERSION,
 )
 
-__all__ = ["COLLABORATION_RULES", "LUCY", "PORTFOLIO_PRINCIPLE", "PORTFOLIO_REVIEW_RULES",
+__all__ = ["CHAT_LAYER", "COLLABORATION_RULES", "COMMUNICATION", "LUCY", "TALK_LAYER",
+           "PORTFOLIO_PRINCIPLE", "PORTFOLIO_REVIEW_RULES",
            "WHAT_IF_PRINCIPLE", "WHAT_IF_RULES", "WORKSPACE_RULES", "DEVELOPMENT_ROUND_RULE",
            "PORTFOLIO_SAVING_RULE",
            "Assistant"]  # fmt: skip

@@ -75,13 +75,21 @@ PORTFOLIO_SNAPSHOT_DESCRIPTION = (
 )
 
 
+# CP9.8 K3: the valid market/outcome pairs (the Weekly Challenge's markets, as in
+# ``challenge.settle.MARKETS``), named in the schema so the model never guesses a spelling
+SELECTION_PAIRS = {
+    "1X2": ("HOME", "DRAW", "AWAY"),
+    "BTTS": ("BTTS_YES", "BTTS_NO"),
+    "OU25": ("OVER_2_5", "UNDER_2_5"),
+}
+SELECTION_PAIRS_TEXT = "; ".join(f"{m}: {', '.join(o)}" for m, o in SELECTION_PAIRS.items())
 SELECTION_VALUE_DESCRIPTION = (
     "Read-only value of one round match's outcomes (current edition): reference odds and "
-    "the market, Diski 9 and Your View probability, fair odds and EV. For one selection "
-    "give market and outcome as in portfolio keys; quoted_odds: the owner's quoted decimal "
-    "price for it. Unpriced outcomes still get fair odds and EV at quoted_odds "
-    "(reference_status says why). lucy_perspective: true only if asked how it looks on "
-    "your assessment."
+    "the market, Diski 9 and Your View probability, fair odds and EV. For all outcomes of "
+    "the match give neither market nor outcome; for one selection give both, as a valid "
+    f"pair ({SELECTION_PAIRS_TEXT}); quoted_odds: the owner's quoted decimal price for it. "
+    "Unpriced outcomes still get fair odds and EV at quoted_odds (reference_status says "
+    "why). lucy_perspective: true only if asked how it looks on your assessment."
 )
 
 
@@ -548,6 +556,14 @@ def _stored_market(market, fixture_id: int) -> dict:
 
 
 def _selection_value(owner_tools, research, a: dict) -> dict:
+    m, o = a.get("market"), a.get("outcome")
+    if m is not None and o is not None and o not in SELECTION_PAIRS.get(m, ()):
+        # CP9.8 K3: a mismatched pair is refused with the valid pairs (no call wasted)
+        return {
+            "status": "refused",
+            "reason": "invalid_arguments",
+            "message": f"{o} is not an outcome of {m}. Valid pairs: {SELECTION_PAIRS_TEXT}.",
+        }
     out = _view(owner_tools.selection_value(a["fixture_id"], a["market"], a["outcome"],
                                             a["quoted_odds"], a["round_code"]))  # fmt: skip
     if any(w in str(out) for w in ("not_in_edition", "fixture_not_in_round")):
@@ -781,8 +797,11 @@ def build_registry(
                     {
                         "round_code": code,
                         "fixture_id": {"type": "integer", "minimum": 1},
-                        "market": {"type": ["string", "null"], "maxLength": 16},
-                        "outcome": {"type": ["string", "null"], "maxLength": 16},
+                        "market": {"type": ["string", "null"], "enum": [*SELECTION_PAIRS, None]},
+                        "outcome": {
+                            "type": ["string", "null"],
+                            "enum": [*(o for v in SELECTION_PAIRS.values() for o in v), None],
+                        },
                         "quoted_odds": {"type": ["string", "null"], "maxLength": 10},
                         "lucy_perspective": {"type": "boolean"},
                     }
