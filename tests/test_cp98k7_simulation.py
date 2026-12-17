@@ -461,6 +461,8 @@ def test_representative_talk_sessions_stay_coherent_inside_the_allowance(store, 
     assert r["simulated_minutes"] >= minutes - 1
     assert r["turns_refused"] == [] and r["turns_failed"] == 0 and not r["audio_stops"]
     assert r["fact_checks"] >= 1 and r["settled_usd"] < Decimal("6.00")
+    # synthesis and recognition are metered and charged (never free, never reset)
+    assert r["synthesis_chars"] > 5_000 and r["voice_usd"] > Decimal("0.5")
 
 
 @pytest.mark.parametrize("minutes", [30])
@@ -488,3 +490,18 @@ def test_a_small_allowance_is_refused_truthfully_and_never_exceeded(store):
     print("\nK7 small allowance:", r)
     _coherent(s, r, cap)
     assert "budget" in r["turns_refused"] or r["audio_stops"]
+
+
+def test_a_spoken_turns_check_is_attributed_to_talk_through_the_worker(store):  # noqa: F811
+    """The worker's mapping (not only the tool's): a fact-check inside a spoken turn is
+    reserved on the voice channel, so it admits on the Talk threshold of the one count."""
+    s, r = simulate(store, 12, REPRESENTATIVE)
+    fc = [
+        x
+        for x in s.repo.ledger
+        if x["operation"] == "lookup"
+        and x["units"]["kind"] == "reservation"
+        and x["units"]["activity"] == "fact_check"
+    ]
+    assert fc and {x["units"]["channel"] for x in fc} == {"voice"}
+    assert all(x["units"].get("nested_in_turn", True) for x in fc)

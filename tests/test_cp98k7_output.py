@@ -220,3 +220,15 @@ def test_the_diagnostics_record_bounds_unknowns_and_overruns_as_numbers(store, c
     diag = json.loads(line[line.index("{") :])
     assert diag["out_bounds"] == [700, 700, 700]
     assert diag["unknown_usage"] == 1 and diag["output_overrun"] == 1
+
+
+def test_the_input_room_counts_an_unknown_calls_whole_estimate(store, monkeypatch):  # noqa: F811
+    """Each request is estimated at 50,000 input tokens: after an unknown first call (its
+    50,000 assumed) and a reported second (9,000), only 49,000 of the 108,000 is left, so
+    the third request is refused unsent; counting the unknown call as zero would send it."""
+    from diski9.lucy import engine as eng
+
+    monkeypatch.setattr(eng, "estimate_input_tokens", lambda *a: 50_000)
+    steps = [("tool", 0, "missing"), ("tool", 100, None), ("text", 100, None)]
+    res, prov, *_ = _turn(store, steps)
+    assert res.detail == "turn_limit:estimated_input_call_3" and len(prov.seen) == 2

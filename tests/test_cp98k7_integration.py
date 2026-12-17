@@ -174,6 +174,7 @@ def test_the_parent_being_admitted_never_lets_the_check_past_the_session_ceiling
                                 fc_script=[final_response(_answer(), usage=FC_USAGE)])  # fmt: skip
     res2, _ = _turn(rt2, store, principal, Convo(FC, "Fit."))
     assert len(fc2.responses.calls) == 1 and len(rows(repo2, "reservation")) == 2
+    fact_tool._cache.clear()  # the same question again must reach the budget, not the cache
     under = session_ceiling(Decimal(0), Decimal("0.456249"))
     rt3, repo3, fc3, _ = _setup(store, ceiling=under)
     _turn(rt3, store, principal, Convo(FC, "Unchecked."))
