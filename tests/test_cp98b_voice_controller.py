@@ -103,7 +103,8 @@ class Handler:
             if sink:
                 sink.reply(sc.reply)
             stale = superseded is not None and superseded()
-            return TurnResult("completed", reply=sc.reply, fixture_id=7,
+            return TurnResult("completed", reply=sc.reply,
+                              fixture_id=fixture_id if fixture_id is not None else 7,
                               card=None if stale else sc.card)  # fmt: skip
         finally:
             with self._mx:

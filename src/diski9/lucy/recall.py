@@ -28,7 +28,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 RECALL_PAGE_CHARS = 4_000  # one earlier_discussion page (measured, see the K4 report)
@@ -74,6 +74,10 @@ PARAMETERS = {
 
 PORTFOLIO_LABELS = frozenset({"your portfolio", "your selections", "a hypothetical comparison",
                               "the Weekly Challenge"})  # fmt: skip
+PORTFOLIO_FOLLOW_UPS = 2  # direct follow-up exchanges kept with a portfolio exchange
+PORTFOLIO_FOLLOW_GAP = timedelta(minutes=30)
+# labels that don't make a reply about something else (recall itself)
+_NEUTRAL_CHECKS = frozenset({"your earlier conversation"})
 _SUFFIXES = {"united", "city", "fc", "afc", "town", "rovers", "wanderers", "athletic",
              "albion", "hotspur", "county", "sc", "cf", "club"}  # fmt: skip
 
@@ -255,7 +259,7 @@ class Recall:
                     sum(1 for x in t.turns if x.role == "owner"),
                     _flags(t.turns),
                     al,
-                    key == active and key is not None,
+                    key == active,
                 )
             )
 
@@ -306,11 +310,11 @@ class Recall:
 
     # ---------------------------------------------------------------- the tool
     def _turns(self, e: Entry):
-        if e.key is not None and self.rows is not None:
+        if self.rows is not None:
             try:
-                from .sessions import _turn
+                from .sessions import GENERAL_THREAD_ID, _turn
 
-                rows = self.rows(e.key)
+                rows = self.rows(GENERAL_THREAD_ID if e.key is None else e.key)
                 if rows:
                     return [_turn(r) for r in rows]
             except Exception:  # noqa: BLE001 - fall back to what this turn already holds
@@ -362,25 +366,47 @@ class Recall:
 
     def _portfolio(self, page: int) -> dict:
         """Exchanges whose reply consulted the portfolio, across every thread, each
-        attributed to its match; the portfolio itself may have changed since."""
+        attributed to its match, **with their direct follow-ups**: up to
+        ``PORTFOLIO_FOLLOW_UPS`` exchanges right after one, in the same thread, within
+        ``PORTFOLIO_FOLLOW_GAP`` of the previous one, whose reply used no other analytical
+        tool (the owner's reasons, Lucy's answer to them). A follow-up is marked; anything
+        later or about something else is not portfolio discussion. The portfolio itself may
+        have changed since."""
         items = []
         for e in self.entries:
             turns = self._turns(e)
-            shown = render(turns)
-            # pair each portfolio-consulting reply with the owner turn before it
-            rendered_lucy = iter([x for x in shown if x["who"] == "lucy"])
+            lucy_shown = iter([x for x in render(turns) if x["who"] == "lucy"])
+            exchanges = []  # (owner turn or None, lucy turn, rendered lucy item)
             prev = None
             for t in turns:
                 if t.role == "owner":
                     prev = t
                 elif t.role == "lucy" and t.status == "ok":
-                    r = next(rendered_lucy, None)
-                    if r is not None and set(t.checked or ()) & PORTFOLIO_LABELS:
-                        if prev is not None:
-                            items.append((prev.at, {"who": "owner", "match": e.label,
-                                                    "when": _when(prev.at),
-                                                    "text": _clip(prev.text)}))  # fmt: skip
-                        items.append((t.at, {**r, "match": e.label}))
+                    exchanges.append((prev, t, next(lucy_shown, None)))
+                    prev = None
+            follow, last_at = 0, None
+            for owner_t, t, shown in exchanges:
+                checked = set(t.checked or ())
+                about = bool(checked & PORTFOLIO_LABELS)
+                start = owner_t.at if owner_t is not None else t.at
+                is_follow = (not about and last_at is not None and follow < PORTFOLIO_FOLLOW_UPS
+                             and not (checked - _NEUTRAL_CHECKS)
+                             and start - last_at <= PORTFOLIO_FOLLOW_GAP)  # fmt: skip
+                if about:
+                    follow = 0
+                elif is_follow:
+                    follow += 1
+                else:
+                    last_at = None
+                    continue
+                last_at = t.at
+                mark = {"follow_up": True} if is_follow else {}
+                if owner_t is not None:
+                    items.append((owner_t.at, {"who": "owner", "match": e.label,
+                                               "when": _when(owner_t.at),
+                                               "text": _clip(owner_t.text), **mark}))  # fmt: skip
+                if shown is not None:
+                    items.append((t.at, {**shown, "match": e.label, **mark}))
         items.sort(key=lambda x: x[0])  # chronological across matches
         pg = pages([x for _, x in items], RECALL_PAGE_CHARS)
         if not pg:

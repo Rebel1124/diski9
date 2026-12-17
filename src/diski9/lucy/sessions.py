@@ -46,6 +46,11 @@ TALK_HISTORY_CHARS = 16_000
 ARGUMENT_MARK = "diagnostic:argument:"  # a recorded attempt's notice mark (R-4C-4)
 MAX_UNSAVED = 10  # charged exchanges that could not be saved, held in memory per match
 MAX_MESSAGE_CHARS = 2_000
+# CP9.8 K4 closure (owner decision P9-CP98-GENERAL-PERSIST): the general conversation (no
+# match in context) is saved in the week's history under this reserved match number. Real
+# fixtures are positive provider ids; 0 is never a fixture, can never be the match in
+# context (``resolve_context`` refuses it) and maps back to the in-memory key ``None``.
+GENERAL_THREAD_ID = 0
 
 
 @dataclass(frozen=True)
@@ -136,8 +141,6 @@ class Session:
     # with a notice, cleared at the research-week boundary; never sent to the model.
     unsaved: dict = field(default_factory=dict)
     unsaved_week: datetime | None = None
-    # K4: the research week this session's unsaved general conversation belongs to
-    general_week: datetime | None = None
 
     def thread(self, fixture_id: int | None = None) -> Thread:
         key = self.active if fixture_id is None else fixture_id
@@ -184,19 +187,13 @@ class SessionStore:
         self._purge_once(wk)
         threads = {}
         for fid, rows in self.history.bind(s.user_id, s.assistant).load_week().items():
-            t = Thread(fid)
+            key = None if fid == GENERAL_THREAD_ID else fid  # the general conversation
+            t = Thread(key)
             for r in rows:
                 t.add(_turn(r))
-            threads[fid] = t
+            threads[key] = t
         if s.unsaved_week is not None and s.unsaved_week != wk:
             s.unsaved, s.unsaved_week = {}, None  # an earlier week's exchanges are gone
-        # K4: this session's general conversation (no match) is never saved; it stays in
-        # memory across the turn-by-turn reloads of the same research week (it used to be
-        # dropped by every reload), and goes at the week boundary like everything else
-        if s.week_start is None and s.threads.get(None) is not None and \
-                s.general_week == wk:  # fmt: skip
-            threads[None] = s.threads[None]
-        s.general_week = wk
         s.threads, s.week_start = threads, wk
 
     def _purge_once(self, wk) -> None:
@@ -226,10 +223,13 @@ class SessionStore:
     def persist(self, s: Session, fixture_id: int | None, turns) -> list[int]:
         """Store new turns of a match thread in this week's history (no-op without one).
         The saved turns carry their sequence numbers afterwards; returns them."""
-        if self.history is None or fixture_id is None or not turns:
+        if self.history is None or not turns:
             return []
         turns = list(turns)
-        seqs = self.history.bind(s.user_id, s.assistant).append(fixture_id, turns) or []
+        key = GENERAL_THREAD_ID if fixture_id is None else int(fixture_id)
+        if key < 0 or (fixture_id is not None and key == GENERAL_THREAD_ID):
+            raise ValueError("not a match number")  # only real fixtures, or the general thread
+        seqs = self.history.bind(s.user_id, s.assistant).append(key, turns) or []
         if len(seqs) == len(turns):
             from dataclasses import replace
 

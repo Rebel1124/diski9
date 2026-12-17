@@ -147,6 +147,8 @@ class TextHandler:
             log.warning("lucy worker: weekly history not reloaded", exc_info=True)
         from .exclusive import TurnBusy, locks_for, owner_turn
 
+        if fixture_id is not None and int(fixture_id) <= 0:
+            fixture_id = None  # K4 closure: a match number is positive (0 is reserved)
         try:  # B1: one turn at a time per owner across rooms and worker processes
             turn_lock = owner_turn(locks_for(self.runtime.repo_for(owner)), owner.user_id)
             turn_lock.__enter__()
@@ -225,7 +227,7 @@ class TextHandler:
             except Exception:  # noqa: BLE001 - the reply is still sent, marked not saved
                 log.warning("lucy worker: unsaved exchange not sealed", exc_info=True)
         if drafts is not None and (drafts.draft or drafts.retry) and not stale \
-                and result.status == "completed" and seqs:  # fmt: skip
+                and result.status == "completed" and seqs and fid is not None:  # fmt: skip
             try:  # R5: the signed action goes back with the reply; the web process (which
                 # owns the judgement desk) starts it through the confirmation path
                 result.card = cards.action_token(
@@ -262,10 +264,10 @@ class TextHandler:
         else:
             fid = None if fixture_id is None else int(fixture_id)
         turn = Turn("notice", text, self.runtime.clock(), checked=tuple(marks))
-        if fid is None:  # the no-match thread itself, never the session's current match
+        if fid is None:  # the general thread itself, never the session's current match
             from .sessions import Thread
 
-            session.threads.setdefault(None, Thread(None)).add(turn)
+            session.threads.setdefault(None, Thread(None)).add(turn)  # saved below (K4)
         else:
             session.thread(fid).add(turn)
         try:
@@ -292,6 +294,8 @@ def parse_message(payload: str) -> tuple[str, int | None]:
     fid = data.get("fixture_id")
     ok = isinstance(fid, int) and not isinstance(fid, bool)
     fid = fid if ok else (int(fid) if isinstance(fid, str) and fid.isdigit() else None)
+    if fid is not None and fid <= 0:  # K4 closure: never the general thread's number
+        fid = None
     return str(data.get("text") or "")[:MAX_TEXT], fid
 
 

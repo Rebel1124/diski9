@@ -72,6 +72,8 @@ def resolve_context(store, fixture_id) -> MatchContext:
         fid = int(fixture_id)
     except (TypeError, ValueError):
         raise ContextError("invalid_fixture") from None
+    if fid <= 0:  # K4 closure: 0 is the general conversation's reserved number, never a match
+        raise ContextError("invalid_fixture")
     label = resolve_fixture(store, str(fid))
     if label.status != "ok":
         raise ContextError(label.reason or "fixture_not_found")

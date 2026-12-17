@@ -558,3 +558,48 @@ def test_a_name_shared_by_two_discussed_matches_prefetches_neither():
     a.aliases, b.aliases = ("manchester", "manchester city"), ("manchester", "manchester united")
     assert rc.mentioned("How did Manchester look?") == []
     assert [e.ref for e in rc.mentioned("And Manchester City?")] == [a.ref]
+
+
+def test_portfolio_recall_keeps_the_direct_follow_up_but_not_unrelated_later_talk():
+    port, rating = ("your portfolio",), ("team ratings",)
+    m = lambda k: T0 + timedelta(minutes=k)  # noqa: E731
+    s = _session({1: [
+        T("owner", "How's my portfolio?", m(0)), T("lucy", "Pick 3 looks weak.", m(0), port),
+        T("owner", "I'm fine with the risk: their keeper is back.", m(3)),
+        T("lucy", "Fair - that does help their case.", m(3)),
+        T("owner", "And the odds are generous.", m(5)), T("lucy", "They are.", m(5)),
+        T("owner", "Third follow-up.", m(6)), T("lucy", "Sure.", m(6)),
+        T("owner", "Who is stronger on Power?", m(8)), T("lucy", "Ashford.", m(8), rating),
+        T("owner", "Unrelated much later.", m(120)), T("lucy", "Ok.", m(120)),
+    ]}, active=None)  # fmt: skip
+    out = R.Recall(s, None, active=None)({"match": "portfolio", "page": 1})
+    texts = [t["text"] for t in out["turns"]]
+    assert texts == [
+        "How's my portfolio?",
+        "Pick 3 looks weak.",
+        "I'm fine with the risk: their keeper is back.",
+        "Fair - that does help their case.",
+        "And the odds are generous.",
+        "They are.",
+    ]
+    assert [t.get("follow_up", False) for t in out["turns"]] == [
+        False,
+        False,
+        True,
+        True,
+        True,
+        True,
+    ]
+    assert "may have changed since" in out["record"]
+
+
+def test_an_exchange_about_something_else_ends_the_portfolio_follow_ups():
+    port, rating = ("your portfolio",), ("team ratings",)
+    m = lambda k: T0 + timedelta(minutes=k)  # noqa: E731
+    s = _session({1: [
+        T("owner", "How's my portfolio?", m(0)), T("lucy", "Pick 3 looks weak.", m(0), port),
+        T("owner", "Who is stronger on Power?", m(2)), T("lucy", "Ashford.", m(2), rating),
+        T("owner", "Ok thanks.", m(3)), T("lucy", "Any time.", m(3)),
+    ]}, active=None)  # fmt: skip
+    out = R.Recall(s, None, active=None)({"match": "portfolio", "page": 1})
+    assert [t["text"] for t in out["turns"]] == ["How's my portfolio?", "Pick 3 looks weak."]

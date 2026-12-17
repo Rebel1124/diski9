@@ -57,3 +57,31 @@ def test_recall_reads_only_the_owners_current_week(engine):
     assert n == 3  # recall wrote nothing; the earlier week's row went with the weekly
     # cleanup the session's first load runs (the existing retention rule)
     assert now - timedelta(days=1) < now  # synthetic data only
+
+
+def test_general_chat_is_saved_under_the_reserved_number_and_shared_across_processes(engine):
+    from diski9.lucy.sessions import GENERAL_THREAD_ID
+
+    with transaction(engine) as conn:
+        me, other = str(make_user(conn)), str(make_user(conn))
+    now = datetime.now(UTC)
+    chat = SessionStore(lambda: now, history=PostgresConversationStore(engine, db_role=WEB))
+    talk = SessionStore(lambda: now, history=PostgresConversationStore(engine, db_role=WEB))
+    s1 = chat.open(me, "lucy")
+    turns = [Turn("owner", "My dog is called Pirlo.", now), Turn("lucy", "Great name.", now)]
+    s1.thread(None).turns.extend(turns)
+    assert chat.persist(s1, None, turns) == [1, 2]
+    s2 = talk.open(other, "lucy")  # another owner sees nothing
+    talk.reload(s2)
+    assert None not in s2.threads
+    s3 = talk.open(me, "lucy")  # the Talk process: the same owner's general chat
+    talk.reload(s3)
+    assert [t.text for t in s3.threads[None].turns] == ["My dog is called Pirlo.", "Great name."]
+    assert GENERAL_THREAD_ID not in s3.threads and s3.recent_matches() == []
+    talk.reload(s3)  # reloading never duplicates
+    assert len(s3.threads[None].turns) == 2
+    with engine.connect() as conn:
+        fids = conn.execute(text("SELECT DISTINCT fixture_id FROM "
+                                 "match_research.conversation_turns WHERE user_id = :u"),
+                            {"u": me}).scalars().all()  # fmt: skip
+    assert fids == [GENERAL_THREAD_ID]

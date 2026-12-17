@@ -1134,16 +1134,31 @@ class VoiceController:
         that reply is refused by the newest-reply rule and a Your View proposal from it by
         the correction check on Apply, while no replacement reply exists yet. Nothing
         already applied is touched; other matches and later replies are unaffected."""
-        target = head if head is not None else (self.questions[-1] if self.questions else None)
-        out = getattr(getattr(target, "speech", None), "result", None) or {}
-        if target is None or target.withdrawn or out.get("status") != "completed":
-            return
-        if out.get("withheld") or not any(out.get(k) for k in ACTIONABLE_KEYS):
-            return
-        fid = out.get("fixture_id")
-        if fid is None or (snap is not None and getattr(snap, "fixture_id", fid) != fid):
-            return  # a correction on another match does not concern this reply
-        target.withdrawn = True
+        marks = getattr(self.bridge, "_actionable", None)
+        marks = marks if isinstance(marks, dict) else {}
+        target = head
+        if head is not None:  # the owed question being corrected
+            out = getattr(head.speech, "result", None) or {}
+            if head.withdrawn or out.get("status") != "completed" or out.get("withheld") \
+                    or not any(out.get(k) for k in ACTIONABLE_KEYS):  # fmt: skip
+                return
+            fid = out.get("fixture_id")
+            if fid is None or (snap is not None and getattr(snap, "fixture_id", fid) != fid):
+                return  # a correction on another match does not concern this reply
+            head.withdrawn = True
+        else:
+            # K4 closure (cross-mode parity): nothing spoken is owed, so the correction
+            # concerns the latest reply published in this match in this room - typed or
+            # spoken - as the bridge recorded it; another match's results are never touched
+            fid = getattr(snap, "fixture_id", None) if snap is not None else None
+            if fid is None or not marks.get(fid):
+                return
+            target = next((q for q in reversed(self.questions)
+                           if (getattr(q.speech, "result", None) or {}).get("fixture_id") == fid),
+                          None)  # fmt: skip
+            if target is not None:
+                target.withdrawn = True
+        marks[fid] = False  # withdrawn once, whichever mode published or corrects it
         prev = self._invalidation
 
         async def record() -> bool:
@@ -1155,7 +1170,7 @@ class VoiceController:
                                                      fixture_id=fid, required=True)  # fmt: skip
             except Exception:  # noqa: BLE001 - not recorded: the turn below is not sent
                 ok = False
-            self.event("lifecycle", turn=target.qid,
+            self.event("lifecycle", turn=getattr(target, "qid", 0),
                        step="actionable_withdrawn" if ok else "withdrawal_failed")  # fmt: skip
             return bool(ok)
 
