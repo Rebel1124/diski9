@@ -56,6 +56,13 @@ from .sessions import MAX_MESSAGE_CHARS, Session, Turn
 
 MAX_MODEL_CALLS = 4  # model calls per turn (tool rounds + the final reply)
 MAX_TOOL_CALLS = 6  # tool executions per turn
+# CP9.8 K7 (P9-CP98-CAPACITY-RESIDUAL): each call's requested output (reasoning included,
+# as the provider counts it) is bounded by what is left of the turn's output reservation,
+# so four calls of the model's own 700 can no longer exceed 2,400 between them. The
+# provider's smallest accepted ``max_output_tokens`` is the floor below which nothing is
+# sent (the reserved-room rule already keeps at least 600 for any call that is sent).
+PER_CALL_OUTPUT_TOKENS = 700  # the conversation model's own per-call maximum (unchanged)
+OUTPUT_FLOOR_TOKENS = 16
 # CP9.7 Stage 4F (C1): read-only tools whose identical call (same name and arguments) in
 # the same turn returns the result already obtained instead of running again. Tools that
 # record, propose, price or reassess anything are never reused, nor is portfolio_what_if
@@ -576,7 +583,27 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
 
     # --- no provider call above this line: the turn's reservation is committed ---
     state = {"usage": {}, "checked": [], "calls": 0, "tools": 0, "names": [],
-             "recall_calls": set(), "trimmed": 0, "sizing": []}  # fmt: skip
+             "recall_calls": set(), "trimmed": 0, "sizing": [], "assumed": {},
+             "unknown": 0, "bounds": [], "overrun": 0}  # fmt: skip
+    per_call_out = int(getattr(model, "max_output_tokens", 0) or PER_CALL_OUTPUT_TOKENS)
+
+    def admitted() -> dict:
+        """What the turn has used, for admitting its next call: the reported usage plus,
+        for any sent call whose usage is unknown, its whole estimate and requested output
+        (K7: an unknown is never counted as zero)."""
+        return _add(_budget_units(state["usage"]), state["assumed"])
+
+    def record(usage: dict | None, est: int, bound: int) -> None:
+        units = usage or {}
+        if not units:  # sent, usage missing or malformed: assume the worst it could be
+            state["unknown"] += 1
+            state["assumed"] = _add(state["assumed"],
+                                    {"openai_input": est, "openai_output": bound})  # fmt: skip
+            return
+        state["usage"] = _add(state["usage"], units)
+        if int(units.get("openai_output", 0)) > bound:
+            state["overrun"] += 1  # the provider exceeded the requested bound: charged in full
+
     reused: dict = {}  # Stage 4F (C1): (name, arguments) -> result, this turn only
     started = time.monotonic()
 
@@ -589,13 +616,19 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
             authorise_before_dispatch(rt, owner)  # refusal: settled not_sent if first
             # one more call must fit inside the reserved units (a full call's worth)
             per_call = {k: v // MAX_MODEL_CALLS for k, v in TURN_RESERVATION.items()}
-            if not _within(_add(_budget_units(state["usage"]), per_call), TURN_RESERVATION):
+            if not _within(_add(admitted(), per_call), TURN_RESERVATION):
                 raise ModelFailure("turn_limit", detail=f"reserved_room_call_{state['calls'] + 1}")
+            # K7: this call's output is bounded by what is left of the output reservation
+            left = TURN_RESERVATION["openai_output"] - admitted().get("openai_output", 0)
+            bound = min(per_call_out, left)
+            if bound < OUTPUT_FLOOR_TOKENS:
+                n = state["calls"] + 1
+                raise ModelFailure("turn_limit", detail=f"output_allowance_call_{n}")
             # K4: the request itself, conservatively sized before it is sent, must also fit
             # what is left of the reservation; optional recall is withheld first, analytical
             # results never; otherwise nothing is sent (no automatic retry)
             payload = work + [FINAL_CALL_NOTE] if final else work
-            used = _budget_units(state["usage"]).get("openai_input", 0)
+            used = admitted().get("openai_input", 0)
             room = TURN_RESERVATION["openai_input"] - used
             est_next = estimate_input_tokens(instructions, payload, tools)
             if est_next > room and _trim_recall(work, state["recall_calls"]):
@@ -608,17 +641,21 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
             if not h.commit_dispatch():
                 raise ModelFailure("cancelled")
             state["calls"] += 1
+            state["bounds"].append(bound)
             try:
                 # R-4C-5: the last permitted call is kept for the reply - no further tool
                 # may be called, so the owner gets an answer from what is established
                 step = model.respond(instructions,
                                      work + [FINAL_CALL_NOTE] if final else work, tools,
-                                     final=final,
+                                     final=final, max_output_tokens=bound,
                                      **({"sink": sink} if sink is not None else {}))  # fmt: skip
             except ModelFailure as exc:
-                state["usage"] = _add(state["usage"], exc.usage)
+                record(exc.usage, est_next, bound)
                 raise
-            state["usage"] = _add(state["usage"], step.usage)
+            except Exception:
+                record(None, est_next, bound)  # sent; what it used is unknown
+                raise
+            record(step.usage, est_next, bound)
             reported = _budget_units(step.usage or {}).get("openai_input", 0)
             state["sizing"].append([est_next, reported])  # K7 calibration evidence
             if reported > est_next:
@@ -685,6 +722,11 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
     out = slot.run(loop, deadline_s=TURN_DEADLINE_S, cancel=cancel)
     h = out.handle
     usage = state["usage"] or None
+    if state["unknown"] and usage is not None and _within(_budget_units(usage), TURN_RESERVATION):
+        # K7: a sent call's usage is unknown, so the reported part understates the turn:
+        # settle as unknown (the whole reservation), as a wholly unreported turn is -
+        # unless what was reported is already above it (then that, in full)
+        usage = None
     st = budget.settle(
         pricing,
         reserved,
@@ -719,6 +761,9 @@ def _locked_turn(rt, owner, session, text, model, store, assistant, cancel,
         "basis": st.charge_basis,
         "ms": int((time.monotonic() - started) * 1000),
         "sizing": list(state["sizing"]),  # K4: [estimated, reported] input per call
+        "out_bounds": list(state["bounds"]),  # K7: requested output per call (numbers)
+        "unknown_usage": state["unknown"],  # K7: sent calls whose usage was not reported
+        "output_overrun": state["overrun"],  # K7: calls reported above their output bound
         "recall_trimmed": state["trimmed"],
     }
     if out.status != "completed":

@@ -236,8 +236,12 @@ def test_diagnostics_are_structured_and_content_free(store, caplog):
         "ms",
         "sizing",
         "recall_trimmed",
-    }  # fmt: skip (K4: numbers only)
+        "out_bounds",
+        "unknown_usage",
+        "output_overrun",
+    }  # fmt: skip (K4 and K7: numbers only)
     assert all(isinstance(x, int) for pair in diag["sizing"] for x in pair)
+    assert diag["out_bounds"] == [700] and diag["unknown_usage"] == diag["output_overrun"] == 0
     # tool outcomes are codes only: free text in a tool result is never logged
     assert eng._code("tool_error") == "tool_error" and eng._code("The data could not") == "other"
 

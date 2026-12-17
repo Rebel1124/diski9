@@ -73,6 +73,7 @@ class ScriptedModel:
         *,
         final: bool = False,
         sink=None,
+        max_output_tokens: int | None = None,
     ) -> ModelStep:
         self.calls.append(
             {
@@ -80,6 +81,7 @@ class ScriptedModel:
                 "items": list(items),
                 "tools": [t["name"] for t in tools],
                 "final": final,
+                "max_output_tokens": max_output_tokens,
             }
         )
         if callable(self.script):
@@ -115,22 +117,41 @@ def responses_tools(tools: list[dict]) -> list[dict]:
     ]
 
 
+def _count(value) -> int | None:
+    """A token count as reported: a non-negative whole number, else unknown (``None``)."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
 def usage_units(usage) -> dict:
-    """Responses usage object (or dict) -> pricing units."""
+    """Responses usage object (or dict) -> pricing units. ``openai_output`` is the
+    provider's ``output_tokens``, which already includes reasoning tokens (the turn's
+    output reservation and the per-call ``max_output_tokens`` count them the same way).
+
+    CP9.8 K7: missing or malformed usage (absent, non-numeric or negative input or output
+    counts, or more cached than input) is unknown - ``{}`` - never silently zero: the
+    engine then assumes the call used its whole requested allowance and the turn settles
+    conservatively (see ``engine.run_turn``)."""
     if usage is None:
         return {}
     get = (
         (lambda k: usage.get(k)) if isinstance(usage, dict) else (lambda k: getattr(usage, k, None))
     )
-    inp, out = get("input_tokens") or 0, get("output_tokens") or 0
+    inp, out = _count(get("input_tokens")), _count(get("output_tokens"))
+    if inp is None or out is None:
+        return {}
     details = get("input_tokens_details")
     cached = 0
     if details is not None:
-        cached = (
+        raw = (
             details.get("cached_tokens")
             if isinstance(details, dict)
             else getattr(details, "cached_tokens", 0)
-        ) or 0
+        )
+        cached = 0 if raw is None else _count(raw)
+        if cached is None or cached > inp:
+            return {}
     units = {"openai_input": int(inp) - int(cached), "openai_output": int(out)}
     if cached:
         units["openai_cached_input"] = int(cached)
@@ -190,14 +211,19 @@ class OpenAIConversationModel:
     service_tier: str = SERVICE_TIER
 
     def payload(self, instructions: str, items: list[dict], tools: list[dict], *,
-                final: bool = False) -> dict:  # fmt: skip
-        """The exact request body (also used by the capacity and configuration tests)."""
+                final: bool = False, max_output_tokens: int | None = None) -> dict:  # fmt: skip
+        """The exact request body (also used by the capacity and configuration tests).
+        ``max_output_tokens`` (CP9.8 K7): the turn's remaining output allowance, when
+        smaller than this call's own maximum; never larger than it."""
+        limit = self.max_output_tokens
+        if max_output_tokens is not None:
+            limit = max(0, min(limit, int(max_output_tokens)))
         payload = {
             "model": self.model,
             "instructions": instructions,
             "input": items,
             "tools": responses_tools(tools),
-            "max_output_tokens": self.max_output_tokens,
+            "max_output_tokens": limit,
             "store": False,
             "reasoning": {"effort": self.reasoning_effort},
             "service_tier": self.service_tier,
@@ -214,6 +240,7 @@ class OpenAIConversationModel:
         *,
         final: bool = False,
         sink: StreamSink | None = None,
+        max_output_tokens: int | None = None,
     ) -> ModelStep:
         """``final``: the turn's last permitted call (CP9.7 Stage 4C, R-4C-5). The tools are
         still listed, so the cached prefix is unchanged, but the model may not call one
@@ -222,7 +249,8 @@ class OpenAIConversationModel:
         ``sink`` (CP9.8 Talk only): the call is streamed and progress reported to it (see
         :class:`StreamSink`). The result is parsed from the provider's own terminal
         response object, exactly as an unstreamed one, so validation is unchanged."""
-        payload = self.payload(instructions, items, tools, final=final)
+        payload = self.payload(instructions, items, tools, final=final,
+                               max_output_tokens=max_output_tokens)  # fmt: skip
         if sink is not None:
             return self._streamed(payload, final, sink)
         try:
