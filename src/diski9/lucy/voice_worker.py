@@ -54,6 +54,8 @@ RPC = (
     "lucy.set_mode",
     "lucy.mute",
     "lucy.stop_speaking",
+    "lucy.wait",  # K5: the on-screen Wait (the same pause as saying "wait")
+    "lucy.resume",  # K5: the on-screen Resume (exactly "go on")
     "lucy.renew",
     "lucy.end",
     "lucy.playout",  # content-free browser timings (Gate L1 timeline)
@@ -498,6 +500,12 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
             controller.stop_speaking(source="owner_control")
             session.interrupt()
             return json.dumps({"ok": True})
+        if method == "lucy.wait":
+            controller.wait_control()
+            session.interrupt()
+            return json.dumps({"ok": True})
+        if method == "lucy.resume":
+            return json.dumps({"ok": controller.resume_control()})
         if method == "lucy.renew":
             ok = bridge.renew(str(body.get("metadata", "")))
             timeline.event("renewal", ok=bool(ok))

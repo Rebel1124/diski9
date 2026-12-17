@@ -152,17 +152,56 @@ def status_bar(a: dict) -> list:
 
 # ------------------------------------------------------------- components
 def orb(w: str, size: str = "", state: str = "idle") -> html.Div:
+    """CP9.8 K5: the reusable conversational status orb. Decorative only (``aria-hidden``):
+    its state is always also given in words (``orb_label``). ``data-state`` is set from the
+    authoritative Talk and Chat states by the page scripts (``lucy_talk.js``,
+    ``lucy_live.js``); CP9.9's Presenter reuses it."""
     return html.Div(
         [html.Span(className="lucy-orb-core"), html.Span(className="lucy-orb-ring")],
         id={"type": "lucy-orb", "w": w},
         className=f"lucy-orb {size} {state}".strip(),
-        **{"aria-hidden": "true"},
+        **{"aria-hidden": "true", "data-lucy-orb": "", "data-state": state},
     )
 
 
-def _bubble(turn, w: str, c=None):
+# K5: the orb's states, in words (the label always accompanies the animation)
+ORB_LABELS = {
+    "idle": "Ready", "listening": "Listening", "recognising": "Hearing you",
+    "thinking": "Thinking", "checking": "Checking the data", "preparing": "Getting ready to speak",
+    "speaking": "Speaking", "paused-stop": "Stopped", "paused-wait": "Waiting",
+    "interrupted": "Interrupted", "muted": "Microphone muted", "unavailable": "Talk unavailable",
+    "disconnected": "Disconnected", "failed": "Something went wrong",
+}  # fmt: skip
+
+
+def orb_status(w: str) -> html.Div:
+    """K5: a small orb with its state in words, beside the Chat | Talk switch, for both
+    modes (one Lucy). The words are a polite status, changed only on a state change."""
+    return html.Div(
+        [orb(w, "sm"), html.Span(ORB_LABELS["idle"], className="lucy-orb-label",
+                                 role="status",
+                                 **{"aria-live": "polite", "data-lucy-orb-label": ""})],
+        className="lucy-orb-status",
+    )  # fmt: skip
+
+
+UNSPOKEN_REST = "The rest wasn't spoken - read it here"
+UNSPOKEN_ALL = "Not spoken - Lucy's full answer, to read"
+
+
+def _bubble(turn, w: str, c=None, heard: int | None = None):
+    """One saved turn. K5: a spoken owner message is marked as said; Lucy's reply shows what
+    was actually spoken (the D5 heard record) with the unspoken remainder collapsed and
+    labelled, never as if it had been said."""
     if turn.role == "owner":
-        return html.Div(html.Div(turn.text, className="lucy-text"), className="lucy-msg owner")
+        from diski9.lucy.engine import SPOKEN_MARK
+
+        kids = [html.Div(turn.text, className="lucy-text")]
+        if SPOKEN_MARK in (turn.checked or ()):
+            kids.append(html.Span([icon("mic", "ic-sm"), "said"], className="lucy-said",
+                                  title="Spoken in Talk"))  # fmt: skip
+        return html.Div(kids, className="lucy-msg owner" + (
+            " spoken" if SPOKEN_MARK in (turn.checked or ()) else ""))  # fmt: skip
     if turn.role == "notice":
         return html.Div(
             [icon("info", "ic-sm"), html.Span(turn.text)],
@@ -172,7 +211,19 @@ def _bubble(turn, w: str, c=None):
     # Lucy's replies are untrusted model text: light Markdown rendered safely (Stage 2, F),
     # with safe links and the current match's name for its internal id (enhancement F)
     refs = Refs(fixture=(c.fixture_id, c.label)) if c is not None else None
-    kids = [html.Div(render_markdown(turn.text, refs), className="lucy-text lucy-md")]
+    if heard is not None and heard < len(turn.text):
+        cut = max(0, min(heard, len(turn.text)))
+        said, rest = turn.text[:cut].rstrip(), turn.text[cut:].lstrip()
+        kids = []
+        if said:
+            kids.append(html.Div(render_markdown(said, refs), className="lucy-text lucy-md"))
+        kids.append(html.Details(
+            [html.Summary(UNSPOKEN_REST if said else UNSPOKEN_ALL),
+             html.Div(render_markdown(rest if said else turn.text, refs),
+                      className="lucy-text lucy-md")],
+            className="lucy-unspoken"))  # fmt: skip
+    else:
+        kids = [html.Div(render_markdown(turn.text, refs), className="lucy-text lucy-md")]
     if turn.checked:
         kids.append(
             html.Div(
@@ -328,8 +379,12 @@ def transcript(svc, w: str, blocked: bool = False) -> list:
     except Exception:  # noqa: BLE001
         yv_cards = {}
     out = [welcome(c)]
-    for t in _with_unsaved(svc, s, turns):
-        out.append(_bubble(t, w, c))
+    from diski9.lucy.engine import _heard_map
+
+    shown = _with_unsaved(svc, s, turns)
+    heard = _heard_map(shown)  # K5: what of each reply was actually spoken (D5 records)
+    for t in shown:
+        out.append(_bubble(t, w, c, heard.get(id(t))))
         if t.seq is not None and t.seq in cards:
             out += _cards_under(cards[t.seq], w, reassessing)
         if t.seq is not None and t.seq in yv_cards:
@@ -437,6 +492,11 @@ def conversation(svc, w: str) -> list:
             role="log",
             **{"aria-live": "polite", "aria-label": "Conversation with Lucy"},
         ),
+        # K5: Talk's live words, in the same conversation (page memory only; never stored
+        # or sent). Not announced word by word: the saved exchange replaces them once.
+        html.Div(
+            [], className="lucy-live-bubbles", **{"data-lucy-captions": w, "aria-live": "off"}
+        ),  # fmt: skip
         html.Div(
             status_bar(a),
             id={"type": "lucy-status", "w": w},
@@ -519,11 +579,23 @@ def talk_panel(w: str = WORKSPACE) -> html.Div:
                         "aria-live": "polite",
                     },
                 ),  # fmt: skip
+                # K5: the prominent paused state with its Resume (K2 review decision)
+                html.Div(
+                    [
+                        html.Span("", **{"data-lucy-paused-text": ""}),
+                        _talk_btn("Resume", "resume", primary=True),
+                    ],
+                    className="lucy-paused",
+                    role="status",
+                    hidden=True,
+                    **{"data-lucy-paused": "", "aria-live": "polite"},
+                ),  # fmt: skip
                 html.Div(
                     [
                         _talk_btn("Start talking", "start", primary=True),
                         _talk_btn("Mute", "mute"),
                         _talk_btn("Stop speaking", "stop"),
+                        _talk_btn("Wait", "wait"),
                         _talk_btn("End Talk", "end"),
                     ],
                     className="lucy-talk-controls",
@@ -534,16 +606,6 @@ def talk_panel(w: str = WORKSPACE) -> html.Div:
                     className="lucy-talk-notice small",
                     role="status",
                     **{"data-lucy-talk-notice": "", "aria-live": "polite"},
-                ),  # fmt: skip
-                # CP9.8 C4: live captions (page memory only; never stored or sent)
-                html.Div(
-                    [],
-                    className="lucy-captions",
-                    **{
-                        "data-lucy-captions": w,
-                        "aria-live": "polite",
-                        "aria-label": "Live captions",
-                    },
                 ),  # fmt: skip
                 html.P(TALK_NOTE, className="muted small"),
                 html.Button(
@@ -952,6 +1014,7 @@ def page() -> html.Div:
                                         id={"type": "lucy-ctx", "w": WORKSPACE},
                                         className="lucy-ctx",
                                     ),
+                                    orb_status(WORKSPACE),
                                     mode_switch(),
                                 ],
                                 className="lucy-bar-top",

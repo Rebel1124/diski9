@@ -1756,6 +1756,39 @@ class VoiceController:
             self._terminal(q, "stopped")
         self._drop_followup("stopped")
 
+    def wait_control(self) -> None:
+        """K5: the on-screen Wait - the same pause as saying "wait" (nothing is spoken until
+        the owner re-engages; answers are kept and their operations finish)."""
+        self.event("utterance", kind="wait", turn=getattr(self._head(), "qid", None))
+        self._pause_now("wait", source="owner_control")
+
+    def resume_control(self) -> bool:
+        """K5: the on-screen Resume - exactly what saying "go on" does (K2 review s.6, C3):
+        the pause ends; an owed answer is delivered from its first unheard sentence under
+        the same expiry and attempt bounds (``session.say``; no new analysis); with nothing
+        valid owed, one truthful line. Not an automatic recovery. False when Talk can't
+        deliver (no transport vehicle)."""
+        if self.say_fn is None or self.mode != "talk":
+            return False
+        head = self._head()
+        self._resume("control")
+        a = self._new_attempt("follow_on", None)
+        if head is None:
+            line = RESUME_EXPIRED if self._expired_unacknowledged else NOTHING_PENDING
+            self._expired_unacknowledged = False
+            gen = self._deliver(a, prefix=line, owed=False)
+        else:
+            gen = self._deliver(a)
+        try:
+            binding = self.say_fn(gen)
+        except Exception:  # noqa: BLE001 - no vehicle: what is owed stays on screen
+            return False
+        a.binding = binding
+        if binding is not None:
+            binding.on_done(lambda i, s, st, a=a: self._attempt_report(a, i, s, st))
+        self._publish()
+        return True
+
     def stop_speaking(self, source: str = "owner_control") -> None:
         """The Stop control (speech only): delivery stops; the analysis finishes and its
         full reply is shown; nothing more is spoken until the owner re-engages."""

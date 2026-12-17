@@ -39,7 +39,15 @@
      conversation from the saved history (with its cards), and that turn's captions are
      removed, so nothing appears twice. When she was interrupted, her caption keeps only what
      was heard, marked as interrupted; the conversation shows the saved reply with the
-     "interrupted here" record (the heard-versus-generated policy). */
+     "interrupted here" record (the heard-versus-generated policy).
+   - K5 (one conversation): the live words are chat bubbles in the conversation itself
+     (".lucy-live-bubbles", directly under the saved transcript), the owner's dimmed while
+     provisional; when the saved exchange is drawn its live bubbles are removed - including
+     an interrupted reply, whose saved form shows the heard part with the unspoken rest
+     collapsed - so nothing appears twice. The orb ([data-lucy-orb]) and its words
+     ([data-lucy-orb-label]) follow the worker's state and detail only (plus "hearing you"
+     while this browser's own words are being recognised); the paused banner offers Resume
+     (exactly "go on"), and Wait pauses like saying "wait". */
 (function () {
   "use strict";
   var room = null;
@@ -76,6 +84,53 @@
   var lastState = "off";
   var played = {};  // turn -> "done" | "interrupted"
   var capSerial = 0;
+  var lastDetail = "off";
+  var paused = null;  // "stop" | "wait" while the worker says so
+  var ORB_LABELS = {idle: "Ready", listening: "Listening", recognising: "Hearing you",
+    thinking: "Thinking", checking: "Checking the data", preparing: "Getting ready to speak",
+    speaking: "Speaking", "paused-stop": "Stopped", "paused-wait": "Waiting",
+    interrupted: "Interrupted", muted: "Microphone muted", unavailable: "Talk unavailable",
+    disconnected: "Disconnected", failed: "Something went wrong"};
+  var PAUSED_TEXT = {
+    stop: "Lucy has stopped. Press Resume or say \u201cgo on\u201d to hear the rest, or ask " +
+      "something new.",
+    wait: "Lucy is waiting. Press Resume or say \u201cgo on\u201d when you're ready, or say " +
+      "\u201cLucy\u201d and your question."};
+
+  // ---- K5: the orb, from authoritative states only
+  function orbFor(state, detail) {
+    if (detail === "paused_stop") { return "paused-stop"; }
+    if (detail === "paused_wait") { return "paused-wait"; }
+    if (detail === "preparing_voice") { return "preparing"; }
+    if (state === "listening" && hearing()) { return "recognising"; }
+    return ({off: "idle", listening: "listening", thinking: "thinking", checking: "checking",
+             speaking: "speaking", muted: "muted", paused: "unavailable",
+             unavailable: "unavailable"})[state] || "idle";
+  }
+  function setOrb(s) {
+    var orbs = document.querySelectorAll("[data-lucy-orb]");
+    for (var i = 0; i < orbs.length; i++) { orbs[i].setAttribute("data-state", s); }
+    var labels = document.querySelectorAll("[data-lucy-orb-label]");
+    for (var j = 0; j < labels.length; j++) {
+      if (labels[j].textContent !== ORB_LABELS[s]) { labels[j].textContent = ORB_LABELS[s] || ""; }
+    }
+  }
+  function hearing() {
+    for (var i = 0; i < capOrder.length; i++) {
+      var c = caps[capOrder[i]];
+      if (c && c.who === "you" && !c.final) { return true; }
+    }
+    return false;
+  }
+  function refreshOrb() { if (room) { setOrb(orbFor(lastState, lastDetail)); } }
+  function showPaused() {
+    var box = document.querySelectorAll("[data-lucy-paused]");
+    for (var i = 0; i < box.length; i++) {
+      box[i].hidden = !paused;
+      var t = box[i].querySelector("[data-lucy-paused-text]");
+      if (t) { t.textContent = paused ? PAUSED_TEXT[paused] : ""; }
+    }
+  }
 
   function notice(text) {
     var els = document.querySelectorAll("[data-lucy-talk-notice]");
@@ -97,11 +152,21 @@
       played[state.turn] = state.playback;
       if (state.playback === "interrupted") { markInterrupted(); }
     }
-    if (state.state) { lastState = state.state; }
+    if (state.state) {
+      lastState = state.state;
+      lastDetail = state.detail || state.state;
+      paused = lastDetail === "paused_stop" ? "stop" : (lastDetail === "paused_wait" ? "wait" : null);
+    }
     releaseHeld();
     if (!state.state) { return; }
+    if (state.playback === "interrupted" && !paused) { setOrb("interrupted"); }
+    else if (room || state.state === "off") { setOrb(room ? orbFor(lastState, lastDetail) : "idle"); }
+    if (state.state === "unavailable" && !room) { setOrb("unavailable"); }
+    showPaused();
     var els = document.querySelectorAll("[data-lucy-talk-state]");
-    var text = state.message || label(state.state);
+    // K5: the state line agrees with the orb and the paused banner
+    var text = state.message || (paused === "stop" ? "Stopped." : (paused === "wait" ?
+      "Waiting." : label(state.state)));
     for (var i = 0; i < els.length; i++) {
       els[i].setAttribute("data-state", state.state || "off");
       els[i].textContent = text;
@@ -110,7 +175,8 @@
     for (var j = 0; j < btns.length; j++) {
       var kind = btns[j].getAttribute("data-lucy-talk");
       var on = !!room;
-      btns[j].disabled = (kind === "start") ? on : !on;
+      btns[j].disabled = (kind === "start") ? on
+        : (kind === "resume" ? !(on && paused) : (kind === "wait" ? !(on && !paused) : !on));
       if (kind === "mute") { btns[j].setAttribute("aria-pressed", String(muted)); }
     }
   }
@@ -199,14 +265,30 @@
   function captionBox() { return document.querySelector("[data-lucy-captions]"); }
 
   function newCaption(who, key) {
+    // K5: a live chat bubble in the conversation (same look as a saved message), dimmed
+    // while provisional; replaced by the saved exchange once it is drawn
     var box = captionBox();
-    var el = document.createElement("p");
-    el.className = "lucy-caption lucy-caption-" + who + " provisional";
-    var name = document.createElement("b");
-    name.textContent = who === "lucy" ? "Lucy: " : "You: ";
+    var el = document.createElement("div");
+    el.className = "lucy-msg " + (who === "lucy" ? "lucy" : "owner") +
+      " lucy-live lucy-caption lucy-caption-" + who + " provisional";
+    var name = document.createElement("span");
+    name.className = "sr-only";
+    name.textContent = who === "lucy" ? "Lucy, speaking: " : "You, being heard: ";
     var body = document.createElement("span");
-    el.appendChild(name);
-    el.appendChild(body);
+    body.className = "lucy-text";
+    if (who === "lucy") {
+      var av = document.createElement("span");
+      av.className = "lucy-avatar";
+      var wrap = document.createElement("div");
+      wrap.className = "lucy-body";
+      wrap.appendChild(name);
+      wrap.appendChild(body);
+      el.appendChild(av);
+      el.appendChild(wrap);
+    } else {
+      el.appendChild(name);
+      el.appendChild(body);
+    }
     if (box) { box.appendChild(el); }
     capSerial += 1;
     var c = {el: el, body: body, who: who, text: "", final: false, stream: 0,
@@ -229,11 +311,12 @@
     // the saved conversation now shows this exchange: remove its finished captions - the
     // owner's words captioned before the reply arrived, and Lucy's spoken caption. A
     // provisional caption, or the owner's words after it (a newer exchange), stay.
+    // K5: an interrupted reply's bubble goes too - the saved reply shows the heard part
+    // with the unspoken rest collapsed, so keeping the live one would show it twice
     capOrder.slice().forEach(function (key) {
       var c = caps[key];
       if (!c || !c.final) { return; }
       if (c.who === "you" && mark !== undefined && c.serial > mark) { return; }
-      if (keepInterrupted && c.interrupted) { return; }
       dropCaption(key);
     });
   }
@@ -247,6 +330,10 @@
         c.el.classList.remove("provisional");
         c.el.classList.add("interrupted");
         c.el.setAttribute("title", "Interrupted: only this part was spoken");
+        var tag = document.createElement("span");
+        tag.className = "lucy-live-tag";
+        tag.textContent = "interrupted";
+        c.body.parentNode.appendChild(tag);
         return;
       }
     }
@@ -281,6 +368,7 @@
     var c = caps[key];
     if (c && c.final) { return; }  // a late stream for a finished segment
     if (!c) { c = newCaption(who, key); }
+    if (who === "you") { refreshOrb(); }
     c.stream += 1;
     var mine = c.stream;
     var text = "";
@@ -297,6 +385,7 @@
       if (who === "lucy" || finalHeader || a["lk.transcription_final"] === "true") {
         c.final = true;
         c.el.classList.remove("provisional");
+        if (who === "you") { refreshOrb(); }
       }
     }).catch(function () { /* the room went away */ });
   }
@@ -494,7 +583,11 @@
             probeAttach("lucy", track.mediaStreamTrack);
           }
         });
-        r.on(LivekitClient.RoomEvent.Disconnected, function () { stopLocal(); });
+        r.on(LivekitClient.RoomEvent.Disconnected, function () {
+          var was = room === r;
+          stopLocal();
+          if (was) { setOrb("disconnected"); }
+        });
         r.on(LivekitClient.RoomEvent.ParticipantDisconnected, function () {
           // the worker left (stopped, ended or shut down): leave too, never linger alone
           if (room === r && (!r.remoteParticipants || r.remoteParticipants.size === 0)) {
@@ -563,6 +656,8 @@
     releaseHeld();  // anything still held is drawn now (the room has gone)
     capOrder.slice().forEach(dropCaption);  // captions never outlive Talk
     played = {};
+    paused = null;
+    showPaused();
     notice("");
   }
 
@@ -595,12 +690,15 @@
     if (k === "start") { start(); }
     else if (k === "mute") { setMuted(!muted); }
     else if (k === "stop") { stopSpeaking(); }
+    else if (k === "wait") { rpc("lucy.wait", {}).catch(function () {}); }
+    else if (k === "resume") { rpc("lucy.resume", {}).catch(function () {}); }
     else if (k === "end") { end(); }
   });
 
   window.diski9LucyTalk = {start: start, end: end, mute: setMuted, stopSpeaking: stopSpeaking,
                            setMode: setMode, send: send,
                            active: function () { return !!room; }, messages: MSG,
+                           refreshOrb: refreshOrb,
                            context: currentContext,
                            renewal: {marginS: RENEW_MARGIN_S}};
   show({state: "off"});

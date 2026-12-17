@@ -185,27 +185,31 @@ def test_browser_live_captions_and_selected_match(env, monkeypatch):  # noqa: F8
     assert r["start"][0] == ["lucy.context", {"kind": "match", "seq": 1, "fixture_id": 9001}]
     assert [m for m, _ in r["start"]] == ["lucy.context", "lucy.set_mode"]
     # C4: the owner's words, one caption, replaced in place, provisional until final
-    assert r["interim1"] == [{"cls": "lucy-caption lucy-caption-you provisional",
-                              "text": "You: What do"}]  # fmt: skip
-    assert r["interim2"] == [{"cls": "lucy-caption lucy-caption-you provisional",
-                              "text": "You: What do Power and"}]  # fmt: skip
-    assert r["final1"] == [{"cls": "lucy-caption lucy-caption-you",
-                            "text": "You: What do Power and Tempo say?"}]  # fmt: skip
+    # (K5: the live words are chat bubbles in the conversation; the speaker is named for
+    # screen readers)
+    assert r["interim1"] == [{"cls": "lucy-msg owner lucy-live lucy-caption lucy-caption-you provisional",
+                              "text": "You, being heard: What do"}]  # fmt: skip
+    assert r["interim2"] == [{"cls": "lucy-msg owner lucy-live lucy-caption lucy-caption-you provisional",
+                              "text": "You, being heard: What do Power and"}]  # fmt: skip
+    assert r["final1"] == [{"cls": "lucy-msg owner lucy-live lucy-caption lucy-caption-you",
+                            "text": "You, being heard: What do Power and Tempo say?"}]  # fmt: skip
     assert r["staleIgnored"] == r["final1"]  # a late interim never reopens a final caption
     # Lucy's words appear progressively, in step with her (stand-in) voice
     lucy = [c for c in r["lucyPartial"] if "lucy-caption-lucy" in c["cls"]]
-    assert lucy and lucy[0]["text"] in ("Lucy: Ashford ", "Lucy: Ashford rate higher ")
+    assert lucy and lucy[0]["text"] in (
+        "Lucy, speaking: Ashford ",
+        "Lucy, speaking: Ashford rate higher ",
+    )
     # the final reply is held while she is still speaking, then drawn once; no duplicates
     assert r["heldWhileSpeaking"] == 0
-    assert any(c["text"] == "Lucy: Ashford rate higher on Power." for c in r["lucyDone"])
+    assert any(c["text"] == "Lucy, speaking: Ashford rate higher on Power." for c in r["lucyDone"])
     assert r["afterPlayback"]["delivered"] == [[1, "Ashford rate higher on Power."]]
     assert r["afterPlayback"]["caps"] == []  # the conversation now shows the exchange
-    # interrupted: the caption keeps only what was heard, marked; the reply is drawn once
+    # interrupted: the reply is drawn once; K5: its live bubble then goes too (the saved
+    # reply shows the heard part with the unspoken rest collapsed: never shown twice)
     caps = r["interrupted"]["caps"]
     assert r["interrupted"]["delivered"] == 2
-    lucy2 = [c for c in caps if "lucy-caption-lucy" in c["cls"]]
-    assert lucy2 == [{"cls": "lucy-caption lucy-caption-lucy interrupted",
-                      "text": "Lucy: Newcastle's press has dropped"}]  # fmt: skip
+    assert not any("lucy-caption-lucy" in c["cls"] for c in caps)
     assert not any("midfield" in c["text"] for c in caps)  # never the unspoken remainder
     assert r["superseded"] == 3  # not held: nothing of it will be played
     assert r["quietRelease"] == 4  # held briefly, released when nothing was spoken

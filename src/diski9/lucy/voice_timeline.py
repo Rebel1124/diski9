@@ -315,7 +315,7 @@ SCHEMA: dict[str, dict] = {
     "pause": {
         "kind": _enum({"stop", "wait"}),
         "action": _enum({"start", "resume", "released"}),
-        "source": _enum({"phrase", "owner_control", "continue", "reengaged", "new"}),
+        "source": _enum({"phrase", "owner_control", "continue", "reengaged", "new", "control"}),
     },
     "recovery": {"turn": _opt(_TURN), "action": _enum({"started", "exhausted"})},
     "lifecycle": {

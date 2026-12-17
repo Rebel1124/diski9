@@ -176,7 +176,30 @@
     return connecting;
   }
 
+  /* K5: the orb while a typed message is with Lucy - "Thinking" only while its turn is
+     genuinely awaited, then back to Talk's own state (or "Ready"). */
+  function orb(state, words) {
+    var orbs = document.querySelectorAll("[data-lucy-orb]");
+    for (var i = 0; i < orbs.length; i++) { orbs[i].setAttribute("data-state", state); }
+    var labels = document.querySelectorAll("[data-lucy-orb-label]");
+    for (var j = 0; j < labels.length; j++) { labels[j].textContent = words; }
+  }
+
+  function settled() {
+    var talk = window.diski9LucyTalk;
+    if (talk && talk.active && talk.active() && talk.refreshOrb) { talk.refreshOrb(); }
+    else { orb("idle", "Ready"); }
+  }
+
   function send(text, fixtureId) {
+    orb("thinking", "Thinking");
+    var p;
+    try { p = sendNow(text, fixtureId); } catch (e) { settled(); throw e; }
+    return p.then(function (m) { settled(); return m; },
+                  function (e) { settled(); throw e; });
+  }
+
+  function sendNow(text, fixtureId) {
     // CP9.8 Stage B: while Talk is connected, typed messages share its room (one lock)
     var talk = window.diski9LucyTalk;
     if (talk && talk.active && talk.active()) { return talk.send(text, fixtureId); }
