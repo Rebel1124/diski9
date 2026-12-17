@@ -57,7 +57,7 @@ FLOW = (
     window.dash_clientside.set_props = (id, props) => { if (id === 'lucy-live-in') { window.__delivered.push(props.data); return; } return orig(id, props); }; });
   await fetch(BASE + 'test/approve');
   const btn = (k) => p.locator(`.lucy-page [data-lucy-talk="${k}"]`).first();
-  const orb = () => p.evaluate(() => [document.querySelector('.lucy-talk [data-lucy-orb]').dataset.state,
+  const orb = () => p.evaluate(() => [document.querySelector('.lucy-bar-top [data-lucy-orb]').dataset.state,
                                      document.querySelector('[data-lucy-orb-label]').textContent]);
   const live = () => p.evaluate(() => [...document.querySelectorAll('.lucy-live-bubbles .lucy-msg')].map(e => e.className));
   out.names = await p.evaluate(() => [...document.querySelectorAll('.lucy-talk button')].map(b => b.innerText.trim()));
@@ -73,7 +73,7 @@ FLOW = (
     await p.evaluate(([s, d]) => window.__json('lucy.voice', { state: s, detail: d, mode: 'talk' }), [s, d]);
     await p.waitForTimeout(60); seq.push([d, await orb()]);
   }
-  out.reduced = await p.evaluate(() => getComputedStyle(document.querySelector('.lucy-talk [data-lucy-orb] .lucy-orb-core')).animationName);
+  out.reduced = await p.evaluate(() => getComputedStyle(document.querySelector('.lucy-bar-top [data-lucy-orb] .lucy-orb-core')).animationName);
   await p.evaluate(() => window.__emit('lk.transcription', ['Ashford, narrowly.'], { 'lk.segment_id': 'a1', 'lk.transcription_final': 'false' }, 'lucy-agent', 30));
   await p.waitForTimeout(150); out.liveBoth = await live();
   await p.evaluate(() => window.__json('lucy.reply', { status: 'completed', channel: 'voice', turn: 1, fixture_id: 9001, text: 'Ashford, narrowly.', saved: true }));
@@ -173,15 +173,9 @@ def test_one_conversation_truthful_orb_and_paused_resume(env, monkeypatch):  # n
     typed = [m for m in lay["saved"] if "Typed: and Leeds?" in m["text"]][0]
     assert "spoken" not in typed["cls"]
     # controls: names and states
-    assert r["names"] == [
-        "Resume",
-        "Start talking",
-        "Mute",
-        "Stop speaking",
-        "Wait",
-        "End Talk",
-        "Continue in Chat",
-    ]
+    # K5 refinement: the compact strip (the Chat | Talk switch above replaces "Continue
+    # in Chat"; the paused banner, with Resume, follows the controls row)
+    assert r["names"] == ["Start talking", "Mute", "Stop speaking", "Wait", "End Talk", "Resume"]
     assert r["waitEnabled"] and not r["resumeEnabledBefore"]
     assert r["resumeEnabled"] and not r["waitEnabledWhilePaused"]
     assert "lucy.wait" in r["rpcs"] and "lucy.resume" in r["rpcs"]

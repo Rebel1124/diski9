@@ -51,6 +51,7 @@
 (function () {
   "use strict";
   var room = null;
+  var connecting = null;  // the room being joined (before it is current)
   var meta = null;
   var renewTimer = null;
   var muted = false;
@@ -67,7 +68,9 @@
       "start Talk again.",
     noMatch: "No match is selected, so Lucy is talking generally and this conversation " +
       "isn't saved to a match.",
-    resume: "She can carry on from "
+    resume: "She can carry on from ",
+    disconnected: "Talk was disconnected. Nothing more is being heard. Start talking again " +
+      "to carry on, or type below."
   };
   var ctxSeq = 0;
   var ctxSent = null;
@@ -118,7 +121,7 @@
   function hearing() {
     for (var i = 0; i < capOrder.length; i++) {
       var c = caps[capOrder[i]];
-      if (c && c.who === "you" && !c.final) { return true; }
+      if (c && c.who === "you" && !c.final && !c.incomplete) { return true; }
     }
     return false;
   }
@@ -291,8 +294,8 @@
     }
     if (box) { box.appendChild(el); }
     capSerial += 1;
-    var c = {el: el, body: body, who: who, text: "", final: false, stream: 0,
-             serial: capSerial};
+    var c = {el: el, body: body, name: name, who: who, text: "", final: false, stream: 0,
+             serial: capSerial, incomplete: false, tag: null};
     caps[key] = c;
     capOrder.push(key);
     while (capOrder.length > MAX_CAPTIONS) { dropCaption(capOrder[0]); }
@@ -315,10 +318,44 @@
     // with the unspoken rest collapsed, so keeping the live one would show it twice
     capOrder.slice().forEach(function (key) {
       var c = caps[key];
+      if (c && c.incomplete && !c.final) { dropCaption(key); return; }  // never a message
       if (!c || !c.final) { return; }
       if (c.who === "you" && mark !== undefined && c.serial > mark) { return; }
       dropCaption(key);
     });
+  }
+
+  // K5 refinement: recognition that will not finish. LiveKit sends no cancellation for an
+  // interim-only segment, so only two authoritative signals mark one as not finished: a
+  // newer segment of the owner's words started (LiveKit opens a new segment only after
+  // closing the previous one), or the owner turned the microphone off (Mute, Chat, End).
+  // It is dimmed and labelled, never saved and never turned into a message; more words
+  // for the same segment make it live again. No timer ever removes ongoing recognition.
+  function markIncomplete(c) {
+    if (!c || c.who !== "you" || c.final || c.incomplete) { return; }
+    c.incomplete = true;
+    c.el.classList.remove("provisional");
+    c.el.classList.add("incomplete");
+    if (c.name) { c.name.textContent = "You, not finished: "; }
+    if (!c.tag) {
+      c.tag = document.createElement("span");
+      c.tag.className = "lucy-live-tag";
+      c.tag.textContent = "not finished";
+      c.el.appendChild(c.tag);
+    }
+  }
+  function liveAgain(c) {
+    if (!c || !c.incomplete) { return; }
+    c.incomplete = false;
+    c.el.classList.remove("incomplete");
+    c.el.classList.add("provisional");
+    if (c.name) { c.name.textContent = "You, being heard: "; }
+    if (c.tag && c.tag.parentNode) { c.tag.parentNode.removeChild(c.tag); }
+    c.tag = null;
+  }
+  function micOff() {
+    capOrder.forEach(function (key) { markIncomplete(caps[key]); });
+    refreshOrb();
   }
 
   function markInterrupted() {
@@ -367,6 +404,9 @@
     var key = who + ":" + seg;
     var c = caps[key];
     if (c && c.final) { return; }  // a late stream for a finished segment
+    if (!c && who === "you") {  // a newer segment: earlier unfinished ones won't finish
+      capOrder.forEach(function (k) { if (caps[k] && caps[k].who === "you") { markIncomplete(caps[k]); } });
+    }
     if (!c) { c = newCaption(who, key); }
     if (who === "you") { refreshOrb(); }
     c.stream += 1;
@@ -378,12 +418,14 @@
       text += chunk;  // each stream carries the whole current text, or streams its deltas
       c.text = text;
       c.body.textContent = text;
+      if (who === "you" && c.incomplete) { liveAgain(c); refreshOrb(); }
     }).then(function () {
       if (room !== r || caps[key] !== c || c.stream !== mine) { return; }
       var a = (reader.info && reader.info.attributes) || {};
       // the owner's words: final when the stream says so; Lucy's: when her stream closes
       if (who === "lucy" || finalHeader || a["lk.transcription_final"] === "true") {
         c.final = true;
+        if (c.incomplete) { liveAgain(c); }
         c.el.classList.remove("provisional");
         if (who === "you") { refreshOrb(); }
       }
@@ -563,12 +605,13 @@
           window.diski9LucyLive.disconnect();  // one room: typed messages move to Talk
         }
         var r = new LivekitClient.Room({adaptiveStream: false, dynacast: false});
+        connecting = r;
         r.registerTextStreamHandler("lucy.reply", function (reader) {
           reader.readAll().then(deliver);
         });
         r.registerTextStreamHandler("lucy.voice", function (reader) {
           reader.readAll().then(function (raw) {
-            if (room !== r && room !== null) { return; }
+            if (room !== r && connecting !== r) { return; }  // a stale or ended room
             try { show(JSON.parse(raw)); } catch (e) { /* content-free state only */ }
           });
         });
@@ -584,11 +627,15 @@
           }
         });
         r.on(LivekitClient.RoomEvent.Disconnected, function () {
-          var was = room === r;
+          // K5 refinement: only the current room's loss changes the page; an obsolete
+          // room's late disconnect never touches a newer Talk. Nothing restarts by itself
+          if (room !== r && connecting !== r) { return; }
           stopLocal();
-          if (was) { setOrb("disconnected"); }
+          show({state: "off", message: MSG.disconnected});
+          setOrb("disconnected");
         });
         r.on(LivekitClient.RoomEvent.ParticipantDisconnected, function () {
+          if (room !== r) { return; }
           // the worker left (stopped, ended or shut down): leave too, never linger alone
           if (room === r && (!r.remoteParticipants || r.remoteParticipants.size === 0)) {
             try { r.disconnect(); } catch (e) { /* gone */ }
@@ -598,7 +645,9 @@
         });
         meta = s.metadata;
         return r.connect(s.url, s.token).then(function () {
+          if (connecting !== r) { try { r.disconnect(); } catch (e) { /* gone */ } throw new Error(MSG.start); }
           room = r;
+          connecting = null;
           return waitForAgent(r);
         }).then(function () {
           ctxSeq = 0;
@@ -630,6 +679,7 @@
   function setMuted(m) {
     if (!room) { return Promise.resolve(); }
     muted = !!m;
+    if (muted) { micOff(); }
     return room.localParticipant.setMicrophoneEnabled(!muted).then(function () {
       return rpc("lucy.mute", {muted: muted});
     }).then(function () { show({state: muted ? "muted" : "listening"}); });
@@ -639,6 +689,7 @@
 
   function setMode(mode) {  // the page's Chat | Talk switch while Talk is connected
     if (!room) { return Promise.resolve(); }
+    if (mode !== "talk") { micOff(); }
     return rpc("lucy.set_mode", {mode: mode === "talk" ? "talk" : "chat"}).then(function () {
       return room.localParticipant.setMicrophoneEnabled(mode === "talk" && !muted);
     }).catch(function () {});
@@ -648,7 +699,8 @@
     if (renewTimer) { clearTimeout(renewTimer); renewTimer = null; }
     var els = document.querySelectorAll("[data-lucy-voice]");
     for (var i = 0; i < els.length; i++) { els[i].remove(); }
-    room = null; meta = null; muted = false;
+    micOff();  // the microphone is off: nothing unfinished is still being heard
+    room = null; connecting = null; meta = null; muted = false;
     probeStop();
     unwatchContext();
     ctxSent = null;

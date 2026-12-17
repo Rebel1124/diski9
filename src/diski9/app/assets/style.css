@@ -3062,3 +3062,33 @@ a.lucy-cite:hover { color: var(--accent); border-color: var(--accent-line); }
   color: var(--text); font-weight: 600; max-width: 34rem; }
 .lucy-paused[hidden] { display: none; }
 @media (max-width: 560px) { .lucy-orb-label { max-width: 7rem; } .lucy-orb-status { margin-right: 6px; } }
+
+/* CP9.8 K5 refinement: live Talk is a compact strip under the conversation (conversation
+   first). One animated status orb (the bar's, with its words); the composer stays usable;
+   the privacy note shows in full before Talk starts; the paused banner stays prominent. */
+.lucy-talk.live { align-items: stretch; text-align: left; gap: 6px; padding: 8px 12px;
+  background: var(--surface-2); }
+.lucy-talk-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.lucy-talk.live .lucy-talk-state { flex: 1 1 9rem; min-width: 0; font-size: 13.5px; }
+.lucy-talk.live .lucy-talk-controls { justify-content: flex-end; gap: 6px; }
+.lucy-talk.live .lucy-talk-notice:empty { display: none; }
+.lucy-talk.live .lucy-talk-note { max-width: none; }
+.lucy-talk-state:not([data-state="off"]) ~ .lucy-talk-note,
+.lucy-talk-row:has(.lucy-talk-state:not([data-state="off"])) ~ .lucy-talk-note { display: none; }
+.lucy-talk.live .lucy-paused { max-width: none; justify-content: space-between; padding: 8px 10px; }
+.lucy-convo.mode-talk .lucy-talk.live ~ .lucy-composer { display: flex; }
+.lucy-convo.mode-talk .lucy-talk.live ~ .lucy-status { display: flex; }
+.lucy-convo.mode-talk .lucy-talk.live ~ .lucy-status:empty,
+.lucy-convo.mode-talk .lucy-talk.live ~ .lucy-hold:empty { display: none; }
+.lucy-convo.mode-talk .lucy-talk.live ~ .lucy-hold { display: flex; }
+.lucy-convo.mode-talk:has(.lucy-talk.live) .lucy-transcript { min-height: 340px; }
+.lucy-convo.mode-talk .lucy-bar-top .lucy-orb.sm { width: 32px; height: 32px; }
+.lucy-convo.mode-talk .lucy-bar-top .lucy-orb-label { color: var(--text); font-weight: 600; }
+@media (max-width: 960px) { .lucy-convo.mode-talk:has(.lucy-talk.live) .lucy-transcript { min-height: 320px; } }
+@media (max-width: 720px) { .lucy-convo.mode-talk:has(.lucy-talk.live) .lucy-transcript { min-height: 300px; } }
+@media (max-width: 560px) {
+  .lucy-talk.live .lucy-talk-controls { justify-content: flex-start; }
+  .lucy-talk.live .lucy-talk-controls .ch-btn.small { padding-left: 9px; padding-right: 9px; }
+}
+/* recognition that will not finish (a newer segment started, or the microphone went off) */
+.lucy-msg.lucy-live.incomplete .lucy-text { opacity: .5; font-style: italic; text-decoration: line-through dotted; }

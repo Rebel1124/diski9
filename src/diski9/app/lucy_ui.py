@@ -481,7 +481,9 @@ def hold_note(w: str) -> html.Div:
     )
 
 
-def conversation(svc, w: str) -> list:
+def conversation(svc, w: str, talk=None) -> list:
+    """The one conversation. ``talk`` (the workspace's Talk controls) sits between the
+    conversation and the composer (K5 refinement: a compact strip, conversation first)."""
     a = allowance(svc)
     blocked = a.get("state", "ok") != "ok"
     return [
@@ -497,6 +499,7 @@ def conversation(svc, w: str) -> list:
         html.Div(
             [], className="lucy-live-bubbles", **{"data-lucy-captions": w, "aria-live": "off"}
         ),  # fmt: skip
+        *([talk] if talk is not None else []),
         html.Div(
             status_bar(a),
             id={"type": "lucy-status", "w": w},
@@ -560,25 +563,43 @@ def _talk_btn(label: str, kind: str, primary: bool = False) -> html.Button:
 
 
 def talk_panel(w: str = WORKSPACE) -> html.Div:
-    """Talk. When offered (CP9.8 Stage B): start, mute, stop speaking and end controls
-    and a live state line driven by the Talk client. Otherwise the placeholder: no
-    microphone access, no voice session, no speech recognition or synthesis."""
+    """Talk. When offered (CP9.8 Stage B): start, mute, stop speaking, wait and end
+    controls and a live state line driven by the Talk client. K5 refinement: a compact
+    strip under the conversation (no second orb: the bar's orb, with its words, is the one
+    animated status); the composer stays usable while Talk is on (typed messages share the
+    Talk room and its safeguards). Otherwise the placeholder: no microphone access, no
+    voice session, no speech recognition or synthesis."""
     if talk_offered():
         return html.Div(
             [
-                orb("talk", "xl"),
-                html.H3("Talk to Lucy"),
-                html.P(
-                    "Talk is off.",
-                    className="lucy-talk-state",
-                    role="status",
-                    **{
-                        "data-lucy-talk-state": "",
-                        "data-state": "off",
-                        "data-lucy-talk-w": w,
-                        "aria-live": "polite",
-                    },
-                ),  # fmt: skip
+                html.Div(
+                    [
+                        html.P(
+                            "Talk is off.",
+                            className="lucy-talk-state",
+                            role="status",
+                            **{
+                                "data-lucy-talk-state": "",
+                                "data-state": "off",
+                                "data-lucy-talk-w": w,
+                                "aria-live": "polite",
+                            },
+                        ),  # fmt: skip
+                        html.Div(
+                            [
+                                _talk_btn("Start talking", "start", primary=True),
+                                _talk_btn("Mute", "mute"),
+                                _talk_btn("Stop speaking", "stop"),
+                                _talk_btn("Wait", "wait"),
+                                _talk_btn("End Talk", "end"),
+                            ],
+                            className="lucy-talk-controls",
+                            role="group",
+                            **{"aria-label": "Talk controls"},
+                        ),
+                    ],
+                    className="lucy-talk-row",
+                ),
                 # K5: the prominent paused state with its Resume (K2 review decision)
                 html.Div(
                     [
@@ -590,16 +611,6 @@ def talk_panel(w: str = WORKSPACE) -> html.Div:
                     hidden=True,
                     **{"data-lucy-paused": "", "aria-live": "polite"},
                 ),  # fmt: skip
-                html.Div(
-                    [
-                        _talk_btn("Start talking", "start", primary=True),
-                        _talk_btn("Mute", "mute"),
-                        _talk_btn("Stop speaking", "stop"),
-                        _talk_btn("Wait", "wait"),
-                        _talk_btn("End Talk", "end"),
-                    ],
-                    className="lucy-talk-controls",
-                ),
                 # CP9.8 C1/C3: context and frequency notices (text only, set by the client)
                 html.P(
                     "",
@@ -607,16 +618,11 @@ def talk_panel(w: str = WORKSPACE) -> html.Div:
                     role="status",
                     **{"data-lucy-talk-notice": "", "aria-live": "polite"},
                 ),  # fmt: skip
-                html.P(TALK_NOTE, className="muted small"),
-                html.Button(
-                    "Continue in Chat",
-                    id={"type": "lucy-mode", "m": "chat-back"},
-                    n_clicks=0,
-                    type="button",
-                    className="ch-btn small",
-                ),  # fmt: skip
+                # the privacy note: shown in full while Talk is off (before it starts)
+                html.P(TALK_NOTE, className="muted small lucy-talk-note"),
             ],
-            className="lucy-talk",
+            className="lucy-talk live",
+            role="region",
             **{"aria-label": "Talk mode"},
         )
     return html.Div(
@@ -1019,8 +1025,7 @@ def page() -> html.Div:
                                 ],
                                 className="lucy-bar-top",
                             ),
-                            *conversation(svc, WORKSPACE),
-                            talk_panel(),
+                            *conversation(svc, WORKSPACE, talk=talk_panel()),
                         ],
                         id={"type": "lucy-convo", "w": WORKSPACE},
                         className="lucy-convo ml-card",
@@ -2025,7 +2030,7 @@ def register(app) -> None:
         return [probabilities_block(data, r, ov, market, research=research, your_view=yv)]
 
     # Chat | Talk: the choice persists for the browser session; both modes show the same
-    # conversation (Talk only replaces the composer with the voice placeholder)
+    # conversation (live Talk adds its compact controls; the placeholder replaces the composer)
     app.clientside_callback(
         """function(clicks, ids, mode, convos) {
         const t = dash_clientside.callback_context.triggered_id;
