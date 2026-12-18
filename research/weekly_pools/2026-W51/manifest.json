@@ -1,0 +1,37 @@
+{
+  "accepted_attempt": "capture-20261218T060854Z",
+  "accepted_status": "complete",
+  "attempts": [
+    {
+      "after_deadline": false,
+      "attempt": "capture-20261218T060854Z",
+      "captured_at": "2026-12-18T06:08:54.044083+00:00",
+      "files": {
+        "fixtures.json.gz": "212352b5d7d1a17951109a3447139fc0711bcecfffb1b06f7b6583483b952df5",
+        "model.json.gz": "be8be68e3fbf569f4f4bc14e6f5a6f9129ccc9b3be2e94a51a46c3a5c69f0467",
+        "odds.json.gz": "fa33b9b826b55ae311fd35df853b1625d85727ac9e45ff07b13bb6ed36b772cf",
+        "pool.json": "7cca5d5920fea65665fe9a1778bda29a4f8c4ecfd23ec49c0bf8f4c0fdb55f66",
+        "requests.json": "56a25063a68cb6fa1e0eb521976523fe338683b95346776d7c7590af44cbe484"
+      },
+      "requests": 36,
+      "status": "complete",
+      "timeliness": "on_time"
+    }
+  ],
+  "collector_version": "weekly-pool/1",
+  "config_version": "broad60-432-v1",
+  "deadline": "2026-12-18T17:15:00+00:00",
+  "fingerprint": "45b4e4ea12d5907e",
+  "model": {
+    "engine_version": "3.0.0",
+    "goal_model": "1.0"
+  },
+  "round": "2026-W51",
+  "rules_version": "settle/v1",
+  "settle_cutoff": "2026-12-23T20:00:00+00:00",
+  "state": "open",
+  "window": [
+    "2026-12-18T00:00:00+00:00",
+    "2026-12-22T00:00:00+00:00"
+  ]
+}
