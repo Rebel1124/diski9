@@ -151,6 +151,7 @@
       var at = state.resume_at ? localTime(state.resume_at) : null;
       notice(state.notice + (at ? " " + MSG.resume + at + "." : ""));
     }
+    if (typeof state.turn === "number") { lastTurn = state.turn; }  // WP-A: probe link
     if (state.turn !== undefined && state.playback) {
       played[state.turn] = state.playback;
       if (state.playback === "interrupted") { markInterrupted(); }
@@ -520,7 +521,8 @@
   // ---- playout probe (approximate; numbers only)
   var probe = null;
   var PROBE = {tickMs: 20, micOn: 0.02, lucyOn: 0.01, micEndMs: 400, lucyGapMs: 300,
-               lucySilentMs: 150};
+               lucySilentMs: 150, bargeMaxMs: 3000};
+  var lastTurn = null;  // WP-A: the newest turn id the worker sent (browser measure link)
   function level(an, buf) {
     an.getFloatTimeDomainData(buf);
     var sum = 0;
@@ -538,15 +540,15 @@
   }
   function report(m, ms) {
     if (!(ms >= 0) || ms > 120000) { return; }
-    rpc("lucy.playout", {m: m, s: Math.round(ms) / 1000}).catch(function () {});
+    var body = {m: m, s: Math.round(ms) / 1000};
+    if (typeof lastTurn === "number") { body.turn = lastTurn; }  // linked by id, not clocks
+    rpc("lucy.playout", body).catch(function () {});
   }
   function probeStart() {
     if (probe) { return; }
     var Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) { return; }
-    try { probe = {ctx: new Ctx(), mic: null, lucy: null, timer: null, micLoudAt: 0,
-                   micActive: false, micEndAt: 0, lucyLoudAt: 0, lucyAudible: false,
-                   bargeAt: 0}; } catch (e) { probe = null; return; }
+    try { probe = probeState(); probe.ctx = new Ctx(); } catch (e) { probe = null; return; }
     probe.timer = setInterval(probeTick, PROBE.tickMs);
   }
   function probeAttach(kind, track) {
@@ -554,13 +556,21 @@
     if (probe.ctx.state === "suspended" && probe.ctx.resume) { probe.ctx.resume(); }
     probe[kind] = meterFor(probe.ctx, track);
   }
-  function probeTick() {
-    var p = probe, now = performance.now();
-    if (!p) { return; }
-    var micLoud = p.mic && !muted && level(p.mic.an, p.mic.buf) > PROBE.micOn;
-    var lucyLoud = p.lucy && level(p.lucy.an, p.lucy.buf) > PROBE.lucyOn;
+  function probeState() {
+    return {ctx: null, mic: null, lucy: null, timer: null, micLoudAt: 0, micActive: false,
+            micEndAt: 0, lucyLoudAt: 0, lucyAudible: false, bargeAt: 0, bargeDone: false};
+  }
+  // CP9.8 WP-A: one probe step, pure (no audio, no clocks of its own): the loudness of the
+  // microphone and of Lucy at browser time ``now`` (performance.now, one clock) in, the
+  // measures to report out. Every measure is a difference of two times on that one clock.
+  // A barge starts only when the owner is loud while Lucy is loud *now* (not in her
+  // silence tail, and whether or not the owner was already speaking); it ends when Lucy
+  // goes silent (barge_to_silence_s) or, if she is still audible PROBE.bargeMaxMs later,
+  // it is reported as not stopped (barge_not_stopped_s = the bound), never as a stop time.
+  function probeStep(p, now, micLoud, lucyLoud) {
+    var out = [];
     if (micLoud) {
-      if (!p.micActive && p.lucyAudible) { p.bargeAt = now; }  // speaking over Lucy
+      if (lucyLoud && !p.bargeAt && !p.bargeDone) { p.bargeAt = now; }  // over Lucy
       p.micActive = true; p.micLoudAt = now;
     } else if (p.micActive && now - p.micLoudAt >= PROBE.micEndMs) {
       p.micActive = false; p.micEndAt = p.micLoudAt;  // the owner's speech ended here
@@ -568,14 +578,27 @@
     if (lucyLoud) {
       if (!p.lucyAudible && now - p.lucyLoudAt >= PROBE.lucyGapMs && p.micEndAt &&
           !p.micActive) {
-        report("end_to_audible_s", now - p.micEndAt);
+        out.push(["end_to_audible_s", now - p.micEndAt]);
         p.micEndAt = 0;
       }
       p.lucyAudible = true; p.lucyLoudAt = now;
+      if (p.bargeAt && now - p.bargeAt >= PROBE.bargeMaxMs) {
+        out.push(["barge_not_stopped_s", PROBE.bargeMaxMs]);
+        p.bargeAt = 0; p.bargeDone = true;  // one per stretch of Lucy's audio
+      }
     } else if (p.lucyAudible && now - p.lucyLoudAt >= PROBE.lucySilentMs) {
-      p.lucyAudible = false;
-      if (p.bargeAt) { report("barge_to_silence_s", p.lucyLoudAt - p.bargeAt); p.bargeAt = 0; }
+      p.lucyAudible = false; p.bargeDone = false;
+      if (p.bargeAt) { out.push(["barge_to_silence_s", p.lucyLoudAt - p.bargeAt]); p.bargeAt = 0; }
     }
+    return out;
+  }
+  function probeTick() {
+    var p = probe, now = performance.now();
+    if (!p) { return; }
+    var micLoud = !!(p.mic && !muted && level(p.mic.an, p.mic.buf) > PROBE.micOn);
+    var lucyLoud = !!(p.lucy && level(p.lucy.an, p.lucy.buf) > PROBE.lucyOn);
+    var out = probeStep(p, now, micLoud, lucyLoud);
+    for (var i = 0; i < out.length; i++) { report(out[i][0], out[i][1]); }
   }
   function probeStop() {
     if (!probe) { return; }
@@ -752,6 +775,7 @@
                            active: function () { return !!room; }, messages: MSG,
                            refreshOrb: refreshOrb,
                            context: currentContext,
-                           renewal: {marginS: RENEW_MARGIN_S}};
+                           renewal: {marginS: RENEW_MARGIN_S},
+                           probe: {step: probeStep, fresh: probeState, limits: PROBE}};
   show({state: "off"});
 })();

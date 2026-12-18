@@ -1197,7 +1197,7 @@ def test_the_controller_fills_speech_end_and_engine_marks(store):
 
     tl, out = asyncio.run(go())
     for k in ("speech_end", "turn_start", "engine_start", "engine_done", "reply_released"):
-        assert k in tl.marks, k
+        assert tl.has(k), k  # WP-A: the speech end is a wall-clock (LiveKit) mark
     m = tl.measures()
     assert 0.3 < m["commit_delay_server_s"] < 2 and m["engine_s"] is not None
 

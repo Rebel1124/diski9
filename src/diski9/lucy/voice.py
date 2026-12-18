@@ -277,28 +277,87 @@ class UtteranceGate:
 
 
 # --------------------------------------------------------------- latency (D2)
-# Content-free marks, monotonic seconds. Names only; never text.
+# Content-free marks. Names only; never text.
 # C5 adds the engine's own span (dispatch to result) so model processing is separated from
 # turn commitment and from synthesis/playback.
 MARKS = ("speech_end", "turn_start", "engine_start", "engine_done", "ack_released",
          "reply_released", "first_audio", "reply_audio", "playout_end", "interrupt",
          "playback_stopped")  # fmt: skip
 
+# WP-A: playback that ends this long after an interruption over audio was not stopped by
+# it (Lucy carried on, e.g. an acknowledgement); the interruption measure stays null
+INTERRUPT_STOP_WINDOW_S = 5.0
+
+# CP9.8 WP-A: why a measure is null (closed list; timeline codes). A measure is never
+# taken from another utterance's timestamps or from two different clocks.
+NULL_REASONS = ("admitted_while_speaking", "stale_speech_end", "no_speech_end",
+                "deferred_follow_up", "shared_delivery", "no_audio", "not_interrupted",
+                "playback_not_stopped")  # fmt: skip
+
 
 @dataclass
 class TurnTimeline:
+    """One turn's marks in two explicit clock domains (CP9.8 WP-A).
+
+    ``clock`` is the process's own clock (monotonic in production): every duration between
+    two marks this process took is measured on it. ``wall`` (``time.time``) is recorded
+    beside each local mark only for correlation with timestamps that come from outside the
+    process (LiveKit's speech end and interruption times, which are wall-clock); those
+    external times are recorded with :meth:`mark_wall` and never mixed with ``clock``
+    values. A gap uses ``clock`` when both marks have it, otherwise ``wall`` when both have
+    it, otherwise it is unknown (None, with a reason in ``null_reasons``).
+
+    ``mark(name, at)`` with an explicit ``at`` records ``at`` on the timeline's own clock
+    (the pre-WP-A contract; tests drive it with a fake clock)."""
+
     clock: Callable[[], float] = time.monotonic
-    marks: dict = field(default_factory=dict)
+    marks: dict = field(default_factory=dict)  # name -> seconds on ``clock``
     kind: str = "ordinary"  # ordinary | analytical | research
-    interrupted_previous_at: float | None = None
+    interrupted_previous_at: float | None = None  # wall-clock (WP-A)
     # C5: where the owner's speech end came from - "message_metrics" (LiveKit's turn
     # metrics), "vad_speech_end" (the VAD's backdated end of speech) or "state_change" (the
-    # later user-state event: a proxy that includes VAD's silence period)
+    # later user-state event: a proxy that includes VAD's silence period); WP-A adds
+    # "after_commit" (the speech end of this utterance, reported after LiveKit had already
+    # committed the turn) and "follow_up_addition" (a follow-up's last addition)
     speech_end_source: str = "message_metrics"
+    wall: Callable[[], float] = time.time
+    walls: dict = field(default_factory=dict)  # name -> wall-clock seconds
+    null_reasons: dict = field(default_factory=dict)  # measure -> reason code
+    follow_up: bool = False  # WP-A: a follow-up admitted by the controller, not by speech
+    shared_with: int | None = None  # WP-A: combined delivery led by this question id
+    first_audio_attempt: int | None = None  # WP-A: the attempt whose audio came first
+    admitted_while_speaking: bool | None = None  # WP-A: LiveKit still reported speech
+    detector: dict | None = None  # WP-A: the latest end-of-turn prediction before commit
 
     def mark(self, name: str, at: float | None = None) -> None:
-        if name in MARKS and name not in self.marks:
-            self.marks[name] = self.clock() if at is None else at
+        if name in MARKS and name not in self.marks and name not in self.walls:
+            if at is None:
+                self.marks[name] = self.clock()
+                self.walls[name] = self.wall()
+            else:
+                self.marks[name] = at
+
+    def mark_wall(self, name: str, at: float) -> None:
+        """An external (wall-clock) time: LiveKit's speech end or interruption."""
+        if name in MARKS and name not in self.marks and name not in self.walls:
+            self.walls[name] = at
+
+    def has(self, name: str) -> bool:
+        return name in self.marks or name in self.walls
+
+    def gap(self, a: str, b: str) -> float | None:
+        m, w = self.marks, self.walls
+        if a in m and b in m:
+            return round(m[b] - m[a], 3)
+        if a in w and b in w:
+            return round(w[b] - w[a], 3)
+        return None  # never across clock domains
+
+    def late_speech_end(self, at: float) -> None:
+        """This utterance's speech end, reported after LiveKit committed the turn."""
+        if not self.has("speech_end"):
+            self.walls["speech_end"] = at
+            self.speech_end_source = "after_commit"
 
     def measures(self) -> dict:
         """The D2 measures this turn supports (seconds, 3 dp); None when unknown.
@@ -307,18 +366,31 @@ class TurnTimeline:
         browser-audible time: ``*_server_s`` come from the worker's LiveKit timestamps
         (owner speech end as the worker's voice detection saw it; the first audio frame
         the worker pushed to the room), and ``*_proxy_s`` from the release of text to
-        synthesis. Browser playout is not measured in Stage B; audible latency is a Gate
-        L1 measurement, never inferred from these."""
-        m, d = self.marks, {}
-
-        def gap(a, b):
-            return round(m[b] - m[a], 3) if a in m and b in m else None
-
+        synthesis. Browser playout is not measured here; audible latency is a Gate L1
+        measurement, never inferred from these."""
+        d: dict = {}
+        why = dict(self.null_reasons)
+        gap = self.gap
+        after_commit = self.speech_end_source == "after_commit" and self.has("speech_end")
         # C5: each stage separately (server clocks; "proxy" = text release, not audio)
-        d["commit_delay_server_s"] = gap("speech_end", "turn_start")  # turn detection
+        if self.follow_up:
+            d["commit_delay_server_s"] = None  # the controller deferred it (not detection)
+            why["commit_delay_server_s"] = "deferred_follow_up"
+            d["followup_deferral_s"] = gap("speech_end", "turn_start")
+        elif after_commit:
+            d["commit_delay_server_s"] = None
+            why["commit_delay_server_s"] = "admitted_while_speaking"
+        else:
+            d["commit_delay_server_s"] = gap("speech_end", "turn_start")  # turn detection
+        # WP-A: how long LiveKit's speech state ran on after it committed the turn (what a
+        # speech-state gate would have held); None when it had already ended
+        d["speech_end_after_commit_s"] = gap("turn_start", "speech_end") if after_commit \
+            else None  # fmt: skip
         d["engine_s"] = gap("engine_start", "engine_done")  # model processing and tools
         d["first_audio_server_s"] = gap("speech_end", "first_audio")
-        if "reply_audio" in m:
+        if self.shared_with is not None and not self.has("first_audio"):
+            why["first_audio_server_s"] = "shared_delivery"
+        if "reply_audio" in self.marks or "reply_audio" in self.walls:
             d["first_substantive_server_s"] = gap("speech_end", "reply_audio")
             d["first_substantive_release_proxy_s"] = None
         else:
@@ -327,13 +399,33 @@ class TurnTimeline:
         d["playout_end_server_s"] = gap("speech_end", "playout_end")
         d["research_ack_s"] = None  # research by voice is Stage D
         d["interruption_server_s"] = gap("interrupt", "playback_stopped")
-        if self.interrupted_previous_at is not None and "reply_released" in m:
-            d["interrupt_to_next_release_proxy_s"] = round(
-                m["reply_released"] - self.interrupted_previous_at, 3)  # fmt: skip
+        if self.has("interrupt") and not self.has("playback_stopped"):
+            why.setdefault("interruption_server_s", "playback_not_stopped")
+        rel = self.walls.get("reply_released")
+        if self.interrupted_previous_at is not None and rel is not None:
+            d["interrupt_to_next_release_proxy_s"] = round(rel - self.interrupted_previous_at, 3)
         else:
             d["interrupt_to_next_release_proxy_s"] = None
+        if not self.has("speech_end"):
+            for k in ("commit_delay_server_s", "first_audio_server_s",
+                      "first_substantive_server_s", "playout_end_server_s"):  # fmt: skip
+                if d.get(k) is None and k not in why:
+                    why[k] = self.null_reasons.get("speech_end", "no_speech_end")
+        elif d["first_audio_server_s"] is None and "first_audio_server_s" not in why:
+            why["first_audio_server_s"] = "no_audio"
         d["kind"] = self.kind
-        d["speech_end_source"] = self.speech_end_source if "speech_end" in m else None
+        d["speech_end_source"] = self.speech_end_source if self.has("speech_end") else None
+        d["follow_up"] = self.follow_up
+        d["shared_with"] = self.shared_with
+        d["first_audio_attempt"] = self.first_audio_attempt
+        d["admitted_while_speaking"] = self.admitted_while_speaking
+        det = self.detector or {}
+        d["eot_probability"] = det.get("probability")
+        d["eot_threshold"] = det.get("threshold")
+        d["eot_path"] = det.get("path")
+        d["eot_age_s"] = det.get("age_s")
+        d["null_reasons"] = {k: v for k, v in sorted(why.items())
+                             if k in d and d[k] is None} or None  # fmt: skip
         return d
 
 
@@ -650,6 +742,7 @@ class FollowUp:
     parts: list
     snap: object
     of: Question
+    timelines: list = field(default_factory=list)  # WP-A: each addition's own timeline
 
     @property
     def chars(self) -> int:
@@ -674,8 +767,14 @@ class VoiceController:
         self.context = context  # C1: the room's selected-match context
         self.wall = wall
         self.barge_at: float | None = None
-        self.user_speech_end: float | None = None
+        self.user_speech_end: float | None = None  # wall-clock (LiveKit's)
         self.user_speech_end_source = "state_change"
+        # WP-A: the start (wall-clock) of the owner's latest utterance, so a speech end is
+        # only ever attributed to the utterance it ended, never to a later one
+        self.user_speech_start: float | None = None
+        self._awaiting_end: list = []  # timelines committed while the owner still spoke
+        self.endpointing = None  # WP-A: the room's EndpointingProbe (worker), if any
+        self._stopping: list = []  # WP-A: (timeline, clock) interrupted over audio
         self.guard_quiet_until = 0.0
         self._spoken_refusals: set = set()
         self._not_ready_spoken: set = set()
@@ -693,7 +792,7 @@ class VoiceController:
         self.acks = Acknowledger()
         self.gate = UtteranceGate(clock=clock)
         self.last_activity = clock()
-        self.last_interrupt_at: float | None = None
+        self.last_interrupt_at: float | None = None  # wall-clock (WP-A)
         self.state = "off"
         self.detail = "off"
         self.timelines: list[dict] = []
@@ -1102,7 +1201,7 @@ class VoiceController:
         if head is not None and not head.audible and not head.superseded:
             # a continuation or addition before any of the answer was heard: kept with
             # the question; one combined follow-up turn answers it after the answer
-            outcome = self._add_followup(text, snap, head)
+            outcome = self._add_followup(text, snap, head, timeline)
             admit_event(outcome)
             prefix = OVERFLOW_NOTICE if outcome == "overflow" else None
             async with contextlib.aclosing(
@@ -1227,16 +1326,69 @@ class VoiceController:
         """The oldest question still owed (not superseded)."""
         return next((q for q in self._owed() if not q.superseded), None)
 
-    def _admit(self, text: str, snap, *, timeline=None, kind: str = "ordinary") -> Question:
+    def _own_speech_end(self, tl: TurnTimeline) -> None:
+        """WP-A: this utterance's own speech end, or an honest null with a reason.
+
+        LiveKit's turn metrics carry it when valid (the SDK itself drops a stale anchor).
+        Otherwise the controller's latest speech end is used only if it ended *this*
+        utterance: the owner is not speaking now and it follows the latest speech start.
+        A turn committed while LiveKit still reports speech gets its speech end later
+        (:meth:`note_speech_end`), labelled ``after_commit``."""
+        if tl.has("speech_end"):
+            return
+        now = tl.walls.get("turn_start", self.wall())
+        tl.admitted_while_speaking = bool(self.user_speaking)
+        if self.user_speaking:
+            tl.null_reasons["speech_end"] = "admitted_while_speaking"
+            self._awaiting_end.append(tl)
+            return
+        end, start = self.user_speech_end, self.user_speech_start
+        if end is None:
+            tl.null_reasons["speech_end"] = "no_speech_end"
+        elif (start is not None and end < start) or end > now:
+            tl.null_reasons["speech_end"] = "stale_speech_end"
+        else:
+            tl.mark_wall("speech_end", end)
+            tl.speech_end_source = self.user_speech_end_source
+
+    def note_speech_start(self, at: float | None) -> None:
+        """LiveKit reported the owner starting to speak (wall-clock)."""
+        self.user_speech_start = at if at is not None else self.wall()
+
+    def note_speech_end(self, at: float | None, source: str) -> None:
+        """LiveKit reported the owner's speech ending (wall-clock). Turns it had already
+        committed while the owner spoke get this as their own (late) speech end."""
+        self.user_speech_end = at if at is not None else self.wall()
+        self.user_speech_end_source = source
+        waiting, self._awaiting_end = self._awaiting_end, []
+        for tl in waiting:
+            tl.late_speech_end(self.user_speech_end)
+            self.event("endpointing", phase="speech_end_after_commit",
+                       lag_s=tl.measures().get("speech_end_after_commit_s"))  # fmt: skip
+
+    def _admit(self, text: str, snap, *, timeline=None, kind: str = "ordinary",
+               followup: FollowUp | None = None) -> Question:  # fmt: skip
         self.gen += 1
         gen = self.gen
-        tl = timeline or TurnTimeline(clock=self.clock)
+        tl = timeline or TurnTimeline(clock=self.clock, wall=self.wall)
         tl.interrupted_previous_at, self.last_interrupt_at = self.last_interrupt_at, None
         tl.mark("turn_start")
-        if "speech_end" not in tl.marks and self.user_speech_end is not None \
-                and self.user_speech_end <= tl.marks["turn_start"]:  # fmt: skip
-            tl.mark("speech_end", self.user_speech_end)
-            tl.speech_end_source = self.user_speech_end_source
+        if followup is not None:
+            # WP-A: a follow-up is admitted by the controller once the earlier answer is
+            # settled; its owner speech end is its last addition's own (never a later one)
+            tl.follow_up = True
+            ends = [t.walls.get("speech_end") for t in followup.timelines]
+            ends = [e for e in ends if e is not None]
+            if ends:
+                tl.mark_wall("speech_end", max(ends))
+                tl.speech_end_source = "follow_up_addition"
+            else:
+                tl.null_reasons["speech_end"] = "no_speech_end"
+        else:
+            self._own_speech_end(tl)
+        if self.endpointing is not None and followup is None:
+            with contextlib.suppress(Exception):  # diagnostics never affect Talk
+                tl.detector = self.endpointing.take(self.clock())
         q = Question(qid=gen, speech=None, admitted_at=self.clock(), kind=kind,  # type: ignore[arg-type]
                      fixture_id=getattr(snap, "fixture_id", None), text=text)  # fmt: skip
         self._expired_unacknowledged = False
@@ -1246,7 +1398,9 @@ class VoiceController:
         keep = [x for x in self.questions if not x.terminal]
         done = [x for x in self.questions if x.terminal][-(16 - len(keep)) :]
         self.questions = [x for x in self.questions if x in keep or x in done] + [q]
-        self.event("question", turn=gen, phase="admitted", kind=kind)
+        self.event("question", turn=gen, phase="admitted", kind=kind,
+                   fixture=getattr(snap, "fixture_id", None),
+                   while_speaking=tl.admitted_while_speaking)  # fmt: skip
         extra = {"context": snap, "turn": gen} if self.context is not None else {}
         tl.mark("engine_start")
         first, self._invalidation = self._invalidation, None
@@ -1279,7 +1433,10 @@ class VoiceController:
         self._publish()
         return q
 
-    def _add_followup(self, text: str, snap, head: Question) -> str:
+    def _add_followup(self, text: str, snap, head: Question,
+                      timeline: TurnTimeline | None = None) -> str:  # fmt: skip
+        if timeline is not None:  # WP-A: the addition's own speech end (or a late one)
+            self._own_speech_end(timeline)
         f = self.followup
         if f is None:
             if len(text) > FOLLOWUP_MAX_CHARS:
@@ -1287,7 +1444,8 @@ class VoiceController:
                            of=head.qid)  # fmt: skip
                 self._publish(notice=OVERFLOW_NOTICE)
                 return "overflow"
-            self.followup = FollowUp([text], snap, head)
+            self.followup = FollowUp([text], snap, head,
+                                     [timeline] if timeline is not None else [])  # fmt: skip
             self.event("followup", action="added", parts=1, chars=len(text), of=head.qid)
             return "addition"
         if len(f.parts) >= FOLLOWUP_MAX_PARTS or f.chars + len(text) > FOLLOWUP_MAX_CHARS:
@@ -1297,6 +1455,8 @@ class VoiceController:
             return "overflow"
         f.parts.append(text)
         f.snap = snap or f.snap
+        if timeline is not None:
+            f.timelines.append(timeline)
         self.event("followup", action="added", parts=len(f.parts), chars=f.chars, of=f.of.qid)
         return "addition"
 
@@ -1326,7 +1486,7 @@ class VoiceController:
         ):
             self._drop_followup_obj(f, "context_changed")
             return None
-        q = self._admit(" ".join(f.parts), f.snap, kind="follow_up")
+        q = self._admit(" ".join(f.parts), f.snap, kind="follow_up", followup=f)
         self.event("followup", action="admitted", parts=len(f.parts), chars=f.chars,
                    of=f.of.qid, turn=q.qid)  # fmt: skip
         return q
@@ -1347,9 +1507,15 @@ class VoiceController:
         m = tl.measures()
         self.timelines.append(m)
         heard = sum(1 for i in q.heard if i < len(q.speech.segments))
+        pending = self._reports_pending(q)
         self.event("question", turn=q.qid, phase="terminal", outcome=outcome, kind=q.kind,
                    attempts=q.attempts, recoveries=q.recoveries, heard=heard,
-                   segments=len(q.speech.segments))  # fmt: skip
+                   segments=len(q.speech.segments), reports_pending=pending)  # fmt: skip
+        if pending:
+            # WP-A: the terminal event can precede the playback report of the attempt cut
+            # off with it (a match switch, a barge-in); the settled count follows it
+            with contextlib.suppress(RuntimeError):
+                asyncio.ensure_future(self._heard_final(q))
         self.event("turn", interrupted=outcome != "answered_spoken", turn=q.qid,
                    spoken_chars=None, **m)  # fmt: skip
         log_timeline(tl)
@@ -1359,6 +1525,23 @@ class VoiceController:
         if q.task is not None and q.task.done():
             asyncio.ensure_future(self._record(q))
 
+    @staticmethod
+    def _reports_pending(q: Question) -> bool:
+        return any(getattr(a.binding, "bound", False) and not a.reported
+                   for a in q.attempt_list)  # fmt: skip
+
+    async def _heard_final(self, q: Question) -> None:
+        """WP-A: the heard count once the playback reports due at termination arrived
+        (bounded wait, the same as the record of what was heard)."""
+        for _ in range(30):
+            if not self._reports_pending(q):
+                break
+            await asyncio.sleep(0.1)
+        heard = sum(1 for i in q.heard if i < len(q.speech.segments))
+        self.event("question", turn=q.qid, phase="heard", outcome=q.outcome, kind=q.kind,
+                   heard=heard, segments=len(q.speech.segments),
+                   reports_pending=self._reports_pending(q))  # fmt: skip
+
     async def _record(self, q: Question) -> None:
         """Once per question, when terminal and its result is known: what was heard of a
         completed reply (D5), across every delivery attempt."""
@@ -1367,8 +1550,7 @@ class VoiceController:
             return
         q.recorded = True
         for _ in range(30):  # a cut-off attempt's playback report may still be on its way
-            if not any(getattr(a.binding, "bound", False) and not a.reported
-                       for a in q.attempt_list):  # fmt: skip
+            if not self._reports_pending(q):
                 break
             await asyncio.sleep(0.1)
         if out.get("status") != "completed":
@@ -1535,6 +1717,8 @@ class VoiceController:
                 if seg.kind == "reply" and self.agent_speaking:
                     q.audible = True
                 a.items.append((q, idx, seg.spoken))
+                if a.started and self.agent_speaking:
+                    self._mark_shared(a, q)  # WP-A: joins a delivery already playing
                 sent_here = True
                 q.speech.yielded += 1
                 if seg.kind == "reply":
@@ -1828,9 +2012,15 @@ class VoiceController:
         utterance is judged when it is recognised (``respond``)."""
         q = self._head()
         self.event("interrupt", turn=getattr(q, "qid", None))
+        wall = self.wall() if at is None else at  # WP-A: LiveKit's time is wall-clock
         if q is not None:
-            q.speech.timeline.mark("interrupt", at)
-        self.last_interrupt_at = self.clock() if at is None else at
+            tl = q.speech.timeline
+            tl.mark_wall("interrupt", wall)
+            if self.agent_speaking:  # over audio: the stop is measured when playback ends
+                self._stopping.append((tl, self.clock()))
+            elif not tl.has("playback_stopped"):
+                tl.null_reasons["interruption_server_s"] = "no_audio"
+        self.last_interrupt_at = wall
         self.barge_at = self.clock()
 
     def _playing(self) -> Attempt | None:
@@ -1841,18 +2031,45 @@ class VoiceController:
         recent = [a for q in self.questions for a in q.attempt_list if a.items and not a.reported]
         return max(recent, key=lambda a: a.aid) if recent else None
 
+    @staticmethod
+    def _mark_shared(a: Attempt, q: Question) -> None:
+        lead = next((x for x, _, _ in a.items if x is not None), None)
+        tl = q.speech.timeline
+        if lead is not None and q is not lead and not tl.has("first_audio"):
+            tl.shared_with = lead.qid
+
     def on_agent_state(self, state: str | None) -> None:
+        was_speaking = self.agent_speaking
         self.agent_speaking = state == "speaking"
         a = self._playing()
         if self.agent_speaking and a is not None:
             a.started = True
+            lead = next((q for q, _, _ in a.items if q is not None), None)
             for q, idx, _ in a.items:
                 if q is not None and idx is not None and \
                         q.speech.segments[idx].kind == "reply":  # fmt: skip
                     q.audible = True
-                    q.speech.timeline.mark("reply_audio")
-                if q is not None:
-                    q.speech.timeline.mark("first_audio")
+            # WP-A: LiveKit reports audio per speech handle, not per sentence. Only the
+            # question whose sentence plays first gets this moment as its first audio; the
+            # others in a combined delivery are marked shared (no invented time)
+            for q in a.questions():
+                tl = q.speech.timeline
+                if q is lead and tl.shared_with is None:
+                    if not tl.has("first_audio"):
+                        tl.first_audio_attempt = a.aid
+                    tl.mark("first_audio")
+                    if any(qq is q and i is not None and q.speech.segments[i].kind == "reply"
+                           for qq, i, _ in a.items):  # fmt: skip
+                        tl.mark("reply_audio")
+                else:
+                    self._mark_shared(a, q)
+        elif was_speaking and not self.agent_speaking:
+            # WP-A: playback stopped after an interruption (server side; audio frames
+            # stopped being pushed). Only a question that was interrupted gets it
+            now, stopping, self._stopping = self.clock(), self._stopping, []
+            for tl, began in stopping:
+                if now - began <= INTERRUPT_STOP_WINDOW_S:
+                    tl.mark("playback_stopped")
         self._publish()
 
     def on_user_state(self, state: str | None) -> None:

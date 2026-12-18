@@ -37,7 +37,9 @@ SCHEMA_VERSION = 2  # K1: event-specific field schemas (version 1: a generic sho
 CODE = re.compile(r"^[a-z0-9_.:-]{1,48}$")
 FIELD = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 # the browser measures the worker accepts (lucy.playout RPC)
-BROWSER_MEASURES = frozenset({"end_to_audible_s", "barge_to_silence_s"})
+# WP-A: "barge_not_stopped_s" = Lucy was still audible this long after the owner began
+# speaking over her (the bound; she carried on, so no stop time exists)
+BROWSER_MEASURES = frozenset({"end_to_audible_s", "barge_to_silence_s", "barge_not_stopped_s"})
 BROWSER_MAX_S = 120.0
 
 # --------------------------------------------------------------- field validators (K1)
@@ -68,7 +70,13 @@ CONTROLLER_STATES = frozenset({"off", "listening", "thinking", "checking", "spea
                                "paused", "unavailable"})  # fmt: skip
 CONTEXT_STATES = frozenset({"unset", "pending", "match", "invalid", "general", "none"})
 TURN_KINDS = frozenset({"ordinary", "analytical", "research"})
-SPEECH_END_SOURCES = frozenset({"message_metrics", "vad_speech_end", "state_change"})
+SPEECH_END_SOURCES = frozenset({"message_metrics", "vad_speech_end", "state_change",
+                                "after_commit", "follow_up_addition"})  # fmt: skip
+# CP9.8 WP-A: why a turn measure is null, and which endpointing path LiveKit took
+NULL_REASONS = frozenset({"admitted_while_speaking", "stale_speech_end", "no_speech_end",
+                          "deferred_follow_up", "shared_delivery", "no_audio",
+                          "not_interrupted", "playback_not_stopped"})  # fmt: skip
+EOT_PATHS = frozenset({"min_delay", "max_delay", "no_prediction", "no_threshold", "failed"})
 # K2
 BINDING_STATUSES = frozenset({"bound", "unsupported", "unavailable", "not_announced",
                               "claimed", "fifo_mismatch"})  # fmt: skip
@@ -130,6 +138,28 @@ def _ident(v):
 
 _SECS = _opt(_num(-60.0, 3600.0))
 _TURN = _int(0, 1_000_000)
+_PROB = _opt(_num(0.0, 1.0))
+
+
+def _reasons(v):
+    """WP-A: {measure: reason} for the turn's null measures (declared names and codes)."""
+    if v is None:
+        return None
+    if not isinstance(v, dict):
+        return _DROP
+    out = {}
+    for k, r in v.items():
+        if k in TURN_MEASURE_NAMES and isinstance(r, str) and r in NULL_REASONS:
+            out[k] = r
+    return out or None
+
+
+TURN_MEASURE_NAMES = frozenset({
+    "commit_delay_server_s", "engine_s", "first_audio_server_s", "first_substantive_server_s",
+    "first_substantive_release_proxy_s", "playout_end_server_s", "research_ack_s",
+    "interruption_server_s", "interrupt_to_next_release_proxy_s", "followup_deferral_s",
+    "speech_end_after_commit_s",
+})  # fmt: skip
 TURN_FIELDS = {
     "turn": _TURN, "interrupted": _bool, "kind": _enum(TURN_KINDS),
     "speech_end_source": _opt(_enum(SPEECH_END_SOURCES)),
@@ -137,6 +167,12 @@ TURN_FIELDS = {
     "first_substantive_server_s": _SECS, "first_substantive_release_proxy_s": _SECS,
     "playout_end_server_s": _SECS, "research_ack_s": _SECS, "interruption_server_s": _SECS,
     "interrupt_to_next_release_proxy_s": _SECS, "spoken_chars": _opt(_int()),
+    # CP9.8 WP-A: attribution and honest nulls
+    "followup_deferral_s": _SECS, "speech_end_after_commit_s": _SECS,
+    "follow_up": _opt(_bool), "shared_with": _opt(_TURN),
+    "first_audio_attempt": _opt(_int(0, 1_000_000)), "admitted_while_speaking": _opt(_bool),
+    "eot_probability": _PROB, "eot_threshold": _PROB, "eot_path": _opt(_enum(EOT_PATHS)),
+    "eot_age_s": _SECS, "null_reasons": _reasons,
 }  # fmt: skip
 
 SCHEMA: dict[str, dict] = {
@@ -175,7 +211,20 @@ SCHEMA: dict[str, dict] = {
         "usd": _num(0, 1000),
     },  # fmt: skip
     "voice_refused": {"op": _enum({"stt", "tts"}), "reason": _enum(REASONS)},
-    "browser": {"measure": _enum(BROWSER_MEASURES), "s": _num(0, BROWSER_MAX_S)},
+    "browser": {
+        "measure": _enum(BROWSER_MEASURES),
+        "s": _num(0, BROWSER_MAX_S),
+        "turn": _opt(_TURN),
+    },
+    # CP9.8 WP-A: LiveKit's end-of-turn decision (content-free) and late speech ends
+    "endpointing": {
+        "phase": _enum({"prediction", "speech_end_after_commit"}),
+        "probability": _PROB,
+        "threshold": _PROB,
+        "path": _opt(_enum(EOT_PATHS)),
+        "inference_s": _SECS,
+        "lag_s": _SECS,
+    },
     # emitted since C1-C3 but dropped by schema version 1 (D-TIMELINE)
     "utterance": {
         "kind": _enum({"stop", "wait", "ack", "ack_over_speech"}),
@@ -273,13 +322,18 @@ SCHEMA: dict[str, dict] = {
     # K2 lifecycle: questions, delivery attempts, the follow-up, pauses, recovery
     "question": {
         "turn": _TURN,
-        "phase": _enum({"admitted", "terminal"}),
+        "phase": _enum({"admitted", "terminal", "heard"}),
         "kind": _enum({"ordinary", "follow_up", "corrected"}),
         "outcome": _opt(_enum(OUTCOMES)),
         "attempts": _opt(_int(0, 1000)),
         "recoveries": _opt(_int(0, 1000)),
         "heard": _opt(_int(0, 100_000)),
         "segments": _opt(_int(0, 100_000)),
+        # WP-A: the match it was asked about (an app fixture id), LiveKit still reporting
+        # speech at admission, and whether playback reports were still due at termination
+        "fixture": _opt(_int(0, 2_000_000_000)),
+        "while_speaking": _opt(_bool),
+        "reports_pending": _opt(_bool),
     },
     "attempt": {
         "attempt": _int(0, 1_000_000),
@@ -408,7 +462,10 @@ class Timeline:
             return False
         if not math.isfinite(s) or not 0 <= s <= BROWSER_MAX_S:
             return False
-        self.event("browser", measure=m, s=round(float(s), 3))
+        turn = body.get("turn")  # WP-A: linked by id (the turn the browser was playing)
+        if isinstance(turn, bool) or not isinstance(turn, int) or not 0 <= turn <= 1_000_000:
+            turn = None
+        self.event("browser", measure=m, s=round(float(s), 3), turn=turn)
         return True
 
 
@@ -438,10 +495,20 @@ def _stats(values: list[float]) -> dict:
             "max": round(v[-1], 3)}  # fmt: skip
 
 
-TURN_MEASURES = ("first_audio_server_s", "first_substantive_server_s",
+TURN_MEASURES = ("commit_delay_server_s", "engine_s", "speech_end_after_commit_s",
+                 "followup_deferral_s", "first_audio_server_s", "first_substantive_server_s",
                  "first_substantive_release_proxy_s", "playout_end_server_s",
                  "interruption_server_s", "interrupt_to_next_release_proxy_s")  # fmt: skip
 SLOW_TURN_S = 10.0  # every turn slower than this is itemised (Stage A §8.4)
+
+
+def _reason_counts(turns: list[dict]) -> dict:
+    out: dict = {}
+    for t in turns:
+        for k, r in (t.get("null_reasons") or {}).items():
+            key = f"{k}:{r}"
+            out[key] = out.get(key, 0) + 1
+    return dict(sorted(out.items()))
 
 
 def summarise(rows: list[dict]) -> dict:
@@ -493,6 +560,14 @@ def summarise(rows: list[dict]) -> dict:
             "outcome",
         ),
         "followups": count([r for r in rows if r["event"] == "followup"], "action"),
+        # WP-A: endpointing and attribution (content-free)
+        "admitted_while_speaking": sum(1 for t in turns if t.get("admitted_while_speaking")),
+        "eot_paths": count([t for t in turns if not t.get("follow_up")], "eot_path"),
+        "null_reasons": _reason_counts(turns),
+        "shared_deliveries": sum(1 for t in turns if t.get("shared_with") is not None),
+        "heard_settled_later": sum(
+            1 for r in rows if r["event"] == "question" and r.get("phase") == "heard"
+        ),
         "pauses": count([r for r in rows if r["event"] == "pause"], "action"),
         "recoveries": count([r for r in rows if r["event"] == "recovery"], "action"),
         "speech_handles": {

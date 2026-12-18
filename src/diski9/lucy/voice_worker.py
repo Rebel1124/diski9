@@ -137,6 +137,70 @@ def prewarm(proc) -> None:  # pragma: no cover - runs in a LiveKit job process
     proc.userdata["vad"] = _vad()
 
 
+class EndpointingProbe:
+    """CP9.8 WP-A: content-free end-of-turn instrumentation (numbers and codes only).
+
+    The pinned SDK (1.9.1) decides the endpointing delay from the detector's probability
+    and the language's "unlikely" threshold: below it, the maximum delay; otherwise the
+    minimum (``audio_recognition._bounce_eou_task``). It exposes neither as a session event
+    for a local detector, so the guarded detector reports both here, and the path is
+    derived by the SDK's own rule. The SDK's trigger (voice activity or transcript) and the
+    delay it actually waited are not exposed: not measured. A turn committed with no
+    prediction since the previous commit (no transcript yet, or manual) is labelled
+    ``no_prediction``."""
+
+    def __init__(self, event=None, clock=time.monotonic):
+        self.event, self.clock = event, clock
+        self._p: float | None = None
+        self._at: float | None = None
+        self._inference_s: float | None = None
+        self._failed = False
+        self.last: dict | None = None
+        self.predictions = 0
+
+    def predicted(self, p: float | None, inference_s: float, *, failed: bool = False) -> None:
+        self._p, self._at = p, self.clock()
+        self._inference_s, self._failed = inference_s, failed
+        self.predictions += 1
+        if failed:
+            self._emit(None)
+
+    def threshold(self, t: float | None) -> None:
+        if self._at is not None and not self._failed:
+            self._emit(t)
+
+    def _emit(self, t: float | None) -> None:
+        p = self._p
+        if self._failed or p is None:
+            path = "failed"
+        elif t is None:
+            path = "no_threshold"
+        else:
+            path = "max_delay" if p < t else "min_delay"  # the SDK's rule
+        self.last = {"probability": None if p is None else round(float(p), 4),
+                     "threshold": None if t is None else round(float(t), 4),
+                     "path": path, "at": self._at}  # fmt: skip
+        if self.event is not None:
+            with contextlib.suppress(Exception):
+                self.event("endpointing", phase="prediction", probability=self.last["probability"],
+                           threshold=self.last["threshold"], path=path,
+                           inference_s=round(self._inference_s or 0.0, 3))  # fmt: skip
+
+    def take(self, now: float) -> dict:
+        """The latest prediction before this commit (consumed: one per commit)."""
+        last, self.last = self.last, None
+        if last is None:
+            return {"probability": None, "threshold": None, "path": "no_prediction",
+                    "age_s": None}  # fmt: skip
+        age = None if last.get("at") is None else round(now - last["at"], 3)
+        return {
+            "probability": last["probability"],
+            "threshold": last["threshold"],
+            "path": last["path"],
+            "age_s": age,
+        }
+
+
 class DetectorHealth:
     """C2: the turn detector's health during a Talk session. A failed prediction is
     answered with a conservative "not finished" (LiveKit then waits the maximum endpointing
@@ -240,9 +304,11 @@ def classes():
             if msg is None:
                 return
             text, msg_id, ended = msg
-            tl = TurnTimeline(clock=time.time)
+            # WP-A: durations on the monotonic clock; LiveKit's speech end is wall-clock
+            # and only ever compared with wall-clock times
+            tl = TurnTimeline(clock=time.monotonic, wall=time.time)
             if ended is not None:
-                tl.mark("speech_end", ended)
+                tl.mark_wall("speech_end", ended)
             # K2: this node's speech handle, from ``speech_created`` checked against the
             # handle LiveKit runs the node under (``voice_binding``); never current_speech
             binder = getattr(self, "binder", None)
@@ -273,19 +339,34 @@ def classes():
         """D8's pinned local detector; C2: a failed prediction never becomes LiveKit's
         silent 0.5 s commit - it is reported and answered with "not finished"."""
 
-        def __init__(self, health: DetectorHealth):
+        def __init__(self, health: DetectorHealth, probe: EndpointingProbe | None = None):
             super().__init__()
             self.health = health
+            self.probe = probe
 
         async def predict_end_of_turn(self, chat_ctx, *, timeout: float | None = 3):
+            began = time.monotonic()
             try:
                 p = await super().predict_end_of_turn(chat_ctx, timeout=timeout)
             except Exception:  # noqa: BLE001 - the executor or model failed
                 log.warning("lucy voice: end-of-turn prediction failed")
                 self.health.failed()
+                probe = getattr(self, "probe", None)  # diagnostics only: never required
+                if probe is not None:
+                    probe.predicted(None, time.monotonic() - began, failed=True)
                 return 0.0
             self.health.ok()
+            probe = getattr(self, "probe", None)
+            if probe is not None:
+                probe.predicted(p, time.monotonic() - began)
             return p
+
+        async def unlikely_threshold(self, language):
+            t = await super().unlikely_threshold(language)
+            probe = getattr(self, "probe", None)
+            if probe is not None:  # WP-A: LiveKit asks for it right after predicting
+                probe.threshold(t)
+            return t
 
     _CLASSES.update(
         EngineLLM=EngineLLM, LucyVoiceAgent=LucyVoiceAgent, GuardedTurnDetector=GuardedTurnDetector
@@ -405,8 +486,10 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
             raise VoiceUnavailable("turn_detector")
         hooks: dict = {}
         health = DetectorHealth(lambda: hooks["degraded"](), lambda: hooks["failed"]())
-        detector = classes()["GuardedTurnDetector"](health)
+        probe = EndpointingProbe()  # WP-A: its timeline is attached with the controller
+        detector = classes()["GuardedTurnDetector"](health, probe)
         await detector_probe(detector, health)
+        probe.last = None  # WP-A: the start-up check is not a turn's prediction
     except Exception as exc:  # noqa: BLE001 - Talk unavailable: Chat continues
         reason = getattr(exc, "reason", "unavailable")
         await state({"state": "unavailable", "mode": "chat", "reason": reason,
@@ -439,6 +522,8 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
     from .owner_profile import for_owner
 
     controller.owner_name = for_owner(owner.user_id).preferred_name  # K3; never logged
+    probe.event, probe.clock = timeline.event, controller.clock  # WP-A
+    controller.endpointing = probe
 
     def degraded() -> None:  # C2: said on screen once; Lucy waits longer before answering
         timeline.event("turn_detector", state="degraded")
@@ -573,15 +658,24 @@ def watch_session_states(session, controller: VoiceController):
 
     @session.on("user_state_changed")
     def _user(ev):
-        if ev.new_state == "speaking" and session.agent_state in ("speaking", "thinking"):
-            asyncio.ensure_future(controller.on_interrupt(time.time()))
+        if ev.new_state == "speaking":
+            # WP-A: the utterance's start (wall-clock), so an earlier speech end is never
+            # attributed to it
+            at = getattr(ev, "speech_timestamp", None) or getattr(ev, "created_at", None)
+            controller.note_speech_start(at)
+            if session.agent_state in ("speaking", "thinking"):
+                asyncio.ensure_future(controller.on_interrupt(time.time()))
         elif ev.old_state == "speaking" and ev.new_state != "speaking":
             # C5: the owner's speech end as voice activity detection timed it (LiveKit's
             # backdated ``speech_timestamp``); only without it, the state change itself,
-            # which comes later (after VAD's silence period) and is labelled as such
+            # which comes later (after VAD's silence period) and is labelled as such.
+            # WP-A: ``note_speech_end`` sets ``controller.user_speech_end`` and gives it to
+            # any turn LiveKit had already committed while the owner was still speaking
             at = getattr(ev, "speech_timestamp", None)
-            controller.user_speech_end = at or getattr(ev, "created_at", None) or time.time()
-            controller.user_speech_end_source = "vad_speech_end" if at else "state_change"
+            controller.note_speech_end(
+                at or getattr(ev, "created_at", None) or time.time(),
+                "vad_speech_end" if at else "state_change",
+            )
 
     from .voice_binding import SpeechBinder
 
@@ -670,7 +764,7 @@ def _vad():  # pragma: no cover - LiveKit
 
 
 __all__ = ["DETECTOR_MAX_FAILURES", "KEYS", "RPC", "STATE_TOPIC", "TURN_RUNNER",
-           "DetectorHealth", "build_session", "classes", "detector_probe",
+           "DetectorHealth", "EndpointingProbe", "build_session", "classes", "detector_probe",
            "install_backchannel_gate", "install_turn_gate", "meter_for", "prepare_worker",
            "prewarm", "provider_keys", "talk_entrypoint", "timeline_header",
            "turn_detector_ready", "watch_session_states"]  # fmt: skip
