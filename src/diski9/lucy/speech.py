@@ -69,6 +69,33 @@ _SCORE = re.compile(r"(?<!\d)(?<!\d\.)(\d{1,2})\s?[-–](\s?)(\d{1,2})(?!\d)(?!\
 # a numeric range with decimals: "1.5-2.5", "0.97–1.07"
 _RANGE = re.compile(r"(?<![\d.])(\d+\.\d+|\d+(?=\s?[-–]\s?\d+\.\d))\s?[-–]\s?(\d+(?:\.\d+)?)")
 _DECIMAL = re.compile(r"(\d+)\.(\d+)")
+# CP9.8 WP-D: "1/420" said as "1 in 420" ONLY where the sentence says it is a chance
+# (chance, probability, likelihood): a bare "1/16" may be fractional betting odds (a heavy
+# favourite) or "1/12" a date, so without that it is left exactly as written. A 1 over a
+# whole number of two or more digits (13 and above), not part of a date or longer fraction
+_ONE_IN = re.compile(
+    r"(?<![\d/.])1\s?/\s?(\d{1,3}(?:,\d{3})+|\d{3,}|1[3-9]|[2-9]\d)(?![\d/]|[.,]\d)"
+)  # 10, 11 and 12 are left alone: "1/12" may be a date
+_CHANCE = re.compile(r"\b(?:chance|chances|probability|likelihood)\b", re.I)
+# CP9.8 WP-D: US dollar amounts ("US$0.30", "$16.62"): said as money, the value unchanged
+_USD = re.compile(r"(?<![\w$])(?:US)?\$\s?(\d+(?:,\d{3})*)(?:\.(\d{2}))?(?!\d)")
+
+
+def _usd(m: re.Match) -> str:
+    """Money said as money; "US$" keeps its currency ("30 US cents"), "$" says dollars."""
+    words = _usd_words(m.group(1), m.group(2))
+    if m.group(0).startswith("US"):
+        words = re.sub(r" (dollars?|cents?)\b", r" US \1", words, count=1)
+    return words
+
+
+def _usd_words(whole: str, cents: str | None) -> str:
+    if cents is None or cents == "00":
+        return f"{whole} dollar" + ("" if whole == "1" else "s")
+    if whole == "0":
+        c = str(int(cents))
+        return f"{c} cent" + ("" if c == "1" else "s")
+    return f"{whole} dollar" + ("" if whole == "1" else "s") + f" {cents}"
 
 
 def _spell_decimal(m: re.Match) -> str:
@@ -102,6 +129,9 @@ def shape_segment(text: str) -> str:
     s = _V.sub(" versus ", s)
     for rx, words in _ABBR_RES:
         s = rx.sub(words, s)
+    s = _USD.sub(_usd, s)
+    if _CHANCE.search(s):
+        s = _ONE_IN.sub(r"1 in \1", s)
     s = _PP.sub(r"\1 percentage points", s)
     s = _PCT.sub(r"\1 percent", s)
     s = _RANGE.sub(r"\1 to \2", s)

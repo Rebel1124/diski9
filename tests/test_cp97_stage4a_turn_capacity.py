@@ -288,14 +288,39 @@ def test_genuinely_insufficient_room_still_refuses_before_sending_and_charges_us
     p = Provider([snapshot(), snapshot("draft_detail")],
                  [what_if(world, 1), what_if(world, 2)],
                  [snapshot(), snapshot("draft_detail")], "never sent")  # fmt: skip
+    # CP9.8 WP-D verification: observe (never change) the engine's own pre-dispatch size
+    # estimate of each call, keyed by the number of calls already sent
+    estimates: dict = {}
+    real_estimate = eng.estimate_input_tokens
+
+    def spy(*a, **k):
+        v = real_estimate(*a, **k)
+        estimates[len(p.seen)] = v  # the last estimate taken before that call
+        return v
+
+    monkeypatch.setattr(eng, "estimate_input_tokens", spy)
     res, rows = turn(store, world, p, history=True, question="Tell me everything.")
     assert res.status == "failed" and res.reason == "turn_limit"
-    assert res.detail == "turn_limit:reserved_room_call_4"
-    assert res.model_calls == 3 and len(p.seen) == 3  # the fourth call never left
-    assert sum(x["input"] for x in p.seen) + CP97_PER_CALL > 64_000
-    charged = _check_settlement(res, rows)
+    # The invariant, checked directly; the call number follows from the inputs (WP-D's
+    # extra instruction tokens may move it, the arithmetic may not change):
+    reserve = CP97_RESERVATION["openai_input"]
+    sent = len(p.seen)
+    assert res.model_calls == sent and sent < 4  # no call beyond the refused one left
+    for i in range(sent):  # every dispatched call fitted what was left of the reservation
+        used = sum(x["input"] for x in p.seen[:i])
+        assert used + CP97_PER_CALL <= reserve, i
+        assert estimates[i] <= reserve - used, i
+    used = sum(x["input"] for x in p.seen)  # the first call that would not fit...
+    if used + CP97_PER_CALL > reserve:
+        expected = f"turn_limit:reserved_room_call_{sent + 1}"
+    else:
+        assert estimates[sent] > reserve - used  # ...is refused on its own estimate
+        expected = f"turn_limit:estimated_input_call_{sent + 1}"
+    assert res.detail == expected  # ...before it was sent (derived, not assumed)
+    assert "never sent" in [x for x in p.steps if isinstance(x, str)]
+    charged = _check_settlement(res, rows)  # calls made are charged on reported usage
     assert charged > Decimal("0.05")  # usage was real; it is not waived
-    assert res.message.endswith(eng.CHARGED_NOTE)
+    assert res.message.endswith(eng.CHARGED_NOTE)  # and the owner is told
 
 
 def test_at_stress_ratios_the_same_demanding_turn_reaches_the_boundary_cleanly(

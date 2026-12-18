@@ -113,7 +113,10 @@ def test_a_valid_owner_only_profile_loads_and_renders_as_quoted_data(tmp_path):
     prof = OP.load(write(tmp_path, GOOD), OWNER)
     assert prof.loaded and prof.preferred_name == "Sam"
     text = prof.render()
-    assert '"Sam"' in text and '"darling"' in text and "never in every reply" in text
+    assert '"Sam"' in text and '"darling"' in text
+    # CP9.8 WP-D: the name and the forms are one pool (the name is not the default); the
+    # "many replies need none" restraint stays in the approved persona
+    assert "One pool" in text and "the name is not the default" in text
     assert "never override the analytical, financial, security or approval rules" in text
 
 
@@ -349,7 +352,7 @@ def test_spoken_number_guidance_requires_referents_and_keeps_precision():
                  "Never round in a way that creates a false tie",
                  "must mean the same as the figure the application shows"):  # fmt: skip
         assert must in COMMUNICATION
-    assert "always with their referent" in TALK_LAYER
+    assert "Each with its referent" in TALK_LAYER  # CP9.8 WP-D wording
 
 
 # ================================================================== selection_value
