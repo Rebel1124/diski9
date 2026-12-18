@@ -600,22 +600,19 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
         if method == "lucy.context":  # C1: only under a valid Talk handoff
             if not bridge.talk_allowed():
                 return json.dumps({"ok": False, "reason": "not_authorised"})
-            before = (talk_ctx.state, talk_ctx.fixture_id)
             ack = talk_ctx.update(body)
             timeline.event("context", state=ack["state"], ok=bool(ack["ok"]),
                            reason=ack.get("reason"))  # fmt: skip
-            if (
-                (talk_ctx.state, talk_ctx.fixture_id) != before
-                and before[0] != "unset"
-                and controller.current is not None
-                and controller.current.live()
-            ):
-                # the owner moved to another match while Lucy was answering: her speech
-                # stops; the answer still completes and is saved to the match it was
-                # asked about (never to the new one)
-                controller.stop_speaking(source="match_switch")
-                with contextlib.suppress(Exception):
-                    session.interrupt()
+            # WP-B: idempotent. Exactly one stop per genuine change of match (at its first
+            # sign), none for a redraw or the change's own acknowledgement; a held question
+            # for the old match is never dispatched. The answer being prepared still
+            # completes and is saved to the match it was asked about.
+            if ack.get("reason") not in ("stale", "malformed"):
+                live = controller.current is not None and controller.current.live()
+                if talk_ctx.stop_needed(live or controller.pending is not None):
+                    controller.stop_speaking(source="match_switch")
+                    with contextlib.suppress(Exception):
+                        session.interrupt()
             return json.dumps(ack)
         if method == "lucy.end":
             await controller.set_mode("chat")

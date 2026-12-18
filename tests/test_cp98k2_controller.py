@@ -167,7 +167,10 @@ def test_the_stop_control_pauses_like_the_phrase():
 
 
 # ------------------------------------------------------------------ follow-ups (s.8)
-def test_overflow_is_bounded_and_said_and_starts_no_extra_turn():
+def test_overflow_is_bounded_and_said_and_starts_no_extra_turn(monkeypatch):
+    # CP9.8 WP-B: the K2 follow-up, exercised past the B2 merge bound (MAX_MERGES reached);
+    # before the bound an addition before any audio merges (tests/test_cp98wpb_*.py)
+    monkeypatch.setattr(V, "MAX_MERGES", 0)
     gate = threading.Event()
 
     async def go():
@@ -212,7 +215,11 @@ def test_a_long_addition_over_600_characters_is_not_truncated_silently():
     assert "".join(out).startswith(shape(V.OVERFLOW_NOTICE)) and len(h.calls) == 1
 
 
-def test_a_refused_follow_up_still_delivers_the_original_and_says_it_is_not_covered():
+def test_a_refused_follow_up_still_delivers_the_original_and_says_it_is_not_covered(monkeypatch):
+    # CP9.8 WP-B: the K2 follow-up, exercised past the B2 merge bound (MAX_MERGES reached);
+    # before the bound an addition before any audio merges (tests/test_cp98wpb_*.py)
+    monkeypatch.setattr(V, "MAX_MERGES", 0)
+
     async def go():
         c, h, *_ = controller(Script(pause=0.1, tools=("team_ratings",)),
                               Script(status="refused", reason="budget"))  # fmt: skip
@@ -303,7 +310,10 @@ def test_still_working_is_shown_only_while_the_engine_runs():
 
 
 # ------------------------------------------------------------------ match, end, shutdown
-def test_a_match_switch_invalidates_pending_speech_and_drops_the_follow_up():
+def test_a_match_switch_invalidates_pending_speech_and_drops_the_follow_up(monkeypatch):
+    # CP9.8 WP-B: the K2 follow-up, exercised past the B2 merge bound (MAX_MERGES reached);
+    # before the bound an addition before any audio merges (tests/test_cp98wpb_*.py)
+    monkeypatch.setattr(V, "MAX_MERGES", 0)
     gate = threading.Event()
 
     async def go():

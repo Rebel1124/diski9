@@ -85,10 +85,13 @@ def test_a_clean_question_measures_its_own_commit_delay():
 
 
 def test_rc2_reproduced_commit_while_speaking_never_takes_the_earlier_speech_end():
-    """An earlier exchange ends 10+ s before; the second question is committed while the
-    owner is still speaking. Pre-WP-A its 'commit delay' was the gap back to the earlier
-    utterance's end (the 21-118 s figures); now it is null with the reason, and the true
-    overrun is measured when this utterance's own speech end arrives."""
+    """An earlier exchange ends 10+ s before; LiveKit commits the second question while
+    the owner is still speaking. Pre-WP-A its 'commit delay' was the gap back to the
+    earlier utterance's end (the 21-118 s figures).
+
+    CP9.8 WP-B: the speech-state gate now holds it (unpaid) until the owner stops plus the
+    margin, so it is admitted after the owner's own speech end: every measure comes from
+    this utterance, and the hold is recorded."""
 
     async def script(h):
         await h.mic.say("Good evening", 0.6)
@@ -100,18 +103,15 @@ def test_rc2_reproduced_commit_while_speaking_never_takes_the_earlier_speech_end
     h = run(script)
     first, second = measures(h)
     assert first["admitted_while_speaking"] is False
-    assert second["admitted_while_speaking"] is True
-    assert second["commit_delay_server_s"] is None
-    assert second["null_reasons"]["commit_delay_server_s"] == "admitted_while_speaking"
-    assert second["speech_end_source"] == "after_commit"
-    assert 1.0 < second["speech_end_after_commit_s"] < 3.5  # the speech LiveKit cut into
-    # what the pre-WP-A fallback would have reported instead
+    assert second["admitted_while_speaking"] is False  # held until the owner stopped
+    assert second["speech_end_source"] in ("vad_speech_end", "state_change")
+    assert 0.0 <= second["commit_delay_server_s"] < 1.0  # own end; includes the margin
+    assert 1.5 < second["gate_hold_s"] < 3.5 and second["gate_commits"] == 1
     turn_start = h.controller.questions[1].speech.timeline.walls["turn_start"]
-    assert turn_start - h.earlier_end > 6.0
+    assert turn_start - h.earlier_end > 6.0  # the earlier end was never used
     for k in ("first_audio_server_s", "playout_end_server_s"):
         assert second[k] is None or second[k] < 6.0, (k, second[k])
-    late = [f for n, f in h.log.events if n == "endpointing"]
-    assert late and late[-1]["phase"] == "speech_end_after_commit"
+    assert h.bridge.calls == 2  # one paid call per question, none while speaking
 
 
 def test_admission_events_record_speech_state_and_turn_rows_are_schema_clean():
@@ -122,10 +122,12 @@ def test_admission_events_record_speech_state_and_turn_rows_are_schema_clean():
         await asyncio.sleep(4.0)
 
     h = run(script)
-    adm = [f for n, f in h.log.events if n == "question" and f.get("phase") == "admitted"]
-    assert adm[0]["while_speaking"] is True
-    turns = [f for n, f in h.log.events if n == "turn"]
+    adm = [f for n, f in h.log.events if n == "admission"]
+    assert adm[0]["outcome"] == "held" and adm[0]["while_speaking"] is True
+    q = [f for n, f in h.log.events if n == "question" and f.get("phase") == "admitted"]
+    assert q[0]["while_speaking"] is False  # WP-B: admitted only once the owner stopped
     tl = T.Timeline(None)
-    for f in turns:
-        row = tl.line("turn", **f)
-        assert tl.dropped == 0, row
+    for name in ("turn", "admission", "gate", "question"):
+        for f in [f for n, f in h.log.events if n == name]:
+            tl.line(name, **f)
+    assert tl.dropped == 0

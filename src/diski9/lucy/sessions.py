@@ -44,6 +44,13 @@ HISTORY_CHARS = 12_000
 TALK_HISTORY_TURNS = 24
 TALK_HISTORY_CHARS = 16_000
 ARGUMENT_MARK = "diagnostic:argument:"  # a recorded attempt's notice mark (R-4C-4)
+# CP9.8 WP-B (B2): an audit notice saying a spoken fragment was merged into the owner's
+# combined question. The fragment's exchange (owner words, its generated reply or its
+# "moved on" notice) stays in the stored history for audit, and is left out of the working
+# conversation (the model's history, recall and the screen) wherever the history is read.
+MERGED_MARK = "voice:merged"
+MERGED_LOOKUP = "voice:merged_lookup:"
+_LOOKUP = "lookup:"  # engine.LOOKUP_MARK (not imported: the engine imports this module)
 MAX_UNSAVED = 10  # charged exchanges that could not be saved, held in memory per match
 MAX_MESSAGE_CHARS = 2_000
 # CP9.8 K4 closure (owner decision P9-CP98-GENERAL-PERSIST): the general conversation (no
@@ -73,12 +80,40 @@ class Thread:
     marks: set = field(default_factory=set)
 
     def add(self, turn: Turn) -> None:
+        marks = tuple(c for c in (turn.checked or ()) if isinstance(c, str))
+        if turn.role == "notice" and MERGED_MARK in marks:
+            self.added += 1  # counted (``since``), never shown or sent to the model
+            self._hide({m[len(MERGED_LOOKUP) :] for m in marks if m.startswith(MERGED_LOOKUP)})
+            return
         self.turns.append(turn)
         self.added += 1
         if turn.role == "notice":
             self.marks.update(c for c in (turn.checked or ())
                               if isinstance(c, str) and c.startswith(ARGUMENT_MARK))  # fmt: skip
         del self.turns[:-MAX_TURNS_PER_THREAD]
+
+    def _hide(self, lookups: set) -> None:
+        """Leave a merged fragment's exchange out of the working thread: its owner turn
+        (by lookup id) and the engine's own row right after it (the generated reply, or
+        the failure notice of a superseded call). Other notices (heard marks, corrections,
+        withdrawals) are never touched."""
+        if not lookups:
+            return
+        out, drop_next = [], False
+        for t in self.turns:
+            marks = tuple(c for c in (t.checked or ()) if isinstance(c, str))
+            if t.role == "owner":
+                drop_next = any(m.startswith(_LOOKUP) and m[len(_LOOKUP):] in lookups
+                                for m in marks)  # fmt: skip
+                if drop_next:
+                    continue
+            elif drop_next:
+                drop_next = False
+                if t.role == "lucy" or (t.role == "notice" and not marks
+                                        and t.status in ("failed", "refused")):  # fmt: skip
+                    continue
+            out.append(t)
+        self.turns = out
 
     def mark(self) -> int:
         """A position in the thread's history of additions (``since`` reads from it)."""

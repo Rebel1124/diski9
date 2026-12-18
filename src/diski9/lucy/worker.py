@@ -51,6 +51,10 @@ AGENT_NAME = "diski9-lucy"  # the dispatch name in the join token (web.livekit_t
 CHAT_TOPIC = "lk.chat"  # owner -> Lucy
 REPLY_TOPIC = "lucy.reply"  # Lucy -> owner (JSON)
 MAX_TEXT = 2000
+# CP9.8 WP-B: a message longer than MAX_TEXT is refused explicitly by the engine
+# ("message_too_long", nothing reserved or charged), never cut short silently. One character
+# over the limit is kept so the refusal sees it; nothing longer is held in memory.
+_OVER = MAX_TEXT + 1
 ACTIVE = object()  # record_notice: the session's current match (typed paths only)
 
 
@@ -288,15 +292,15 @@ def parse_message(payload: str) -> tuple[str, int | None]:
     try:
         data = json.loads(payload)
     except (TypeError, ValueError):
-        return str(payload or "")[:MAX_TEXT], None
+        return str(payload or "")[:_OVER], None
     if not isinstance(data, dict):
-        return str(payload)[:MAX_TEXT], None
+        return str(payload)[:_OVER], None
     fid = data.get("fixture_id")
     ok = isinstance(fid, int) and not isinstance(fid, bool)
     fid = fid if ok else (int(fid) if isinstance(fid, str) and fid.isdigit() else None)
     if fid is not None and fid <= 0:  # K4 closure: never the general thread's number
         fid = None
-    return str(data.get("text") or "")[:MAX_TEXT], fid
+    return str(data.get("text") or "")[:_OVER], fid
 
 
 def _resume(res) -> dict:
@@ -480,7 +484,7 @@ class TextBridge:
                    "text": owner_message("no_context")}  # fmt: skip
             await self.send(json.dumps(out), REPLY_TOPIC)
             return out
-        text = (text or "")[:MAX_TEXT]
+        text = (text or "")[:_OVER]  # WP-B: over the limit -> refused, never truncated
         from .engine import SPOKEN_MARK
 
         async with self._lock:  # one turn at a time in a room, typed or spoken

@@ -308,9 +308,12 @@ def test_a_transport_cut_during_the_acknowledgement_keeps_the_question_owed():
     assert h.notices == []
 
 
-def test_a_clarification_before_any_audio_is_a_follow_up_after_the_answer():
+def test_a_clarification_before_any_audio_is_a_follow_up_after_the_answer(monkeypatch):
     """K2 (review s.8): a continuation before any of the answer was heard keeps the
     question; one combined follow-up turn answers it after the original answer."""
+    # CP9.8 WP-B: the K2 follow-up, exercised past the B2 merge bound (MAX_MERGES reached);
+    # before the bound an addition before any audio merges (tests/test_cp98wpb_*.py)
+    monkeypatch.setattr(V, "MAX_MERGES", 0)
 
     async def go():
         c, h, room, *_ = controller(Script(pause=0.05, tools=("portfolio_snapshot",)),
@@ -454,9 +457,12 @@ def test_voice_activity_alone_does_not_cancel_the_turn():
     assert "".join(out).strip().startswith(shape(LONG).split(".")[0])
 
 
-def test_rapid_follow_ups_combine_into_one_follow_up_turn():
+def test_rapid_follow_ups_combine_into_one_follow_up_turn(monkeypatch):
     """K2 (was: only the last answer spoken, three paid turns). Two follow-ups before any
     audio join the pending follow-up: two analytical turns in all, both answers spoken."""
+    # CP9.8 WP-B: the K2 follow-up, exercised past the B2 merge bound (MAX_MERGES reached);
+    # before the bound an addition before any audio merges (tests/test_cp98wpb_*.py)
+    monkeypatch.setattr(V, "MAX_MERGES", 0)
 
     async def go():
         c, h, room, *_ = controller(*[Script(reply=f"Answer {i}.", pause=0.03,
@@ -669,9 +675,12 @@ def test_heard_mapping_is_monotonic_and_complete():
     assert s.heard_reply_chars(ack) == 0  # hearing the acknowledgement is not the reply
 
 
-def test_actually_alone_is_an_addition_not_a_change_of_intention():
+def test_actually_alone_is_an_addition_not_a_change_of_intention(monkeypatch):
     """Review s.3.2: "Actually, ..." alone never cancels the waiting question; the first
     question's analysis completes and the addition is answered after it."""
+    # CP9.8 WP-B: the K2 follow-up, exercised past the B2 merge bound (MAX_MERGES reached);
+    # before the bound an addition before any audio merges (tests/test_cp98wpb_*.py)
+    monkeypatch.setattr(V, "MAX_MERGES", 0)
     gate = threading.Event()
 
     async def go():

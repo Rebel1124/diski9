@@ -75,7 +75,10 @@ def while_preparing(second):
 
 
 # ------------------------------------------------------------------ 2.1
-def test_an_additional_question_is_answered_after_the_original():  # Example A
+def test_an_additional_question_is_answered_after_the_original(monkeypatch):  # Example A
+    # CP9.8 WP-B: the K2 follow-up, exercised past the B2 merge bound (MAX_MERGES reached);
+    # before the bound an addition before any audio merges (tests/test_cp98wpb_*.py)
+    monkeypatch.setattr(V, "MAX_MERGES", 0)
     c, h, out = while_preparing("And how do their Power and Tempo ratings compare?")
     assert out.split() == ["Original", "answer.", "Second", "answer."]
     assert [q.kind for q in c.questions] == ["ordinary", "follow_up"]
@@ -188,7 +191,12 @@ def test_a_stream_closed_between_chunks_closes_its_attempt_at_once():
 
 
 # ------------------------------------------------------------------ 2.3
-def test_a_follow_up_is_never_dispatched_once_stop_arrives_before_the_original_is_released():
+def test_a_follow_up_is_never_dispatched_once_stop_arrives_before_the_original_is_released(
+    monkeypatch,
+):
+    # CP9.8 WP-B: the K2 follow-up, exercised past the B2 merge bound (MAX_MERGES reached);
+    # before the bound an addition before any audio merges (tests/test_cp98wpb_*.py)
+    monkeypatch.setattr(V, "MAX_MERGES", 0)
     gate = threading.Event()
 
     async def go():
@@ -212,7 +220,10 @@ def test_a_follow_up_is_never_dispatched_once_stop_arrives_before_the_original_i
     assert c.followup is not None and c.pause == "stop"  # kept for a deliberate "go on"
 
 
-def test_every_dropped_follow_up_is_attributable():
+def test_every_dropped_follow_up_is_attributable(monkeypatch):
+    # CP9.8 WP-B: the K2 follow-up, exercised past the B2 merge bound (MAX_MERGES reached);
+    # before the bound an addition before any audio merges (tests/test_cp98wpb_*.py)
+    monkeypatch.setattr(V, "MAX_MERGES", 0)
     for how, reason in (("match", "match_switch"), ("change", "change_of_intention"),
                         ("end", "talk_off")):  # fmt: skip
         gate = threading.Event()

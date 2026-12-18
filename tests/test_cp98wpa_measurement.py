@@ -95,10 +95,16 @@ def _speaking_controller():
 
 
 @pytest.mark.parametrize("stale_by", [21.192, 32.385, 52.5, 117.848])
-def test_rc2_a_turn_committed_while_speaking_never_takes_the_previous_speech_end(stale_by):
+def test_rc2_a_turn_committed_while_speaking_never_takes_the_previous_speech_end(
+    stale_by, monkeypatch
+):
     """Turn 20 shape: admitted at 531.610 s while LiveKit still reported speech; the
     speech-end report came at 531.621 s; the recorded delay was the previous utterance's
-    (32.4 s). Now: null with a reason, then the late end as its own measure."""
+    (32.4 s). Now: null with a reason, then the late end as its own measure.
+
+    CP9.8 WP-B: the speech-state gate now holds such a turn until the owner stops (see
+    tests/test_cp98wpb_*.py); the measurement layer is checked here with the gate off."""
+    monkeypatch.setattr(V.VoiceController, "_gate_needed", lambda self: False)
 
     async def go():
         c, h = _speaking_controller()
@@ -198,6 +204,16 @@ def test_livekit_message_metrics_win_over_the_controller_fallback():
 
 # ================================================================== follow-ups and combined
 def _fragment_flow(addition_end_offset=0.5):
+    # CP9.8 WP-B: the follow-up and combined delivery as they still occur past the B2
+    # merge bound (before it, an addition before any audio merges into one question)
+    V_MAX, V.MAX_MERGES = V.MAX_MERGES, 0
+    try:
+        return _fragment_flow_inner(addition_end_offset)
+    finally:
+        V.MAX_MERGES = V_MAX
+
+
+def _fragment_flow_inner(addition_end_offset):
     gate = threading.Event()
 
     async def go():

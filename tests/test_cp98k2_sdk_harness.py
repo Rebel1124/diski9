@@ -151,8 +151,32 @@ def test_an_acknowledgement_during_playback_resumes_the_rest():
 
 
 def test_a_follow_up_before_audio_is_answered_after_the_original():
-    """Inverts K1 ("a follow-up replaces the prepared answer"): no paid answer is thrown
-    away; the follow-up is one more ordinary turn."""
+    """Inverted by CP9.8 WP-B (B2): an addition before any of the answer is audible now
+    replaces the question with ONE combined question - one coherent audible answer, no
+    answer to the fragment. The first call was already running: it is superseded (nothing
+    further dispatched) and still counted as a dispatched call."""
+
+    async def script(h):
+        await h.mic.say("What about Newcastle?", 0.8)
+        await asyncio.sleep(0.6)
+        await h.mic.say("Their away form has been poor.", 0.8)
+        await asyncio.sleep(10.0)
+
+    h = run(script)
+    assert [a["outcome"] for a in ev(h, "admission")] == ["admitted", "merged"]
+    first, second = h.bridge.turns
+    assert not first.replied and second.replied and h.bridge.calls == 2
+    assert [q.kind for q in h.controller.questions] == ["ordinary", "merged"]
+    assert [q.outcome for q in h.controller.questions] == ["merged", "answered_spoken"]
+    assert second.text == "What about Newcastle? Their away form has been poor."
+    assert len(h.speaker.segments) == 1  # one audible answer
+
+
+def test_a_follow_up_before_audio_past_the_merge_bound_is_answered_after_the_original(
+    monkeypatch,
+):
+    """The K2 behaviour, still used once a chain reached the B2 merge bound."""
+    monkeypatch.setattr(V, "MAX_MERGES", 0)
 
     async def script(h):
         await h.mic.say("What about Newcastle?", 0.8)

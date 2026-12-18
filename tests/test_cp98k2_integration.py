@@ -187,7 +187,11 @@ def test_automatic_recovery_cannot_create_unbounded_synthesis(store):  # noqa: F
     assert s.meter.tts_sent <= reply * (1 + V.MAX_AUTO_RECOVERIES)  # bounded
 
 
-def test_a_combined_follow_up_is_an_ordinary_reserved_turn(store):  # noqa: F811
+def test_a_combined_follow_up_is_an_ordinary_reserved_turn(store, monkeypatch):  # noqa: F811
+    # CP9.8 WP-B: the K2 follow-up, exercised past the B2 merge bound (MAX_MERGES reached);
+    # before the bound an addition before any audio merges (tests/test_cp98wpb_*.py)
+    monkeypatch.setattr(V, "MAX_MERGES", 0)
+
     async def go():
         s = Session(store)
         await s.c.set_mode("talk")
@@ -210,6 +214,9 @@ def test_a_follow_up_refused_by_the_frequency_guard_still_delivers_the_original(
     store,  # noqa: F811
     monkeypatch,
 ):
+    # CP9.8 WP-B: the K2 follow-up, exercised past the B2 merge bound (MAX_MERGES reached);
+    # before the bound an addition before any audio merges (tests/test_cp98wpb_*.py)
+    monkeypatch.setattr(V, "MAX_MERGES", 0)
     monkeypatch.setenv("LUCY_TALK_RUNAWAY_MAX_CALLS", "1")
 
     async def go():

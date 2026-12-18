@@ -69,7 +69,9 @@ def test_parse_message():
     assert parse_message('{"text": "hi", "fixture_id": true}') == ("hi", None)
     assert parse_message('{"text": "hi", "fixture_id": "1; drop"}') == ("hi", None)
     assert parse_message("[1, 2]") == ("[1, 2]", None)
-    assert len(parse_message("x" * 5000)[0]) == 2000
+    # CP9.8 WP-B: never truncated silently - one character over is kept, so the engine
+    # refuses the message explicitly ("message_too_long", nothing charged)
+    assert len(parse_message("x" * 5000)[0]) == 2001
 
 
 def test_bridge_answers_the_verified_owner_and_persists_the_week(store, monkeypatch):

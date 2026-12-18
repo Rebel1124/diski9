@@ -39,6 +39,9 @@ MESSAGES = {
     "session_limit": "That's the end of this Talk session's time limit. You can start "
     "another or carry on in Chat.",
     "idle": "Talk stopped after a quiet spell. Start it again whenever you like.",
+    # CP9.8 WP-B: Talk paused with Stop for two minutes (the microphone is not kept open)
+    "paused_idle": "Talk switched off after two minutes paused, so your microphone isn't "
+    "left listening. Start Talk again whenever you like; the conversation is kept.",
     "not_renewed": "Talk paused because the session couldn't be renewed. Start it again to "
     "carry on.",
     "not_authorised": "Talk stopped because the session is no longer authorised.",

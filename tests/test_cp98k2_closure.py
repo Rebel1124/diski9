@@ -159,7 +159,10 @@ def test_a_correction_after_audible_delivery_is_a_barge_in_with_the_full_questio
     assert h.notices[0][0] == V.INTERRUPTED_NOTICE  # only what was heard counts as heard
 
 
-def test_pending_additions_survive_a_correction_and_follow_the_corrected_answer():
+def test_pending_additions_survive_a_correction_and_follow_the_corrected_answer(monkeypatch):
+    # CP9.8 WP-B: the K2 follow-up, exercised past the B2 merge bound (MAX_MERGES reached);
+    # before the bound an addition before any audio merges (tests/test_cp98wpb_*.py)
+    monkeypatch.setattr(V, "MAX_MERGES", 0)
     c, h, room, spoken, ev = correction_flow(follow="And how do Power and Tempo compare?")
     assert spoken.index("Corrected answer.") < spoken.index("Follow-up answer.")
     assert [x[0] for x in h.calls] == [Q1, f"{Q1} {FIX}", "And how do Power and Tempo compare?"]

@@ -67,6 +67,13 @@ class TalkContext:
         self.fixture_id: int | None = None
         self.seq = -1
         self._changed = asyncio.Event() if _loop_running() else None
+        # CP9.8 WP-B: idempotent transitions. ``target`` is the match a ``pending``
+        # message says is loading (the page knows it; a redraw names the match already
+        # shown). ``settled`` is the last admitted context, the one Lucy's speech belongs
+        # to; ``stopped`` says speech was already stopped for the transition under way
+        self.target: int | None = None
+        self.settled_ctx: tuple | None = None
+        self.stopped = False
 
     def snapshot(self) -> Snapshot:
         return Snapshot(self.state, self.fixture_id, self.seq)
@@ -97,8 +104,37 @@ class TalkContext:
         else:
             self.seq = seq
             self.state, self.fixture_id = kind, None
+            tgt = body.get("target")
+            self.target = int(tgt) if kind == "pending" and _is_int(tgt) and \
+                0 < tgt <= MAX_SEQ else None  # fmt: skip
         self._notify()
         return self._ack(True, None)
+
+    def stop_needed(self, speaking: bool) -> bool:
+        """WP-B: whether this (accepted) update must stop Lucy's speech: exactly once per
+        genuine change of match, at its first sign - a ``pending`` for another match (or
+        for an unknown one), or a different match or "no match" acknowledged without a
+        ``pending`` first. Never for a redraw of the match already shown, never again when
+        the transition's own acknowledgement arrives. ``speaking``: speech is live now
+        (nothing to stop otherwise; the transition is still followed)."""
+        if self.settled_ctx is None:  # the first context of the session
+            if self.state in ADMITTED:
+                self.settled_ctx = (self.state, self.fixture_id)
+            return False
+        if self.state == "pending":
+            if self.target is not None and ("match", self.target) == self.settled_ctx:
+                return False  # a redraw of the match already shown
+            need = speaking and not self.stopped
+        elif self.state in ADMITTED:
+            here = (self.state, self.fixture_id)
+            need = speaking and not self.stopped and here != self.settled_ctx
+            self.settled_ctx, self.stopped = here, False
+            return need
+        else:  # invalid: the page moved away from the settled match
+            need = speaking and not self.stopped
+        if need:
+            self.stopped = True
+        return need
 
     def _ack(self, ok: bool, reason: str | None) -> dict:
         out = {"ok": ok, "state": self.state, "fixture_id": self.fixture_id, "seq": self.seq}

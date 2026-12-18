@@ -435,14 +435,20 @@
 
   // ---- selected match (C1)
   function currentContext() {
-    if (document.body && document.body.dataset.lucyLoading === "1") { return {kind: "pending"}; }
+    if (document.body && document.body.dataset.lucyLoading === "1") {
+      // WP-B: the match being loaded (a redraw names the match already shown), so the
+      // worker stops Lucy's speech once, and only for a genuine change of match
+      var want = window.__lucyCtxWant;
+      return typeof want === "number" ? {kind: "pending", target: want} : {kind: "pending"};
+    }
     var el = document.querySelector("[data-lucy-fixture]");
     var v = el ? parseInt(el.getAttribute("data-lucy-fixture"), 10) : NaN;
     return isNaN(v) ? {kind: "none"} : {kind: "match", fixture_id: v};
   }
 
   function sameContext(a, b) {
-    return !!(a && b && a.kind === b.kind && (a.fixture_id || null) === (b.fixture_id || null));
+    return !!(a && b && a.kind === b.kind && (a.fixture_id || null) === (b.fixture_id || null) &&
+              (a.target || null) === (b.target || null));
   }
 
   function sendContext(force) {
@@ -452,6 +458,7 @@
     ctxSeq += 1;
     var body = {kind: c.kind, seq: ctxSeq};
     if (c.kind === "match") { body.fixture_id = c.fixture_id; }
+    if (c.kind === "pending" && typeof c.target === "number") { body.target = c.target; }
     ctxSent = c;
     return rpc("lucy.context", body, 10000).then(function (res) {
       if (!res || !res.ok) {

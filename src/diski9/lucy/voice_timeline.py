@@ -53,7 +53,7 @@ OTHER = "other"
 REASONS = frozenset({
     "budget", "busy", "cancelled", "closed", "competing_process", "context_changed",
     "daily_limit", "disabled", "disconnected", "duplicate", "empty_message", "ended",
-    "idle", "input_too_large", "insufficient", "insufficient_allowance", "integrity",
+    "idle", "paused_idle", "input_too_large", "insufficient", "insufficient_allowance", "integrity",
     "invalid_arguments", "market_reference_unavailable", "message_too_long", "model_failed",
     "model_not_offline", "month_boundary", "no_context", "no_numerical_research",
     "no_research", "not_authorised", "not_entitled", "not_renewable", "not_renewed",
@@ -86,7 +86,7 @@ DETAILS = frozenset({"off", "listening", "thinking", "checking", "preparing_voic
 OUTCOMES = frozenset({"answered_spoken", "answered_partial", "answered_unspoken",
                       "delivery_unknown", "superseded_by_owner", "refused", "failed",
                       "expired", "delivery_exhausted", "match_switched", "stopped",
-                      "ended", "corrected_by_owner"})  # fmt: skip
+                      "ended", "corrected_by_owner", "merged"})  # fmt: skip
 
 
 def _bool(v):
@@ -173,6 +173,9 @@ TURN_FIELDS = {
     "first_audio_attempt": _opt(_int(0, 1_000_000)), "admitted_while_speaking": _opt(_bool),
     "eot_probability": _PROB, "eot_threshold": _PROB, "eot_path": _opt(_enum(EOT_PATHS)),
     "eot_age_s": _SECS, "null_reasons": _reasons,
+    # CP9.8 WP-B: the speech-state gate
+    "gate_hold_s": _SECS, "gate_commits": _opt(_int(0, 1000)),
+    "gate_outcome": _opt(_enum({"released"})),
 }  # fmt: skip
 
 SCHEMA: dict[str, dict] = {
@@ -263,8 +266,19 @@ SCHEMA: dict[str, dict] = {
                 "correction",
                 "correction_overflow",
                 "resume_nothing",
+                # CP9.8 WP-B: held before dispatch (B1), merged (B2)
+                "held",
+                "held_added",
+                "held_cumulative",
+                "held_duplicate",
+                "held_overflow",
+                "held_replaced",
+                "held_ignored",
+                "merged",
+                "residual_dropped",
             }
         ),
+        "while_speaking": _opt(_bool),
         "turn": _opt(_TURN),
         "words": _int(0, 10_000),
         "overlapped": _bool,
@@ -282,6 +296,7 @@ SCHEMA: dict[str, dict] = {
                 "change_of_intention",
                 "barge_in",
                 "correction",
+                "merge",
             }
         ),
     },  # fmt: skip
@@ -323,7 +338,7 @@ SCHEMA: dict[str, dict] = {
     "question": {
         "turn": _TURN,
         "phase": _enum({"admitted", "terminal", "heard"}),
-        "kind": _enum({"ordinary", "follow_up", "corrected"}),
+        "kind": _enum({"ordinary", "follow_up", "corrected", "merged"}),
         "outcome": _opt(_enum(OUTCOMES)),
         "attempts": _opt(_int(0, 1000)),
         "recoveries": _opt(_int(0, 1000)),
@@ -368,10 +383,46 @@ SCHEMA: dict[str, dict] = {
     },
     "pause": {
         "kind": _enum({"stop", "wait"}),
-        "action": _enum({"start", "resume", "released"}),
-        "source": _enum({"phrase", "owner_control", "continue", "reengaged", "new", "control"}),
+        "action": _enum({"start", "resume", "released", "expired"}),
+        "source": _enum(
+            {"phrase", "owner_control", "continue", "reengaged", "new", "control", "idle"}
+        ),
     },
     "recovery": {"turn": _opt(_TURN), "action": _enum({"started", "exhausted"})},
+    # CP9.8 WP-B B1: the speech-state gate; B2: bounded supersession
+    "gate": {
+        "phase": _enum(
+            {"hold", "consolidated", "extended", "released", "abandoned", "dropped", "residual"}
+        ),
+        "action": _opt(_enum({"added", "cumulative", "duplicate", "overflow", "replaced"})),
+        "outcome": _opt(
+            _enum(
+                {
+                    "admitted",
+                    "merged",
+                    "addition",
+                    "overflow",
+                    "duplicate",
+                    "correction",
+                    "correction_overflow",
+                }
+            )
+        ),
+        "reason": _opt(_enum({"talk_off", "context_changed"})),
+        "speaking": _opt(_bool),
+        "extended": _opt(_bool),
+        "commits": _opt(_int(0, 1000)),
+        "parts": _opt(_int(0, 100)),
+        "chars": _opt(_int(0, 1_000_000)),
+        "held_s": _SECS,
+    },
+    "merge": {
+        "action": _enum({"added", "cumulative", "duplicate", "overflow", "capped", "recorded"}),
+        "of": _TURN,
+        "turn": _opt(_TURN),
+        "merges": _opt(_int(0, 100)),
+        "running": _opt(_bool),
+    },
     "lifecycle": {
         "turn": _TURN,
         "step": _enum(
@@ -560,6 +611,12 @@ def summarise(rows: list[dict]) -> dict:
             "outcome",
         ),
         "followups": count([r for r in rows if r["event"] == "followup"], "action"),
+        # WP-B: the gate and bounded supersession (content-free)
+        "gate": count([r for r in rows if r["event"] == "gate"], "phase"),
+        "gate_hold_s": _stats(
+            [r.get("held_s") for r in rows if r["event"] == "gate" and r.get("phase") == "released"]
+        ),
+        "merges": count([r for r in rows if r["event"] == "merge"], "action"),
         # WP-A: endpointing and attribution (content-free)
         "admitted_while_speaking": sum(1 for t in turns if t.get("admitted_while_speaking")),
         "eot_paths": count([t for t in turns if not t.get("follow_up")], "eot_path"),

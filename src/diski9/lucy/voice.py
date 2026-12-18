@@ -33,6 +33,7 @@ import contextlib
 import itertools
 import json
 import logging
+import re
 import time
 from collections.abc import AsyncIterable, AsyncIterator, Callable
 from dataclasses import dataclass, field
@@ -328,6 +329,11 @@ class TurnTimeline:
     first_audio_attempt: int | None = None  # WP-A: the attempt whose audio came first
     admitted_while_speaking: bool | None = None  # WP-A: LiveKit still reported speech
     detector: dict | None = None  # WP-A: the latest end-of-turn prediction before commit
+    # WP-B B1: the speech-state gate (held before dispatch): seconds held, LiveKit
+    # commits consolidated, outcome
+    gate_hold_s: float | None = None
+    gate_commits: int | None = None
+    gate_outcome: str | None = None
 
     def mark(self, name: str, at: float | None = None) -> None:
         if name in MARKS and name not in self.marks and name not in self.walls:
@@ -424,6 +430,9 @@ class TurnTimeline:
         d["eot_threshold"] = det.get("threshold")
         d["eot_path"] = det.get("path")
         d["eot_age_s"] = det.get("age_s")
+        d["gate_hold_s"] = self.gate_hold_s
+        d["gate_commits"] = self.gate_commits
+        d["gate_outcome"] = self.gate_outcome
         d["null_reasons"] = {k: v for k, v in sorted(why.items())
                              if k in d and d[k] is None} or None  # fmt: skip
         return d
@@ -640,15 +649,107 @@ RESUME_EXPIRED = "That one's timed out, but we can come back to it if you'd like
 NOTHING_PENDING = "I've got nothing pending. What shall we look at next?"
 # C4: a question that ended so before its result was published offers no actionable result
 WITHHOLD_OUTCOMES = frozenset({"match_switched", "expired", "stopped", "superseded_by_owner",
-                               "corrected_by_owner", "ended"})  # fmt: skip
+                               "corrected_by_owner", "ended", "merged"})  # fmt: skip
 PAUSED_SCREEN = {"stop": "Lucy has stopped. Say \"go on\" to hear the rest, or ask "
                          "something new.",
                  "wait": "Lucy is waiting. Say \"go on\" when you're ready, or say \"Lucy\" "
                          "and your question."}  # fmt: skip
-# terminal question outcomes (closed list; also timeline codes)
+# terminal question outcomes (closed list; also timeline codes). WP-B: "merged" - an
+# addition before any of its reply was audible replaced it with one combined question
 OUTCOMES = ("answered_spoken", "answered_partial", "answered_unspoken", "delivery_unknown",
             "superseded_by_owner", "refused", "failed", "expired", "delivery_exhausted",
-            "match_switched", "stopped", "ended", "corrected_by_owner")  # fmt: skip
+            "match_switched", "stopped", "ended", "corrected_by_owner", "merged")  # fmt: skip
+
+# --------------------------------------------------------------- WP-B (CP9.8)
+# B1: the speech-state gate. A question LiveKit commits while it still reports the owner
+# speaking (or within the margin after they stopped) is held, unpaid, and the owner's
+# further words are consolidated into it. It is released once LiveKit reports the owner
+# quiet for GATE_MARGIN_S (the margin restarts if they resume). Past GATE_HOLD_S it is
+# never released while the owner is still speaking; it waits for a pause until
+# GATE_CEILING_S without progress, then is set aside with a notice on screen (never
+# dispatched mid-speech, never waited on for ever, never dropped silently). The ceiling
+# counts from the last commit that added content, so a long question whose words keep
+# being recognised is never cut off; it catches an admission that stopped progressing
+# (owner never pausing, voice activity stuck). Initial calibration values.
+PAUSED_IDLE_S = 120.0  # WP-B: Talk paused with Stop ends after this (normal idle unchanged)
+GATE_MARGIN_S = 0.3
+GATE_HOLD_S = 6.0
+GATE_CEILING_S = 20.0
+GATE_POLL_S = 0.05
+RESIDUAL_MAX_S = 120.0  # safety bound on the residual suppression (state events missing)
+GATE_ABANDONED = ("I couldn't find a pause to answer that, so I haven't started on it. "
+                  "Ask me again when you're ready.")  # fmt: skip
+GATE_DROPPED = "Lucy didn't get to your last question. Please ask it again."
+# B2: bounded supersession. An addition before any of the answer is (or may be) audible
+# replaces the question with one combined question, at most this often per chain; after
+# that it becomes the existing follow-up. Calls already sent are charged as reported.
+MAX_MERGES = 2
+MESSAGE_MAX_CHARS = 2_000  # the existing per-message capacity (sessions.MAX_MESSAGE_CHARS)
+MERGED_MARK = "voice:merged"  # an audit notice: the exchange before it was merged
+MERGED_LOOKUP = "voice:merged_lookup:"  # + the merged fragment's lookup id
+MERGED_NOTICE = "This part of the question was combined with what the owner said next."
+
+
+def _words(text: str) -> str:
+    """Comparison form for transcript consolidation (case, spacing and punctuation)."""
+    return " ".join(re.findall(r"[\w']+", (text or "").casefold()))
+
+
+def absorb(parts: list, text: str) -> tuple[list, str]:
+    """B1/B2: consolidate one more recognised utterance into a question's parts.
+
+    Returns (new parts, action): ``cumulative`` (the recogniser repeated the earlier words
+    and extended them - the chain 7 pattern - so they replace, never duplicate),
+    ``duplicate`` (nothing new), ``added`` or ``overflow`` (nothing kept: the existing
+    limits - the first part up to 2,000 characters, at most three additions of at most
+    600 characters together, the whole at most 2,000; never truncated)."""
+    new = _words(text)
+    if not new:
+        return list(parts), "duplicate"
+    whole = _words(" ".join(parts))
+    if not parts:
+        out, action = [text.strip()], "added"
+    elif new == _words(parts[-1]) or whole.endswith(new):
+        return list(parts), "duplicate"
+    elif new.startswith(whole):
+        out, action = [text.strip()], "cumulative"
+    elif new.startswith(_words(parts[-1])):
+        out, action = [*parts[:-1], text.strip()], "cumulative"
+    else:
+        out, action = [*parts, text.strip()], "added"
+    adds = out[1:]
+    if (len(out[0]) > MESSAGE_MAX_CHARS or len(adds) > FOLLOWUP_MAX_PARTS
+            or sum(len(x) for x in adds) > FOLLOWUP_MAX_CHARS
+            or len(" ".join(out)) > MESSAGE_MAX_CHARS):  # fmt: skip
+        return list(parts), "overflow"
+    return out, action
+
+
+def _same_context(a, b) -> bool:
+    """Two context snapshots name the same match (or both none)."""
+    if a is None or b is None:
+        return a is None and b is None
+    return (getattr(a, "state", None), getattr(a, "fixture_id", None)) == (
+        getattr(b, "state", None), getattr(b, "fixture_id", None))  # fmt: skip
+
+
+@dataclass(eq=False)
+class Pending:
+    """B1: a question held before any paid dispatch while the owner is still speaking."""
+
+    parts: list
+    kind: str  # the first utterance's class (turn | correction)
+    snap: object
+    started: float  # controller clock
+    timeline: TurnTimeline | None
+    commits: int = 1  # LiveKit commits consolidated into it
+    released: asyncio.Event = field(default_factory=asyncio.Event)
+    outcome: str | None = None  # released | abandoned | dropped
+    route: tuple | None = None  # (vehicle, prefix) to deliver once released
+    extended: bool = False  # the owner was still speaking at GATE_HOLD_S
+    progress: float = 0.0  # controller clock of the last commit that added content
+    task: asyncio.Task | None = None
+    token: int = 0  # the newest waiting vehicle delivers; older ones end quietly
 
 
 @dataclass(eq=False)
@@ -677,6 +778,15 @@ class Question:
     recorded: bool = False
     withdrawn: bool = False  # its published actionable result was withdrawn (correction)
     attempt_list: list = field(default_factory=list)  # every attempt that carried it
+    # WP-B: what is known about this question's audio. ``audible``: one of its reply
+    # sentences was (or is) playing - its own onset, a confirmed or partly heard sentence.
+    # ``audio_uncertain``: its reply text joined a delivery already playing something else
+    # (LiveKit reports audio per handle, not per sentence), so it may be playing.
+    audio_uncertain: bool = False
+    partial: set = field(default_factory=set)  # reply segments cut part-way while playing
+    parts: list = field(default_factory=list)  # the owner's utterances combined into it
+    merges: int = 0  # B2: supersessions in its chain so far
+    merged: bool = False  # B2: replaced by a combined question (audit only from then)
 
     @property
     def terminal(self) -> bool:
@@ -774,6 +884,14 @@ class VoiceController:
         self.user_speech_start: float | None = None
         self._awaiting_end: list = []  # timelines committed while the owner still spoke
         self.endpointing = None  # WP-A: the room's EndpointingProbe (worker), if any
+        self.pending: Pending | None = None  # WP-B B1: a question held before dispatch
+        self._gate_waiters = 0
+        self.paused_at: float | None = None  # WP-B: when Stop paused Talk (controller clock)
+        # WP-B: after a held question is set aside, the rest of that same utterance (what
+        # LiveKit commits once the owner stops) is never sent as an incomplete question:
+        # "speaking" until LiveKit reports quiet, then "quiet" until a new utterance starts
+        self._residual: str | None = None
+        self._residual_at = 0.0
         self._stopping: list = []  # WP-A: (timeline, clock) interrupted over audio
         self.guard_quiet_until = 0.0
         self._spoken_refusals: set = set()
@@ -963,11 +1081,14 @@ class VoiceController:
 
     def _end_all(self, outcome: str, *, cause: str) -> None:
         """Talk off, disconnection, shutdown: nothing further is delivered."""
+        if self.pending is not None:
+            self._gate_drop(self.pending, "talk_off")
         self.supersede(cause)
         for q in list(self.questions):
             self._terminal(q, outcome)
         self._drop_followup("talk_off")
         self.pause = None
+        self.paused_at = None
         if self._recovery is not None:
             self._recovery.cancel()
             self._recovery = None
@@ -994,6 +1115,15 @@ class VoiceController:
                 return
         if self.clock() - self.last_activity >= self.idle_s and not self._busy():
             await self._stop_talk("idle")
+            return
+        if (self.pause == "stop" and self.paused_at is not None
+                and self.clock() - self.paused_at >= PAUSED_IDLE_S
+                and not any(q.running for q in self.questions)):  # fmt: skip
+            # WP-B: paused with Stop for two minutes: recognition stops (no metered
+            # microphone), voice reservations settle, the page shows Talk switched off;
+            # nothing reconnects by itself and the conversation is kept
+            self.event("pause", kind="stop", action="expired", source="idle")
+            await self._stop_talk("paused_idle")
             return
         self._timers()
         if self.meter.tick() == "stop_audio":
@@ -1109,6 +1239,17 @@ class VoiceController:
                 async for c in stream:
                     yield c
             return
+        if self.pending is not None and kind in ("ack", "duplicate", "presence"):
+            # WP-B: the owner is mid-question (held, unpaid): a filler word or repeat is
+            # not part of it and starts nothing; a presence check gets a short reply
+            admit_event("held_ignored" if kind != "presence" else "presence")
+            if kind == "presence":
+                async with contextlib.aclosing(self._deliver(
+                        self._new_attempt("follow_on", binding),
+                        prefix=self._address(PRESENCE_READY), owed=False)) as stream:  # fmt: skip
+                    async for c in stream:
+                        yield c
+            return
         if kind in ("ack", "duplicate"):
             if head is not None or overlapped or self.pause is not None:
                 admit_event("ack" if kind == "ack" else "duplicate")
@@ -1174,42 +1315,87 @@ class VoiceController:
             head = None
         if kind == "correction":
             self._withdraw_published(head, snap)
-        if kind == "correction" and head is not None:
-            q = self._correct(head, text, snap, timeline)
-            if q is None:
-                admit_event("correction_overflow")
-                async with contextlib.aclosing(self._deliver(
-                        self._new_attempt("follow_on", binding),
-                        prefix=CORRECTION_OVERFLOW)) as stream:  # fmt: skip
-                    async for c in stream:
-                        yield c
-                return
-            head = q
-            admit_event("correction")
-            async with contextlib.aclosing(
-                self._deliver(self._new_attempt("reply", binding), prefix=CORRECTION_ACK)
-            ) as stream:
+        # ---- WP-B B1: consolidate before any paid dispatch
+        if self._residual is not None and self.clock() - self._residual_at < RESIDUAL_MAX_S:
+            # the rest of a question set aside at the ceiling (the owner was told): never
+            # an incomplete paid question of its own
+            admit_event("residual_dropped")
+            self.event("gate", phase="residual", commits=1, parts=1, chars=len(text))
+            return
+        self._residual = None
+        p = self.pending
+        if p is not None and not _same_context(p.snap, snap):
+            self._gate_drop(p, "context_changed")
+            p = None
+        if p is not None:
+            if kind == "change":  # a change of intention replaces what was held
+                p.parts, action, p.kind = [text.strip()], "replaced", "change"
+            else:
+                parts, action = absorb(p.parts, text)
+                if action == "overflow":
+                    self._publish(notice=OVERFLOW_NOTICE)
+                else:
+                    p.parts = parts
+            p.commits += 1
+            if action in ("added", "cumulative", "replaced"):
+                p.progress = self.clock()  # still progressing: the ceiling starts again
+            if timeline is not None:
+                p.timeline = timeline
+            admit_event(f"held_{action}")
+            self.event("gate", phase="consolidated", action=action, commits=p.commits,
+                       parts=len(p.parts), chars=len(" ".join(p.parts)))  # fmt: skip
+            async with contextlib.aclosing(self._await_gate(p, binding)) as stream:
                 async for c in stream:
                     yield c
             return
+        if self._gate_needed():
+            first, action = absorb([], text)
+            if action == "overflow":  # over the per-message capacity: refused, said
+                admit_event("overflow")
+                first = [text.strip()]
+            p = Pending(first, kind if kind in ("correction", "change") else "turn", snap,
+                        self.clock(), timeline, progress=self.clock())  # fmt: skip
+            self.pending = p
+            p.task = asyncio.ensure_future(self._gate_run(p))
+            admit_event("held", while_speaking=bool(self.user_speaking))
+            self.event("gate", phase="hold", speaking=bool(self.user_speaking), commits=1,
+                       parts=1, chars=len(text))  # fmt: skip
+            async with contextlib.aclosing(self._await_gate(p, binding)) as stream:
+                async for c in stream:
+                    yield c
+            return
+        vehicle, prefix, outcome = self._route(text, kind, snap, timeline, head)
+        admit_event(outcome, previous_running=any(x.running for x in self.questions[:-1]))
+        async with contextlib.aclosing(
+            self._deliver(self._new_attempt(vehicle, binding), prefix=prefix)
+        ) as stream:
+            async for c in stream:
+                yield c
+
+    # ---------------------------------------------------------------- WP-B routing
+    def _route(self, text: str, kind: str, snap, timeline, head) -> tuple:
+        """Where one (consolidated) utterance goes: a correction, a change of intention,
+        a merge into the question still owed (B2), the follow-up, a barge-in or a new
+        question. Returns (vehicle, spoken prefix, admission outcome)."""
+        if kind == "correction" and head is not None:
+            q = self._correct(head, text, snap, timeline)
+            if q is None:
+                return "follow_on", CORRECTION_OVERFLOW, "correction_overflow"
+            return "reply", CORRECTION_ACK, "correction"
         if kind == "change" and head is not None:
             self.supersede("change_of_intention")
             for q in self._owed():
                 self._terminal(q, "superseded_by_owner")
             self._drop_followup("change_of_intention")
             head = None
-        if head is not None and not head.audible and not head.superseded:
-            # a continuation or addition before any of the answer was heard: kept with
-            # the question; one combined follow-up turn answers it after the answer
+        if head is not None and not head.superseded and not self._audio_started(head):
+            # before any of the answer is (or may be) audible: one combined question (B2,
+            # bounded); past the bound, the existing combined follow-up after the answer
+            merged = self._merge(head, text, snap, timeline)
+            if merged is not None:
+                return merged
             outcome = self._add_followup(text, snap, head, timeline)
-            admit_event(outcome)
-            prefix = OVERFLOW_NOTICE if outcome == "overflow" else None
-            async with contextlib.aclosing(
-                self._deliver(self._new_attempt("follow_on", binding), prefix=prefix)
-            ) as stream:
-                async for c in stream:
-                    yield c
-            return
+            return "follow_on", (OVERFLOW_NOTICE if outcome == "overflow" else None), outcome
         if head is not None:
             # a barge-in once the answer was being heard: the existing policy (D7) - the
             # new question replaces the rest of that answer
@@ -1217,14 +1403,149 @@ class VoiceController:
             self._terminal(head, "answered_partial")
             self._drop_followup("barge_in")
         q = self._admit(text, snap, timeline=timeline, kind="ordinary")
-        head = q
-        admit_event("admitted", previous_running=any(x.running for x in self.questions
-                                                     if x is not q))  # fmt: skip
+        q.parts = [text.strip()]
+        return "reply", None, "admitted"
+
+    @staticmethod
+    def _audio_started(q: Question) -> bool:
+        """B2: a reply sentence of ``q`` is, or may be, audible (uncertainty counts as
+        started: a merge is never decided on an invented attribution)."""
+        return bool(q.audible or q.audio_uncertain or q.partial)
+
+    def _merge(self, head: Question, text: str, snap, timeline) -> tuple | None:
+        """B2: replace ``head`` (nothing of its reply audible) with one combined question.
+        Calls already sent for ``head`` finish and are charged as reported; nothing more
+        is dispatched for it. None: the bound is reached or the match differs (then the
+        existing follow-up applies)."""
+        if head.merges >= MAX_MERGES or head.kind == "follow_up":
+            self.event("merge", action="capped", of=head.qid, merges=head.merges)
+            return None
+        if snap is not None and getattr(snap, "fixture_id", None) != head.fixture_id:
+            return None
+        parts, action = absorb(head.parts or [head.text], text)
+        if action == "duplicate":
+            self.event("merge", action="duplicate", of=head.qid, merges=head.merges)
+            return "follow_on", None, "duplicate"
+        if action == "overflow":
+            self.event("merge", action="overflow", of=head.qid, merges=head.merges)
+            self._publish(notice=OVERFLOW_NOTICE)
+            return "follow_on", OVERFLOW_NOTICE, "overflow"
+        running = head.running
+        head.merged = True
+        if not head.superseded:
+            head.superseded = True  # this question only: nothing further is dispatched
+            head.speech.notify()
+            self.event("supersede", upto=head.qid, cause="merge")
+        self._terminal(head, "merged")
+        q = self._admit(" ".join(parts), snap, timeline=timeline, kind="merged")
+        q.parts, q.merges = parts, head.merges + 1
+        q.correction_chars = head.correction_chars
+        f = self.followup
+        if f is not None and f.of is head:
+            f.of = q
+        self.event("merge", action=action, of=head.qid, turn=q.qid, merges=q.merges,
+                   running=running)  # fmt: skip
+        return "reply", None, "merged"
+
+    # ---------------------------------------------------------------- WP-B B1 gate
+    def _gate_needed(self) -> bool:
+        """LiveKit committed the turn while it still reports the owner speaking. A turn
+        committed after they stopped (a clean question) is never held: the margin applies
+        only to a held question's release."""
+        return bool(self.user_speaking)
+
+    async def _await_gate(self, p: Pending, binding) -> AsyncIterator[str]:
+        """The newest vehicle waiting on a held question delivers it once released; an
+        older one (LiveKit moved on) ends without speaking."""
+        p.token += 1
+        me = p.token
+        self._gate_waiters += 1
+        try:
+            await p.released.wait()
+        finally:
+            self._gate_waiters -= 1
+        if p.outcome != "released" or p.route is None or me != p.token:
+            return
+        vehicle, prefix = p.route
         async with contextlib.aclosing(
-            self._deliver(self._new_attempt("reply", binding))
+            self._deliver(self._new_attempt(vehicle, binding), prefix=prefix)
         ) as stream:
             async for c in stream:
                 yield c
+
+    async def _gate_run(self, p: Pending) -> None:
+        """Release, extend or set aside the held question (stale timers end quietly)."""
+        try:
+            while p.outcome is None and self.pending is p:
+                await asyncio.sleep(GATE_POLL_S)
+                if self.pending is not p or p.outcome is not None:
+                    return
+                if self.mode != "talk":
+                    self._gate_drop(p, "talk_off")
+                    return
+                held = self.clock() - p.started
+                if self.user_speaking:
+                    if self.clock() - p.progress >= GATE_CEILING_S:
+                        self._gate_abandon(p)
+                        return
+                    if held >= GATE_HOLD_S and not p.extended:
+                        p.extended = True  # never dispatched while the owner still speaks
+                        self.event("gate", phase="extended", commits=p.commits,
+                                   parts=len(p.parts), held_s=round(held, 3))  # fmt: skip
+                    continue
+                if self.clock() - self.user_quiet_since >= GATE_MARGIN_S:
+                    self._gate_release(p)
+                    return
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - never lose the question silently
+            log.warning("lucy voice: the speech-state gate failed; question released")
+            if self.pending is p and p.outcome is None:
+                self._gate_release(p)
+
+    def _gate_release(self, p: Pending) -> None:
+        if self.pending is p:
+            self.pending = None
+        held = round(self.clock() - p.started, 3)
+        p.outcome = "released"
+        tl = p.timeline or TurnTimeline(clock=self.clock, wall=self.wall)
+        tl.gate_hold_s, tl.gate_commits, tl.gate_outcome = held, p.commits, "released"
+        text = " ".join(p.parts)
+        head = self._head()
+        vehicle, prefix, outcome = self._route(text, p.kind, p.snap, tl, head)
+        p.route = (vehicle, prefix)
+        self.event("gate", phase="released", outcome=outcome, commits=p.commits,
+                   parts=len(p.parts), chars=len(text), held_s=held,
+                   extended=p.extended)  # fmt: skip
+        p.released.set()
+        if self._gate_waiters == 0:
+            self._maybe_recover()  # no vehicle left (LiveKit moved on): delivered when quiet
+        self._publish()
+
+    def _gate_abandon(self, p: Pending) -> None:
+        if self.pending is p:
+            self.pending = None
+        p.outcome = "abandoned"
+        self._residual, self._residual_at = "speaking", self.clock()
+        self.event("gate", phase="abandoned", commits=p.commits, parts=len(p.parts),
+                   held_s=round(self.clock() - p.started, 3))  # fmt: skip
+        self._publish(notice=GATE_ABANDONED)
+        p.released.set()
+
+    def _gate_drop(self, p: Pending, reason: str) -> None:
+        """Talk ended, the match changed or the owner left: nothing is dispatched."""
+        if self.pending is p:
+            self.pending = None
+        if p.outcome is not None:
+            return
+        p.outcome = "dropped"
+        if p.task is not None and not p.task.done() and p.task is not asyncio.current_task():
+            p.task.cancel()
+        self.event("gate", phase="dropped", reason=reason, commits=p.commits,
+                   parts=len(p.parts))  # fmt: skip
+        if reason not in ("talk_off",):
+            self._publish(notice=GATE_DROPPED)
+        p.released.set()
 
     def _withdraw_published(self, head: Question | None, snap) -> None:
         """C4 after publication: the corrected question (the owed one, else the most recent)
@@ -1549,6 +1870,18 @@ class VoiceController:
         if q.recorded or out is None or not q.terminal:
             return
         q.recorded = True
+        if q.merged:
+            # WP-B: the fragment's exchange (charged as reported) stays in the history for
+            # audit; this notice takes it out of the conversation, recall and the screen.
+            # Its reply - generated, never heard - is never treated as said
+            lookup = out.get("lookup")
+            if lookup:
+                await self.bridge.record_notice(
+                    MERGED_NOTICE, (MERGED_MARK, f"{MERGED_LOOKUP}{lookup}"),
+                    fixture_id=out.get("fixture_id"))  # fmt: skip
+            self.event("merge", action="recorded", of=q.qid, merges=q.merges,
+                       running=bool(lookup))  # fmt: skip
+            return
         for _ in range(30):  # a cut-off attempt's playback report may still be on its way
             if not self._reports_pending(q):
                 break
@@ -1714,8 +2047,10 @@ class VoiceController:
                 ):
                     idx += 1
                     continue
-                if seg.kind == "reply" and self.agent_speaking:
-                    q.audible = True
+                if seg.kind == "reply" and a.started and self.agent_speaking:
+                    # WP-B: queued behind audio already playing - it may be audible soon,
+                    # but LiveKit cannot say when (per handle, not per sentence)
+                    q.audio_uncertain = True
                 a.items.append((q, idx, seg.spoken))
                 if a.started and self.agent_speaking:
                     self._mark_shared(a, q)  # WP-A: joins a delivery already playing
@@ -1805,16 +2140,26 @@ class VoiceController:
                 if q is not None and idx is not None:
                     q.heard.add(idx)
                     heard += 1
+                    if q.speech.segments[idx].kind == "reply":
+                        q.audible = True
         else:
             left = spoken or 0
             for q, idx, text in a.items:
                 size = len(text) + 1
                 if left < size:
-                    break  # the sentence cut part-way is not counted (repeat over omit)
+                    # the sentence cut part-way is not counted as heard (repeat over omit),
+                    # but it was playing: WP-B records it as partly heard
+                    if left > 0 and q is not None and idx is not None:
+                        q.partial.add(idx)
+                        if q.speech.segments[idx].kind == "reply":
+                            q.audible = True
+                    break
                 left -= size
                 if q is not None and idx is not None:
                     q.heard.add(idx)
                     heard += 1
+                    if q.speech.segments[idx].kind == "reply":
+                        q.audible = True
         self.event("attempt", attempt=a.aid, phase="report", interrupted=bool(interrupted),
                    heard=heard, items=len(a.items))  # fmt: skip
         voiced = {q for q, idx, _ in a.items if q is not None and idx is not None
@@ -1915,6 +2260,10 @@ class VoiceController:
     def _pause_now(self, kind: str, *, source: str) -> None:
         """Stop or Wait: no further speech now; owed answers are kept (their operations
         finish and settle) and are never spoken again until the owner re-engages."""
+        if kind == "stop" and self.pause != "stop":
+            self.paused_at = self.clock()  # a repeated Stop does not restart the countdown
+        elif kind != "stop":
+            self.paused_at = None
         self.pause = kind
         a = self.attempt
         if a is not None:
@@ -1928,6 +2277,7 @@ class VoiceController:
         self._publish()
 
     def _resume(self, how: str) -> None:
+        self.paused_at = None  # WP-B: resuming cancels the paused-idle countdown
         if self.pause is not None:
             self.event("pause", kind=self.pause, action="resume", source=how)
             self.pause = None
@@ -1987,10 +2337,13 @@ class VoiceController:
     def match_switched(self) -> None:
         """The owner moved to another match: obsolete pending speech is invalidated. Its
         analysis still completes and is saved to the match it was asked about."""
+        if self.pending is not None:  # WP-B: held for the old match: never dispatched
+            self._gate_drop(self.pending, "context_changed")
         for q in self._owed():
             self._terminal(q, "match_switched")
         self._drop_followup("match_switch")
         self.pause = None
+        self.paused_at = None
         if self._recovery is not None:
             self._recovery.cancel()
             self._recovery = None
@@ -2045,10 +2398,18 @@ class VoiceController:
         if self.agent_speaking and a is not None:
             a.started = True
             lead = next((q for q, _, _ in a.items if q is not None), None)
+            # WP-B: delivery-level onset. Only the first item is known to be playing: its
+            # question is audible if that item is a reply sentence. Reply sentences queued
+            # behind it (the lead's own after an acknowledgement, or other questions') may
+            # be playing - recorded as uncertain, never as audible
+            first = next(((q, i) for q, i, _ in a.items if q is not None), None)
+            if first is not None and first[1] is not None and \
+                    first[0].speech.segments[first[1]].kind == "reply":  # fmt: skip
+                first[0].audible = True
             for q, idx, _ in a.items:
-                if q is not None and idx is not None and \
+                if q is not None and idx is not None and not q.audible and \
                         q.speech.segments[idx].kind == "reply":  # fmt: skip
-                    q.audible = True
+                    q.audio_uncertain = True
             # WP-A: LiveKit reports audio per speech handle, not per sentence. Only the
             # question whose sentence plays first gets this moment as its first audio; the
             # others in a combined delivery are marked shared (no invented time)
@@ -2074,6 +2435,10 @@ class VoiceController:
 
     def on_user_state(self, state: str | None) -> None:
         speaking = state == "speaking"
+        if self._residual == "speaking" and not speaking:
+            self._residual = "quiet"  # the abandoned utterance has ended
+        elif self._residual == "quiet" and speaking:
+            self._residual = None  # a new utterance: admitted as usual
         if self.user_speaking and not speaking:
             self.user_quiet_since = self.clock()
         self.user_speaking = speaking
