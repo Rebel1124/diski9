@@ -656,7 +656,8 @@ def test_the_controller_records_the_merged_audit_notice_with_the_lookup():
         return recorded
 
     recorded = run(go())
-    assert recorded == [(V.MERGED_NOTICE, (MERGED_MARK, f"{MERGED_LOOKUP}abc123"), 7)]
+    # WP-C: also marked informational (never makes a confirmation card stale by itself)
+    assert recorded == [(V.MERGED_NOTICE, (MERGED_MARK, f"{MERGED_LOOKUP}abc123", V.INFO_MARK), 7)]
 
 
 # ================================================================== match switching

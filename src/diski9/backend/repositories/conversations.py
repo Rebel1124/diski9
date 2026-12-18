@@ -19,6 +19,8 @@ from sqlalchemy import Connection, Engine, text
 
 from ..db.engine import transaction
 
+INFO_MARK = "notice:informational"  # diski9.lucy.history.INFO_MARK (WP-C; not imported here)
+
 WEB_ROLE = "diski9_app"
 
 
@@ -60,9 +62,11 @@ class _Bound:
     def _latest(self, conn: Connection, fixture_id: int) -> int | None:
         return conn.execute(text(
             "SELECT max(seq) FROM match_research.conversation_turns WHERE user_id = :u "
-            "AND assistant = :a AND fixture_id = :f AND role IN ('lucy', 'notice') "
+            "AND assistant = :a AND fixture_id = :f AND (role = 'lucy' OR (role = 'notice' "
+            "AND NOT COALESCE(checked, '[]'::jsonb) @> CAST(:info AS jsonb))) "
             "AND week_start = match_research.current_research_week_start()"),
-            {"u": self.user_id, "a": self.assistant, "f": int(fixture_id)}).scalar()  # fmt: skip
+            {"u": self.user_id, "a": self.assistant, "f": int(fixture_id),
+             "info": json.dumps([INFO_MARK])}).scalar()  # fmt: skip
 
     def append(self, fixture_id: int, turns) -> list[int]:
         with self.store._tx(self.user_id) as conn:

@@ -41,10 +41,27 @@ class StaleReply(RuntimeError):
 
 
 REPLY_ROLES = ("lucy", "notice")
+# CP9.8 WP-C: an explicitly informational notice - one that only describes how a reply was
+# delivered (interrupted, not spoken, delivery unknown) or that a spoken fragment was
+# merged into the owner's combined question. It is marked when written, never inferred
+# from its wording. It does not count as a newer Lucy-side turn, so on its own it never
+# makes a confirmation card stale; every other notice (refusals, failures, corrections and
+# withdrawals, recorded reassessment requests, unmarked notices) still does, as does every
+# newer reply. The same rule is used by the card's display and by the confirmation guard.
+INFO_MARK = "notice:informational"
+
+
+def counts_as_reply(row) -> bool:
+    """A newer row of this kind makes an older confirmation card stale."""
+    if row["role"] == "lucy":
+        return True
+    if row["role"] != "notice":
+        return False
+    return INFO_MARK not in (row.get("checked") or ())
 
 
 def _latest(rows) -> int | None:
-    return max((r["seq"] for r in rows if r["role"] in REPLY_ROLES), default=None)
+    return max((r["seq"] for r in rows if counts_as_reply(r)), default=None)
 
 
 class InMemoryConversationStore:
@@ -149,4 +166,11 @@ class _Bound:
         return out
 
 
-__all__ = ["REPLY_ROLES", "InMemoryConversationStore", "StaleReply", "week_start"]
+__all__ = [
+    "INFO_MARK",
+    "REPLY_ROLES",
+    "counts_as_reply",
+    "InMemoryConversationStore",
+    "StaleReply",
+    "week_start",
+]

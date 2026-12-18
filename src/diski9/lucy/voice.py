@@ -566,7 +566,7 @@ CUT_SHORT = ("That answer was cut short, so don't rely on the part you heard. Wh
              "is shown on screen.")  # fmt: skip
 CORRECTED = ("Correction: what I just said didn't match my final answer. The full answer is "
              "on screen.")  # fmt: skip
-CONFIRM_ON_SCREEN = "If you'd like me to run that reassessment, confirm it on screen."
+CONFIRM_ON_SCREEN = "I can run that as a paid check if you confirm it on screen."
 INTERRUPTED_NOTICE = "Lucy was interrupted here, so the rest of her reply above wasn't spoken."
 UNSPOKEN_NOTICE = "Lucy's reply above wasn't spoken because you moved on."
 # CP9.8 C3: the conversation-frequency refusal is spoken once per restriction period
@@ -639,6 +639,12 @@ CORRECTED_NOTICE = ("Lucy didn't read this reply out: you corrected the question
 CORRECTED_MARK = "voice:corrected"
 CORRECTION_WITHDRAWN = ("You corrected the question, so the suggestion with Lucy's earlier "
                         "reply no longer applies.")  # fmt: skip
+# WP-C verification: a merge replaced a fragment whose reply was already published with an
+# actionable result (completed but unheard): that suggestion belonged to the incomplete
+# question, so it is withdrawn the same way (same mark and safeguards) before the combined
+# question can start
+MERGE_WITHDRAWN = ("You added to your question, so the suggestion with Lucy's earlier reply "
+                   "no longer applies.")  # fmt: skip
 ACTIONABLE_KEYS = ("card", "your_view", "confirm_on_screen")
 # K6 readiness (C4): the withdrawal could not be recorded. The corrected question is not
 # sent (nothing reserved or charged) and nothing claims the earlier suggestion is gone.
@@ -687,6 +693,7 @@ MAX_MERGES = 2
 MESSAGE_MAX_CHARS = 2_000  # the existing per-message capacity (sessions.MAX_MESSAGE_CHARS)
 MERGED_MARK = "voice:merged"  # an audit notice: the exchange before it was merged
 MERGED_LOOKUP = "voice:merged_lookup:"  # + the merged fragment's lookup id
+INFO_MARK = "notice:informational"  # WP-C: history.INFO_MARK (see there)
 MERGED_NOTICE = "This part of the question was combined with what the owner said next."
 
 
@@ -1431,6 +1438,11 @@ class VoiceController:
             self._publish(notice=OVERFLOW_NOTICE)
             return "follow_on", OVERFLOW_NOTICE, "overflow"
         running = head.running
+        # WP-C verification: an actionable result the fragment already published (its
+        # reply completed before the owner went on) is withdrawn by an invalidating notice,
+        # recorded before the combined question is dispatched (``_admit`` waits for it).
+        # The merged audit notice itself stays informational
+        self._withdraw_published(head, snap, notice=MERGE_WITHDRAWN)
         head.merged = True
         if not head.superseded:
             head.superseded = True  # this question only: nothing further is dispatched
@@ -1547,7 +1559,8 @@ class VoiceController:
             self._publish(notice=GATE_DROPPED)
         p.released.set()
 
-    def _withdraw_published(self, head: Question | None, snap) -> None:
+    def _withdraw_published(self, head: Question | None, snap,
+                            notice: str = CORRECTION_WITHDRAWN) -> None:  # fmt: skip
         """C4 after publication: the corrected question (the owed one, else the most recent)
         already published an actionable result in this match. A notice is recorded in that
         match before the corrected turn can start (``_admit`` waits for it), so a card from
@@ -1586,7 +1599,7 @@ class VoiceController:
                 with contextlib.suppress(Exception):
                     await prev
             try:
-                ok = await self.bridge.record_notice(CORRECTION_WITHDRAWN, (CORRECTED_MARK,),
+                ok = await self.bridge.record_notice(notice, (CORRECTED_MARK,),
                                                      fixture_id=fid, required=True)  # fmt: skip
             except Exception:  # noqa: BLE001 - not recorded: the turn below is not sent
                 ok = False
@@ -1877,7 +1890,7 @@ class VoiceController:
             lookup = out.get("lookup")
             if lookup:
                 await self.bridge.record_notice(
-                    MERGED_NOTICE, (MERGED_MARK, f"{MERGED_LOOKUP}{lookup}"),
+                    MERGED_NOTICE, (MERGED_MARK, f"{MERGED_LOOKUP}{lookup}", INFO_MARK),
                     fixture_id=out.get("fixture_id"))  # fmt: skip
             self.event("merge", action="recorded", of=q.qid, merges=q.merges,
                        running=bool(lookup))  # fmt: skip
@@ -1889,6 +1902,7 @@ class VoiceController:
         if out.get("status") != "completed":
             return
         reply = (out.get("text") or "").strip()
+        info = True  # WP-C: a delivery-only notice, classified when written
         if q.unknown and not q.heard:
             text, heard = DELIVERY_UNKNOWN_NOTICE, 0
         else:
@@ -1900,8 +1914,11 @@ class VoiceController:
             text = INTERRUPTED_NOTICE if (heard > 0 or q.audible) else UNSPOKEN_NOTICE
             if q.outcome == "corrected_by_owner" and heard <= 0:
                 text = CORRECTED_NOTICE  # shown with it: the earlier assumption, superseded
-        await self.bridge.record_notice(text, (heard_mark(heard),),
-                                        fixture_id=out.get("fixture_id"))  # fmt: skip
+                info = False  # about a correction: it keeps invalidating cards
+        # WP-C: interrupted / not spoken / delivery unknown describe delivery only, so they
+        # are marked informational and never make a confirmation card stale by themselves
+        marks = (heard_mark(heard),) + ((INFO_MARK,) if info else ())
+        await self.bridge.record_notice(text, marks, fixture_id=out.get("fixture_id"))
 
     def _turn_done(self, fut, q: Question) -> None:
         speech = q.speech
