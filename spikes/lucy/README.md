@@ -141,6 +141,7 @@ Then open http://localhost:8765 in Chrome and use a headset.
 | Manual safeguard excerpts (completed evaluation) | `scripts/eval_regroup.py excerpts <blind folder>` |
 | Active personality identity (separate from the frozen evaluation) | `scripts/text_eval.py active` → `eval/ACTIVE.json` |
 | Test 4 retest (benchmark + supplementary) | `LUCY_TERM_SET=retest`, keyterm list `football-v2` (`LUCY_KEYTERM_LIST=benchmark-v1` reproduces runs 1–2); results: `metrics_log sessions --run t4retest` |
+| CP9.8 microphone test (Option A; prepared, not authorised) | `LUCY_TERM_SET=wpe`, `LUCY_KEYTERM_LIST=wpe-dynamic`, `LUCY_KEYTERM_EXPORT=PATH` (an export from `python -m diski9.lucy.keyterm_export`; validated strictly, no fallback; check first with `scripts/keyterm_export_check.py PATH`); procedure: `docs/evaluation/cp98_microphone_recognition_test.md` |
 | Events in a time window (content-free) | `metrics_log timeline HH:MM:SS HH:MM:SS [--run X]` |
 | Simplified personality assessment (completed evaluation) | `scripts/eval_regroup.py regroup / prefer / reveal / check <blind folder>`; see `eval/ASSESSMENT.md` |
 | Latency outliers with context / isolated historical sessions | `metrics_log outliers --run run3`; `metrics_log --session <id>` |

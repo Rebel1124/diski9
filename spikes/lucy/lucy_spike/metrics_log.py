@@ -63,6 +63,10 @@ ALLOWED_KEYS = {
     "fragments",
     "set",
     "gap_s",
+    # CP9.8 WP-E Option A (content-free): the production export's digest prefix and
+    # whether the target term was in the list actually sent
+    "ktd",
+    "inl",
 }
 # Run label (e.g. LUCY_RUN_LABEL=run3) stamped on every record written by the worker, the
 # token server (browser timings) and the CLI, so a run's metrics can be summarised on
@@ -245,6 +249,19 @@ def summarise(
                         "rate": sum(kh) / len(kh),
                         "target": 0.90,
                     }
+                    # WP-E Option A: the benchmark split by whether the term was in the
+                    # list sent (reported alongside; the 90 % target is on all 58)
+                    lr = [r for r in ev if r.get("ktl", "benchmark-v1") == ktl and "inl" in r]
+                    if lr:
+                        for inl, name in ((True, "in_list"), (False, "not_in_list")):
+                            sh = [r["hit"] for r in lr if r["inl"] is inl]
+                            out[f"term_accuracy_keyterms_{key}_list_{ktl}_{name}"] = {
+                                "n": len(sh),
+                                "rate": (sum(sh) / len(sh)) if sh else None,
+                                "misses": sorted({r.get("label") for r in lr
+                                                  if r["inl"] is inl and not r["hit"]}),
+                            }  # fmt: skip
+                        out[f"term_list_{ktl}_exports"] = sorted({r.get("ktd") for r in lr})
                 models = sorted({r.get("stt", "not logged") for r in ev})
                 if len(models) > 1 or (models and models != ["not logged"]):
                     for m in models:
@@ -257,6 +274,9 @@ def summarise(
     supp = [r for r in rows if r["event"] == "term_supp"]
     if supp:
         out["supplementary_not_for_benchmark_acceptance"] = supplementary_summary(supp)
+    wpe = [r for r in rows if r["event"] == "term_wpe"]
+    if wpe:
+        out["wpe_phrases_not_for_benchmark_acceptance"] = wpe_summary(wpe)
     privacy = sorted({r.get("label") for r in rows if r["event"] == "privacy"})
     out["deepgram_privacy_flags_seen"] = privacy
     # cold (first turn of a session) and warm turns separately
@@ -501,6 +521,26 @@ def supplementary_summary(ev: list[dict]) -> dict:
         }
     allh = [r["hit"] for r in ev]
     out["all"] = {"n": len(allh), "hits": sum(allh)}
+    return out
+
+
+def wpe_summary(ev: list[dict]) -> dict:
+    """CP9.8 WP-E phrases (analytical vocabulary and the exported match): reported by
+    class, never pooled with the 58-term benchmark or its 90 % acceptance."""
+    out = {}
+    for cov in ("analytical", "match"):
+        h = [r["hit"] for r in ev if r.get("cov") == cov]
+        out[cov] = {
+            "n": len(h),
+            "hits": sum(h),
+            "rate": round(sum(h) / len(h), 4) if h else None,
+            "misses": sorted(
+                f"{r.get('label')} ({r.get('miss', '?')})"
+                for r in ev
+                if r.get("cov") == cov and not r["hit"]
+            ),
+        }
+    out["exports"] = sorted({r.get("ktd") for r in ev if r.get("ktd")})
     return out
 
 

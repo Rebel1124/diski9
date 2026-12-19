@@ -48,7 +48,7 @@ def select(run: str) -> None:
 ACTIVE_IDENTITY = json.loads((SPIKE / "eval" / "ACTIVE.json").read_text())["active_identity"]
 ANELE = "072d954b-8379-4b6b-816a-bb0cd38725f8"  # Anele - Bright Presenter (Test 3)
 # term-test settings that must not carry over into a conversation run
-TERM_ONLY_VARS = ("LUCY_TERM_SET", "LUCY_KEYTERM_LIST")
+TERM_ONLY_VARS = ("LUCY_TERM_SET", "LUCY_KEYTERM_LIST", "LUCY_KEYTERM_EXPORT")
 
 
 def _load(name: str):

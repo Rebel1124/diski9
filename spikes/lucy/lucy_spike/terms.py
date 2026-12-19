@@ -24,8 +24,11 @@ Only hit/miss per term is stored; transcripts are not persisted.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 import unicodedata
+from pathlib import Path
 
 SCORER_VERSION = "v2"
 
@@ -139,6 +142,123 @@ FOOTBALL_KEYTERMS = sorted(set(BENCHMARK_KEYTERMS) | _FOOTBALL_ADDITIONS)
 KEYTERM_LIST = "football-v2"
 KEYTERM_LIMIT = 100  # Deepgram: at most 100 keyterms per request
 KEYTERMS = FOOTBALL_KEYTERMS
+
+# ---------------------------------------------------------------- CP9.8 WP-E Option A
+# "wpe-dynamic": the production list (``keyterms_for`` for one match), read from a file the
+# production command ``python -m diski9.lucy.keyterm_export`` writes. The spike imports
+# nothing from production: this format is the whole hand-over, validated strictly here.
+# A missing or invalid export is an error, never a fallback to another list.
+KEYTERM_LISTS = ("football-v2", "benchmark-v1", "wpe-dynamic")
+EXPORT_LIST = "wpe-dynamic"
+EXPORT_FORMAT = "diski9-keyterm-export"
+EXPORT_FORMAT_VERSION = 1
+EXPORT_MAX_BYTES = 64 * 1024
+_EXPORT_FIELDS = frozenset({
+    "format", "format_version", "list_id", "created_at", "vocabulary_version",
+    "source_commit", "base_list", "limit", "match", "count", "terms", "terms_sha256",
+})  # fmt: skip
+_MATCH_FIELDS = frozenset({"mode", "fixture_id", "home", "away", "competition"})
+_EXPORT_TERM = re.compile(r"^[^\W\d_][\w .'&-]{0,47}$")  # production's name rule
+
+
+class KeytermExportError(Exception):
+    """The production export is missing or invalid (the test must not run)."""
+
+
+def export_digest(terms: list[str]) -> str:
+    blob = json.dumps(list(terms), ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+def load_keyterm_export(path) -> dict:
+    """The validated export document, or :class:`KeytermExportError`."""
+    if not path:
+        raise KeytermExportError("LUCY_KEYTERM_EXPORT is not set")
+    p = Path(path)
+    if not p.is_file():
+        raise KeytermExportError("export file not found")
+    if p.stat().st_size > EXPORT_MAX_BYTES:
+        raise KeytermExportError("export file too large")
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        raise KeytermExportError("export file is not valid JSON") from None
+    if not isinstance(doc, dict) or set(doc) != _EXPORT_FIELDS:
+        raise KeytermExportError("unexpected export fields")  # nothing else may ride along
+    if (doc["format"], doc["format_version"], doc["list_id"]) != (
+        EXPORT_FORMAT,
+        EXPORT_FORMAT_VERSION,
+        EXPORT_LIST,
+    ):
+        raise KeytermExportError("not a wpe-dynamic export of a supported format")
+    if doc["base_list"] != KEYTERM_LIST or doc["limit"] != KEYTERM_LIMIT:
+        raise KeytermExportError("export built on another base list or limit")
+    vv = doc["vocabulary_version"]
+    if not (isinstance(vv, str) and re.fullmatch(r"[0-9a-f]{16}", vv)):
+        raise KeytermExportError("invalid vocabulary version")
+    sc = doc["source_commit"]
+    if not (isinstance(sc, str) and re.fullmatch(r"[0-9a-f]{7,40}(\+modified)?|unknown", sc)):
+        raise KeytermExportError("invalid source commit")
+    m = doc["match"]
+    if (not isinstance(m, dict) or not set(m) <= _MATCH_FIELDS
+            or m.get("mode") not in ("stored", "given", "none")
+            or (m["mode"] == "none") != ("home" not in m)):  # fmt: skip
+        raise KeytermExportError("invalid match")
+    terms = doc["terms"]
+    if not isinstance(terms, list) or not 1 <= len(terms) <= KEYTERM_LIMIT:
+        raise KeytermExportError("term count out of bounds")
+    if doc["count"] != len(terms):
+        raise KeytermExportError("count does not match")
+    seen = set()
+    for t in terms:
+        if (not isinstance(t, str) or any(not ch.isprintable() for ch in t)
+                or not _EXPORT_TERM.match(t) or t.casefold() in seen):  # fmt: skip
+            raise KeytermExportError("invalid or duplicate term")
+        seen.add(t.casefold())
+    if doc["terms_sha256"] != export_digest(terms):
+        raise KeytermExportError("digest does not match the terms")
+    for k in ("home", "away", "competition"):
+        if k in m and m[k].casefold() not in seen:
+            raise KeytermExportError("the match is not in the exported list")
+    return doc
+
+
+# CP9.8 WP-E phrases (term set "wpe"): the analytical vocabulary production added, and
+# the exported match. Reported separately ("term_wpe"), never pooled with the 58-term
+# benchmark or its 90 % acceptance.
+WPE_PHRASES = [
+    ("What does Power say, and does Tempo agree?", ["Power", "Tempo"]),
+    (
+        "Is the Power edge bigger than the estimated goals suggest?",
+        ["Power edge", "estimated goals"],
+    ),  # fmt: skip
+    (
+        "Should this go in Foundation, Balanced or Challenger?",
+        ["Foundation", "Balanced", "Challenger"],
+    ),  # fmt: skip
+    (
+        "Is it worth a place in The Diski 9 nine-fold accumulator?",
+        ["The Diski 9", "nine-fold", "accumulator"],
+    ),  # fmt: skip
+    ("Run a reassessment once the team news is out.", ["reassessment"]),
+]
+
+
+def wpe_phrases(match: dict | None) -> list[tuple[str, list[str]]]:
+    """The WP-E phrases, plus one for the exported match (if any)."""
+    out = list(WPE_PHRASES)
+    if match and match.get("home"):
+        h, a, c = match["home"], match["away"], match["competition"]
+        out.append((f"{h} against {a} in the {c}.", [h, a, c]))
+    return out
+
+
+def wpe_coverage(match: dict | None) -> dict[str, str]:
+    cov = {t[:40]: "analytical" for _, ts in WPE_PHRASES for t in ts}
+    if match and match.get("home"):
+        cov |= {match[k][:40]: "match" for k in ("home", "away", "competition")}
+    return cov
+
 
 # Supplementary generalisation phrases (retest only; reported separately, never pooled
 # with the 58-term benchmark and not part of its 90 % acceptance). "keyterm" terms are in

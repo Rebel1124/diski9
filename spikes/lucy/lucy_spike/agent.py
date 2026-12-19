@@ -176,12 +176,30 @@ def _warm_openai_types() -> None:
 server = AgentServer(setup_fnc=_prewarm, log_level=privacy_log.DEFAULT_LEVEL)
 
 
-# Keyterm list: "football-v2" (production vocabulary, default) or "benchmark-v1" (the
-# historical Test 4 list, kept only to reproduce runs 1-2).
+# Keyterm list: "football-v2" (production vocabulary, default), "benchmark-v1" (the
+# historical Test 4 list, kept only to reproduce runs 1-2) or "wpe-dynamic" (CP9.8 WP-E
+# Option A: the production list exported by ``python -m diski9.lucy.keyterm_export``, read
+# from LUCY_KEYTERM_EXPORT). Any other value is an error (never a silent default).
 KEYTERM_LIST = os.environ.get("LUCY_KEYTERM_LIST", terms.KEYTERM_LIST)
-# Test 4 phrase set: "benchmark" (28 phrases, 58 terms) or "retest" (benchmark, then the
-# separately reported supplementary phrases, in one session).
+KEYTERM_EXPORT = os.environ.get("LUCY_KEYTERM_EXPORT", "")
+# Test 4 phrase set: "benchmark" (28 phrases, 58 terms), "retest" (benchmark, then the
+# separately reported supplementary phrases, in one session) or "wpe" (retest, then the
+# separately reported WP-E phrases: analytical terms and the exported match).
 TERM_SET = os.environ.get("LUCY_TERM_SET", "benchmark")
+TERM_SETS = ("benchmark", "retest", "wpe")
+
+
+def keyterm_export() -> dict | None:
+    """The validated production export when the list is "wpe-dynamic" (else None)."""
+    if KEYTERM_LIST not in terms.KEYTERM_LISTS:
+        raise terms.KeytermExportError(f"unknown keyterm list {KEYTERM_LIST[:40]!r}")
+    if TERM_SET not in TERM_SETS:
+        raise terms.KeytermExportError(f"unknown term set {TERM_SET[:40]!r}")
+    if KEYTERM_LIST != terms.EXPORT_LIST:
+        if TERM_SET == "wpe":
+            raise terms.KeytermExportError("term set 'wpe' needs the wpe-dynamic list")
+        return None
+    return terms.load_keyterm_export(KEYTERM_EXPORT)
 
 
 def stt_keyterms(keyterms: bool, owner: profiles.OwnerProfile | None = None) -> list[str]:
@@ -189,6 +207,11 @@ def stt_keyterms(keyterms: bool, owner: profiles.OwnerProfile | None = None) -> 
     names that a general model may render as another word)."""
     if not keyterms:
         return []
+    export = keyterm_export()
+    if export is not None:
+        # exactly what production sends: no owner name (production never adds one), no
+        # re-sorting, no truncation (the loader already enforced the limit)
+        return list(export["terms"])
     owner = owner if owner is not None else profiles.load_owner()
     extra = [owner.display_name] if owner.display_name and owner.keyterm else []
     base = terms.BENCHMARK_KEYTERMS if KEYTERM_LIST == "benchmark-v1" else terms.KEYTERMS
@@ -860,9 +883,21 @@ class TermTestAgent(Agent):
     def __init__(self, metrics: MetricsLog, panel, keyterms: bool):
         super().__init__(instructions="(speech recognition test - no replies)")
         self.metrics, self.panel, self.keyterms = metrics, panel, keyterms
-        self.retest = TERM_SET == "retest"
-        self.scorer = terms.TermScorer(terms.retest_phrases() if self.retest else terms.PHRASES)
-        self.coverage = terms.supplementary_coverage()
+        self.retest = TERM_SET in ("retest", "wpe")
+        self.export = keyterm_export() if keyterms else None
+        match = self.export["match"] if self.export else None
+        self.wpe_from = len(terms.retest_phrases()) if TERM_SET == "wpe" else None
+        phrases = terms.retest_phrases() if self.retest else terms.PHRASES
+        if self.wpe_from is not None:
+            phrases = phrases + terms.wpe_phrases(match)
+        self.scorer = terms.TermScorer(phrases)
+        self.coverage = terms.supplementary_coverage() | (
+            terms.wpe_coverage(match) if self.wpe_from is not None else {}
+        )
+        # Option A identity: the export's digest on every record, and whether each target
+        # term is in the list actually sent (the WP-E list leaves some benchmark terms out)
+        self.ktd = self.export["terms_sha256"][:12] if self.export else None
+        self.active = {t.casefold() for t in self.export["terms"]} if self.export else None
 
     async def _prompt(self) -> None:
         if self.scorer.done:
@@ -881,13 +916,17 @@ class TermTestAgent(Agent):
         # benchmark terms stay "term" events; supplementary terms are "term_supp" so they
         # can never be pooled into the 58-term benchmark or its 90 % acceptance
         supp = result["index"] >= len(terms.PHRASES)
+        wpe = self.wpe_from is not None and result["index"] >= self.wpe_from
         ktl = KEYTERM_LIST[:40] if self.keyterms else "none"
         for term, hit in result["results"]:
             extra = {"cov": self.coverage.get(term[:40], "?")} if supp else {}
             if not hit:
                 extra["miss"] = result["misses"].get(term, "absent")
+            if self.ktd:
+                extra["ktd"] = self.ktd
+                extra["inl"] = term.casefold() in self.active
             self.metrics.write(
-                "term_supp" if supp else "term",
+                "term_wpe" if wpe else ("term_supp" if supp else "term"),
                 hit=hit,
                 keyterms=self.keyterms,
                 label=term[:40],
@@ -906,7 +945,8 @@ class TermTestAgent(Agent):
             stt=STT_MODEL[:40],
             completed=result["completed_by"],
             fragments=result["fragments"],
-            set="supplementary" if supp else "benchmark",
+            set="wpe" if wpe else ("supplementary" if supp else "benchmark"),
+            **({"ktd": self.ktd} if self.ktd else {}),
             ktl=ktl,
             **({"gap_s": float(gap)} if gap is not None else {}),
         )
