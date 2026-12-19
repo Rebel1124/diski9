@@ -1126,7 +1126,8 @@ def stores() -> list:
         dcc.Store(id="lucy-verbal-out", storage_type="memory"),
         dcc.Store(id="lucy-action-cursor", storage_type="memory"),
         dcc.Store(id="lucy-action-out", storage_type="memory"),
-        dcc.Interval(id="lucy-action-poll", interval=2000),
+        # off unless the page is in Talk mode: no idle server requests otherwise
+        dcc.Interval(id="lucy-action-poll", interval=2000, disabled=True),
     ]
 
 
@@ -1645,6 +1646,12 @@ def register(app) -> None:
         Output("lucy-verbal-out", "data", allow_duplicate=True),
         Input("lucy-verbal-out", "data"),
         prevent_initial_call=True,
+    )
+
+    app.clientside_callback(
+        """function (mode) { return mode !== "talk"; }""",
+        Output("lucy-action-poll", "disabled"),
+        Input("lucy-mode-store", "data"),
     )
 
     @app.callback(

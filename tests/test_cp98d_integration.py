@@ -284,3 +284,16 @@ def test_each_talk_handoff_records_its_room_as_the_only_one_that_may_relay():
     src = inspect.getsource(web)
     i = src.index("room = new_room()")
     assert "s.talk_room = room" in src[i : i + 600]
+
+
+def test_the_announcement_poll_runs_only_in_talk_mode():
+    """WP-F finding: an always-on poll made idle server requests on every page (the Phase 8
+    'no idle requests' guarantee). It is off by default and enabled only in Talk mode."""
+    import inspect
+
+    from diski9.app import lucy_ui
+
+    src = inspect.getsource(lucy_ui)
+    assert 'dcc.Interval(id="lucy-action-poll", interval=2000, disabled=True)' in src
+    i = src.index('Output("lucy-action-poll", "disabled")')
+    assert 'return mode !== "talk";' in src[i - 200 : i]
