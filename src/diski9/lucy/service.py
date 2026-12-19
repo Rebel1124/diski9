@@ -460,12 +460,25 @@ class LucyService:
                 continue
             words = cards.describe(c, home=home, away=away, view=view)
             state = session.card_state.get(c["n"])
-            if state is None:  # never show a button that can no longer act
+            if state is None and c["act"] == "research":  # CP9.8 Stage D
+                state = self._research_offer_state(owner, c)
+            elif state is None:  # never show a button that can no longer act
                 state = cards.current_state(c, view, latest)
             out.setdefault(seq, []).append((tok, c, words, state))
         return out
 
-    def confirm_card(self, token: str, *, bound: dict | None) -> dict:
+    def _research_offer_state(self, owner, c: dict) -> str | None:
+        try:
+            latest = self.desk.latest_sealed(owner, c["f"])
+            if (latest.id if latest is not None else None) != c.get("run"):
+                return "stale"
+            if (self.desk.progress(owner, c["f"]) or {}).get("status") == "running":
+                return "already_running"
+        except Exception:  # noqa: BLE001 - confirmation still re-checks
+            return None
+        return None
+
+    def confirm_card(self, token: str, *, bound: dict | None, via: str = "screen") -> dict:
         """Run one confirmed card, in the agreed order (plan §4A C and G):
 
         1. verify the token (signature, owner, expiry, draft hash; no write);
@@ -494,13 +507,36 @@ class LucyService:
             return done("invalid")
         if bound is None or not self.is_current(bound) or bound.get("f") != c["f"]:
             return done("context_changed")
+        _log.info("lucy: card confirmation act=%s via=%s", c["act"], via)  # no content
+        if via == "voice" and not (
+            c["act"] == "research" or (c["act"] in ("challenge", "retry") and c.get("sp"))
+        ):
+            return done("invalid")  # only the two approved actions have a spoken route
+        if c["act"] == "research":  # CP9.8 Stage D: a full-research offer
+            return self._confirm_research(p, owner, s, c, via, done)
         used = s.card_state.get(c["n"])
+        if used == "cancelled":  # Stage D (E1): withdrawn by the owner, never revived
+            return done("offer_cancelled")
         if used is not None and used != "dismissed":  # this confirmation was already used
             return done({"challenge": "challenge_returned", "retry": "retry_answered",
                          "agree": "agree_returned"}.get(c["act"], "decided_already"))  # fmt: skip
         h = self.sessions.history
         if h is None or self.judge is None:
             return done("unavailable")
+        if c["act"] in ("challenge", "retry") and c.get("sp"):
+            # CP9.8 Stage D: a spoken reassessment card is claimed once, durably, by either
+            # its confirmation or its cancellation (whichever comes first; the other learns
+            # which). A typed card keeps the accepted behaviour unchanged.
+            claim = self._claim_offer(p, c, cards.REASSESS_CONFIRMED.get(
+                via, cards.REASSESS_CONFIRMED["screen"]))  # fmt: skip
+            if claim != "claimed":
+                if claim == "offer_cancelled":
+                    with s.lock:
+                        s.card_state[c["n"]] = "cancelled"
+                if claim == "research_used":  # confirmed first elsewhere: the accepted
+                    claim = {"challenge": "challenge_returned",  # WP-C outcome codes
+                             "retry": "retry_answered"}[c["act"]]  # fmt: skip
+                return done(claim)
         conv = h.bind(p.user_id, self.assistant.key)
         names = self._names(c["f"])
         try:
@@ -554,6 +590,183 @@ class LucyService:
             return done("busy")
         return done("challenge_started" if c["act"] == "challenge" else "retry_started")
 
+    # ---------------------------------------------------- CP9.8 Stage D
+    def _confirm_research(self, p, owner, s, c: dict, via: str, done) -> dict:
+        """A full-research offer, confirmed on screen or by a relayed spoken confirmation:
+        the offer's research state must be unchanged, nothing may be running, and the offer
+        is claimed exactly once in the conversation history (durable: other tabs,
+        processes, restarts and replays meet the claim) before the existing research
+        execution path starts, with its existing reservation and the exclusive gate."""
+        from .history import week_start
+
+        fid, n = c["f"], c["n"]
+        used = s.card_state.get(n)
+        if used == "cancelled":
+            return done("offer_cancelled")
+        if used is not None and used != "dismissed":
+            return done("research_used")
+        issued = datetime.fromtimestamp(int(c["exp"]) - confirm.TTL_S, UTC)
+        if issued < week_start(self.runtime.clock()):
+            return done("stale")  # offered last research week: its claim is not visible
+        latest = self.desk.latest_sealed(owner, fid)
+        if (latest.id if latest is not None else None) != c.get("run"):
+            return done("stale")  # research changed since it was offered
+        if (self.desk.progress(owner, fid) or {}).get("status") == "running":
+            return done("already_running")
+        try:
+            remaining = self.usage()["remaining_usd"]
+        except Exception:  # noqa: BLE001 - the ledger reservation still decides
+            remaining = None
+        from .research import reserved_usd
+
+        short = {"outcome": "insufficient_allowance",
+                 "message": cards.RESEARCH_SHORT.format(needed=reserved_usd())}  # fmt: skip
+        if remaining is not None and Decimal(str(remaining)) < reserved_usd():
+            return short
+        h = self.sessions.history
+        if h is None:
+            return done("unavailable")
+        claim = self._claim_offer(p, c, cards.RESEARCH_CONFIRMED.get(
+            via, cards.RESEARCH_CONFIRMED["screen"]))  # fmt: skip
+        if claim != "claimed":
+            if claim in ("offer_cancelled", "research_used"):
+                with s.lock:
+                    s.card_state[n] = "cancelled" if claim == "offer_cancelled" else claim
+            return done(claim if claim != "unavailable" else "unavailable")
+        with s.lock:
+            s.card_state[n] = "research_started"
+        try:
+            started = self.desk.start(owner, fid, confirmed=True, remaining_usd=remaining,
+                                      exclusive=True,
+                                      on_done=lambda oc: self._action_event(s, "research",
+                                                                            fid, oc))  # fmt: skip
+        except Exception:  # noqa: BLE001 - claimed, not started: never retried by itself
+            _log.warning("lucy: confirmed research could not be started", exc_info=True)
+            started = "failed"
+        if started == "started":
+            return done("research_started")
+        with s.lock:
+            s.card_state[n] = "research_used"  # claimed: a refusal never reopens it
+        if started == "insufficient_allowance":
+            return short
+        if started == "already_running":
+            return done("already_running")
+        return done("research_refused", why="it couldn't be started")
+
+    @staticmethod
+    def offer_mark(c: dict) -> str:
+        """The durable single-use identity of a voice-eligible offer."""
+        if c["act"] == "research":
+            return f"lucy:research_offer:{c['n']}"
+        return f"lucy:offer:{c['n']}"
+
+    def _claim_offer(self, p, c: dict, text: str, *, cancelled: bool = False) -> str:
+        """Claim the offer once in the conversation history (one transaction under the
+        thread's writer lock). Returns ``claimed``, or what already claimed it:
+        ``offer_cancelled`` or ``research_used`` (confirmed; for a reassessment the
+        caller reports it as used), or ``unavailable`` (nothing recorded; nothing runs)."""
+        from .history import INFO_MARK
+        from .sessions import Turn
+
+        h = self.sessions.history
+        if h is None:
+            return "unavailable"
+        mark = self.offer_mark(c)
+        marks = (INFO_MARK, mark) + (("lucy:offer_cancelled",) if cancelled else ())
+        conv = h.bind(p.user_id, self.assistant.key)
+        try:
+            seq = conv.claim_once(c["f"], Turn("notice", text, self.runtime.clock(),
+                                               checked=marks), mark)  # fmt: skip
+            if seq is not None:
+                return "claimed"
+            prior = conv.claimed(c["f"], mark) or []
+        except Exception:  # noqa: BLE001 - not claimed: nothing starts or is cancelled
+            _log.warning("lucy: an offer could not be claimed", exc_info=True)
+            return "unavailable"
+        return "offer_cancelled" if "lucy:offer_cancelled" in prior else "research_used"
+
+    def _cancel_offer(self, p, s: Session, c: dict, bound: dict | None) -> dict:
+        """CP9.8 Stage D (E1): a spoken "cancel research|reassessment" withdraws exactly
+        this pending, unexecuted offer - for voice and for the screen - by claiming it as
+        cancelled. If it was already confirmed (or cancelled), nothing changes and the
+        owner is told so. A running action is never cancelled here."""
+        if bound is None or not self.is_current(bound) or bound.get("f") != c["f"]:
+            return {"outcome": "context_changed", "message": cards.OUTCOMES["context_changed"]}
+        claim = self._claim_offer(p, c, cards.OFFER_CANCELLED, cancelled=True)
+        if claim == "claimed":
+            with s.lock:
+                s.card_state[c["n"]] = "cancelled"
+            _log.info("lucy: offer cancelled act=%s via=voice", c["act"])
+            return {"outcome": "cancelled", "message": cards.OFFER_CANCELLED}
+        if claim == "offer_cancelled":
+            return {"outcome": "already_cancelled", "message": cards.OFFER_CANCELLED}
+        if claim == "unavailable":
+            return {"outcome": "unavailable", "message": cards.OUTCOMES["unavailable"]}
+        return {"outcome": "already_confirmed", "message": cards.OUTCOMES["offer_used"]}
+
+    def confirm_verbal(self, nonce: str, grant: str, *, bound: dict | None) -> dict:
+        """A spoken confirmation relayed by the owner's page. The page carries only the
+        offer's nonce and the worker's signed grant; everything is checked here: the grant
+        (signature, owner, freshness, offer version), that it comes from the owner's
+        current Talk room, and that the offer is one this session holds for the bound
+        screen. Then the same confirmation path as a click runs."""
+        from . import verbal
+
+        p, _ = self._owner()
+        s = self.open()
+        refused = {"outcome": "relay_refused", "message": cards.OUTCOMES["invalid"]}
+        try:
+            g = verbal.verify_grant(grant, user_id=p.user_id)
+        except verbal.GrantInvalid as exc:
+            _log.info("lucy: spoken confirmation refused (%s)", exc.reason)
+            return refused
+        if g["n"] != nonce or not s.talk_room or g["r"] != s.talk_room:
+            _log.info("lucy: spoken confirmation refused (not the current offer or room)")
+            return refused
+        acts = ("research",) if g["k"] == "research" else ("challenge", "retry")
+        token = None
+        with s.lock:
+            pool = [t for v in s.cards.values() for t in v]
+        for t in pool:
+            try:
+                c = confirm.verify(t, user_id=p.user_id, now=0)
+            except confirm.TokenInvalid:
+                continue
+            if c["n"] == nonce and c["act"] in acts and (c["act"] == "research" or c.get("sp")):
+                token = t  # only a research offer or a SPOKEN reassessment card
+                break
+        if token is None or verbal.offer_version(token) != g["o"]:
+            return {"outcome": "stale", "message": cards.STALE}
+        if g["a"] == "cancel":
+            return self._cancel_offer(p, s, confirm.verify(token, user_id=p.user_id, now=0),
+                                      bound)  # fmt: skip
+        return self.confirm_card(token, bound=bound, via="voice")
+
+    def _action_event(self, s: Session, kind: str, fid, outcome: str) -> None:
+        """A paid action's outcome for Talk's spoken announcement (codes only)."""
+        try:
+            home, away = self._names(fid)
+            label = f"{home} v {away}"
+        except Exception:  # noqa: BLE001 - announced without the names
+            label = "your match"
+        with s.lock:
+            s.action_seq += 1
+            s.action_events = [*s.action_events, {
+                "id": f"{s.session_id[:8]}-{s.action_seq}", "seq": s.action_seq,
+                "kind": kind, "fixture_id": int(fid), "label": label,
+                "outcome": str(outcome)[:40]}][-50:]  # fmt: skip
+
+    def action_events_since(self, cursor) -> tuple[list[dict], int]:
+        """New completion events after ``cursor`` (the page forwards them to Talk)."""
+        s = self.open()
+        try:
+            c = int(cursor or 0)
+        except (TypeError, ValueError):
+            c = 0
+        with s.lock:
+            new = [dict(e) for e in s.action_events if e["seq"] > c]
+            return new, s.action_seq
+
     def _names(self, fid) -> tuple[str, str]:
         try:
             ctx = resolve_context(self.store, fid)
@@ -568,6 +781,18 @@ class LucyService:
         role, text, status = cards.result_turn(result, home=home, away=away)
         if not role:
             return
+        self._action_event(
+            s,
+            "reassessment",
+            fid,
+            "completed"
+            if role == "lucy"
+            else (
+                "refused"
+                if result.get("outcome") == "refused"
+                else ("rejected" if "didn't pass the research checks" in text else "failed")
+            ),
+        )
         # R-4C-2: a rejection's class and codes go with the notice (stored in its
         # ``checked`` list, never shown and never sent to the model)
         from .collaboration import diagnostic_marks
@@ -818,7 +1043,15 @@ class LucyService:
             remaining = self.usage()["remaining_usd"]
         except Exception:  # noqa: BLE001 - the ledger reservation still decides
             remaining = None
-        return self.desk.start(owner, fixture_id, confirmed=confirmed, remaining_usd=remaining)
+        s = self.open()
+        fid = int(fixture_id)
+        return self.desk.start(
+            owner,
+            fixture_id,
+            confirmed=confirmed,
+            remaining_usd=remaining,
+            on_done=lambda oc: self._action_event(s, "research", fid, oc),
+        )
 
     def research_progress(self, fixture_id) -> dict | None:
         _, owner = self._owner()

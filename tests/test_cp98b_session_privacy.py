@@ -7,6 +7,7 @@ import asyncio
 import base64
 import json
 import logging
+import threading
 import time
 from dataclasses import replace
 
@@ -182,7 +183,9 @@ def web(monkeypatch, tmp_path):
         assistant = type("A", (), {"key": "lucy"})()
 
         def open(self):
-            return type("S", (), {"session_id": "sid", "user_id": state["p"].user_id})()
+            # CP9.8 Stage D: a session has its lock, as production ``Session`` always does
+            return type("S", (), {"session_id": "sid", "user_id": state["p"].user_id,
+                                  "lock": threading.Lock()})()  # fmt: skip
 
         def _owner(self):
             return state["p"], None

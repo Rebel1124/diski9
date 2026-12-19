@@ -70,7 +70,23 @@ OUTCOMES = {
     "context_changed": "You've moved to another match, so nothing was done.",
     "invalid": "That card can't be used. Nothing was done.",
     "unavailable": "Confirmations aren't available just now. Nothing was done.",
+    # CP9.8 Stage D: a full-research offer
+    "research_started": "Lucy's full research has started. It takes a few minutes.",
+    "already_running": "Research for this match is already running; nothing new started.",
+    "research_used": "That research offer was already used; nothing new started.",
+    "offer_used": "That offer was already used; nothing new started.",
+    "offer_cancelled": "That offer was cancelled; nothing was started.",
+    "research_refused": "Research couldn't start: {why}. Nothing was charged.",
 }
+RESEARCH_SHORT = ("The AI allowance left this month can't cover full research (it "
+                  "reserves up to US${needed:.2f}). Nothing was started.")  # fmt: skip
+RESEARCH_OFFER_NOTICE = ("Full research offer for {home} v {away}: not started. It needs "
+                         "your confirmation.")  # fmt: skip
+REASSESS_CONFIRMED = {"voice": "Reassessment confirmed by voice.",
+                      "screen": "Reassessment confirmed on screen."}  # fmt: skip
+OFFER_CANCELLED = "Offer cancelled by voice. Nothing was started."
+RESEARCH_CONFIRMED = {"voice": "Full research confirmed by voice.",
+                      "screen": "Full research confirmed on screen."}  # fmt: skip
 
 
 def action_token(
@@ -203,6 +219,8 @@ def current_state(claims: dict, view: dict | None, latest_seq: int | None) -> st
     state, so the conversation never shows a button that can no longer act: ``None``
     (still actionable) or the state to show instead. Confirmation remains the authority:
     it re-checks everything under the conversation guard."""
+    if claims["act"] == "research":
+        return None  # bound to research state, not to the newest reply (the service checks)
     if latest_seq is not None and claims.get("seq") != latest_seq:
         return "stale"  # a newer Lucy reply: confirmation refuses this card
     act = claims["act"]
@@ -324,6 +342,14 @@ def scope_lines(scope: list[dict], view: dict | None, *, home: str,
 def describe(claims: dict, *, home: str, away: str, view: dict | None) -> dict:
     """The card's words for rendering (from the verified token's claims)."""
     act = claims["act"]
+    if act == "research":  # CP9.8 Stage D
+        from .research import reserved_usd
+
+        return {"act": act, "title": f"Run full research on {home} v {away}?",
+                "change": "Lucy researches this match from scratch. It hasn't started.",
+                "cost": f"Reserves US${_up(reserved_usd())} of this month's AI allowance while "
+                "it runs; the actual charge is settled on use and is usually lower.",
+                "go": "Confirm research", "no": "Not now"}  # fmt: skip
     if act == "challenge":
         return {"act": act, **card_lines(claims["draft"], home=home, away=away),
                 "go": "Ask Lucy to reassess", "no": "Not now"}  # fmt: skip
@@ -349,6 +375,10 @@ def describe(claims: dict, *, home: str, away: str, view: dict | None) -> dict:
 
 
 __all__ = [
+    "OFFER_CANCELLED",
+    "REASSESS_CONFIRMED",
+    "RESEARCH_CONFIRMED",
+    "RESEARCH_OFFER_NOTICE",
     "OUTCOMES",
     "STALE",
     "describe",

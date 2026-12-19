@@ -362,11 +362,12 @@ TALK_LAYER = (
     "- Short reactions and genuine compliments are welcome when earned; just don't open "
     "every answer the same way.\n"
     "- Paid checks in Talk: a formal reassessment you draft (draft_challenge) never starts "
-    "from speech. The owner confirms it on screen; until then nothing has started and "
-    "nothing is charged. Say so naturally in your own words (for example, that you can run "
-    "it as a paid check if they confirm on screen), and never say it has started, is "
-    "running or has finished. Spoken agreement such as 'yes', 'go on' or 'do it' is not "
-    "that confirmation."
+    "from speech alone. The application reads out its cost and the exact phrase the owner "
+    "can say to confirm it, or they confirm on screen; until then nothing has started and "
+    "nothing is charged. Don't repeat the cost or phrase, and never say it has started, is "
+    "running or has finished unless the application has said so. Spoken agreement such as "
+    "'yes', 'go on' or 'do it' is not that confirmation. You never start or confirm "
+    "anything, including full research."
 )
 
 

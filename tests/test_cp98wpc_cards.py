@@ -245,7 +245,10 @@ def test_talk_says_paid_checks_need_an_on_screen_confirmation_chat_keeps_its_beh
     shared = A.WORKSPACE_RULES
     assert "starts automatically" not in shared  # no longer implied for both modes
     assert "Never say a paid check has started, is running or has finished" in shared
-    assert "never starts from speech" in talk and "confirms it on screen" in talk
+    # CP9.8 Stage D (intended change): the application reads out the spoken confirmation
+    # phrase; the model still never starts or confirms anything
+    assert "never starts from speech alone" in talk
+    assert "they confirm on screen" in talk and "You never start or confirm anything" in talk
     assert "is not that confirmation" in talk
     assert "starts automatically after this reply" not in talk
     assert "starts automatically after this reply" in chat  # the authorised Chat behaviour

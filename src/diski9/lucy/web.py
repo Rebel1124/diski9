@@ -242,6 +242,10 @@ def register(server, get_service) -> None:
                     room = new_room()
                     out["metadata"] = signed_metadata(owner, s.session_id, svc.assistant.key,
                                                       room=room, mode="talk")  # fmt: skip
+                    # CP9.8 Stage D: only this room may relay a spoken confirmation (an
+                    # older room is refused). A session without its lock fails the start.
+                    with s.lock:
+                        s.talk_room = room
                     out["token"] = livekit_token(owner, out["metadata"], room=room, talk=True)
                 else:  # the CP9.6 Chat handoff, unchanged
                     out["metadata"] = signed_metadata(owner, s.session_id, svc.assistant.key)

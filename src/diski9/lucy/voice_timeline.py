@@ -64,6 +64,18 @@ REASONS = frozenset({
     "tool_not_available", "turn_detector", "turn_detector_degraded", "unavailable",
     "voice_busy", "voice_off",
 })  # fmt: skip
+# CP9.8 Stage D: why a spoken confirmation was not relayed, how an offer ended, or the
+# web process's outcome code
+VERBAL_REASONS = frozenset({
+    "none", "not_read_back", "window_expired", "offer_expired", "changed", "replaced",
+    "other_match", "match_changed", "withdrawn", "cancelled", "busy", "not_authorised",
+    "unavailable", "question", "quoted", "negation", "conditional", "compound",
+    "start_phrase", "extra_words", "no_object", "talk_off", "pending", "no_match",
+    "already_running", "insufficient_allowance", "challenge_started", "research_started",
+    "challenge_returned", "research_used", "stale", "context_changed", "relay_refused",
+    "invalid", "settled", "unknown", "screen", "already_confirmed",
+    "already_cancelled", "offer_used", "offer_cancelled",
+})  # fmt: skip
 STATUSES = frozenset({"completed", "refused", "failed", "superseded"})
 AGENT_STATES = frozenset({"initializing", "idle", "listening", "thinking", "speaking"})
 USER_STATES = frozenset({"speaking", "listening", "away"})
@@ -201,7 +213,15 @@ SCHEMA: dict[str, dict] = {
         "replied": _opt(_bool),
         "unlabelled_numbers": _opt(_int(0, 1000)),
         "notice": _opt(
-            _enum({"confirm_on_screen", "cut_short", "corrected", "refusal_or_failure"})
+            _enum(
+                {
+                    "confirm_on_screen",
+                    "cut_short",
+                    "corrected",
+                    "refusal_or_failure",
+                    "verbal_readback",
+                }
+            )
         ),
     },  # fmt: skip
     "renewal": {"ok": _bool},
@@ -423,6 +443,35 @@ SCHEMA: dict[str, dict] = {
         "turn": _opt(_TURN),
         "merges": _opt(_int(0, 100)),
         "running": _opt(_bool),
+    },
+    # CP9.8 Stage D: verbal confirmation and announcements (codes only, never words)
+    "verbal": {
+        "phase": _enum(
+            {
+                "offered",
+                "eligible",
+                "refused",
+                "relayed",
+                "outcome",
+                "timeout",
+                "cancelled",
+                "request",
+                "request_refused",
+                "near",
+                "ended",
+                "stale_result",
+            }
+        ),
+        "kind": _opt(_enum({"research", "reassessment"})),
+        "reason": _opt(_enum(VERBAL_REASONS)),
+    },
+    "line": {
+        "kind": _enum({"readback", "outcome", "announce"}),
+        "result": _enum({"delivered", "not_delivered", "dropped", "started"}),
+    },
+    "announce": {
+        "phase": _enum({"queued", "spoken", "requeued", "dropped"}),
+        "count": _int(0, 100),
     },
     # CP9.8 WP-E: the recognition context (counts only, never the terms)
     "keyterms": {

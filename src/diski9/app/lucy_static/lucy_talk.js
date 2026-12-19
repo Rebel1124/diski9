@@ -229,6 +229,7 @@
     if (!msg || typeof msg !== "object") { return; }
     var w = msg.rid ? waiting[msg.rid] : null;
     if (w) { delete waiting[msg.rid]; w(msg); return; }
+    if (msg.channel === "verbal") { relayVerbal(msg); return; }  // Stage D
     // WP-E: a merged fragment's reply is not redrawn (its exchange is kept for audit and
     // hidden from the conversation); a refusal is still shown
     if (msg.channel === "voice" && msg.merged && msg.status !== "refused") { return; }
@@ -243,6 +244,25 @@
       if (at) { notice(msg.text + " " + MSG.resume + at + "."); }
     }
     toPage(msg);
+  }
+
+  // ---- Stage D: a spoken confirmation is handed to the web process (nonce and signed
+  // grant only: the page never decides whether it is valid), and the outcome goes back
+  function relayVerbal(msg) {
+    if (typeof msg.n !== "string" || msg.n.length > 64 || typeof msg.g !== "string" ||
+        msg.g.length > 2000 || (msg.k !== "research" && msg.k !== "reassessment")) { return; }
+    if (window.dash_clientside && window.dash_clientside.set_props) {
+      window.dash_clientside.set_props("lucy-verbal-in",
+        {data: {n: msg.n, g: msg.g, k: msg.k, at: Date.now()}});
+    }
+  }
+  function verbalResult(res) {
+    if (!res || typeof res.n !== "string" || typeof res.outcome !== "string") { return; }
+    rpc("lucy.verbal_result", {n: res.n, outcome: res.outcome}, 5000).catch(function () {});
+  }
+  function announce(events) {
+    if (!room || !events || !events.length) { return; }
+    rpc("lucy.announce", {events: events.slice(0, 20)}, 5000).catch(function () {});
   }
 
   function toPage(msg) {
@@ -648,7 +668,13 @@
         var r = new LivekitClient.Room({adaptiveStream: false, dynacast: false});
         connecting = r;
         r.registerTextStreamHandler("lucy.reply", function (reader) {
-          reader.readAll().then(deliver);
+          reader.readAll().then(function (raw) {
+            // Stage D: a spoken confirmation is relayed only from the current room (an
+            // older room's relay after a takeover or a reconnect is dropped here, and the
+            // web process refuses any room but the owner's newest Talk room anyway)
+            if (raw.indexOf('"verbal"') >= 0 && room !== r) { return; }
+            deliver(raw);
+          });
         });
         r.registerTextStreamHandler("lucy.voice", function (reader) {
           reader.readAll().then(function (raw) {
@@ -792,11 +818,12 @@
                            setMode: setMode, send: send,
                            active: function () { return !!room; }, messages: MSG,
                            refreshOrb: refreshOrb,
+                           verbalResult: verbalResult, announce: announce,
                            context: currentContext,
                            renewal: {marginS: RENEW_MARGIN_S},
                            probe: {step: probeStep, fresh: probeState, limits: PROBE},
                            // WP-E: the state and reply handling, for the browser tests
                            ui: {orbFor: orbFor, show: show, deliver: deliver,
-                                labels: ORB_LABELS}};
+                                labels: ORB_LABELS, relayVerbal: relayVerbal}};
   show({state: "off"});
 })();

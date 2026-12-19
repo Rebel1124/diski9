@@ -38,6 +38,7 @@ import time
 from collections.abc import AsyncIterable, AsyncIterator, Callable
 from dataclasses import dataclass, field
 
+from . import verbal
 from .engine import heard_mark
 from .exclusive import CONFIRM_TIMEOUT_S as CLAIM_CHECK_TIMEOUT_S
 from .model import StreamSink
@@ -605,6 +606,11 @@ OWED_EXPIRY_S = 90.0  # an answer not yet started by then is no longer spoken
 MAX_ATTEMPTS = 4  # delivery attempts per question, every vehicle counted
 MAX_AUTO_RECOVERIES = 2  # of which started by the controller itself (``session.say``)
 RECOVERY_QUIET_S = 3.0  # quiet needed before an automatic recovery (max endpointing)
+# CP9.8 Stage D: quiet needed before a controller line (a read-back or an outcome), and
+# the longer conversational pause before a background completion announcement
+LINE_QUIET_S = 1.0
+ANNOUNCE_QUIET_S = 3.0
+LINE_WAIT_S = 10.0
 FOLLOWUP_MAX_PARTS = 3
 FOLLOWUP_MAX_CHARS = 600
 # CP9.8 K3 fixed phrases (owner review of K2, s.3.2): Lucy's voice, truthful, no model call.
@@ -768,6 +774,7 @@ class Pending:
     progress: float = 0.0  # controller clock of the last commit that added content
     task: asyncio.Task | None = None
     token: int = 0  # the newest waiting vehicle delivers; older ones end quietly
+    offer_snap: dict | None = None  # Stage D: offers when the owner began this utterance
 
 
 @dataclass(eq=False)
@@ -805,6 +812,9 @@ class Question:
     parts: list = field(default_factory=list)  # the owner's utterances combined into it
     merges: int = 0  # B2: supersessions in its chain so far
     merged: bool = False  # B2: replaced by a combined question (audit only from then)
+    # CP9.8 Stage D: the verbal offer this reply read back, and the read-back's segment
+    readback_oid: str | None = None
+    readback_idx: int | None = None
 
     @property
     def terminal(self) -> bool:
@@ -949,6 +959,14 @@ class VoiceController:
         self._invalidation: asyncio.Future | None = None  # C4: ordered before the next turn
         self.owner_name: str | None = None  # K3: from the validated private profile only
         self._presence_count = 0
+        # CP9.8 Stage D: verbal confirmation (offers, the spoken-at-start snapshot, relays)
+        # and controller-spoken lines (read-backs, outcomes, completion announcements)
+        self.offers = verbal.OfferBook(clock)
+        self.announcements = verbal.Announcements(clock=clock)
+        self._offer_snap: dict | None = None
+        self._lines: list = []  # [(kind, text, key, on_result)]
+        self._line_task: asyncio.Task | None = None
+        self._relay_timers: dict = {}
 
     # ---------------------------------------------------------------- compatibility
     @property
@@ -1073,6 +1091,7 @@ class VoiceController:
 
     async def _stop_talk(self, reason: str | None) -> None:
         self.event("talk", state="off", reason=reason or "ended")
+        self._verbal_reset("talk_off")
         self.mode = "chat"
         self._end_all("ended", cause="talk_off")
         await _maybe_await(self.set_audio_input(False))
@@ -1222,6 +1241,11 @@ class VoiceController:
             self.clock() - self.barge_at <= BARGE_WINDOW_S  # fmt: skip
         self.barge_at = None
         kind = "duplicate" if duplicate else classify(text)
+        # Stage D: a confirmation, cancellation or research request phrase is never a
+        # filler, a presence check or a resumption (it is judged below, once complete)
+        vm = verbal.match(text) if not duplicate else verbal.Match("none")
+        if vm.verdict != "none" and kind in ("ack", "continue", "presence"):
+            kind = "turn"
         await self._settle_reports()
         head = self._head()
 
@@ -1236,6 +1260,7 @@ class VoiceController:
             self._pause_now(kind, source="phrase")
             return
         if self.pause == "wait" and kind not in ("continue", "presence") and \
+                vm.verdict not in ("confirm", "cancel", "request") and \
                 not addressed_to_lucy(text):  # fmt: skip
             admit_event("ignored_while_paused")  # not for Lucy: no paid turn, no resumption
             return
@@ -1328,6 +1353,20 @@ class VoiceController:
                     if spoken:
                         yield spoken + " "
                 return
+        if vm.verdict != "none" and self.pending is None and not self._gate_needed():
+            # Stage D: a complete utterance, the owner has stopped speaking and nothing is
+            # held: judged deterministically (never sent to the model when it is handled)
+            line = self._verbal(vm, text, snap, self._offer_snap)
+            if line is not None:
+                admit_event("verbal")
+                spoken = shape(line) if line else ""
+                if spoken:
+                    async with contextlib.aclosing(self._deliver(
+                            self._new_attempt("follow_on", binding), prefix=line,
+                            owed=False)) as stream:  # fmt: skip
+                        async for c in stream:
+                            yield c
+                return
         if self.pause is not None:
             # deliberate re-engagement with something new: the retained answer is not
             # played (review s.6.2); it stays on screen with what was heard recorded
@@ -1376,7 +1415,8 @@ class VoiceController:
                 admit_event("overflow")
                 first = [text.strip()]
             p = Pending(first, kind if kind in ("correction", "change") else "turn", snap,
-                        self.clock(), timeline, progress=self.clock())  # fmt: skip
+                        self.clock(), timeline, progress=self.clock(),
+                        offer_snap=self._offer_snap)  # fmt: skip
             self.pending = p
             p.task = asyncio.ensure_future(self._gate_run(p))
             self._publish()  # WP-E: "still listening" (one transition, not a flicker)
@@ -1495,8 +1535,14 @@ class VoiceController:
         if p.outcome != "released" or p.route is None or me != p.token:
             return
         vehicle, prefix = p.route
+        if vehicle == "verbal":  # Stage D: a fixed line only (nothing owed is delivered)
+            if not prefix:
+                return
+            vehicle, owed = "follow_on", False
+        else:
+            owed = True
         async with contextlib.aclosing(
-            self._deliver(self._new_attempt(vehicle, binding), prefix=prefix)
+            self._deliver(self._new_attempt(vehicle, binding), prefix=prefix, owed=owed)
         ) as stream:
             async for c in stream:
                 yield c
@@ -1540,6 +1586,16 @@ class VoiceController:
         tl.gate_hold_s, tl.gate_commits, tl.gate_outcome = held, p.commits, "released"
         text = " ".join(p.parts)
         head = self._head()
+        vm = verbal.match(text)
+        line = self._verbal(vm, text, p.snap, p.offer_snap) if vm.verdict != "none" else None
+        if line is not None:  # Stage D: the complete, consolidated utterance was judged
+            p.route = ("verbal", line)
+            self.event("gate", phase="released", outcome="verbal", commits=p.commits,
+                       parts=len(p.parts), chars=len(text), held_s=held,
+                       extended=p.extended)  # fmt: skip
+            p.released.set()
+            self._publish()
+            return
         vehicle, prefix, outcome = self._route(text, p.kind, p.snap, tl, head)
         p.route = (vehicle, prefix)
         self.event("gate", phase="released", outcome=outcome, commits=p.commits,
@@ -1577,6 +1633,12 @@ class VoiceController:
 
     def _withdraw_published(self, head: Question | None, snap,
                             notice: str = CORRECTION_WITHDRAWN) -> None:  # fmt: skip
+        for o in self.offers.end("reassessment", reason="withdrawn"):  # Stage D
+            self.event("verbal", phase="ended", kind=o.kind, reason="withdrawn")
+        self._withdraw_published_inner(head, snap, notice)
+
+    def _withdraw_published_inner(self, head: Question | None, snap,
+                                  notice: str = CORRECTION_WITHDRAWN) -> None:  # fmt: skip
         """C4 after publication: the corrected question (the owed one, else the most recent)
         already published an actionable result in this match. A notice is recorded in that
         match before the corrected turn can start (``_admit`` waits for it), so a card from
@@ -1704,6 +1766,8 @@ class VoiceController:
     def note_speech_start(self, at: float | None) -> None:
         """LiveKit reported the owner starting to speak (wall-clock)."""
         self.user_speech_start = at if at is not None else self.wall()
+        # Stage D: a spoken confirmation binds to the offer shown when it began
+        self._offer_snap = self.offers.snapshot()
 
     def note_speech_end(self, at: float | None, source: str) -> None:
         """LiveKit reported the owner's speech ending (wall-clock). Turns it had already
@@ -1956,6 +2020,15 @@ class VoiceController:
             notice = speech.result.get("text")
         elif speech.result.get("confirm_on_screen"):
             notice = CONFIRM_ON_SCREEN
+            offer = self._offer_from(q, speech.result)  # Stage D: the authoritative read-back
+            if offer is not None:
+                notice = verbal.read_back(offer)
+        if speech.result.get("status") == "completed" and not speech.result.get("card"):
+            # a newer reply on the match: an earlier reassessment card is stale (the
+            # newest-reply rule the service applies); its spoken eligibility ends too
+            for o in self.offers.end("reassessment", reason="replaced",
+                                     fixture_id=speech.result.get("fixture_id")):  # fmt: skip
+                self.event("verbal", phase="ended", kind=o.kind, reason="replaced")
         if q.kind == "follow_up" and speech.result.get("status") == "refused" and notice:
             notice = f"{notice} {FOLLOWUP_REFUSED}"  # review s.8
         if q.kind == "corrected" and speech.result.get("status") == "refused" and notice:
@@ -1972,6 +2045,13 @@ class VoiceController:
                        unlabelled_numbers=_lint(speech.result))  # fmt: skip
         self.acks.last_turn_acked = speech.acked
         speech.finish(notice)
+        if q.readback_oid is not None:
+            if speech.segments and speech.segments[-1].kind == "notice" and \
+                    notice and notice != CONFIRM_ON_SCREEN:  # fmt: skip
+                q.readback_idx = len(speech.segments) - 1
+                self.offers.readback_started(q.readback_oid)
+            else:  # not spoken (superseded meanwhile): it stays an on-screen offer only
+                q.readback_oid = None
         self.last_activity = self.clock()
         status = speech.result.get("status")
         if q.superseded and not q.terminal:
@@ -2197,6 +2277,15 @@ class VoiceController:
                         q.audible = True
         self.event("attempt", attempt=a.aid, phase="report", interrupted=bool(interrupted),
                    heard=heard, items=len(a.items))  # fmt: skip
+        if not provisional and getattr(a.binding, "bound", False):
+            # Stage D: a read-back counts as delivered only when LiveKit reports its whole
+            # sentence played on a bound handle (not generated, queued, cut off, unknown)
+            for q, idx, _ in a.items:
+                if q is not None and idx is not None and idx == q.readback_idx \
+                        and idx in q.heard and q.readback_oid is not None \
+                        and self.offers.delivered(q.readback_oid):  # fmt: skip
+                    o = self.offers.find(q.readback_oid)
+                    self.event("verbal", phase="eligible", kind=getattr(o, "kind", None))
         voiced = {q for q, idx, _ in a.items if q is not None and idx is not None
                   and idx in q.heard and q.speech.segments[idx].kind != "ack"}  # fmt: skip
         for q in voiced:
@@ -2468,6 +2557,337 @@ class VoiceController:
                     tl.mark("playback_stopped")
         self._publish()
 
+    # ---------------------------------------------------------------- Stage D
+    def _offer_from(self, q: Question, result: dict) -> verbal.Offer | None:
+        """Register the spoken reassessment card a reply published as a verbal offer
+        (only for a live, unmerged, current question whose card was published)."""
+        info_fn = getattr(self.bridge, "offer_info", None)
+        card = result.get("card")
+        if info_fn is None or not card or q.superseded or q.merged or q.terminal:
+            return None
+        try:
+            info = info_fn(card)
+        except Exception:  # noqa: BLE001 - an on-screen card only
+            info = None
+        if not info or info.get("kind") != "reassessment":
+            return None
+        cur = getattr(self.context, "fixture_id", None) if self.context is not None else None
+        if cur is not None and int(cur) != int(info["fixture_id"]):
+            return None
+        o = self._register(info)
+        q.readback_oid = o.oid if o is not None else None
+        return o
+
+    def _register(self, info: dict) -> verbal.Offer | None:
+        from decimal import Decimal
+
+        now = self.clock()
+        left = float(info["exp"]) - self.wall()
+        if left <= 0:
+            return None
+        o = verbal.Offer(kind=info["kind"], oid=str(info["oid"]), version=str(info["version"]),
+                         fixture_id=int(info["fixture_id"]),
+                         reserved_usd=Decimal(str(info["reserved_usd"])),
+                         label=str(info.get("label") or "this match")[:80],
+                         expires_at=now + left, registered_at=now)  # fmt: skip
+        old = self.offers.register(o)
+        if old is not None:
+            self.event("verbal", phase="ended", kind=old.kind, reason="replaced")
+        self.event("verbal", phase="offered", kind=o.kind)
+        return o
+
+    def _verbal(self, vm: verbal.Match, text: str, snap, offer_snap) -> str | None:
+        """Judge one complete utterance that the grammar recognised. Returns the line to
+        say ("" for nothing now), or None when it is ordinary conversation for Lucy."""
+        fid = getattr(snap, "fixture_id", None)
+        if fid is None and self.context is not None:
+            fid = getattr(self.context, "fixture_id", None)
+        if vm.verdict == "near":
+            tokens, _, _ = verbal.normalise(text)
+            if len(tokens) > 8:
+                return None  # a longer analytical sentence: Lucy answers; nothing starts
+            self.event("verbal", phase="near", kind=vm.kind, reason=vm.reason)
+            pending = self.offers.get(vm.kind) if vm.kind else next(
+                iter(self.offers.offers.values()), None)  # fmt: skip
+            if vm.reason == "negation":
+                return verbal.NEAR_NEGATED  # acknowledged; no invitation to confirm
+            if vm.reason == "screen":
+                return verbal.NEAR_SCREEN  # the owner will use the screen: nothing changes
+            if pending is None:
+                return verbal.NEAR_NONE
+            return verbal.NEAR.format(phrase=verbal.PHRASE[pending.kind])
+        if vm.verdict == "cancel":
+            return self._cancel(vm.kind, offer_snap, fid)
+        if vm.verdict == "request":
+            return self._request_research(fid, text)
+        # a confirmation phrase
+        o, why = self.offers.check(vm.kind, offer_snap, fid)
+        if why == "ok" and self.renew_check is not None and not self.renew_check():
+            why = "not_authorised"
+        if why == "ok":
+            grant_fn = getattr(self.bridge, "verbal_grant", None)
+            send_fn = getattr(self.bridge, "send_verbal", None)
+            grant = grant_fn(o.oid, o.version, o.kind) if grant_fn and send_fn else None
+            if not grant:
+                why = "unavailable"
+        if why != "ok":
+            self.event("verbal", phase="refused", kind=vm.kind, reason=why.split(":")[0])
+            return verbal.refusal_line(why)
+        self.offers.relaying(o, grant)
+        self.event("verbal", phase="relayed", kind=o.kind)
+        asyncio.ensure_future(self._relay(o, grant))
+        return ""  # the authoritative outcome is said when the page reports it
+
+    async def _relay(self, o: verbal.Offer, grant: str) -> None:
+        try:
+            await self.bridge.send_verbal(o.oid, grant, o.kind)
+        except Exception:  # noqa: BLE001 - not sent: nothing can have started
+            self.offers.settle(o.oid, "unavailable")
+            self.event("verbal", phase="refused", kind=o.kind, reason="unavailable")
+            self._queue_line("outcome", verbal.refusal_line("unavailable"), o.oid)
+            return
+        loop = asyncio.get_running_loop()
+        self._relay_timers[o.oid] = loop.call_later(verbal.RELAY_TIMEOUT_S,
+                                                    self._relay_timeout, o.oid)  # fmt: skip
+
+    def _relay_timeout(self, oid: str) -> None:
+        self._relay_timers.pop(oid, None)
+        o = self.offers.find(oid)
+        if o is None or o.state != "relaying":
+            return
+        self.offers.settle(oid, "timeout")
+        self.event("verbal", phase="timeout", kind=o.kind)
+        # nothing is assumed: the outcome may still arrive (and is then said)
+        line = verbal.CANCEL_UNKNOWN if o.action == "cancel" else verbal.RELAY_TIMEOUT
+        self._queue_line("outcome", line, oid)
+
+    def on_verbal_result(self, oid: str, outcome: str) -> bool:
+        """The web process's outcome for a relayed spoken confirmation (via the page).
+        Only an offer this controller relayed is accepted; a stale or unknown report is
+        ignored. The line said is the authoritative outcome, never an assumption."""
+        o = self.offers.find(str(oid))
+        if o is None or o.grant is None or self.mode != "talk":
+            self.event("verbal", phase="stale_result")
+            return False
+        timer = self._relay_timers.pop(o.oid, None)
+        if timer is not None:
+            timer.cancel()
+        if o.ended and o.ended.startswith("settled:") and o.ended != "settled:timeout":
+            self.event("verbal", phase="stale_result")
+            return False  # already reported (a duplicate)
+        self.offers.settle(o.oid, outcome)
+        o.ended = f"settled:{outcome}"[:40]  # reported: a repeat of it is ignored
+        known = verbal.CANCEL_OUTCOME if o.action == "cancel" else verbal.OUTCOME
+        code = outcome if outcome in known else "invalid"
+        self.event("verbal", phase="outcome", kind=o.kind, reason=code)
+        line = verbal.cancel_line(outcome) if o.action == "cancel" else \
+            verbal.outcome_line(outcome)  # fmt: skip
+        self._queue_line("outcome", line, o.oid, front=True)
+        return True
+
+    def _cancel(self, kind: str, offer_snap, fid) -> str:
+        """E1: withdraw exactly the pending offer shown when the owner began speaking. The
+        web process claims it as cancelled (for the screen too) unless it was already
+        confirmed; the owner is told what actually happened."""
+        o = self.offers.get(kind)
+        if o is None:
+            self.event("verbal", phase="refused", kind=kind, reason="none")
+            return verbal.NOTHING_TO_CANCEL
+        if o.state == "relaying":
+            return verbal.refusal_line("busy")
+        if offer_snap is None or offer_snap.get(kind) != o.oid:
+            self.event("verbal", phase="refused", kind=kind, reason="changed")
+            return verbal.CHANGED_CANCEL
+        if fid is None or int(fid) != o.fixture_id:
+            self.event("verbal", phase="refused", kind=kind, reason="other_match")
+            return verbal.refusal_line("other_match").replace("started", "cancelled")
+        grant_fn = getattr(self.bridge, "verbal_grant", None)
+        grant = None
+        if grant_fn is not None and getattr(self.bridge, "send_verbal", None) is not None:
+            with contextlib.suppress(Exception):
+                grant = grant_fn(o.oid, o.version, o.kind, "cancel")
+        if not grant:
+            self.event("verbal", phase="refused", kind=kind, reason="unavailable")
+            return ("I can't cancel it from here right now. It hasn't started; you can "
+                    "use Not now on screen.")  # fmt: skip
+        self.offers.relaying(o, grant)  # spoken eligibility ends now, whatever happens
+        o.action = "cancel"
+        self._drop_lines(key=o.oid)
+        self.event("verbal", phase="cancelled", kind=kind)
+        asyncio.ensure_future(self._relay(o, grant))
+        return ""
+
+    def _request_research(self, fid, text: str = "") -> str:
+        if fid is None:
+            self.event("verbal", phase="request_refused", kind="research", reason="no_match")
+            return verbal.REQUEST_REFUSED["no_match"]
+        o = self.offers.get("research")
+        if o is not None and o.fixture_id == int(fid):
+            # repeating the request never opens a new window or a second offer
+            self.event("verbal", phase="request_refused", kind="research", reason="pending")
+            return verbal.REQUEST_REFUSED["pending"] if o.state == "eligible" else ""
+        if getattr(self.bridge, "research_offer", None) is None:
+            return verbal.REQUEST_REFUSED["unavailable"]
+        label_fn = getattr(self.bridge, "match_label", None)
+        label = None
+        if label_fn is not None:
+            with contextlib.suppress(Exception):
+                label = label_fn(int(fid))
+        if verbal.names_other_match(text, label):  # ambiguous: clarify, offer nothing
+            self.event("verbal", phase="request_refused", kind="research", reason="other_match")
+            return verbal.OTHER_MATCH_REQUEST.format(label=label)
+        self.event("verbal", phase="request", kind="research")
+        asyncio.ensure_future(self._make_research_offer(int(fid)))
+        return ""  # the read-back follows once the offer exists
+
+    async def _make_research_offer(self, fid: int) -> None:
+        try:
+            info = await self.bridge.research_offer(fid)
+        except Exception:  # noqa: BLE001 - no offer
+            info = {"refused": "unavailable"}
+        cur = getattr(self.context, "fixture_id", None) if self.context is not None else fid
+        if self.mode != "talk" or (cur is not None and int(cur) != fid):
+            return  # Talk ended or the match changed meanwhile: the card stays on screen
+        if not info or info.get("refused") or not info.get("oid"):
+            why = (info or {}).get("refused") or "unavailable"
+            why = why if why in verbal.REQUEST_REFUSED else "unavailable"
+            self.event("verbal", phase="request_refused", kind="research", reason=why)
+            self._queue_line("outcome", verbal.REQUEST_REFUSED[why], None)
+            return
+        o = self._register(info)
+        if o is not None:
+            self._queue_readback(o)
+
+    def _queue_readback(self, o: verbal.Offer) -> None:
+        def done(delivered: bool) -> None:
+            if delivered and self.offers.delivered(o.oid):
+                self.event("verbal", phase="eligible", kind=o.kind)
+            elif not delivered and self.offers.readback_due(o.kind) and \
+                    self.offers.get(o.kind) is o:  # fmt: skip
+                self._queue_readback(o)  # once more (bounded); else on screen only
+
+        self.offers.readback_started(o.oid)
+        self._queue_line("readback", verbal.read_back(o), o.oid, on_result=done)
+
+    def on_context(self, fixture_id) -> None:
+        """The selected match changed (an accepted context update): offers for other
+        matches end and their queued read-backs are dropped."""
+        for o in self.offers.end_other_matches(fixture_id):
+            self._drop_lines(key=o.oid)
+            self.event("verbal", phase="ended", kind=o.kind, reason="match_changed")
+
+    def announce(self, events) -> int:
+        """Completion events from the web process (via the page): queued for a spoken
+        announcement when Talk is quiet (the screen already shows each outcome)."""
+        if self.mode != "talk":
+            return 0
+        n = self.announcements.add(events)
+        if n:
+            self.event("announce", phase="queued", count=n)
+            self._kick_lines()
+        return n
+
+    def _verbal_reset(self, reason: str) -> None:
+        for o in self.offers.end(reason=reason):
+            self.event("verbal", phase="ended", kind=o.kind, reason=reason)
+        for t in self._relay_timers.values():
+            t.cancel()
+        self._relay_timers.clear()
+        if self._lines:
+            self.event("announce", phase="dropped", count=len(self._lines))
+        self._lines = []
+        self.announcements.clear()
+
+    # ---- controller-spoken lines (never while the owner speaks, a question is held,
+    # Lucy is speaking, Talk is paused or off)
+    def _queue_line(self, kind: str, text: str, key, *, on_result=None,
+                    front: bool = False) -> None:  # fmt: skip
+        item = (kind, text, key, on_result)
+        self._lines = [item, *self._lines] if front else [*self._lines, item]
+        self._kick_lines()
+
+    def _drop_lines(self, *, key) -> None:
+        keep = [x for x in self._lines if x[2] != key or x[0] == "outcome"]
+        for x in self._lines:
+            if x not in keep:
+                self.event("line", kind=x[0], result="dropped")
+        self._lines = keep
+
+    def _kick_lines(self) -> None:
+        if self._line_task is None or self._line_task.done():
+            with contextlib.suppress(RuntimeError):
+                self._line_task = asyncio.ensure_future(self._line_loop())
+
+    def _line_ready(self, quiet_s: float) -> bool:
+        return (self.mode == "talk" and self.pause is None and not self.user_speaking
+                and self.pending is None and not self.agent_speaking
+                and (self.attempt is None or self.attempt.closed)
+                and self.clock() - self.user_quiet_since >= quiet_s)  # fmt: skip
+
+    async def _line_loop(self) -> None:
+        while self.mode == "talk" and (self._lines or self.announcements.queue):
+            await asyncio.sleep(0.25)
+            quiet = LINE_QUIET_S if self._lines else ANNOUNCE_QUIET_S
+            if not self._line_ready(quiet) or self.say_fn is None:
+                continue
+            if self._lines:
+                kind, text, key, on_result = self._lines.pop(0)
+                if kind == "readback":
+                    o = self.offers.find(key)
+                    if o is None or self.offers.offers.get(o.kind) is not o:
+                        self.event("line", kind=kind, result="dropped")
+                        continue  # ended meanwhile: never read back a dead offer
+                await self._say_line(kind, text, on_result)
+                continue
+            taken = self.announcements.take()
+            if taken is None:
+                continue
+            items, text = taken
+            self.event("announce", phase="spoken", count=len(items))
+
+            def again(delivered: bool, items=items) -> None:
+                if not delivered:
+                    self.announcements.requeue(items)
+                    self.event("announce", phase="requeued", count=len(items))
+
+            await self._say_line("announce", text, again)
+
+    async def _say_line(self, kind: str, text: str, on_result) -> None:
+        """One controller line through ``session.say``. Delivered means LiveKit reported
+        the bound handle played to its end, uninterrupted and not refused by the
+        synthesis allowance; anything else (cut off, unknown, refused) is not."""
+        a = self._new_attempt("recovery", None)
+        result = {"done": False}
+        finished = asyncio.Event()
+
+        def report(interrupted: bool, spoken, started: bool) -> None:
+            ok = (not interrupted) and started and not a.refused and \
+                getattr(a.binding, "bound", False)  # fmt: skip
+            self.event("line", kind=kind, result="delivered" if ok else "not_delivered")
+            self._attempt_report(a, interrupted, spoken, started)
+            finished.set()
+            if not result["done"]:
+                result["done"] = True
+                if on_result is not None:
+                    with contextlib.suppress(Exception):
+                        on_result(ok)
+
+        try:
+            binding = self.say_fn(self._deliver(a, prefix=text, owed=False))
+        except Exception:  # noqa: BLE001 - not spoken (it is on screen)
+            binding = None
+        a.binding = binding
+        if binding is None or not getattr(binding, "bound", False):
+            self.event("line", kind=kind, result="not_delivered")
+            if on_result is not None:
+                with contextlib.suppress(Exception):
+                    on_result(False)
+            return
+        self.event("line", kind=kind, result="started")
+        binding.on_done(report)
+        with contextlib.suppress(asyncio.TimeoutError):  # one line at a time
+            await asyncio.wait_for(finished.wait(), timeout=LINE_WAIT_S + len(text) / 8)
+
     def on_user_state(self, state: str | None) -> None:
         speaking = state == "speaking"
         if self._residual == "speaking" and not speaking:
@@ -2496,6 +2916,8 @@ def _notice_code(notice: str | None) -> str | None:
     """A spoken notice as a code (the timeline never carries its words)."""
     if notice is None:
         return None
+    if "To start it, say" in notice:  # Stage D: the application's read-back
+        return "verbal_readback"
     return {CONFIRM_ON_SCREEN: "confirm_on_screen", CUT_SHORT: "cut_short",
             CORRECTED: "corrected"}.get(notice, "refusal_or_failure")  # fmt: skip
 

@@ -285,6 +285,57 @@ class TextHandler:
             return fid is not None and self.sessions.history is not None and len(saved) == 1
         return True
 
+    def research_offer_token(self, metadata: str, fixture_id: int) -> dict:
+        """CP9.8 Stage D: a signed full-research offer for the owner's spoken request,
+        bound to the match's research state now (its newest sealed run, nothing running)
+        and shown under an informational notice in the conversation. No provider call and
+        no reservation: nothing starts until the owner confirms (``{"refused": reason}``
+        when an offer can't be made)."""
+        from decimal import Decimal
+
+        from diski9.research_service.investigate import usage_summary
+
+        from . import cards, confirm
+        from .history import INFO_MARK
+        from .research import ASSISTANT, reserved_usd
+
+        meta = self.verify(metadata)
+        if isinstance(meta, TurnResult) or meta.get("m") != "talk":
+            return {"refused": "unavailable"}
+        owner = TrustedOwner(meta["u"], established_by="research_session")
+        fid = int(fixture_id)
+        try:
+            runs = list(self.runtime.repo_for(owner).runs_for_fixture(owner.user_id, ASSISTANT,
+                                                                      fid))  # fmt: skip
+        except Exception:  # noqa: BLE001 - no offer without the research state
+            return {"refused": "unavailable"}
+        if any(r.status == "running" for r in runs):
+            return {"refused": "already_running"}
+        sealed = sorted((r for r in runs if r.sealed),
+                        key=lambda r: r.completed_at or r.requested_at, reverse=True)  # fmt: skip
+        try:
+            u = usage_summary(self.runtime, owner=owner)
+            ceiling = Decimal(str(u.get("ceiling_usd") or self.runtime.config.monthly_ceiling_usd))
+            if ceiling - Decimal(str(u.get("committed_usd") or 0)) < reserved_usd():
+                return {"refused": "insufficient_allowance"}
+        except Exception:  # noqa: BLE001 - the reservation at execution still decides
+            pass
+        home, away = self._names(fid)
+        session = self.sessions.open(owner.user_id, self.assistant.key)
+        turn = Turn("notice", cards.RESEARCH_OFFER_NOTICE.format(home=home, away=away),
+                    self.runtime.clock(), checked=(INFO_MARK, "voice:research_offer"))  # fmt: skip
+        session.thread(fid).add(turn)
+        try:
+            seqs = self.sessions.persist(session, fid, [turn])
+        except Exception:  # noqa: BLE001 - no anchor: no offer
+            seqs = []
+        if not seqs:
+            return {"refused": "unavailable"}
+        run_id = sealed[0].id if sealed else None
+        token = confirm.mint(act="research", user_id=owner.user_id, fixture_id=fid,
+                             reply_seq=seqs[-1], run_id=run_id)  # fmt: skip
+        return {"token": token, "label": f"{home} v {away}"}
+
 
 def parse_message(payload: str) -> tuple[str, int | None]:
     """A chat message: plain text, or JSON ``{"text": ..., "fixture_id": ...}`` (the match
@@ -534,6 +585,84 @@ class TextBridge:
         self._note_actionable(out, fid)
         await self.send(json.dumps(out, default=str), REPLY_TOPIC)
         return out
+
+    # ------------------------------------------------- CP9.8 Stage D (verbal)
+    def offer_info(self, token: str, label: str | None = None) -> dict | None:
+        """A published action card as a verbal offer (None unless it is a spoken
+        reassessment card or a research offer of this room's owner)."""
+        from . import confirm, verbal
+        from .collaboration import assessment_reserved_usd
+        from .research import reserved_usd
+
+        owner = self.owner_id()
+        if owner is None or not token:
+            return None
+        try:
+            c = confirm.verify(token, user_id=owner)
+        except confirm.TokenInvalid:
+            return None
+        if c["act"] == "research":
+            kind, cost = "research", reserved_usd()
+        elif c["act"] in ("challenge", "retry") and c.get("sp"):
+            kind, cost = "reassessment", assessment_reserved_usd()
+        else:
+            return None
+        if label is None:
+            try:
+                home, away = self.handler._names(c["f"])
+                label = f"{home} v {away}"
+            except Exception:  # noqa: BLE001 - said without the names
+                label = "this match"
+        return {"kind": kind, "oid": c["n"], "version": verbal.offer_version(token),
+                "fixture_id": int(c["f"]), "exp": int(c["exp"]), "reserved_usd": cost,
+                "label": label}  # fmt: skip
+
+    def match_label(self, fixture_id: int) -> str | None:
+        """The match's name for a spoken offer ("Leeds United v Fulham"); stored data."""
+        try:
+            home, away = self.handler._names(int(fixture_id))
+        except Exception:  # noqa: BLE001 - no name: nothing is compared
+            return None
+        return f"{home} v {away}"
+
+    async def research_offer(self, fixture_id: int) -> dict:
+        """A research offer for the owner's spoken request (published like a card)."""
+        if not self.talk_allowed():
+            return {"refused": "unavailable"}
+        async with self._lock:  # ordered with the room's turns
+            try:
+                res = await asyncio.to_thread(self.handler.research_offer_token, self.metadata,
+                                              int(fixture_id))  # fmt: skip
+            except Exception:  # noqa: BLE001 - no offer
+                log.warning("lucy worker: a research offer could not be prepared")
+                return {"refused": "unavailable"}
+        if not res.get("token"):
+            return res
+        await self.send(json.dumps({"status": "offer", "channel": "voice", "card": res["token"],
+                                    "fixture_id": int(fixture_id)}), REPLY_TOPIC)  # fmt: skip
+        return self.offer_info(res["token"], res.get("label")) or {"refused": "unavailable"}
+
+    def verbal_grant(self, oid: str, version: str, kind: str,
+                     action: str = "confirm") -> str | None:  # fmt: skip
+        """The signed record of one spoken confirmation, bound to this room's Talk
+        handoff (None when the handoff is not a valid Talk handoff)."""
+        from . import verbal
+        from .web import verify_metadata
+
+        try:
+            meta = verify_metadata(self.metadata)
+        except (ValueError, LucyUnavailable):
+            return None
+        if meta.get("m") != "talk" or not meta.get("r"):
+            return None
+        return verbal.mint_grant(user_id=meta["u"], nonce=oid, version=version,
+                                 room=meta["r"], kind=kind, action=action)  # fmt: skip
+
+    async def send_verbal(self, oid: str, grant: str, kind: str) -> None:
+        """Relay a spoken confirmation to the owner's page, which hands it (nonce and
+        grant only) to the web process's confirmation service."""
+        await self.send(json.dumps({"channel": "verbal", "n": oid, "g": grant, "k": kind}),
+                        REPLY_TOPIC)  # fmt: skip
 
     async def record_notice(self, text: str, marks: tuple, *, fixture_id=None,
                             required: bool = False) -> bool:  # fmt: skip

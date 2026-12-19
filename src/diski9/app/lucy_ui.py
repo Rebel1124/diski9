@@ -258,6 +258,11 @@ def welcome(ctx_obj) -> html.Div:
 
 
 CARD_STATE = {
+    "research_started": "Lucy's full research has started.",
+    "research_used": "This research offer was used.",
+    "cancelled": "Cancelled. Nothing was started.",
+    "offer_used": "This offer was used.",
+    "already_running": "Research for this match is already running.",
     "created": "Lucy is reassessing your point.",
     "pending": "Lucy is trying the reassessment again.",
     "returned": "Already recorded.",
@@ -1115,6 +1120,13 @@ def stores() -> list:
         # Stage 3: polls while Lucy's confirmed reassessment runs, then redraws the
         # conversation, the findings and the Match Reference once
         dcc.Interval(id="lucy-card-poll", interval=1000, disabled=True),
+        # CP9.8 Stage D: a spoken confirmation relayed from Talk (nonce and grant), its
+        # outcome back to Talk, and completion outcomes of paid actions for Talk to announce
+        dcc.Store(id="lucy-verbal-in", storage_type="memory"),
+        dcc.Store(id="lucy-verbal-out", storage_type="memory"),
+        dcc.Store(id="lucy-action-cursor", storage_type="memory"),
+        dcc.Store(id="lucy-action-out", storage_type="memory"),
+        dcc.Interval(id="lucy-action-poll", interval=2000),
     ]
 
 
@@ -1590,6 +1602,89 @@ def register(app) -> None:
         back = [unsent if unsent and i["w"] == reply.get("w") else no_update for i in i_ids]
         return (*out, back, _scenario_ref(bool(reply.get("scenario")) and here is not None,
                                           ref_ids))  # fmt: skip
+
+    @app.callback(
+        Output("lucy-verbal-out", "data"),
+        Output({"type": "lucy-transcript", "w": ALL}, "children", allow_duplicate=True),
+        Input("lucy-verbal-in", "data"),
+        State("lucy-ctx-cur", "data"),
+        State({"type": "lucy-transcript", "w": ALL}, "id"),
+        prevent_initial_call=True,
+    )
+    def lucy_verbal(relay, bound, t_ids):
+        """CP9.8 Stage D: a spoken confirmation relayed by Talk. The service checks the
+        signed grant, the owner's current Talk room and the offer, then runs exactly the
+        click's confirmation path for the screen this page shows; the outcome goes back to
+        Talk to be said, and the conversation is redrawn from the authoritative state."""
+        svc = service()
+        if svc is None or not isinstance(relay, dict):
+            raise PreventUpdate
+        n, g = relay.get("n"), relay.get("g")
+        if not isinstance(n, str) or not isinstance(g, str):
+            raise PreventUpdate
+        try:
+            res = svc.confirm_verbal(n, g, bound=bound)
+        except LucyRefused:
+            res = {"outcome": "relay_refused"}
+        except Exception:  # noqa: BLE001 - Talk is told nothing was confirmed from here
+            log.exception("lucy: a spoken confirmation could not be processed")
+            res = {"outcome": "unavailable"}
+        try:
+            a = allowance(svc)
+            blocked = a.get("state", "ok") != "ok"
+            drawn = [transcript(svc, i["w"], blocked) for i in t_ids]
+        except Exception:  # noqa: BLE001 - the outcome still goes back to Talk
+            drawn = [no_update] * len(t_ids)
+        return {"n": n, "outcome": str(res.get("outcome") or "invalid")}, drawn
+
+    app.clientside_callback(
+        """function (res) {
+            if (res && window.diski9LucyTalk) { window.diski9LucyTalk.verbalResult(res); }
+            return window.dash_clientside.no_update;
+        }""",
+        Output("lucy-verbal-out", "data", allow_duplicate=True),
+        Input("lucy-verbal-out", "data"),
+        prevent_initial_call=True,
+    )
+
+    @app.callback(
+        Output("lucy-action-cursor", "data"),
+        Output("lucy-action-out", "data"),
+        Input("lucy-action-poll", "n_intervals"),
+        State("lucy-action-cursor", "data"),
+        State("lucy-mode-store", "data"),
+        prevent_initial_call=True,
+    )
+    def lucy_action_events(_n, cursor, mode):
+        """CP9.8 Stage D: completion outcomes of paid actions, forwarded to Talk for a
+        spoken announcement (the screen shows each outcome through its own redraws). The
+        first poll only takes the current position: earlier outcomes are not announced."""
+        svc = service()
+        if svc is None:
+            raise PreventUpdate
+        try:
+            events, cur = svc.action_events_since(cursor)
+        except Exception:  # noqa: BLE001 - announcements only
+            raise PreventUpdate from None
+        if cursor is None or mode != "talk" or not events:
+            if cursor == cur:
+                raise PreventUpdate
+            return cur, no_update
+        return cur, {"events": [{k: e[k] for k in ("id", "kind", "outcome", "label")}
+                                for e in events]}  # fmt: skip
+
+    app.clientside_callback(
+        """function (out) {
+            if (out && out.events && window.diski9LucyTalk &&
+                window.diski9LucyTalk.active()) {
+                window.diski9LucyTalk.announce(out.events);
+            }
+            return window.dash_clientside.no_update;
+        }""",
+        Output("lucy-action-out", "data", allow_duplicate=True),
+        Input("lucy-action-out", "data"),
+        prevent_initial_call=True,
+    )
 
     def _scenario_ref(changed, ref_ids):
         """R4: a turn that explored the owner's scenario redraws the Match Reference so

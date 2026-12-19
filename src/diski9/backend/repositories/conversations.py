@@ -96,6 +96,36 @@ class _Bound:
                 return self._insert(conn, fixture_id, list(turns)[1:])
             return None
 
+    def claim_once(self, fixture_id: int, turn, mark: str) -> int | None:
+        """CP9.8 Stage D: append ``turn`` unless this week's thread already holds any turn
+        carrying ``mark`` (a single-use action's identity); ``None`` when it does. The check
+        and the write run under the thread's writer lock in one transaction, so concurrent
+        or repeated confirmations (other tabs, processes, a restart) claim it once."""
+        with self.store._tx(self.user_id) as conn:
+            self._lock(conn, fixture_id)
+            seen = conn.execute(text(
+                "SELECT 1 FROM match_research.conversation_turns WHERE user_id = :u "
+                "AND assistant = :a AND fixture_id = :f "
+                "AND week_start = match_research.current_research_week_start() "
+                "AND checked @> CAST(:m AS jsonb) LIMIT 1"),
+                {"u": self.user_id, "a": self.assistant, "f": int(fixture_id),
+                 "m": json.dumps([mark])}).first()  # fmt: skip
+            if seen is not None:
+                return None
+            return self._insert(conn, fixture_id, [turn])[0]
+
+    def claimed(self, fixture_id: int, mark: str) -> list | None:
+        """The marks of the turn that claimed ``mark`` this week (None: unclaimed)."""
+        with self.store._tx(self.user_id) as conn:
+            row = conn.execute(text(
+                "SELECT checked FROM match_research.conversation_turns WHERE user_id = :u "
+                "AND assistant = :a AND fixture_id = :f "
+                "AND week_start = match_research.current_research_week_start() "
+                "AND checked @> CAST(:m AS jsonb) ORDER BY seq LIMIT 1"),
+                {"u": self.user_id, "a": self.assistant, "f": int(fixture_id),
+                 "m": json.dumps([mark])}).first()  # fmt: skip
+            return list(row.checked or []) if row is not None else None
+
     def _insert(self, conn: Connection, fixture_id: int, turns) -> list[int]:
         out: list[int] = []
         seq = conn.execute(text(

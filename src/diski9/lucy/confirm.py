@@ -20,6 +20,9 @@ The token binds, under an HMAC with the Lucy session secret:
   identity and hash, the discussion's snapshot, the selected slots and values, the
   acknowledgements and the preview hash); the newest-reply rule does not apply to it
   (T-2: it is bound to state, and superseded proposals are refused by the service);
+* CP9.8 Stage D: for a full-research offer (``research``), the research state it was
+  offered on (``run``: the newest sealed run of the match, or none) and the informational
+  notice it is shown under (``seq``); the newest-reply rule does not apply to it;
 * an expiry and a random nonce. The nonce is the argument round's idempotency key and
   derives the ledger identifier of the paid call, so a confirmation is single-use in the
   database, across tabs, processes and restarts.
@@ -39,7 +42,7 @@ import uuid
 
 VERSION = 1
 TTL_S = 600  # ten minutes
-ACTIONS = ("challenge", "retry", "agree", "decide", "your_view")
+ACTIONS = ("challenge", "retry", "agree", "decide", "your_view", "research")
 _LOCAL = secrets.token_bytes(32)  # only when no session secret is configured (one process)
 
 

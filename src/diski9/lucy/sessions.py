@@ -176,6 +176,12 @@ class Session:
     # with a notice, cleared at the research-week boundary; never sent to the model.
     unsaved: dict = field(default_factory=dict)
     unsaved_week: datetime | None = None
+    # CP9.8 Stage D: the LiveKit room of the newest Talk handoff issued to this owner (a
+    # spoken confirmation is accepted only from it), and completion events of paid actions
+    # for Talk's spoken announcements (in memory; the screen always holds the outcome)
+    talk_room: str | None = None
+    action_events: list = field(default_factory=list)
+    action_seq: int = 0
 
     def thread(self, fixture_id: int | None = None) -> Thread:
         key = self.active if fixture_id is None else fixture_id

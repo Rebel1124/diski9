@@ -28,6 +28,7 @@ Nothing here writes Your View, selections, entries or portfolios (CP9.7).
 
 from __future__ import annotations
 
+import contextlib
 import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -225,9 +226,15 @@ class ResearchDesk:
         }
 
     # -------------------------------------------------------------------- start
-    def start(self, owner, fixture_id: int, *, confirmed: bool, remaining_usd=None) -> str:
+    def start(self, owner, fixture_id: int, *, confirmed: bool, remaining_usd=None,
+              exclusive: bool = False, on_done=None) -> str:  # fmt: skip
         """Start a fresh paid investigation after the owner's explicit confirmation.
-        Returns ``started`` or a refusal reason (see ``MESSAGES``)."""
+        Returns ``started`` or a refusal reason (see ``MESSAGES``).
+
+        CP9.8 Stage D: ``exclusive`` passes the existing final execution gate to
+        ``investigate`` (refused under the budget lock if the owner has any running research
+        row, in any process); ``on_done(outcome)`` is told the terminal outcome (the
+        completion announcement), after the result is stored."""
         owner = self._check(owner)
         fid = int(fixture_id)
         if not confirmed:
@@ -244,9 +251,13 @@ class ResearchDesk:
         def work():
             try:
                 job.result = investigate(self.rt, owner=owner, fixture_id=fid,
-                                         origin="button", cancel=job.token)  # fmt: skip
+                                         origin="button", cancel=job.token,
+                                         exclusive=exclusive)  # fmt: skip
             except Exception as exc:  # noqa: BLE001 - shown as a failure, never raised
                 job.error = type(exc).__name__
+            if on_done is not None:
+                with contextlib.suppress(Exception):  # an announcement only
+                    on_done(self._outcome(job))
 
         job.thread = threading.Thread(target=work, name=f"lucy-research-{fid}", daemon=True)
         job.thread.start()
@@ -278,6 +289,8 @@ class ResearchDesk:
         r = job.result
         if job.error or r is None:
             return "failed"
+        if r.status == "refused" and r.reason == "running_research_present":
+            return "already_running"  # CP9.8 Stage D: the exclusive gate (another run)
         if r.status == "refused":
             return "budget" if r.reason in ("budget", "monthly_ceiling") else (
                 "provider_busy" if r.reason == "provider_busy" else

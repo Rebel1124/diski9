@@ -60,6 +60,8 @@ RPC = (
     "lucy.end",
     "lucy.playout",  # content-free browser timings (Gate L1 timeline)
     "lucy.context",  # C1: the page's selected match (validated, acknowledged, ordered)
+    "lucy.verbal_result",  # Stage D: the web process's outcome of a relayed confirmation
+    "lucy.announce",  # Stage D: completion outcomes of paid actions (codes and labels)
 )
 KEYS = ("DEEPGRAM_API_KEY", "CARTESIA_API_KEY")
 _CLASSES: dict = {}
@@ -713,6 +715,17 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
             return json.dumps({"ok": ok})
         if method == "lucy.playout":  # numbers only; anything else is ignored
             return json.dumps({"ok": timeline.browser(body if isinstance(body, dict) else {})})
+        if method == "lucy.verbal_result":  # Stage D: codes only; the offer must be ours
+            if not bridge.talk_allowed() or not isinstance(body, dict):
+                return json.dumps({"ok": False})
+            ok = controller.on_verbal_result(str(body.get("n", ""))[:64],
+                                             str(body.get("outcome", ""))[:40])  # fmt: skip
+            return json.dumps({"ok": ok})
+        if method == "lucy.announce":  # Stage D: spoken only while Talk is on and quiet
+            if not bridge.talk_allowed() or not isinstance(body, dict):
+                return json.dumps({"ok": False})
+            events = body.get("events") if isinstance(body.get("events"), list) else []
+            return json.dumps({"ok": True, "queued": controller.announce(events[:20])})
         if method == "lucy.context":  # C1: only under a valid Talk handoff
             if not bridge.talk_allowed():
                 return json.dumps({"ok": False, "reason": "not_authorised"})
@@ -723,6 +736,8 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
             # sign), none for a redraw or the change's own acknowledgement; a held question
             # for the old match is never dispatched. The answer being prepared still
             # completes and is saved to the match it was asked about.
+            if ack.get("ok"):  # Stage D: offers for another match end with the change
+                controller.on_context(talk_ctx.fixture_id)
             if ack.get("ok") and keyterms is not None:
                 # WP-E: the recognition context follows the selected match (stored data
                 # only; no API-Football call; applied once recognition is settled). The

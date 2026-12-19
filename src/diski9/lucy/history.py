@@ -130,6 +130,24 @@ class _Bound:
                 return self.append(fixture_id, list(turns)[1:])
             return None
 
+    def claim_once(self, fixture_id: int, turn, mark: str) -> int | None:
+        """CP9.8 Stage D: append ``turn`` unless this week's thread already holds any turn
+        carrying ``mark`` (a single-use action's identity); ``None`` when it does. Check
+        and write hold the same writer lock, so the action is claimed at most once - across
+        processes, tabs, restarts and replays (the database is the record)."""
+        with self.store._lock:
+            rows = self._mine(fixture_id, week_start(self.store.clock()))
+            if any(mark in (r["checked"] or ()) for r in rows):
+                return None
+            return self.append(fixture_id, [turn])[0]
+
+    def claimed(self, fixture_id: int, mark: str) -> list | None:
+        """The marks of the turn that claimed ``mark`` this week (None: unclaimed)."""
+        with self.store._lock:
+            rows = self._mine(fixture_id, week_start(self.store.clock()))
+            row = next((r for r in rows if mark in (r["checked"] or ())), None)
+            return list(row["checked"] or ()) if row is not None else None
+
     def latest_reply_seq(self, fixture_id: int) -> int | None:
         """The newest Lucy-side turn (a reply or a notice) of this week's thread."""
         with self.store._lock:
