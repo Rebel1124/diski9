@@ -53,6 +53,10 @@ MESSAGES = {
     # CP9.8 C2
     "turn_detector": "Talk stopped because Lucy can't reliably tell when you've finished "
     "speaking just now. Chat still works.",
+    # CP9.8 WP-E verification: speech recognition could not be restored
+    "recognition_failed": "Talk stopped because speech recognition stopped working, so "
+    "Lucy can't hear you just now. Chat still works.",
+    "session_failed": "Talk stopped because of a voice service problem. Chat still works.",
     "turn_detector_degraded": "Lucy is having trouble telling when you've finished "
     "speaking, so she'll wait a little longer before answering.",
 }
@@ -109,7 +113,11 @@ class VoiceConfig:
         voice = os.environ.get("LUCY_VOICE_ID", "").strip()
         if not voice:
             raise VoiceUnavailable("unavailable")  # no voice configured: fail closed
-        return cls(voice_id=voice, keyterms=tuple(football_keyterms()))
+        from .keyterms import keyterms_for
+
+        # WP-E: the prioritised list with no match selected (the selected match's terms
+        # are added when the page names it: ``voice_worker.KeytermUpdater``)
+        return cls(voice_id=voice, keyterms=tuple(keyterms_for(None)))
 
     def deepgram_options(self) -> dict:
         """The recognition options passed to the plugin; ``mip_opt_out`` is mandatory."""

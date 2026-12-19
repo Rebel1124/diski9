@@ -71,6 +71,8 @@ _CLASSES: dict = {}
 TURN_RUNNER = "lk_end_of_utterance_multilingual"
 REMOTE_EOT_ENV = "LIVEKIT_REMOTE_EOT_URL"  # would send transcripts to a remote service
 DETECTOR_MAX_FAILURES = 3  # consecutive prediction failures that stop Talk (fail closed)
+KEYTERM_SETTLE_S = 1.5  # WP-E: quiet this long before the recogniser reconnects
+KEYTERM_UNSETTLED_MAX_S = 10.0  # an interim with no final is not waited on beyond this
 DETECTOR_PROBE_TEXT = "Hello."  # fixed synthetic warm-up text; never the owner's words
 
 
@@ -199,6 +201,118 @@ class EndpointingProbe:
             "path": last["path"],
             "age_s": age,
         }
+
+
+class KeytermUpdater:
+    """CP9.8 WP-E: keeps the recognition context (Deepgram keyterms) in step with the
+    selected match. Changing keyterms closes the recogniser's connection and opens a new
+    one, and the old connection is closed without being asked to finalise, so a result
+    still in flight on it would be lost. A new list is therefore applied only when
+    recognition is settled (WP-E verification):
+
+    * the owner is not speaking (LiveKit), and has been quiet for ``KEYTERM_SETTLE_S``;
+    * no question is held by the speech-state gate (an unfinished question keeps the
+      connection that is recognising it);
+    * the last transcript was final (no interim result awaiting its final);
+    * the updater is open (Talk not ended).
+
+    Otherwise the newest list waits and is re-tried on every controller tick and quiet
+    moment. Requests carry tickets: a list worked out for an older match selection can
+    never overwrite a newer one. Audio spoken while the new connection opens is queued by
+    the SDK and sent on it (not discarded). An update cannot commit, hold or dispatch a
+    turn: it touches only the recogniser. Content-free events: counts only, never the
+    terms."""
+
+    def __init__(self, stt, is_speaking, event=None, initial=None, *, busy=None,
+                 clock=time.monotonic):  # fmt: skip
+        self.stt, self.is_speaking, self.event = stt, is_speaking, event
+        self.busy = busy or (lambda: False)
+        self.clock = clock
+        self.current = list(initial or [])
+        self.pending: list | None = None
+        self.closed = False
+        self._ticket = 0
+        self._quiet_at: float | None = None  # None: not yet seen quiet since activity
+        self._unsettled_at: float | None = None  # an interim awaiting its final
+
+    def ticket(self) -> int:
+        """A new request for the current selection; any older request becomes stale."""
+        self._ticket += 1
+        return self._ticket
+
+    def want(self, terms: list, ticket: int | None = None) -> None:
+        if self.closed:
+            return
+        if ticket is not None and ticket != self._ticket:
+            self._note("stale", len(terms))  # a newer selection has been asked for
+            return
+        if list(terms) == self.current:
+            self.pending = None  # back to what is in use: nothing to do
+            return
+        self.pending = list(terms)
+        self._note("pending")
+        self.try_apply()
+
+    def heard(self, is_final: bool, text: str | None = "") -> None:
+        """A transcript from the recogniser (content is not kept)."""
+        now = self.clock()
+        if is_final:
+            self._unsettled_at = None
+        elif (text or "").strip():
+            self._unsettled_at = now
+        self._quiet_at = None if self.is_speaking() else now
+
+    def quiet(self) -> None:
+        """The owner stopped speaking (LiveKit): the settle period starts now."""
+        self._quiet_at = self.clock()
+        self.try_apply()
+
+    def blocked(self) -> str | None:
+        """Why a pending list cannot be applied now (None: it can)."""
+        now = self.clock()
+        if self.is_speaking():
+            self._quiet_at = None
+            return "speaking"
+        if self._quiet_at is None:
+            self._quiet_at = now  # first sight of quiet (e.g. at start): settle from here
+        if self.busy():
+            return "held_question"
+        if (self._unsettled_at is not None
+                and now - self._unsettled_at < KEYTERM_UNSETTLED_MAX_S):  # fmt: skip
+            return "recognising"
+        if now - self._quiet_at < KEYTERM_SETTLE_S:
+            return "settling"
+        return None
+
+    def try_apply(self) -> None:
+        if self.closed or self.pending is None or self.blocked() is not None:
+            return
+        terms, self.pending = self.pending, None
+        try:
+            self.stt.update_options(keyterm=terms)
+        except Exception:  # noqa: BLE001 - the previous list stays in use
+            self._note("failed", len(terms))
+            return
+        self.current = terms
+        self._note("applied")
+
+    def close(self) -> None:
+        """Talk ended: nothing further is applied."""
+        if self.pending is not None:
+            self._note("cancelled", len(self.pending))
+        self.closed, self.pending = True, None
+
+    def _note(self, phase: str, count: int | None = None) -> None:
+        if self.event is not None:
+            from .keyterms import ANALYTICAL_KEYTERMS, FOOTBALL_KEYTERMS
+
+            terms = self.pending if phase == "pending" else self.current
+            base = set(FOOTBALL_KEYTERMS) | set(ANALYTICAL_KEYTERMS)
+            with contextlib.suppress(Exception):
+                self.event("keyterms", phase=phase,
+                           count=count if count is not None else len(terms or ()),
+                           dynamic=sum(1 for t in (terms or ()) if t not in base)
+                           if phase in ("pending", "applied") else 0)  # fmt: skip
 
 
 class DetectorHealth:
@@ -499,6 +613,7 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
     session = build_session(cfg, ctx.proc.userdata.get("vad") or _vad(), keys, limits,
                             detector=detector)  # fmt: skip
     session.input.set_audio_enabled(False)  # nothing streams before a block is reserved
+    keyterms = None  # WP-E: set once the controller exists (below)
 
     def set_audio(enabled: bool) -> None:
         session.input.set_audio_enabled(enabled)
@@ -524,6 +639,7 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
     controller.owner_name = for_owner(owner.user_id).preferred_name  # K3; never logged
     probe.event, probe.clock = timeline.event, controller.clock  # WP-A
     controller.endpointing = probe
+    keyterms = wire_keyterms(session, controller, cfg.keyterms, timeline.event)  # WP-E
 
     def degraded() -> None:  # C2: said on screen once; Lucy waits longer before answering
         timeline.event("turn_detector", state="degraded")
@@ -607,6 +723,15 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
             # sign), none for a redraw or the change's own acknowledgement; a held question
             # for the old match is never dispatched. The answer being prepared still
             # completes and is saved to the match it was asked about.
+            if ack.get("ok") and keyterms is not None:
+                # WP-E: the recognition context follows the selected match (stored data
+                # only; no API-Football call; applied once recognition is settled). The
+                # ticket is taken before the lookup, so a slower lookup for an earlier
+                # selection can never overwrite a newer one.
+                ticket = keyterms.ticket()
+                with contextlib.suppress(Exception):
+                    keyterms.want(await asyncio.to_thread(match_keyterms, handler.store,
+                                                          talk_ctx.fixture_id), ticket)  # fmt: skip
             if ack.get("reason") not in ("stale", "malformed"):
                 live = controller.current is not None and controller.current.live()
                 if talk_ctx.stop_needed(live or controller.pending is not None):
@@ -635,16 +760,49 @@ async def talk_entrypoint(ctx, handler, metadata: str) -> None:  # pragma: no co
             await asyncio.sleep(1.0)
             with contextlib.suppress(Exception):
                 await controller.tick()
+            with contextlib.suppress(Exception):
+                keyterms.try_apply()  # WP-E: a list waiting for recognition to settle
 
     task = asyncio.create_task(ticker())
 
     async def stop() -> None:
         task.cancel()
+        keyterms.close()  # WP-E: nothing is applied once Talk has ended
         with contextlib.suppress(Exception):
             await controller.stop("ended")
         meter.close()  # every open reservation settled on what was used
 
     ctx.add_shutdown_callback(stop)
+
+
+def wire_keyterms(session, controller: VoiceController, initial, event) -> KeytermUpdater:
+    """WP-E: the recognition-context updater and the session events it follows. Module
+    level so the offline real-SDK harness exercises the same wiring."""
+    updater = KeytermUpdater(getattr(session, "stt", None), lambda: controller.user_speaking,
+                             event, initial=initial,
+                             busy=lambda: controller.pending is not None,
+                             clock=controller.clock)  # fmt: skip
+    controller.on_quiet = updater.quiet
+
+    @session.on("user_input_transcribed")
+    def _heard(ev):  # whether recognition has settled; the words are not kept
+        updater.heard(bool(getattr(ev, "is_final", False)), getattr(ev, "transcript", ""))
+
+    return updater
+
+
+def match_keyterms(store, fixture_id) -> list:
+    """WP-E: the keyterms for the selected match (or for none), from stored data only."""
+    from .keyterms import keyterms_for
+
+    if fixture_id is None:
+        return keyterms_for(None)
+    from .context import ContextError, resolve_context
+
+    try:
+        return keyterms_for(resolve_context(store, int(fixture_id)))
+    except ContextError:
+        return keyterms_for(None)
 
 
 def watch_session_states(session, controller: VoiceController):
@@ -697,6 +855,19 @@ def watch_session_states(session, controller: VoiceController):
     def _user_state(ev):  # K1; K2: recovery waits for the owner to be quiet
         controller.event("user_state", state=getattr(ev, "new_state", None))
         controller.on_user_state(getattr(ev, "new_state", None))
+
+    @session.on("close")
+    def _closed(ev):
+        # WP-E verification: LiveKit closes the session after an unrecoverable recognition
+        # (or other provider) failure - e.g. a recogniser that cannot reconnect. Talk then
+        # stops explicitly instead of showing "Listening" with nothing listening.
+        err = getattr(ev, "error", None)
+        if err is None or controller.mode != "talk":
+            return  # an ordinary close (End, shutdown): handled where it starts
+        stt_failed = getattr(err, "type", None) == "stt_error"
+        asyncio.ensure_future(
+            controller.stop("recognition_failed" if stt_failed else "session_failed")
+        )
 
     @session.on("agent_state_changed")
     def _agent(ev):  # C5: LiveKit captured the turn's first audio frame for the room

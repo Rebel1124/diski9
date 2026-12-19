@@ -58,7 +58,8 @@ REASONS = frozenset({
     "model_not_offline", "month_boundary", "no_context", "no_numerical_research",
     "no_research", "not_authorised", "not_entitled", "not_renewable", "not_renewed",
     "one_per_turn", "outcome_not_in_assessment", "owner_left", "owner_stop",
-    "prices_not_approved", "result_too_large", "retry_after_rejection", "runaway_guard",
+    "prices_not_approved", "recognition_failed", "result_too_large", "retry_after_rejection",
+    "runaway_guard", "session_failed",
     "scenario_limit", "session_limit", "superseded", "thread", "tool_error", "tool_limit",
     "tool_not_available", "turn_detector", "turn_detector_degraded", "unavailable",
     "voice_busy", "voice_off",
@@ -82,7 +83,7 @@ BINDING_STATUSES = frozenset({"bound", "unsupported", "unavailable", "not_announ
                               "claimed", "fifo_mismatch"})  # fmt: skip
 DETAILS = frozenset({"off", "listening", "thinking", "checking", "preparing_voice",
                      "speaking", "muted", "paused", "paused_stop", "paused_wait",
-                     "unavailable"})  # fmt: skip
+                     "unavailable", "holding"})  # fmt: skip
 OUTCOMES = frozenset({"answered_spoken", "answered_partial", "answered_unspoken",
                       "delivery_unknown", "superseded_by_owner", "refused", "failed",
                       "expired", "delivery_exhausted", "match_switched", "stopped",
@@ -422,6 +423,12 @@ SCHEMA: dict[str, dict] = {
         "turn": _opt(_TURN),
         "merges": _opt(_int(0, 100)),
         "running": _opt(_bool),
+    },
+    # CP9.8 WP-E: the recognition context (counts only, never the terms)
+    "keyterms": {
+        "phase": _enum({"pending", "applied", "failed", "stale", "cancelled"}),
+        "count": _int(0, 1000),
+        "dynamic": _int(0, 1000),
     },
     "lifecycle": {
         "turn": _TURN,

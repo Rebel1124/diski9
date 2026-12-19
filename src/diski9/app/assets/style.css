@@ -3021,6 +3021,10 @@ a.lucy-cite:hover { color: var(--accent); border-color: var(--accent-line); }
 .lucy-orb[data-state="listening"] .lucy-orb-ring { border-color: var(--lucy-line); }
 .lucy-orb[data-state="recognising"] .lucy-orb-core { animation: lucy-pulse .9s ease-in-out infinite; }
 .lucy-orb[data-state="recognising"] .lucy-orb-ring { border-color: var(--lucy); }
+/* CP9.8 WP-E: still listening while the owner is mid-question (held, nothing started) */
+.lucy-orb[data-state="holding"] .lucy-orb-core { animation: lucy-pulse 1.4s ease-in-out infinite; }
+.lucy-orb[data-state="holding"] .lucy-orb-ring { border-color: var(--lucy); }
+.lucy-orb[data-state="off"] .lucy-orb-core { animation: none; filter: saturate(.35); }
 .lucy-orb[data-state="thinking"] .lucy-orb-core,
 .lucy-orb[data-state="checking"] .lucy-orb-core { animation: lucy-pulse 1.1s ease-in-out infinite; }
 .lucy-orb[data-state="thinking"] .lucy-orb-ring,

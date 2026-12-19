@@ -88,8 +88,10 @@
   var played = {};  // turn -> "done" | "interrupted"
   var capSerial = 0;
   var lastDetail = "off";
+  var lastReason = null;  // WP-E: why Talk last stopped (an idle limit shows as "Talk off")
   var paused = null;  // "stop" | "wait" while the worker says so
   var ORB_LABELS = {idle: "Ready", listening: "Listening", recognising: "Hearing you",
+    holding: "Still listening", off: "Talk off",
     thinking: "Thinking", checking: "Checking the data", preparing: "Getting ready to speak",
     speaking: "Speaking", "paused-stop": "Stopped", "paused-wait": "Waiting",
     interrupted: "Interrupted", muted: "Microphone muted", unavailable: "Talk unavailable",
@@ -102,6 +104,11 @@
 
   // ---- K5: the orb, from authoritative states only
   function orbFor(state, detail) {
+    // WP-E: Talk switched off by an idle limit is "Talk off", not "unavailable"
+    if (state === "paused" && (lastReason === "idle" || lastReason === "paused_idle")) {
+      return "off";
+    }
+    if (detail === "holding") { return "holding"; }  // steady while the owner is mid-question
     if (detail === "paused_stop") { return "paused-stop"; }
     if (detail === "paused_wait") { return "paused-wait"; }
     if (detail === "preparing_voice") { return "preparing"; }
@@ -157,6 +164,7 @@
       if (state.playback === "interrupted") { markInterrupted(); }
     }
     if (state.state) {
+      lastReason = state.reason || null;  // WP-E
       lastState = state.state;
       lastDetail = state.detail || state.state;
       paused = lastDetail === "paused_stop" ? "stop" : (lastDetail === "paused_wait" ? "wait" : null);
@@ -221,6 +229,9 @@
     if (!msg || typeof msg !== "object") { return; }
     var w = msg.rid ? waiting[msg.rid] : null;
     if (w) { delete waiting[msg.rid]; w(msg); return; }
+    // WP-E: a merged fragment's reply is not redrawn (its exchange is kept for audit and
+    // hidden from the conversation); a refusal is still shown
+    if (msg.channel === "voice" && msg.merged && msg.status !== "refused") { return; }
     if (msg.channel === "voice" && msg.status !== "notice" && !msg.superseded &&
         msg.turn !== undefined) {
       held.push({msg: msg, at: Date.now(), mark: capSerial});  // drawn once it has played
@@ -783,6 +794,9 @@
                            refreshOrb: refreshOrb,
                            context: currentContext,
                            renewal: {marginS: RENEW_MARGIN_S},
-                           probe: {step: probeStep, fresh: probeState, limits: PROBE}};
+                           probe: {step: probeStep, fresh: probeState, limits: PROBE},
+                           // WP-E: the state and reply handling, for the browser tests
+                           ui: {orbFor: orbFor, show: show, deliver: deliver,
+                                labels: ORB_LABELS}};
   show({state: "off"});
 })();

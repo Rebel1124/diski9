@@ -732,6 +732,17 @@ def absorb(parts: list, text: str) -> tuple[list, str]:
     return out, action
 
 
+def _accepts(fn, name: str) -> bool:
+    """Whether a transport callable takes ``name`` (older test doubles do not)."""
+    import inspect
+
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return False
+    return name in params or any(p.kind is p.VAR_KEYWORD for p in params.values())
+
+
 def _same_context(a, b) -> bool:
     """Two context snapshots name the same match (or both none)."""
     if a is None or b is None:
@@ -894,6 +905,7 @@ class VoiceController:
         self.pending: Pending | None = None  # WP-B B1: a question held before dispatch
         self._gate_waiters = 0
         self.paused_at: float | None = None  # WP-B: when Stop paused Talk (controller clock)
+        self.on_quiet: Callable[[], object] | None = None  # WP-E: e.g. apply new keyterms
         # WP-B: after a held question is set aside, the rest of that same utterance (what
         # LiveKit commits once the owner stops) is never sent as an incomplete question:
         # "speaking" until LiveKit reports quiet, then "quiet" until a new utterance starts
@@ -980,6 +992,9 @@ class VoiceController:
             return "listening", f"paused_{self.pause}", extra | (
                 {"working": True} if any(q.running for q in owed) else {})  # fmt: skip
         a = self.attempt
+        if self.pending is not None and not self.agent_speaking:
+            # WP-E: the owner is mid-question (held, nothing started): one steady state
+            return "listening", "holding", {}
         if self.agent_speaking or (
             a is not None and not a.closed and a.binding is None and a.items
         ):  # LiveKit is playing; offline (no transport reports): released = speaking
@@ -1364,6 +1379,7 @@ class VoiceController:
                         self.clock(), timeline, progress=self.clock())  # fmt: skip
             self.pending = p
             p.task = asyncio.ensure_future(self._gate_run(p))
+            self._publish()  # WP-E: "still listening" (one transition, not a flicker)
             admit_event("held", while_speaking=bool(self.user_speaking))
             self.event("gate", phase="hold", speaking=bool(self.user_speaking), commits=1,
                        parts=1, chars=len(text))  # fmt: skip
@@ -1760,6 +1776,8 @@ class VoiceController:
                 superseded=lambda: q.superseded,
                 withhold=lambda: q.outcome in WITHHOLD_OUTCOMES,
                 **extra,
+                **({"merged": lambda: q.merged} if _accepts(self.bridge.on_voice, "merged")
+                   else {}),
             )  # fmt: skip
 
         q.task = asyncio.ensure_future(dispatch())
@@ -2459,6 +2477,10 @@ class VoiceController:
         if self.user_speaking and not speaking:
             self.user_quiet_since = self.clock()
         self.user_speaking = speaking
+        if not speaking and self.on_quiet is not None:
+            # WP-E: told after ``user_speaking`` is updated, so it sees the owner quiet
+            with contextlib.suppress(Exception):  # never affects Talk
+                self.on_quiet()
 
 
 def _lint(result: dict | None) -> int | None:

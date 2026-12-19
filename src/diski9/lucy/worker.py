@@ -466,7 +466,7 @@ class TextBridge:
             return False
 
     async def on_voice(self, text: str, *, sink, superseded, context=None,
-                       turn: int | None = None, withhold=None) -> dict:  # fmt: skip
+                       turn: int | None = None, withhold=None, merged=None) -> dict:  # fmt: skip
         """One recognised utterance: the same handler, lock and reply publication as a
         typed message; the reply JSON says it was spoken, and a superseded turn's reply
         carries no actionable result.
@@ -514,6 +514,9 @@ class TextBridge:
             **({"scenario": res.scenario} if getattr(res, "scenario", None) else {}),
             **({"your_view": res.your_view} if getattr(res, "your_view", None) else {}),
             **({"superseded": True} if superseded() else {}),
+            # WP-E: a fragment merged into the owner's combined question: the page does not
+            # redraw for it (its exchange is kept for audit and hidden from the conversation)
+            **({"merged": True} if merged is not None and merged() else {}),
             # B2: a spoken reassessment request waits for an on-screen click
             **({"confirm_on_screen": True} if res.card else {}),
         }

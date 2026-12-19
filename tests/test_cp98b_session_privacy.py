@@ -73,7 +73,11 @@ def test_the_accepted_provider_configuration_is_explicit_and_mip_opt_out_mandato
     cfg = vc.VoiceConfig.from_env()
     opts = cfg.deepgram_options()
     assert opts["model"] == "nova-3" and opts["mip_opt_out"] is True
-    assert len(opts["keyterm"]) == 98 and cfg.record is False
+    # CP9.8 WP-E: the prioritised list (bounded at Deepgram's 100), not the bare base
+    from diski9.lucy.keyterms import keyterms_for
+
+    assert opts["keyterm"] == keyterms_for(None) and len(opts["keyterm"]) <= 100
+    assert cfg.record is False
     assert cfg.tts_model == "sonic-3.6" and cfg.turn_detector == "local-multilingual"
     with pytest.raises(vc.VoiceUnavailable):
         replace(cfg, mip_opt_out=False).deepgram_options()
