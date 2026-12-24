@@ -1,11 +1,9 @@
 {
-  "generated_at": "2026-12-23T07:16:04.073199+00:00",
-  "qualifying_pools": 3,
+  "generated_at": "2026-12-24T07:16:07.144860+00:00",
+  "qualifying_pools": 4,
   "target": "6 to 8 qualifying pools",
   "capture_target_reached": false,
-  "open_rounds": [
-    "2026-W51"
-  ],
+  "open_rounds": [],
   "incomplete_rounds": [],
   "collection_finished": false,
   "rounds": [
@@ -77,8 +75,8 @@
       "round": "2026-W51",
       "capture_status": "complete",
       "timeliness": "on_time",
-      "state": "open",
-      "qualifying": false,
+      "state": "closed",
+      "qualifying": true,
       "opens": true,
       "eligible_fixtures": 58,
       "eligible_leagues": 6,
@@ -91,11 +89,10 @@
         "South African 1st Division",
         "French Ligue 1"
       ],
-      "observed_void_codes": {},
-      "pending_fixtures": [
-        1600401,
-        1600408
-      ],
+      "observed_void_codes": {
+        "V1": 2
+      },
+      "pending_fixtures": [],
       "capture_errors": {},
       "incomplete_reason": null
     }

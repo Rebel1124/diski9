@@ -25,3 +25,4 @@
 {"alerts": [], "errors": [], "new_observations": 22, "pending": [1557521, 1570494, 1600401, 1600408], "requests": 2, "round": "2026-W51", "run_at": "2026-12-21T07:15:24.542692+00:00", "status": "open", "step": "results", "voids": {}}
 {"alerts": [], "errors": [], "new_observations": 3, "pending": [1600401, 1600408], "requests": 1, "round": "2026-W51", "run_at": "2026-12-22T07:15:25.249716+00:00", "status": "open", "step": "results", "voids": {}}
 {"alerts": [], "errors": [], "new_observations": 0, "pending": [1600401, 1600408], "requests": 1, "round": "2026-W51", "run_at": "2026-12-23T07:15:56.498200+00:00", "status": "open", "step": "results", "voids": {}}
+{"alerts": [{"alert": "unresolved status NS after the cutoff", "fixture_id": 1600408}], "errors": [], "new_observations": 0, "pending": [], "requests": 0, "round": "2026-W51", "run_at": "2026-12-24T07:15:57.130727+00:00", "status": "closed", "step": "results", "voids": {"V1": 2}}

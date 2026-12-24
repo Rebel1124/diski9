@@ -1,7 +1,12 @@
 {
-  "alerts": [],
-  "closed": false,
-  "evaluated_at": "2026-12-23T07:15:56.498200+00:00",
+  "alerts": [
+    {
+      "alert": "unresolved status NS after the cutoff",
+      "fixture_id": 1600408
+    }
+  ],
+  "closed": true,
+  "evaluated_at": "2026-12-24T07:15:57.130727+00:00",
   "fixtures": {
     "1550237": {
       "code": null,
@@ -463,10 +468,10 @@
       "state": "settle"
     },
     "1600401": {
-      "code": null,
+      "code": "V1",
       "on_round_sheet": true,
       "score": null,
-      "state": "pending"
+      "state": "void"
     },
     "1600402": {
       "code": null,
@@ -496,10 +501,10 @@
       "state": "settle"
     },
     "1600405": {
-      "code": null,
+      "code": "V1",
       "on_round_sheet": false,
       "score": null,
-      "state": "pending"
+      "state": "void"
     },
     "1600406": {
       "code": null,
@@ -520,10 +525,10 @@
       "state": "settle"
     },
     "1600408": {
-      "code": null,
+      "code": "V1",
       "on_round_sheet": true,
       "score": null,
-      "state": "pending"
+      "state": "void"
     }
   },
   "observed": "actual provider results (not simulated)",
@@ -2345,50 +2350,50 @@
       "fixture_id": 1600401,
       "market": "1X2",
       "outcome": "HOME",
-      "verdict": "pending",
-      "void_code": null
+      "verdict": "void",
+      "void_code": "V1"
     },
     {
       "fixture_id": 1600401,
       "market": "1X2",
       "outcome": "DRAW",
-      "verdict": "pending",
-      "void_code": null
+      "verdict": "void",
+      "void_code": "V1"
     },
     {
       "fixture_id": 1600401,
       "market": "1X2",
       "outcome": "AWAY",
-      "verdict": "pending",
-      "void_code": null
+      "verdict": "void",
+      "void_code": "V1"
     },
     {
       "fixture_id": 1600401,
       "market": "BTTS",
       "outcome": "BTTS_YES",
-      "verdict": "pending",
-      "void_code": null
+      "verdict": "void",
+      "void_code": "V1"
     },
     {
       "fixture_id": 1600401,
       "market": "BTTS",
       "outcome": "BTTS_NO",
-      "verdict": "pending",
-      "void_code": null
+      "verdict": "void",
+      "void_code": "V1"
     },
     {
       "fixture_id": 1600401,
       "market": "OU25",
       "outcome": "OVER_2_5",
-      "verdict": "pending",
-      "void_code": null
+      "verdict": "void",
+      "void_code": "V1"
     },
     {
       "fixture_id": 1600401,
       "market": "OU25",
       "outcome": "UNDER_2_5",
-      "verdict": "pending",
-      "void_code": null
+      "verdict": "void",
+      "void_code": "V1"
     },
     {
       "fixture_id": 1600406,
@@ -2835,50 +2840,50 @@
       "fixture_id": 1600408,
       "market": "1X2",
       "outcome": "HOME",
-      "verdict": "pending",
-      "void_code": null
+      "verdict": "void",
+      "void_code": "V1"
     },
     {
       "fixture_id": 1600408,
       "market": "1X2",
       "outcome": "DRAW",
-      "verdict": "pending",
-      "void_code": null
+      "verdict": "void",
+      "void_code": "V1"
     },
     {
       "fixture_id": 1600408,
       "market": "1X2",
       "outcome": "AWAY",
-      "verdict": "pending",
-      "void_code": null
+      "verdict": "void",
+      "void_code": "V1"
     },
     {
       "fixture_id": 1600408,
       "market": "BTTS",
       "outcome": "BTTS_YES",
-      "verdict": "pending",
-      "void_code": null
+      "verdict": "void",
+      "void_code": "V1"
     },
     {
       "fixture_id": 1600408,
       "market": "BTTS",
       "outcome": "BTTS_NO",
-      "verdict": "pending",
-      "void_code": null
+      "verdict": "void",
+      "void_code": "V1"
     },
     {
       "fixture_id": 1600408,
       "market": "OU25",
       "outcome": "OVER_2_5",
-      "verdict": "pending",
-      "void_code": null
+      "verdict": "void",
+      "void_code": "V1"
     },
     {
       "fixture_id": 1600408,
       "market": "OU25",
       "outcome": "UNDER_2_5",
-      "verdict": "pending",
-      "void_code": null
+      "verdict": "void",
+      "void_code": "V1"
     },
     {
       "fixture_id": 1557517,
@@ -3371,11 +3376,10 @@
       "void_code": null
     }
   ],
-  "pending_fixtures": [
-    1600401,
-    1600408
-  ],
+  "pending_fixtures": [],
   "round": "2026-W51",
   "rules_version": "settle/v1",
-  "void_codes": {}
+  "void_codes": {
+    "V1": 2
+  }
 }
