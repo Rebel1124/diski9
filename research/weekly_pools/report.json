@@ -1,9 +1,11 @@
 {
-  "generated_at": "2026-12-24T07:16:07.144860+00:00",
+  "generated_at": "2026-12-25T06:09:39.018315+00:00",
   "qualifying_pools": 4,
   "target": "6 to 8 qualifying pools",
   "capture_target_reached": false,
-  "open_rounds": [],
+  "open_rounds": [
+    "2026-W52"
+  ],
   "incomplete_rounds": [],
   "collection_finished": false,
   "rounds": [
@@ -95,9 +97,36 @@
       "pending_fixtures": [],
       "capture_errors": {},
       "incomplete_reason": null
+    },
+    {
+      "round": "2026-W52",
+      "capture_status": "complete",
+      "timeliness": "on_time",
+      "state": "open",
+      "qualifying": false,
+      "opens": false,
+      "eligible_fixtures": 22,
+      "eligible_leagues": 2,
+      "eligible_by_bucket": {
+        "A": 13,
+        "B": 86,
+        "C": 50
+      },
+      "leagues_without_eligible_fixtures": [
+        "Italian Serie A",
+        "Spanish La Liga",
+        "South African Premiership",
+        "South African 1st Division",
+        "French Ligue 1",
+        "German Bundesliga"
+      ],
+      "observed_void_codes": {},
+      "pending_fixtures": [],
+      "capture_errors": {},
+      "incomplete_reason": null
     }
   ],
   "missing_weeks": [],
-  "api_requests_recorded": 249,
+  "api_requests_recorded": 331,
   "observed_vs_simulated": "All void counts above are observed provider results. Simulated cancellation scenarios are produced separately by the D-29 validation report and are never mixed into these figures."
 }
