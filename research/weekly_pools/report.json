@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-25T06:09:39.018315+00:00",
+  "generated_at": "2026-12-25T07:15:59.258190+00:00",
   "qualifying_pools": 4,
   "target": "6 to 8 qualifying pools",
   "capture_target_reached": false,
@@ -121,12 +121,35 @@
         "German Bundesliga"
       ],
       "observed_void_codes": {},
-      "pending_fixtures": [],
+      "pending_fixtures": [
+        1557527,
+        1557528,
+        1557529,
+        1557530,
+        1557531,
+        1557532,
+        1557533,
+        1557534,
+        1557535,
+        1557536,
+        1563347,
+        1563348,
+        1563349,
+        1563350,
+        1563351,
+        1563352,
+        1563353,
+        1563354,
+        1563355,
+        1563356,
+        1563357,
+        1563358
+      ],
       "capture_errors": {},
       "incomplete_reason": null
     }
   ],
   "missing_weeks": [],
-  "api_requests_recorded": 331,
+  "api_requests_recorded": 333,
   "observed_vs_simulated": "All void counts above are observed provider results. Simulated cancellation scenarios are produced separately by the D-29 validation report and are never mixed into these figures."
 }
